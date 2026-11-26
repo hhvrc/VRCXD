@@ -26,6 +26,8 @@ type Fixtures = {
 
 export const test = base.extend<Fixtures>({
 	signedIn: [true, { option: true }],
+	// Playwright reads a fixture's needs from this destructuring pattern, so it cannot be a plain name.
+	// oxlint-disable-next-line no-empty-pattern
 	external: async ({}, use) => {
 		await use([]);
 	},

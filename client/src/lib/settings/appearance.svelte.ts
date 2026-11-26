@@ -245,6 +245,13 @@ export function applyCustomCss(css: string) {
 	document.head.appendChild(style);
 }
 
+/** The original's Alt+Shift+R (lib/nav/shortcuts.ts): re-apply the custom CSS, here read again from storage. */
+export function refreshCustomCss() {
+	appearance.customCss.reload();
+	applyCustomCss(appearance.customCss.value);
+	toast.success('Custom CSS refreshed');
+}
+
 function applyCjkFontPack(key: string) {
 	const config = APP_CJK_FONT_PACK_CONFIG[key] ?? APP_CJK_FONT_PACK_CONFIG[APP_CJK_FONT_PACK_DEFAULT_KEY];
 	const root = document.documentElement;
@@ -271,15 +278,6 @@ function applyTrustColorClasses(colors: TrustColors) {
 if (browser) {
 	const media = window.matchMedia('(prefers-color-scheme: dark)');
 	media.addEventListener('change', () => (appearance.systemIsDark = media.matches));
-	// The original's Alt+Shift+R: re-apply the custom CSS (here read again from storage).
-	window.addEventListener('keydown', (event) => {
-		if (!event.altKey || !event.shiftKey || event.ctrlKey || event.code !== 'KeyR') return;
-		event.preventDefault();
-		appearance.customCss.reload();
-		applyCustomCss(appearance.customCss.value);
-		toast.success('Custom CSS refreshed');
-	});
-
 	$effect.root(() => {
 		$effect(() => {
 			const root = document.documentElement;

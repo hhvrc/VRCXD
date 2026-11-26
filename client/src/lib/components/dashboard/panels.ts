@@ -29,6 +29,7 @@ const BLOCKED_PANELS: Record<string, Loader> = {
 	'charts-instance': () => import('../../../routes/charts-instance/+page.svelte'),
 	'charts-mutual': () => import('../../../routes/charts-mutual/+page.svelte'),
 	'charts-hot-worlds': () => import('../../../routes/charts-hot-worlds/+page.svelte'),
+	'charts-activity': () => import('../../../routes/charts-activity/+page.svelte'),
 	tools: () => import('../../../routes/tools/+page.svelte')
 };
 

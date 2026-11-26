@@ -21,6 +21,7 @@
 	import ActionDialogs from '#lib/components/dialogs/action-dialogs.svelte';
 	import AvatarGallery from '#lib/components/details/avatar-gallery.svelte';
 	import AvatarListings from '#lib/components/details/avatar-listings.svelte';
+	import AvatarPerformance from '#lib/components/details/avatar-performance.svelte';
 	import ContentImageUpload from '#lib/components/details/content-image-upload.svelte';
 	import SetAvatarStylesDialog from '#lib/components/details/set-avatar-styles-dialog.svelte';
 	import SetAvatarTagsDialog from '#lib/components/details/set-avatar-tags-dialog.svelte';
@@ -110,6 +111,8 @@
 
 	// The original's fileAnalysis: each platform's bundle size, shown on its badge.
 	let fileAnalysis = $state<Record<string, FileAnalysis>>({});
+	// The Performance tab is there once VRChat's analysis of some bundle has the avatar's stats.
+	const hasStats = $derived(Object.values(fileAnalysis).some((analysis) => !!analysis.avatarStats));
 
 	// The original's avatar cache row: VRChat's cached bundle on the PC.
 	const bundle = new BundleCache();
@@ -366,6 +369,7 @@
 				<div class={TAB_LIST_WRAP}>
 					<TabsPrimitive.List class={TAB_LIST}>
 						<TabsPrimitive.Trigger value="info" class={TAB_TRIGGER}>{m.dialog_avatar_info_header()}</TabsPrimitive.Trigger>
+						{#if hasStats}<TabsPrimitive.Trigger value="performance" class={TAB_TRIGGER}>{m.dialog_avatar_performance_header()}</TabsPrimitive.Trigger>{/if}
 						<TabsPrimitive.Trigger value="json" class={TAB_TRIGGER}>{m.dialog_avatar_json_header()}</TabsPrimitive.Trigger>
 					</TabsPrimitive.List>
 				</div>
@@ -382,6 +386,11 @@
 					{/if}
 					<MemoCard path={`/1/avatars/${encodeURIComponent(avatarId)}/memo`} />
 				</TabsPrimitive.Content>
+				{#if hasStats}
+					<TabsPrimitive.Content value="performance" class={TAB_CONTENT}>
+						<AvatarPerformance {fileAnalysis} />
+					</TabsPrimitive.Content>
+				{/if}
 				<TabsPrimitive.Content value="json" class={TAB_CONTENT}>
 					<JsonCard value={avatar} fileName={avatarId} extra={fileAnalysis} onrefresh={refresh} />
 				</TabsPrimitive.Content>

@@ -52,6 +52,15 @@ describe('names by id', () => {
 		expect(get).toHaveBeenCalledTimes(2);
 	});
 
+	test('a world\'s thumbnail comes with its name, from the one request', async () => {
+		get.mockResolvedValue({ name: 'Pictured', thumbnailImageUrl: 'https://api.vrchat.cloud/api/1/image/file_1/1/256' });
+		expect(worldNames.image('wrld_333')).toBeUndefined();
+		expect(worldNames.image(null)).toBeUndefined();
+		await vi.waitFor(() => expect(worldNames.image('wrld_333')).toBe('https://api.vrchat.cloud/api/1/image/file_1/1/256'));
+		expect(worldNames.get('wrld_333')).toBe('Pictured');
+		expect(get).toHaveBeenCalledTimes(1);
+	});
+
 	test('user names come from displayName', async () => {
 		get.mockResolvedValue({ displayName: 'Alice', status: 'online' });
 		userNames.get('usr_1');

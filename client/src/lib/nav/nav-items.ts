@@ -52,7 +52,9 @@ export const navCharts: NavGroup = {
 	items: [
 		{ key: 'charts-instance', icon: 'ri-bar-chart-horizontal-line', get label() { return m.view_charts_instance_activity_header(); } },
 		{ key: 'charts-mutual', icon: 'ri-group-2-line', get label() { return m.table_friendList_mutualFriends(); } },
-		{ key: 'charts-hot-worlds', icon: 'ri-fire-line', get label() { return m.view_charts_hot_worlds_header(); } }
+		{ key: 'charts-hot-worlds', icon: 'ri-fire-line', get label() { return m.view_charts_hot_worlds_header(); } },
+		// Not in the original: the server's social aggregates (playtime, time with others, when friends are online).
+		{ key: 'charts-activity', icon: 'ri-pulse-line', get label() { return m.view_charts_activity_header(); } }
 	]
 };
 

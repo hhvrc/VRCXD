@@ -18,6 +18,7 @@
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { appearance, type TrustColorKey } from '#lib/settings/appearance.svelte.js';
 	import { dashboards } from '#lib/nav/dashboards.svelte.js';
+	import { keyboardShortcuts } from '#lib/nav/shortcuts.svelte.js';
 	import { APP_CJK_FONT_PACK_CONFIG, APP_CJK_FONT_PACKS, APP_FONT_CONFIG, APP_FONT_DEFAULT_KEY, APP_FONT_FAMILIES } from '#lib/settings/fonts.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import { isLanguageCode, languageCodes, languageName } from '#lib/settings/languages.js';
@@ -205,6 +206,10 @@
 	<SettingsGroup title={m.view_settings_interface_navigation_header()}>
 		<SettingsItem label={m.view_settings_interface_navigation_show_new_dashboard_button()} toggle>
 			<Switch checked={dashboards.showNewButton} aria-label={m.view_settings_interface_navigation_show_new_dashboard_button()} onCheckedChange={(v) => dashboards.setShowNewButton(v)} />
+		</SettingsItem>
+		<!-- The port's own option: in a browser the keys are shared with the browser's. -->
+		<SettingsItem label={m.view_settings_interface_navigation_keyboard_shortcuts()} description={m.view_settings_interface_navigation_keyboard_shortcuts_description()} toggle>
+			<Switch checked={keyboardShortcuts.enabled} aria-label={m.view_settings_interface_navigation_keyboard_shortcuts()} onCheckedChange={(v) => (keyboardShortcuts.enabled = v)} />
 		</SettingsItem>
 	</SettingsGroup>
 

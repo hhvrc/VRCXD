@@ -1,5 +1,7 @@
 // Response shapes of the server's REST API (API/Models/Response).
 
+import type { AccountSessionStatus } from '#lib/settings/session-webhook.js';
+
 export type LoginResponse = {
 	status: 'loggedIn' | 'needsTwoFactor';
 	userId?: string;
@@ -26,6 +28,8 @@ export type Account = {
 	hasSavedCredentials?: boolean;
 	/** That password is encrypted with the primary password, so using it asks for it. */
 	savedCredentialsNeedPrimaryPassword?: boolean;
+	/** What the server is doing about a lost session, and the last message to the account's webhook. */
+	session?: AccountSessionStatus;
 };
 
 export type UserState = 'offline' | 'active' | 'online';

@@ -11,8 +11,8 @@ describe('VRChat config.json as the original dialog keeps it', () => {
 	});
 
 	it('drops defaults and makes numbers of numeric text when saving', () => {
-		const saved = JSON.parse(configToSave({ cache_size: '40', cache_directory: '', disableRichPresence: false, picture_output_split_by_date: true, fpv_steadycam_fov: 60, picture_output_folder: 'D:\Pics' }));
-		expect(saved).toEqual({ cache_size: 40, fpv_steadycam_fov: 60, picture_output_folder: 'D:\Pics' });
+		const saved = JSON.parse(configToSave({ cache_size: '40', cache_directory: '', disableRichPresence: false, picture_output_split_by_date: true, fpv_steadycam_fov: 60, picture_output_folder: 'D:\\Pics' }));
+		expect(saved).toEqual({ cache_size: 40, fpv_steadycam_fov: 60, picture_output_folder: 'D:\\Pics' });
 		expect(JSON.parse(configToSave({ picture_output_split_by_date: false }))).toEqual({ picture_output_split_by_date: false });
 		expect(configToSave({ a: 1 })).toBe('{\n\t"a": 1\n}');
 	});

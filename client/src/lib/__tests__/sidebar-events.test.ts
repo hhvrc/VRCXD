@@ -25,7 +25,7 @@ describe('sidebar event plan', () => {
 	});
 
 	test('friendships and notifications plan nothing; sessions count only for the signed-in account', () => {
-		const friendship = (owner: string) => ev({ case: 'friendship', value: { $typeName: 'vrcx.live.FriendshipChanged', ownerUserId: owner, friendUserId: 'usr_new', displayName: 'New', isFriend: true, friendNumber: 9 } });
+		const friendship = (owner: string) => ev({ case: 'friendship', value: { $typeName: 'vrcx.live.FriendshipChanged', ownerUserId: owner, friendUserId: 'usr_new', displayName: 'New', isFriend: true, friendNumber: 9, initial: false } });
 		expect(planSidebarEvent(friendship('usr_me'), ctx)).toEqual({});
 		const note = (owner: string) => ev({ case: 'notification', value: { $typeName: 'vrcx.live.NotificationReceived', ownerUserId: owner, notificationId: 'n', version: 1, type: 'invite', senderUserId: '', senderDisplayName: '', title: '', message: '' } });
 		expect(planSidebarEvent(note('usr_me'), ctx)).toEqual({});
@@ -36,7 +36,7 @@ describe('sidebar event plan', () => {
 
 	test("visits: your own move reads you and the game again, others only count in the game's instance by its log", () => {
 		const visit = (userId: string, instanceLocation: string, source = 'game_log', joined = true) =>
-			ev({ case: 'visit', value: { $typeName: 'vrcx.live.InstanceVisitChanged', userId, displayName: '', instanceLocation, worldId: '', joined, source } });
+			ev({ case: 'visit', value: { $typeName: 'vrcx.live.InstanceVisitChanged', userId, displayName: '', instanceLocation, worldId: '', joined, source, accountId: '' } });
 		expect(planSidebarEvent(visit('usr_me', 'wrld_b:1'), ctx)).toEqual({ me: true, game: true });
 		expect(planSidebarEvent(visit('usr_bob', 'wrld_a:1'), ctx)).toEqual({ player: { userId: 'usr_bob', joined: true } });
 		expect(planSidebarEvent(visit('usr_bob', 'wrld_a:1', 'game_log', false), ctx)).toEqual({ player: { userId: 'usr_bob', joined: false } });
@@ -67,7 +67,7 @@ describe('page refetch filters', () => {
 	});
 
 	test("the game log grows from game log visits and this account's batches", () => {
-		const visit = (source: string) => ev({ case: 'visit', value: { $typeName: 'vrcx.live.InstanceVisitChanged', userId: 'usr_bob', displayName: '', instanceLocation: 'wrld_a:1', worldId: '', joined: true, source } });
+		const visit = (source: string) => ev({ case: 'visit', value: { $typeName: 'vrcx.live.InstanceVisitChanged', userId: 'usr_bob', displayName: '', instanceLocation: 'wrld_a:1', worldId: '', joined: true, source, accountId: '' } });
 		expect(gameLogEventMatters(visit('game_log'), 'usr_me')).toBe(true);
 		expect(gameLogEventMatters(visit('pipeline'), 'usr_me')).toBe(false);
 		const batch = (accountId: string) => ev({ case: 'gameLog', value: { $typeName: 'vrcx.live.GameLogStored', accountId, instanceLocation: '', kinds: [] } });

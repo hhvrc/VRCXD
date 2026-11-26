@@ -21,6 +21,7 @@
 	import PrimaryPasswordDialogs from '#lib/components/dialogs/primary-password-dialogs.svelte';
 	import QuickSearchDialog from '#lib/components/dialogs/quick-search-dialog.svelte';
 	import DirectAccessDialog from '#lib/components/dialogs/direct-access-dialog.svelte';
+	import ShortcutsDialog from '#lib/components/dialogs/shortcuts-dialog.svelte';
 	import StoreCheckDialogs from '#lib/components/dialogs/store-check-dialogs.svelte';
 	import ExternalLinkDialog from '#lib/components/dialogs/external-link-dialog.svelte';
 	import YouTubeBotErrorPrompt from '#lib/components/dialogs/youtube-bot-error-prompt.svelte';
@@ -47,7 +48,7 @@
 	let { children } = $props();
 
 	// The original hides the friends sidebar on pages that already list friends or need the width.
-	const HIDE_ASIDE = ['/friend-list', '/charts-instance', '/charts-mutual', '/charts-hot-worlds'];
+	const HIDE_ASIDE = ['/friend-list', '/charts-instance', '/charts-mutual', '/charts-hot-worlds', '/charts-activity'];
 	const showAside = $derived(!!vrchatAuth.ownerUserId && !HIDE_ASIDE.some((p) => page.url.pathname.startsWith(p)));
 
 	// Whether the game can be reached is shown across the app, so it stays current for the whole session.
@@ -222,6 +223,7 @@
 	<InviteDialog />
 	<QuickSearchDialog />
 	<DirectAccessDialog />
+	<ShortcutsDialog />
 	<StoreCheckDialogs />
 	<ExternalLinkDialog />
 	<YouTubeBotErrorPrompt />

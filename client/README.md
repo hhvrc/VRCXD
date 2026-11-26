@@ -24,9 +24,17 @@ Ported against the server's current endpoints: the token and VRChat login gates,
 friend log, friends map, player list, user page (profile, memo, history, friend actions),
 notifications, moderation, the three favorites pages, game log (instance visits), user search,
 settings (accounts, app settings, sync, token), the feed (stored history plus live refresh),
-the three charts (instance activity, mutual friend network, hot worlds), my avatars, and the
+the charts (instance activity, mutual friend network, hot worlds, and the Activity page over the server's social aggregates), my avatars, and the
 tools page (group lists, calendar, info push, exports, invite messages, reports, purchase history). Tools that are
 not here yet say so on their card.
+
+Notifications are decided by the server (`server/README.md`, Notifications), so the PC's toast,
+the overlays, the wrist feed and the webhook work with this client closed. The client edits the
+account's notification settings (Settings, Notifications: a scope per channel and kind of event,
+when each channel shows, Do Not Disturb), shows the toasts and speaks the lines the server sends
+an open tab (`src/lib/notifications/noty.svelte.ts`), and on its first load offers the server the
+settings it used to keep in `localStorage`, which the server takes only if the account has none.
+The voice is this browser's own and stays in `localStorage`.
 
 ## Developing
 

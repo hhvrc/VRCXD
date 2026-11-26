@@ -20,6 +20,8 @@
 	import { DASHBOARD_NAV_KEY_PREFIX, TOOL_NAV_KEY_PREFIX, activeNavKey, isDashboardNavKey, routeNavKeys, isToolNavKey, type NavDefinition, type NavFolderEntry } from '#lib/nav/nav-layout.js';
 	import { api } from '#lib/api/client.js';
 	import { directAccess } from '#lib/nav/direct-access.svelte.js';
+	import { shortcutCaps } from '#lib/nav/shortcuts.js';
+	import { isMac, keyboardShortcuts } from '#lib/nav/shortcuts.svelte.js';
 	import { setOwnerUserId, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { onLiveEvent } from '#lib/api/live.svelte.js';
 	import { NOTIFICATION_FILTERS_KEY, navNotify, notificationLightsNav } from '#lib/nav/nav-notify.svelte.js';
@@ -63,7 +65,6 @@
 		})
 	);
 	$effect(() => navNotify.remove(page.url.pathname.slice(1)));
-	const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 
 	// The original's nav menu: New Dashboard on top, each dashboard an entry with Edit and Delete.
 	async function createDashboard() {
@@ -142,11 +143,13 @@
 						<Sidebar.MenuButton {...menuProps} tooltipContent={def.label} onclick={() => directAccess.paste()}>
 							<i class={def.icon} aria-hidden="true"></i>
 							<span>{def.label}</span>
-							<span class="ml-auto inline-flex items-center gap-1 group-data-[collapsible=icon]:hidden">
-								{#each [isMac ? '⌘' : 'Ctrl', 'D'] as key (key)}
-									<kbd class="pointer-events-none inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground">{key}</kbd>
-								{/each}
-							</span>
+							{#if keyboardShortcuts.enabled}
+								<span class="ml-auto inline-flex items-center gap-1 group-data-[collapsible=icon]:hidden">
+									{#each shortcutCaps('direct-access', isMac) as key (key)}
+										<kbd class="pointer-events-none inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground">{key}</kbd>
+									{/each}
+								</span>
+							{/if}
 						</Sidebar.MenuButton>
 					{:else}
 						<Sidebar.MenuButton {...menuProps} isActive={isActive(def)} tooltipContent={def.label}>
@@ -287,6 +290,17 @@
 					<DropdownMenu.Content side="right" align="start" class="w-56">
 						<DropdownMenu.Label>{m.nav_menu_resources()}</DropdownMenu.Label>
 						<DropdownMenu.Item>{#snippet child({ props })}<a {...props} href={SUPPORT_LINKS.wiki} target="_blank" rel="noopener noreferrer">{m.nav_menu_wiki()}</a>{/snippet}</DropdownMenu.Item>
+						<!-- The port's own entry: the original has no list of its keys. -->
+						<DropdownMenu.Item onSelect={() => (keyboardShortcuts.open = true)}>
+							<span>{m.nav_shortcuts_header()}</span>
+							{#if keyboardShortcuts.enabled}
+								<span class="ml-auto inline-flex items-center gap-1">
+									{#each shortcutCaps('show-shortcuts', isMac) as key (key)}
+										<kbd class="pointer-events-none inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground">{key}</kbd>
+									{/each}
+								</span>
+							{/if}
+						</DropdownMenu.Item>
 						<DropdownMenu.Separator />
 						<DropdownMenu.Label>{m.nav_menu_get_help()}</DropdownMenu.Label>
 						<DropdownMenu.Item>{#snippet child({ props })}<a {...props} href={SUPPORT_LINKS.github} target="_blank" rel="noopener noreferrer">{m.dialog_change_log_github()}</a>{/snippet}</DropdownMenu.Item>

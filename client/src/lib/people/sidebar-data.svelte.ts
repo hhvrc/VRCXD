@@ -5,6 +5,7 @@ import type { Friend } from '#lib/api/types.js';
 import type { ServerEvent } from '#lib/gen/vrcx_live_pb.js';
 import type { FriendGroup } from '#lib/components/sidebar/sidebar-utils.js';
 import { debounce } from '#lib/helpers/debounce.js';
+import { toastError } from '#lib/helpers/feedback.js';
 import { planSidebarEvent, type SidebarPlan } from '#lib/people/sidebar-events.js';
 import { m } from '#lib/paraglide/messages.js';
 import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
@@ -278,7 +279,8 @@ class SidebarData {
 		if (!account || this.refreshing) return;
 		this.refreshing = true;
 		try {
-			await api.post(accountPath(account, '/friends/refresh'), {}).catch(() => {});
+			// A refresh VRChat refused is said, and what the server holds is still reloaded.
+			await api.post(accountPath(account, '/friends/refresh'), {}).catch(toastError);
 			// What the refresh changed about the friends comes as the topic's deltas.
 			await Promise.all([this.loadFavorites(true), this.loadMe(true)]);
 		} finally {

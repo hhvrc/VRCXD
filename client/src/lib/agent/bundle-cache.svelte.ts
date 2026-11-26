@@ -6,6 +6,14 @@ import { agentCan } from '#lib/instances/instance-launch.svelte.js';
 import { openFolder } from '#lib/agent/agent.js';
 import { checkCache, deleteCache, type CacheRef } from '#lib/agent/cache.js';
 
+/**
+ * The bundle's folder as the agent's open-folder takes it: the last two parts of the path the
+ * agent reported, which is the PC's own and so has backslashes when the PC runs Windows.
+ */
+export function bundleFolder(path: string): string {
+	return path.split(/[\\/]/).filter(Boolean).slice(-2).join('/');
+}
+
 export class BundleCache {
 	inCache = $state(false);
 	size = $state('');
@@ -51,7 +59,6 @@ export class BundleCache {
 
 	/** openFolderGeneric on the bundle's folder: "<asset id>/<version>" inside the cache folder. */
 	open() {
-		const parts = this.path.split(/[\/]/).filter(Boolean);
-		openFolder('cache', parts.slice(-2).join('/')).catch(toastError);
+		openFolder('cache', bundleFolder(this.path)).catch(toastError);
 	}
 }

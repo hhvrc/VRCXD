@@ -37,6 +37,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { toastError } from '#lib/helpers/feedback.js';
 	import { avatarHref, imageSrc, worldHref } from '#lib/api/links.js';
 	import type { Favorites } from '#lib/api/types.js';
 	import { parseLocation } from '#lib/instances/location.js';
@@ -544,7 +545,7 @@
 		<!-- The original's WorldActionMenuItems on a favorite world. -->
 		<M.Separator />
 		<M.Item onclick={() => goto(worldHref(card.id))}>{m.dialog_new_instance_header()}</M.Item>
-		<M.Item onclick={() => createAndSelfInvite(card.id).catch(() => {})}>{canOpenInGame() ? 'New Instance and Open In-game' : 'New Instance and Self Invite'}</M.Item>
+		<M.Item onclick={() => createAndSelfInvite(card.id).catch(toastError)}>{canOpenInGame() ? 'New Instance and Open In-game' : 'New Instance and Self Invite'}</M.Item>
 	{/if}
 	{#if type === 'friend' && f}
 		{@const L = f.location ?? ''}

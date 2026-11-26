@@ -18,6 +18,8 @@
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { quickSearch } from '#lib/nav/quick-search.svelte.js';
+	import { shortcutCaps } from '#lib/nav/shortcuts.js';
+	import { isMac, keyboardShortcuts } from '#lib/nav/shortcuts.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { SORT_OPTIONS, sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
 	import FriendsPanel from './friends-panel.svelte';
@@ -28,7 +30,6 @@
 	// The original's Sidebar: search, refresh, notifications and display options above the Friends
 	// and Groups tabs.
 	const NONE = '__none__';
-	const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 	let settingsOpen = $state(false);
 	let advancedOpen = $state(false);
 	let orderOpen = $state(false);
@@ -70,8 +71,11 @@
 			<button type="button" class="flex h-9 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-md border border-input bg-transparent px-3 shadow-xs hover:border-ring dark:bg-input/30" onclick={() => quickSearch.show()}>
 				<Search class="size-4 shrink-0 opacity-50" />
 				<span class="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground">{m.side_panel_search_placeholder()}</span>
-				<kbd class="pointer-events-none inline-flex h-5 shrink-0 items-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none">{isMac ? '⌘' : 'Ctrl'}</kbd>
-				<kbd class="pointer-events-none inline-flex h-5 shrink-0 items-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none">K</kbd>
+				{#if keyboardShortcuts.enabled}
+					{#each shortcutCaps('quick-search', isMac) as cap (cap)}
+						<kbd class="pointer-events-none inline-flex h-5 shrink-0 items-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none">{cap}</kbd>
+					{/each}
+				{/if}
 			</button>
 		</div>
 		<div class="mx-1 flex items-center gap-1">

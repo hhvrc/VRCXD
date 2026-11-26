@@ -10,6 +10,7 @@
 	import Location from '#lib/components/instance/location.svelte';
 	import PreviousInstanceInfo from '#lib/components/instance/previous-instance-info.svelte';
 	import { worldHref, vrchatUrl } from '#lib/api/links.js';
+	import { toastError } from '#lib/helpers/feedback.js';
 	import { canOpenInGame, createAndSelfInvite } from '#lib/instances/instance-launch.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
 
@@ -49,7 +50,7 @@
 			<ContextMenu.Item onclick={() => navigator.clipboard.writeText(vrchatUrl('world', L.worldId))}><Share2 class="size-4" />{m.dialog_user_actions_share()}</ContextMenu.Item>
 			<ContextMenu.Separator />
 			<ContextMenu.Item onclick={() => goto(worldHref(L.worldId))}><Flag class="size-4" />{m.dialog_new_instance_header()}</ContextMenu.Item>
-			<ContextMenu.Item onclick={() => createAndSelfInvite(L.worldId).catch(() => {})}>
+			<ContextMenu.Item onclick={() => createAndSelfInvite(L.worldId).catch(toastError)}>
 				<MessageSquare class="size-4" />{canOpenInGame() ? 'New Instance and Open In-game' : 'New Instance and Self Invite'}
 			</ContextMenu.Item>
 			<ContextMenu.Separator />

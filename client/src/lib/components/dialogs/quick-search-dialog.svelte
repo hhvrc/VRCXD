@@ -17,25 +17,14 @@
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
-	// The original's QuickSearchDialog, opened with Ctrl+K or the sidebar's search box.
+	// The original's QuickSearchDialog, opened with Ctrl+K (lib/nav/shortcuts.ts) or the sidebar's search box.
 	type Kind = 'avatar' | 'world' | 'group';
-	const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 
 	function select(kind: 'friend' | Kind, id: string) {
 		quickSearch.open = false;
 		quickSearch.query = '';
 		if (kind === 'friend') userDialog.open(id);
 		else goto(kind === 'avatar' ? avatarHref(id) : kind === 'world' ? worldHref(id) : groupHref(id));
-	}
-
-	function onkeydown(event: KeyboardEvent) {
-		if (!vrchatAuth.ownerUserId) return;
-		// The original listens for both Ctrl+K and ⌘K on every platform.
-		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-			event.preventDefault();
-			if (quickSearch.open) quickSearch.open = false;
-			else quickSearch.show();
-		}
 	}
 
 	const hints = [
@@ -80,8 +69,6 @@
 		});
 	});
 </script>
-
-<svelte:window {onkeydown} />
 
 {#snippet group(heading: string, items: QuickItem[], kind: Kind, tag: string)}
 	{#if items.length}

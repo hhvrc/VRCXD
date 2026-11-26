@@ -21,18 +21,19 @@
 	import FeedFiltersDialog from '#lib/components/settings/feed-filters-dialog.svelte';
 	import NotificationPositionDialog from '#lib/components/settings/notification-position-dialog.svelte';
 	import { PHOTON_EVENT_TYPES } from '#lib/photon/photon.svelte.js';
-	import { wristFeedSettings } from '#lib/notifications/wrist-feed.svelte.js';
 	import TranslationApiDialog from '#lib/components/settings/translation-api-dialog.svelte';
 	import DatabaseCleanup from '#lib/components/settings/database-cleanup.svelte';
 	import LegacyImport from '#lib/components/settings/legacy-import.svelte';
+	import SessionWebhook from '#lib/components/settings/session-webhook.svelte';
+	import { sessionLostSummary, webhookDeliveryText } from '#lib/settings/session-webhook.js';
 	import { errorReporting } from '#lib/settings/error-reporting.svelte.js';
 	import Languages from '@lucide/svelte/icons/languages';
 	import { translation } from '#lib/settings/translation.svelte.js';
 	import Play from '@lucide/svelte/icons/play';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import { DESKTOP_CONDITIONS, TTS_CONDITIONS } from '#lib/notifications/noty.js';
-	import { notySettings, testNotification } from '#lib/notifications/noty.svelte.js';
+	import { DESKTOP_CONDITIONS, DO_NOT_DISTURB_DURATIONS, doNotDisturbChoice, TTS_CONDITIONS, type DoNotDisturbDuration } from '#lib/notifications/noty.js';
+	import { notySettings, testNotification, wristFeedSettings } from '#lib/notifications/noty.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { SWITCH_AVATAR_CONFIRM_KEY } from '#lib/instances/launch-command.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
@@ -112,6 +113,13 @@
 		{ value: 'Always', get label() { return m.view_settings_notifications_notifications_conditions_always(); } }
 	];
 	const conditionLabel = (value: string) => DESKTOP_CONDITIONS.find((c) => c.value === value)?.label ?? value;
+	// Do Not Disturb as the server has it: one of the choices, or on for a time that is running.
+	const dndChoice = $derived(notySettings.view ? doNotDisturbChoice(notySettings.view) : 'off');
+	const dndLabel = $derived(
+		dndChoice === 'timed'
+			? m.view_settings_notifications_do_not_disturb_on_until({ at: formatDate(notySettings.settings.dnd.until ?? '') })
+			: (DO_NOT_DISTURB_DURATIONS.find((d) => d.value === dndChoice)?.label ?? '')
+	);
 	// The original's showConfirmationOnSwitchAvatar, per browser.
 	let switchAvatarConfirm = $state(readSetting(SWITCH_AVATAR_CONFIRM_KEY, false));
 
@@ -389,13 +397,22 @@
 												<Button variant="link" size="sm" class="h-auto p-0" onclick={() => setOwnerUserId(account.userId)}>Use here</Button>
 											{/if}
 											<Badge variant={account.sessionValid ? 'outline' : 'destructive'}>
-												{account.sessionValid ? 'Session OK' : 'Logged out'}
+												{account.sessionValid ? 'Session OK' : account.session?.lostAt ? m.view_settings_accounts_session_lost_badge() : 'Logged out'}
 											</Badge>
 										</div>
 										<div class="text-xs text-muted-foreground">
 											Friends synced {account.lastFriendSyncAt ? formatDate(account.lastFriendSyncAt) : 'never'} · full sync
 											{account.lastFullSyncAt ? formatDate(account.lastFullSyncAt) : 'never'}
 										</div>
+										<!-- A lost session: when, why and what the server is doing about it, then the last webhook message. -->
+										{#if account.session?.lostAt}
+											<div class="text-xs text-destructive">{sessionLostSummary(account.session, formatDate)}</div>
+										{/if}
+										{#if account.session?.lastWebhookDelivery}
+											<div class="text-xs {account.session.lastWebhookDelivery.delivered ? 'text-muted-foreground' : 'text-destructive'}">
+												{webhookDeliveryText(account.session.lastWebhookDelivery, formatDate)}
+											</div>
+										{/if}
 									</div>
 									<div class="flex gap-2">
 										<Button variant="outline" size="sm" disabled={busy === account.userId || !account.sessionValid} onclick={() => sync(account)}>
@@ -410,6 +427,9 @@
 						</div>
 					{/if}
 				</SettingsGroup>
+				{#if vrchatAuth.ownerUserId}
+					<SessionWebhook onsent={load} />
+				{/if}
 				<!-- The original's System tab: General (version, repository, support), Contributors and
 				     Legal Notice. Its updater and application (startup, tray, GPU, proxy) settings are the
 				     desktop app's. -->
@@ -493,7 +513,7 @@
 		<TabsPrimitive.Content value="notifications" class="pt-2 outline-none">
 			<div class="flex flex-col gap-10 py-2">
 				<SettingsGroup title={m.view_settings_category_notifications()}>
-					{#snippet description()}<span class={sidebarData.me?.status === 'busy' ? 'text-destructive' : ''}>{m.view_settings_notifications_notifications_busy_warning()}</span>{/snippet}
+					{#snippet description()}<span class={sidebarData.me?.status === 'busy' && notySettings.settings.dnd.followStatus ? 'text-destructive' : ''}>{m.view_settings_notifications_notifications_busy_warning()}</span>{/snippet}
 					<SettingsItem label={m.dialog_shared_feed_filters_notification()}>
 						<Button size="sm" variant="outline" onclick={() => (feedFiltersMode = 'noty')}>{m.dialog_shared_feed_filters_notification()}</Button>
 					</SettingsItem>
@@ -501,10 +521,38 @@
 						<Button size="sm" variant="outline" onclick={testNotification}><Play />{m.view_settings_notifications_notifications_test_notification()}</Button>
 					</SettingsItem>
 				</SettingsGroup>
-				<SettingsGroup title={m.view_settings_notifications_notifications_desktop_notifications_header()}>
-					{#if notificationPermission === 'denied'}<p class="text-sm text-destructive">This browser blocks notifications from VRCXD; allow them in the site settings.</p>{/if}
+				<SettingsGroup title={m.view_settings_notifications_do_not_disturb_header()}>
+					{#snippet description()}{m.view_settings_notifications_do_not_disturb_description()}{/snippet}
+					<SettingsItem label={m.view_settings_notifications_do_not_disturb_header()}>
+						<Select.Root type="single" value={dndChoice} disabled={!notySettings.loaded} onValueChange={(v) => v !== 'timed' && notySettings.setDoNotDisturb(v as DoNotDisturbDuration)}>
+							<Select.Trigger size="sm">{dndLabel}</Select.Trigger>
+							<Select.Content>
+								{#each DO_NOT_DISTURB_DURATIONS as d (d.value)}<Select.Item value={d.value} label={d.label} />{/each}
+							</Select.Content>
+						</Select.Root>
+					</SettingsItem>
+					<SettingsItem label={m.view_settings_notifications_do_not_disturb_end_on_game_start()} toggle>
+						<Switch checked={notySettings.settings.dnd.endOnGameStart} disabled={!notySettings.loaded} aria-label={m.view_settings_notifications_do_not_disturb_end_on_game_start()} onCheckedChange={(v) => notySettings.setDoNotDisturbOption('endOnGameStart', v)} />
+					</SettingsItem>
+					<SettingsItem label={m.view_settings_notifications_do_not_disturb_follow_status()} toggle>
+						<Switch checked={notySettings.settings.dnd.followStatus} disabled={!notySettings.loaded} aria-label={m.view_settings_notifications_do_not_disturb_follow_status()} onCheckedChange={(v) => notySettings.setDoNotDisturbOption('followStatus', v)} />
+					</SettingsItem>
+				</SettingsGroup>
+				<SettingsGroup title={m.view_settings_notifications_browser_header()}>
+					{#snippet description()}{m.view_settings_notifications_browser_description()}{/snippet}
+					{#if notificationPermission === 'denied'}<p class="text-sm text-destructive">{m.view_settings_notifications_browser_blocked()}</p>{/if}
 					<SettingsItem label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()}>
-						<Select.Root type="single" value={notySettings.desktopToast} onValueChange={(v) => { notySettings.setDesktopToast(v); setTimeout(readPermission, 1500); }}>
+						<Select.Root type="single" value={notySettings.browserToast} onValueChange={(v) => { notySettings.setBrowserToast(v); setTimeout(readPermission, 1500); }}>
+							<Select.Trigger size="sm">{conditionLabel(notySettings.browserToast)}</Select.Trigger>
+							<Select.Content>
+								{#each DESKTOP_CONDITIONS as c (c.value)}<Select.Item value={c.value} label={c.label} />{/each}
+							</Select.Content>
+						</Select.Root>
+					</SettingsItem>
+				</SettingsGroup>
+				<SettingsGroup title={m.view_settings_notifications_notifications_desktop_notifications_header()}>
+					<SettingsItem label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()}>
+						<Select.Root type="single" value={notySettings.desktopToast} onValueChange={(v) => notySettings.setDesktopToast(v)}>
 							<Select.Trigger size="sm">{conditionLabel(notySettings.desktopToast)}</Select.Trigger>
 							<Select.Content>
 								{#each DESKTOP_CONDITIONS as c (c.value)}<Select.Item value={c.value} label={c.label} />{/each}

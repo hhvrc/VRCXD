@@ -4,7 +4,10 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { FriendshipChangedSchema, InstanceVisitChangedSchema, PresenceChangedSchema, ServerEventSchema, UserChangedSchema, type ServerEvent } from '../gen/vrcx_live_pb.js';
 
 const get = vi.hoisted(() => vi.fn());
-vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post: vi.fn(async () => ({})) } }));
+const post = vi.hoisted(() => vi.fn(async () => ({})));
+vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post } }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('#lib/helpers/feedback.js', () => ({ toastError }));
 const auth = vi.hoisted(() => ({ ownerUserId: 'usr_me' }));
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => ({ vrchatAuth: auth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(auth.ownerUserId)}${rest}` }));
 
@@ -135,6 +138,16 @@ describe('the friend list from the friends topic', () => {
 		topic.send([alice]);
 		await sidebarData.refresh();
 		expect(asked('/friends')).toBe(0);
+		expect(toastError).not.toHaveBeenCalled();
+	});
+
+	test('a refresh VRChat refuses says so and still reads what the server holds', async () => {
+		const refused = new Error('VRChat is unreachable');
+		post.mockRejectedValueOnce(refused);
+		await sidebarData.refresh();
+		expect(toastError).toHaveBeenCalledWith(refused);
+		expect(asked('/me')).toBe(1);
+		expect(sidebarData.refreshing).toBe(false);
 	});
 
 	test('another account releases the old topic, starts empty and follows its own', async () => {
