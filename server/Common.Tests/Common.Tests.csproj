@@ -3,6 +3,11 @@
     <ProjectReference Include="..\Common\Common.csproj" />
   </ItemGroup>
 
+  <!-- The location cases the client's parser is held to as well; VrchatLocationTests reads them. -->
+  <ItemGroup>
+    <None Include="..\Common\Protos\location-cases.json" Link="location-cases.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Props -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

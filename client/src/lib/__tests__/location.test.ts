@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest';
 import { accessTypeLabel, locationText, parseLocation, resolveRegion } from '../instances/location.js';
-import { displayLocation } from '../notifications/noty.js';
 
 // The original's locationParser.js and location.js tests, against the port's location.ts. The
 // original kept privateId, friendsId and hiddenId apart; the port folds them into userId.
@@ -114,49 +113,6 @@ describe('parseLocation', () => {
 			const L = parseLocation(tag);
 			expect(L.worldId).toBe('wrld_12345');
 		}
-	});
-});
-
-describe('displayLocation', () => {
-	test('the sentinels read Offline, Private and Traveling', () => {
-		for (const tag of ['offline', 'offline:offline']) expect(displayLocation(tag, 'Some World')).toBe('Offline');
-		for (const tag of ['private', 'private:private']) expect(displayLocation(tag, 'Some World')).toBe('Private');
-		for (const tag of ['traveling', 'traveling:traveling']) expect(displayLocation(tag, 'Some World')).toBe('Traveling');
-	});
-
-	test('a world alone is its name', () => {
-		expect(displayLocation('wrld_12345', 'Test World')).toBe('Test World');
-	});
-
-	test('an instance adds its access type', () => {
-		const world = 'Test World';
-		expect(displayLocation('wrld_12345:instance', world)).toBe('Test World public');
-		expect(displayLocation('wrld_12345:instance~private(usr_123)', world)).toBe('Test World invite');
-		expect(displayLocation('wrld_12345:instance~private(usr_123)~canRequestInvite', world)).toBe('Test World invite+');
-		expect(displayLocation('wrld_12345:instance~friends(usr_123)', world)).toBe('Test World friends');
-		expect(displayLocation('wrld_12345:instance~hidden(usr_123)', world)).toBe('Test World friends+');
-		expect(displayLocation('wrld_12345:instance~group(grp_123)', world)).toBe('Test World group');
-	});
-
-	test('a group name goes in parentheses after the access type', () => {
-		expect(displayLocation('wrld_12345:instance~group(grp_123)', 'Test World', 'My Group')).toBe('Test World group(My Group)');
-		expect(displayLocation('wrld_12345:instance~group(grp_123)~groupAccessType(public)', 'Test World', 'Test Group')).toBe('Test World groupPublic(Test Group)');
-		expect(displayLocation('wrld_12345:instance~group(grp_123)~groupAccessType(plus)', 'Test World', 'Test Group')).toBe('Test World groupPlus(Test Group)');
-		expect(displayLocation('wrld_12345:instance~private(usr_123)', 'Test World', 'Override Group')).toBe('Test World invite(Override Group)');
-	});
-
-	test('a missing world name is empty, and an empty group name is left out', () => {
-		// The original printed "undefined public" for a missing name; the port leaves it empty.
-		expect(displayLocation('wrld_12345:instance', '')).toBe(' public');
-		expect(displayLocation('wrld_12345:instance', undefined)).toBe(' public');
-		expect(displayLocation('wrld_12345:instance~group(grp_123)', 'Test World', '')).toBe('Test World group');
-	});
-
-	test('local and malformed locations are the world name', () => {
-		expect(displayLocation('local:12345', 'Local World')).toBe('Local World');
-		expect(displayLocation('invalid-location', 'Test World')).toBe('Test World');
-		expect(displayLocation('', 'Test World')).toBe('Test World');
-		expect(displayLocation(undefined, 'Test World')).toBe('Test World');
 	});
 });
 

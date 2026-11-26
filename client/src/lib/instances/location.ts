@@ -1,6 +1,7 @@
 // A port of the original's locationParser.js: VRChat location tags ("wrld_x:123~private(usr_y)~region(eu)")
 // and the sentinels offline / private / traveling, plus the text, region and access-type label the
-// Location component shows.
+// Location component shows. The cases in server/Common/Protos/location-cases.json hold parseLocation
+// and the server's VrchatLocation.Parse to the same answers (location-cases.test.ts).
 import { m } from '#lib/paraglide/messages.js';
 
 export type ParsedLocation = {

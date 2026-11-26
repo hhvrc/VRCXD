@@ -102,7 +102,9 @@ public sealed class DiscordPresenceService(
         var platform = settings.DiscordShowPlatform ? (input.GameNoVr ? " (Desktop)" : " (VR)") : "";
         var groupAccessName = l.GroupAccessType switch { "public" => "Public", "plus" => "Plus", _ => "" };
         var joinUrl = "";
-        var accessName = l.AccessType switch
+        // The original switches on its own accessType (invite, friends+), not on VRChat's instance type.
+        var access = l.OriginalAccessType;
+        var accessName = access switch
         {
             "public" => $"Public #{l.InstanceName}{platform}",
             "invite+" => $"Invite+ #{l.InstanceName}{platform}",
@@ -112,9 +114,9 @@ public sealed class DiscordPresenceService(
             "group" => input.GroupName is { Length: > 0 } g ? $"Group{groupAccessName}({g}) #{l.InstanceName}{platform}" : $"Group #{l.InstanceName}{platform}",
             _ => "",
         };
-        if (l.AccessType == "public") joinUrl = LaunchUrl(l);
+        if (access == "public") joinUrl = LaunchUrl(l);
 
-        var hidePrivate = settings.DiscordHideInvite && (l.AccessType is "invite" or "invite+" || l.GroupAccessType == "members");
+        var hidePrivate = settings.DiscordHideInvite && (access is "invite" or "invite+" || l.GroupAccessType == "members");
         var status = StatusInfo(input.Status, settings.DiscordHideInvite);
         if (status.HidePrivate) hidePrivate = true;
 
