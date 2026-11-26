@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using VRCX.Common.Features.Notifications.Webhooks;
 
 namespace VRCX.Common.VrcxDb;
 
@@ -162,6 +163,8 @@ public class VrcxContext : DbContext
 
     public DbSet<SavedCredential> SavedCredentials { get; set; }
 
+    public DbSet<AccountWebhook> AccountWebhooks { get; set; }
+
     public DbSet<VrchatRegistryBackup> VrchatRegistryBackups { get; set; }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
@@ -252,6 +255,11 @@ public class VrcxContext : DbContext
             entity.Property(x => x.FriendGroupNames).HasColumnName("friend_group_names");
             entity.Property(x => x.TwoFactorEnabled).HasColumnName("two_factor_enabled");
             entity.Property(x => x.SessionValid).HasColumnName("session_valid");
+            entity.Property(x => x.SessionLostAt).HasColumnName("session_lost_at");
+            entity.Property(x => x.SessionLostReason).HasColumnName("session_lost_reason");
+            entity.Property(x => x.AutoLoginAttempts).HasColumnName("auto_login_attempts");
+            entity.Property(x => x.NextAutoLoginAt).HasColumnName("next_auto_login_at");
+            entity.Property(x => x.SessionLostAlertAt).HasColumnName("session_lost_alert_at");
             entity.Property(x => x.LoggedInAt).HasColumnName("logged_in_at");
             entity.Property(x => x.LastFriendSyncAt).HasColumnName("last_friend_sync_at");
             entity.Property(x => x.LastFullSyncAt).HasColumnName("last_full_sync_at");
@@ -276,6 +284,38 @@ public class VrcxContext : DbContext
                     v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
                     v => JsonSerializer.Deserialize<AccountSettings>(v, JsonSerializerOptions.Web) ?? new AccountSettings(),
                     new ValueComparer<AccountSettings>(
+                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
+                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
+                        v => v));
+            // The status rules and what they hold, the same way.
+            entity.Property(x => x.StatusAutomation)
+                .HasColumnName("status_automation")
+                .HasColumnType("jsonb")
+                .HasConversion(
+                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
+                    v => JsonSerializer.Deserialize<StatusAutomationSettings>(v, JsonSerializerOptions.Web) ?? new StatusAutomationSettings(),
+                    new ValueComparer<StatusAutomationSettings>(
+                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
+                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
+                        v => v));
+            // Null for an account that has none of its own yet.
+            entity.Property(x => x.NotificationSettings)
+                .HasColumnName("notification_settings")
+                .HasColumnType("jsonb")
+                .HasConversion(
+                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
+                    v => JsonSerializer.Deserialize<NotificationSettings>(v, JsonSerializerOptions.Web),
+                    new ValueComparer<NotificationSettings?>(
+                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
+                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
+                        v => v));
+            entity.Property(x => x.StatusAutomationState)
+                .HasColumnName("status_automation_state")
+                .HasColumnType("jsonb")
+                .HasConversion(
+                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
+                    v => JsonSerializer.Deserialize<StatusAutomationState>(v, JsonSerializerOptions.Web) ?? new StatusAutomationState(),
+                    new ValueComparer<StatusAutomationState>(
                         (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
                         v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
                         v => v));
@@ -1214,6 +1254,30 @@ public class VrcxContext : DbContext
 
             entity.HasOne(x => x.Account).WithOne().HasForeignKey<SavedCredential>(x => x.AccountId)
                 .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_saved_credentials_account_id");
+        });
+
+        modelBuilder.Entity<AccountWebhook>(entity =>
+        {
+            entity.ToTable("account_webhooks", t => t.HasCheckConstraint("ck_account_webhooks_format",
+                $"format IN ('{WebhookFormats.Discord}', '{WebhookFormats.Plain}')"));
+            entity.HasKey(x => x.AccountId).HasName("account_webhooks_pkey");
+
+            entity.Property(x => x.AccountId).HasColumnName("account_id");
+            entity.Property(x => x.Enabled).HasColumnName("enabled");
+            entity.Property(x => x.Format).HasColumnName("format");
+            // A webhook saved before it carried anything else keeps reporting lost sessions.
+            entity.Property(x => x.SessionAlerts).HasColumnName("session_alerts").HasDefaultValue(true).HasSentinel(true);
+            entity.Property(x => x.FeedNotifications).HasColumnName("feed_notifications").HasDefaultValue(false);
+            entity.Property(x => x.UrlSecret).HasColumnName("url_secret");
+            entity.Property(x => x.UrlHint).HasColumnName("url_hint");
+            entity.Property(x => x.RecoveryOwed).HasColumnName("recovery_owed");
+            entity.Property(x => x.LastDeliveryAt).HasColumnName("last_delivery_at");
+            entity.Property(x => x.LastDeliveryEvent).HasColumnName("last_delivery_event");
+            entity.Property(x => x.LastDeliveryOk).HasColumnName("last_delivery_ok");
+            entity.Property(x => x.LastDeliveryResult).HasColumnName("last_delivery_result");
+
+            entity.HasOne(x => x.Account).WithOne(a => a.Webhook).HasForeignKey<AccountWebhook>(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_account_webhooks_account_id");
         });
     }
 }

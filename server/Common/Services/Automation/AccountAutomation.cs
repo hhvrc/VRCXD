@@ -40,13 +40,17 @@ public sealed class AccountAutomation(
     GameClientRegistry clients,
     IPresenceCache presence,
     IGameClientState clientState,
+    VRCX.Common.Features.StatusAutomation.StatusAutomationRunner statusRules,
     ILogger<AccountAutomation> logger)
 {
     /// <summary>Applies the account's auto status rules. Returns the status it changed to, or null when nothing changed.</summary>
     public async Task<string?> UpdateStatusAsync(string accountId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+        var account = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => new { a.Settings, a.StatusAutomation }).FirstOrDefaultAsync(ct);
+        // One of the two decides the status: once the account's rules are on, they do.
+        if (account is null || account.StatusAutomation.Enabled) return null;
+        var settings = account.Settings;
         if (settings is not { AutoStateChangeEnabled: true }) return null;
 
         var here = await GameLocationAsync(db, accountId, ct);
@@ -103,7 +107,13 @@ public sealed class AccountAutomation(
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
-        if (settings is null || settings.AutoAcceptInviteRequests == AutoAcceptMode.Off) return false;
+        if (settings is null) return false;
+        // A status rule may turn the answering off or on while it holds. Off wins over the setting;
+        // on answers as the setting says, and every favorite when the setting itself is off.
+        var byRule = await statusRules.InviteAutoReplyAsync(accountId, ct);
+        if (byRule == false) return false;
+        if (byRule == true && settings.AutoAcceptInviteRequests == AutoAcceptMode.Off) settings = settings with { AutoAcceptInviteRequests = AutoAcceptMode.AllFavorites };
+        if (settings.AutoAcceptInviteRequests == AutoAcceptMode.Off) return false;
 
         var self = await db.Users.AsNoTracking().Where(u => u.Id == accountId).Select(u => new { u.Status }).FirstOrDefaultAsync(ct);
         if (self is null) return false;
@@ -157,10 +167,9 @@ public sealed class AccountAutomation(
         // The original's getJoinCount: game log joins by the sender's id or display name.
         var senderId = request.SenderUserId;
         var senderName = request.SenderUsername;
-        // Only this account's game log: joins in instances the account was in itself.
-        var mine = db.InstanceVisits.Where(v => v.UserId == accountId && v.Source == VisitSource.GameLog).Select(v => v.InstanceLocation);
-        var seen = await db.InstanceVisits.AsNoTracking()
-            .Where(v => v.Source == VisitSource.GameLog && mine.Contains(v.InstanceLocation))
+        // Only this account's game log: joins in instances while the account was in them itself.
+        var seen = await VRCX.Common.Features.GameLog.GameLogScope.SeenBy(db.InstanceVisits.AsNoTracking()
+            .Where(v => v.Source == VisitSource.GameLog), db.InstanceVisits, accountId)
             .AnyAsync(v => (senderId != null && v.UserId == senderId) || (senderName != null && v.User.DisplayName == senderName), ct);
         if (seen) return false;
         if (sessions.Get(accountId) is not { } client) return false;
@@ -240,24 +249,19 @@ public sealed class AccountAutomation(
     }
 
     /// <summary>The key the instance type filter stores, as in the original's dialog.</summary>
-    public static string InstanceTypeKey(VrchatLocation location) => location.AccessTypeName switch
+    public static string InstanceTypeKey(VrchatLocation location) => location.OriginalAccessTypeName switch
     {
-        "Invite" => "invite",
-        "Invite+" => "invite+",
-        "Friends" => "friends",
-        "Friends+" => "friends+",
-        "Group Public" => "groupPublic",
-        "Group+" => "groupPlus",
-        "Group" => "groupOnly",
-        _ => "public",
+        "" => "public",
+        "group" => "groupOnly",
+        var name => name,
     };
 
     /// <summary>The original's checkCanInvite, for an instance the account is in.</summary>
     public static bool CanInvite(VrchatLocation location, string accountId, string? gameLocation, DateTimeOffset? closedAt)
     {
         if (closedAt is not null) return false;
-        if (location.AccessTypeName == "Public" || location.AccessType == "group" || location.OwnerUserId == accountId) return true;
-        if (location.AccessTypeName is "Invite" or "Friends") return false;
+        if (location.OriginalAccessType is "public" or "group" || location.OwnerUserId == accountId) return true;
+        if (location.OriginalAccessType is "invite" or "friends") return false;
         return gameLocation == location.InstanceLocation;
     }
 }

@@ -89,3 +89,17 @@ public sealed class McpOptions
 {
     public bool Enabled { get; init; }
 }
+
+/// <summary>
+/// VRCX:Webhooks - where the owner's webhooks may point. By default only https addresses out on the
+/// internet: a webhook's address is typed into the web client, and the server posts to it from
+/// inside its own network.
+/// </summary>
+public sealed class WebhookOptions
+{
+    /// <summary>
+    /// Also allow loopback and the private ranges, over https or plain http: for a receiver on the
+    /// same machine or LAN (ntfy, Gotify, Home Assistant). Link-local and metadata addresses stay refused.
+    /// </summary>
+    public bool AllowPrivateAddresses { get; init; }
+}

@@ -24,7 +24,7 @@ public sealed class LiveSubscription(Channel<ServerEvent> channel, Action onDisp
     public void Dispose() => onDispose();
 }
 
-public sealed class LiveEventBus(ILogger<LiveEventBus> logger) : ILiveEventBus
+public sealed class LiveEventBus(ILogger<LiveEventBus> logger, TimeProvider? time = null) : ILiveEventBus
 {
     private const int PerSubscriberBuffer = 1024;
     private readonly ConcurrentDictionary<Guid, Channel<ServerEvent>> _subscribers = new();
@@ -33,7 +33,7 @@ public sealed class LiveEventBus(ILogger<LiveEventBus> logger) : ILiveEventBus
 
     public void Publish(ServerEvent serverEvent)
     {
-        if (serverEvent.At is null) serverEvent.At = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow);
+        if (serverEvent.At is null) serverEvent.At = Timestamp.FromDateTimeOffset((time ?? TimeProvider.System).GetUtcNow());
         foreach (var channel in _subscribers.Values)
         {
             if (!channel.Writer.TryWrite(serverEvent))
@@ -81,11 +81,11 @@ public static class LiveEvents
         User = new UserChanged { UserId = user.Id, DisplayName = user.DisplayName, Changed = { changed } },
     };
 
-    public static ServerEvent Friendship(string ownerId, string friendId, string displayName, bool isFriend, int friendNumber) => new()
+    public static ServerEvent Friendship(string ownerId, string friendId, string displayName, bool isFriend, int friendNumber, bool initial = false) => new()
     {
         Friendship = new FriendshipChanged
         {
-            OwnerUserId = ownerId, FriendUserId = friendId, DisplayName = displayName, IsFriend = isFriend, FriendNumber = Unsigned.Of(friendNumber),
+            OwnerUserId = ownerId, FriendUserId = friendId, DisplayName = displayName, IsFriend = isFriend, FriendNumber = Unsigned.Of(friendNumber), Initial = initial,
         },
     };
 
@@ -99,12 +99,19 @@ public static class LiveEvents
         },
     };
 
-    public static ServerEvent Visit(string userId, string displayName, string instanceLocation, string worldId, bool joined, VrcxDb.VisitSource source) => new()
+    /// <summary>
+    /// <paramref name="at"/> is when it happened where that is not now: the game log's own time for a
+    /// line, so a log read late is not taken for news. <paramref name="accountId"/> is the account
+    /// whose game logged it.
+    /// </summary>
+    public static ServerEvent Visit(string userId, string displayName, string instanceLocation, string worldId, bool joined, VrcxDb.VisitSource source, string? accountId = null, DateTimeOffset? at = null) => new()
     {
+        At = at is { } when ? Timestamp.FromDateTimeOffset(when) : null,
         Visit = new InstanceVisitChanged
         {
             UserId = userId, DisplayName = displayName, InstanceLocation = instanceLocation, WorldId = worldId, Joined = joined,
             Source = source switch { VrcxDb.VisitSource.GameLog => "game_log", VrcxDb.VisitSource.Api => "api", _ => "pipeline" },
+            AccountId = accountId ?? "",
         },
     };
 

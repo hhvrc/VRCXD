@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using VRCX.Common.Services.Live;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Notifications;
@@ -37,6 +38,12 @@ public sealed class NotificationWriter(NotificationsTopic topic)
         return updated > 0;
     }
 
+    /// <summary>
+    /// Notifications were written without a change tracker (the import of an original VRCX
+    /// database): every subscribed account's rows are read again.
+    /// </summary>
+    public void HistoryImported() => topic.AllChanged();
+
     /// <summary>What one unit of work changed that a notification row shows, read before its save.</summary>
     private sealed record Pending(List<(string AccountId, string Id)> Notifications, List<string> RenamedUsers);
 
@@ -56,21 +63,26 @@ public sealed class NotificationWriter(NotificationsTopic topic)
         else _pending.AddOrUpdate(db, new Pending(changed, renamed));
     }
 
-    private void Committed(DbContext? context)
+    /// <summary>What the save that just ran has to announce, as a step to run once it is committed; null when nothing.</summary>
+    private Func<CancellationToken, ValueTask>? Take(DbContext context)
     {
-        if (context is null || !_pending.TryGetValue(context, out var pending)) return;
+        if (!_pending.TryGetValue(context, out var pending)) return null;
         _pending.Remove(context);
-        foreach (var account in pending.Notifications.GroupBy(c => c.AccountId))
-            topic.Changed(account.Key, account.Select(c => c.Id).Distinct().ToList());
-        topic.SendersChanged(pending.RenamedUsers);
+        return _ =>
+        {
+            foreach (var account in pending.Notifications.GroupBy(c => c.AccountId))
+                topic.Changed(account.Key, account.Select(c => c.Id).Distinct().ToList());
+            topic.SendersChanged(pending.RenamedUsers);
+            return ValueTask.CompletedTask;
+        };
     }
 
     /// <summary>
     /// The writer's commit step: reads which notifications a SaveChanges is about to write and
-    /// announces them once it committed. Resolved lazily: the writer needs the context factory this
-    /// hook is part of.
+    /// announces them once it committed (inside an explicit transaction, once that commits:
+    /// <see cref="AfterCommit"/>). Resolved lazily: the writer needs the context factory this hook is part of.
     /// </summary>
-    public sealed class CommitHook(Lazy<NotificationWriter> writer) : SaveChangesInterceptor
+    public sealed class CommitHook(Lazy<NotificationWriter> writer, AfterCommit afterCommit) : SaveChangesInterceptor
     {
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
@@ -84,15 +96,17 @@ public sealed class NotificationWriter(NotificationsTopic topic)
             return result;
         }
 
-        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
         {
-            writer.Value.Committed(eventData.Context);
-            return ValueTask.FromResult(result);
+            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
+                await afterCommit.RunAsync(context, announce, cancellationToken);
+            return result;
         }
 
         public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
         {
-            writer.Value.Committed(eventData.Context);
+            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
+                afterCommit.RunAsync(context, announce, CancellationToken.None).AsTask().GetAwaiter().GetResult();
             return result;
         }
 

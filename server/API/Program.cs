@@ -25,6 +25,7 @@ builder.RegisterKeyOptions();
 builder.RegisterErrorReportingOptions();
 builder.RegisterAuthOptions();
 builder.RegisterMetricsOptions();
+builder.RegisterWebhookOptions();
 var mcpOptions = builder.RegisterMcpOptions();
 
 builder.Services
@@ -46,6 +47,8 @@ builder.Services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options => optio
 builder.Services.AddHostedService<StubRefreshService>();
 builder.Services.AddHostedService<ProfileRefreshService>();
 builder.Services.AddHostedService<AutoStatusService>();
+builder.Services.AddHostedService<StatusAutomationService>();
+builder.Services.AddHostedService<NotificationRouterService>();
 
 // The MCP endpoint for AI assistants (/1/mcp), off unless VRCX:Mcp:Enabled.
 if (mcpOptions.Enabled) builder.Services.AddVrcxMcp();

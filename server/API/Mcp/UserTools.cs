@@ -20,21 +20,32 @@ public sealed record McpRelationship(bool IsFriend, int? FriendNumber, DateTimeO
 
 public sealed record McpTimeTogether(int JoinCount, long TimeTogetherMs, DateTimeOffset? LastSeen);
 
+/// <summary>
+/// A stored user. When the userId argument was a name that fits several users, everything but
+/// Account and NeedsDisambiguation is null: nothing was read, and the caller picks a candidate.
+/// </summary>
 public sealed record McpUser(
-    McpAccount Account, string Id, string DisplayName, string Status, string? StatusDescription, string TrustLevel, string? Pronouns,
-    string? Bio, IReadOnlyList<string> BioLinks, string? LastPlatform, DateTimeOffset? LastLogin, DateTimeOffset? LastActivity, DateOnly? DateJoined,
-    bool AgeVerified, bool IsStub, DateTimeOffset FirstSeenAt, DateTimeOffset UpdatedAt, DateTimeOffset? LastFullFetchAt,
-    McpPresence Presence, string? Memo, McpRelationship Relationship, McpTimeTogether TimeTogether);
+    McpAccount Account, string? Id, string? DisplayName, string? Status, string? StatusDescription, string? TrustLevel, string? Pronouns,
+    string? Bio, IReadOnlyList<string>? BioLinks, string? LastPlatform, DateTimeOffset? LastLogin, DateTimeOffset? LastActivity, DateOnly? DateJoined,
+    bool? AgeVerified, bool? IsStub, DateTimeOffset? FirstSeenAt, DateTimeOffset? UpdatedAt, DateTimeOffset? LastFullFetchAt,
+    McpPresence? Presence, string? Memo, McpRelationship? Relationship, McpTimeTogether? TimeTogether,
+    McpResolvedUser? ResolvedUser = null, McpDisambiguation? NeedsDisambiguation = null)
+{
+    public static McpUser Unclear(McpAccount account, McpDisambiguation choices) =>
+        new(account, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, NeedsDisambiguation: choices);
+}
 
 /// <summary>One change in a user's history. Only the fields of its kind are set.</summary>
 public sealed record McpUserChange(
     DateTimeOffset At, string Kind, string? Value = null, string? PreviousValue = null, string? Detail = null, string? PreviousDetail = null,
     McpLocation? Location = null, McpLocation? PreviousLocation = null, DateTimeOffset? LeftAt = null, string? Source = null);
 
-public sealed record McpUserHistory(string UserId, string DisplayName, IReadOnlyList<McpUserChange> Items, bool Truncated, DateTimeOffset? NextBefore);
+public sealed record McpUserHistory(
+    string? UserId, string? DisplayName, IReadOnlyList<McpUserChange> Items, bool Truncated, DateTimeOffset? NextBefore,
+    McpResolvedUser? ResolvedUser = null, McpDisambiguation? NeedsDisambiguation = null);
 
 [McpServerToolType]
-public sealed class UserTools(McpAccountResolver accounts, IPresenceCache presence, FriendQueries friends, UserQueries users, LocationQueries locations)
+public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resolver, IPresenceCache presence, FriendQueries friends, UserQueries users, LocationQueries locations)
 {
     private static readonly string[] HistoryKinds = ["displayName", "trust", "status", "bio", "avatar", "presence", "visit"];
 
@@ -44,8 +55,9 @@ public sealed class UserTools(McpAccountResolver accounts, IPresenceCache presen
         account's friends first. Matches the display name (exact, then starting with, then
         containing, ignoring case), for friends also the account's memo and VRChat note on them, and
         names a user had before. Only finds users the server has seen (friends, people met in
-        instances, notification senders); it does not search VRChat. Pass the chosen userId to
-        get_user and the other user tools.
+        instances, notification senders); it does not search VRChat. The other user tools take a
+        name too and look it up the same way, so this is for seeing the candidates, or for
+        choosing one after a tool answered needsDisambiguation.
         """)]
     public async Task<McpUserCandidates> FindUser(
         [Description("Display name or part of one (or a usr_ id).")] string query,
@@ -69,15 +81,18 @@ public sealed class UserTools(McpAccountResolver accounts, IPresenceCache presen
         unfriend dates, blocks and mutes the account applied) and time together (how often the
         account's game log saw them join and the total time in the same instance; lastSeen is when
         the account last saw them in an instance). Never asks VRChat, so the profile can be stale.
-        Time together only counts sessions the agent logged on the account's PC.
+        Time together only counts sessions the agent logged on the account's PC. resolvedUser
+        says which user a name was taken for.
         """)]
     public async Task<McpUser> GetUser(
-        [Description("usr_ id of the user. Use find_user to turn a name into an id.")] string userId,
+        [Description(McpArgs.User)] string userId,
         [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
         CancellationToken cancellationToken = default)
     {
-        var id = McpLocations.RequireId(userId, "usr_", "userId", "Use find_user to turn a name into an id.");
         var who = await accounts.ResolveAsync(account, cancellationToken);
+        var target = await resolver.ResolveAsync(who.Id, userId, "userId", cancellationToken);
+        if (target.User is not { } resolved) return McpUser.Unclear(who, target.NeedsDisambiguation!);
+        var id = resolved.UserId;
         var stored = await users.StoredAsync(who.Id, id, cancellationToken)
             ?? throw new McpException($"This server has never seen {id}. Use find_user to search the stored users by name.");
         var user = stored.User;
@@ -92,7 +107,7 @@ public sealed class UserTools(McpAccountResolver accounts, IPresenceCache presen
             new McpPresence(McpLocations.State(now.State), name(now.Location), name(now.TravelingToLocation), now.StateSince ?? now.PresenceChangedAt, now.LocationSince, now.Platform),
             string.IsNullOrEmpty(stored.Memo) ? null : stored.Memo,
             new McpRelationship(stored.IsFriend, stored.FriendNumber, stored.FriendsSince, together.FriendLog, stored.Moderations, string.IsNullOrEmpty(stored.Note) ? null : stored.Note),
-            new McpTimeTogether(together.JoinCount, together.TimeTogetherMs, together.LastSeen));
+            new McpTimeTogether(together.JoinCount, together.TimeTogetherMs, together.LastSeen), resolved);
     }
 
     [McpServerTool(Name = "get_user_history", Title = "User history", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -106,15 +121,19 @@ public sealed class UserTools(McpAccountResolver accounts, IPresenceCache presen
         a value is seen produces no change. Not account-scoped: users are shared by all accounts.
         """)]
     public async Task<McpUserHistory> GetUserHistory(
-        [Description("usr_ id of the user. Use find_user to turn a name into an id.")] string userId,
+        [Description(McpArgs.User)] string userId,
         [Description("Only these kinds, comma separated: displayName, trust, status, bio, avatar, presence, visit. Default all.")] string? kinds = null,
         [Description("Only changes before this instant (ISO 8601), from a previous result's nextBefore.")] DateTimeOffset? before = null,
         [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
+        [Description("Only needed when userId is a name: the logged-in account (usr_ id or display name) whose friends and game log tell people with one name apart; optional when only one account exists.")] string? account = null,
         CancellationToken cancellationToken = default)
     {
-        var id = McpLocations.RequireId(userId, "usr_", "userId", "Use find_user to turn a name into an id.");
-        var displayName = await users.DisplayNameAsync(id, cancellationToken)
-            ?? throw new McpException($"This server has never seen {id}. Use find_user to search the stored users by name.");
+        // The history itself belongs to no account, so a usr_ id needs none; only a name does.
+        var byName = !(userId ?? "").TrimStart().StartsWith("usr_", StringComparison.Ordinal);
+        var target = await resolver.ResolveAsync(byName ? (await accounts.ResolveAsync(account, cancellationToken)).Id : null, userId, "userId", cancellationToken);
+        if (target.User is not { } resolved) return new McpUserHistory(null, null, [], false, null, NeedsDisambiguation: target.NeedsDisambiguation);
+        var id = resolved.UserId;
+        var displayName = resolved.DisplayName;
         var wanted = (kinds ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (wanted.Count == 0) wanted = HistoryKinds.ToHashSet(StringComparer.OrdinalIgnoreCase);
         limit = McpPaging.Limit(limit);
@@ -139,6 +158,6 @@ public sealed class UserTools(McpAccountResolver accounts, IPresenceCache presen
         var ordered = changes.OrderByDescending(c => c.At).ToList();
         var page = ordered.Take(limit).ToList();
         var truncated = ordered.Count > limit;
-        return new McpUserHistory(id, displayName, page, truncated, truncated ? page[^1].At : null);
+        return new McpUserHistory(id, displayName, page, truncated, truncated ? page[^1].At : null, resolved);
     }
 }

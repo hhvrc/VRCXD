@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using VRCX.Common.Services.Ingestion;
+using VRCX.Common.Services.Live;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat.Models;
 using User = VRCX.Common.VrcxDb.User;
@@ -30,8 +31,9 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
 
     /// <summary>The friend sync's diff of VRChat's whole friend list (<see cref="VrchatStore.SyncFriendsAsync"/>).</summary>
     public Task<VrchatStore.FriendSyncResult> SyncAsync(
-        VrcxContext db, string accountId, CurrentUser me, IReadOnlyList<LimitedUserFriend> friends, IReadOnlySet<string> stillFriends, DateTimeOffset now, CancellationToken ct) =>
-        store.SyncFriendsAsync(db, accountId, me, friends, stillFriends, now, ct);
+        VrcxContext db, string accountId, CurrentUser me, IReadOnlyList<LimitedUserFriend> friends, IReadOnlySet<string> stillFriends, DateTimeOffset now, CancellationToken ct,
+        DateTimeOffset? fetchStarted = null, Func<string, PresenceKind, string?, Task<bool>>? holdOffline = null) =>
+        store.SyncFriendsAsync(db, accountId, me, friends, stillFriends, now, ct, fetchStarted, holdOffline);
 
     /// <summary>
     /// Sets last_confirmed_at on the friendships a sync confirmed, in one statement after its save
@@ -84,6 +86,18 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
     /// <summary>A pending offline for the user was queued or dropped in Redis (<see cref="PresenceDebouncer"/>).</summary>
     public void PresencePendingChanged(string userId) => topic.UsersChanged([userId]);
 
+    /// <summary>
+    /// The presence of these users was put right in Redis from the log, outside any unit of work
+    /// (RedisPresenceCache.ReconcileAsync, when Redis comes back): their rows show it.
+    /// </summary>
+    public void PresenceReconciled(IReadOnlyCollection<string> userIds) => topic.UsersChanged(userIds);
+
+    /// <summary>
+    /// Friendships, users and memos were written without a change tracker (the import of an original
+    /// VRCX database): every subscribed account's friend list is read again.
+    /// </summary>
+    public void HistoryImported() => topic.AllChanged();
+
     /// <summary>The user columns a friend row shows (FriendQueries.ListFriendsAsync): a change to only others is not announced.</summary>
     private static readonly HashSet<string> ListedColumns =
     [
@@ -123,21 +137,27 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
         else _pending.AddOrUpdate(db, new Pending(users, friendships));
     }
 
-    private void Committed(DbContext? context)
+    /// <summary>What the save that just ran has to announce, as a step to run once it is committed; null when nothing.</summary>
+    private Func<CancellationToken, ValueTask>? Take(DbContext context)
     {
-        if (context is null || !_pending.TryGetValue(context, out var pending)) return;
+        if (!_pending.TryGetValue(context, out var pending)) return null;
         _pending.Remove(context);
-        topic.UsersChanged(pending.Users);
-        foreach (var group in pending.Friendships.GroupBy(f => f.AccountId))
-            topic.FriendshipsChanged(group.Key, group.Select(f => f.UserId).Distinct().ToList());
+        return _ =>
+        {
+            topic.UsersChanged(pending.Users);
+            foreach (var group in pending.Friendships.GroupBy(f => f.AccountId))
+                topic.FriendshipsChanged(group.Key, group.Select(f => f.UserId).Distinct().ToList());
+            return ValueTask.CompletedTask;
+        };
     }
 
     /// <summary>
     /// The writer's commit step: reads what a SaveChanges is about to write and announces it once it
-    /// committed (registered after PresenceFlushInterceptor, so Redis has the presence by then).
+    /// committed (registered after PresenceFlushInterceptor, so Redis has the presence by then). Inside
+    /// an explicit transaction that is when the transaction commits, not the save (<see cref="AfterCommit"/>).
     /// Resolved lazily: the writer needs the context factory this hook is part of.
     /// </summary>
-    public sealed class CommitHook(Lazy<FriendWriter> writer) : SaveChangesInterceptor
+    public sealed class CommitHook(Lazy<FriendWriter> writer, AfterCommit afterCommit) : SaveChangesInterceptor
     {
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
@@ -151,15 +171,17 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
             return result;
         }
 
-        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
         {
-            writer.Value.Committed(eventData.Context);
-            return ValueTask.FromResult(result);
+            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
+                await afterCommit.RunAsync(context, announce, cancellationToken);
+            return result;
         }
 
         public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
         {
-            writer.Value.Committed(eventData.Context);
+            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
+                afterCommit.RunAsync(context, announce, CancellationToken.None).AsTask().GetAwaiter().GetResult();
             return result;
         }
 

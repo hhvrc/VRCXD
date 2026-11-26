@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using VRCX.Common.Features.Activity;
 using VRCX.Common.Features.Locations;
 using VRCX.Common.Features.GameLog;
 using VRCX.Common.VrcxDb;
@@ -29,7 +30,7 @@ public sealed record McpPreviousInstance(McpLocation Location, string? OwnerUser
 public sealed record McpPreviousPlayer(string UserId, string DisplayName, DateTimeOffset FirstJoinedAt, long TimeMs, int Stays, bool IsFriend, bool IsFavorite);
 
 [McpServerToolType]
-public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gameLog, PreviousInstanceQueries previous, LocationQueries locations)
+public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gameLog, PreviousInstanceQueries previous, LocationQueries locations, ActivityQueries activity)
 {
     private const int SessionPlayerCap = 50;
 
@@ -70,7 +71,8 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         (timeMs null while still there), who the game log saw there (players, friends marked) and how
         many videos played. Answers "what did I do yesterday", "who was I with in X". For more, call
         again with beforeSessionId = nextBeforeSessionId. Only covers sessions the agent logged on
-        the account's PC.
+        the account's PC. For totals over a period (time with each person, playtime, top worlds)
+        use get_copresence_summary or get_my_activity instead of adding these up.
         """)]
     public async Task<McpGameSessions> GetGameSessions(
         [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
@@ -78,9 +80,12 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         [Description("Only sessions that started at or before this instant (ISO 8601).")] DateTimeOffset? to = null,
         [Description("Continue after this session, from a previous result's nextBeforeSessionId.")] long? beforeSessionId = null,
         [Description("Sessions to return, 1-50 (default 10).")] int limit = 10,
+        [Description(McpArgs.TimeWindow)] string? timeWindow = null,
+        [Description(McpArgs.UtcOffset)] int utcOffsetMinutes = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
+        if (McpArgs.GivenWindow(activity, timeWindow, from, to, utcOffsetMinutes) is { } window) (from, to) = (from ?? window.From, window.To);
         var result = await gameLog.SessionsAsync(who.Id, beforeSessionId, from, to, Math.Clamp(limit, 1, 50), cancellationToken);
         var name = await McpLocations.NamerAsync(locations, result.Locations.Select(l => l.Location), cancellationToken);
         var sessions = result.Locations.Select(s =>

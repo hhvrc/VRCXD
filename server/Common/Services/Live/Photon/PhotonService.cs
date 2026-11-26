@@ -269,10 +269,13 @@ public sealed class PhotonService(
                     // applyUser with the stream's avatar images, while the stream is live.
                     if (u.At.AddMinutes(1) <= now || u.User.Id is not { } userId || string.IsNullOrEmpty(u.User.CurrentAvatarImageUrl)) break;
                     await using var db = await dbFactory.CreateDbContextAsync(ct);
-                    await db.Users.Where(x => x.Id == userId && x.CurrentAvatarImageUrl != u.User.CurrentAvatarImageUrl)
-                        .ExecuteUpdateAsync(s => s
-                            .SetProperty(x => x.CurrentAvatarImageUrl, u.User.CurrentAvatarImageUrl)
-                            .SetProperty(x => x.CurrentAvatarThumbnailImageUrl, u.User.CurrentAvatarThumbnailImageUrl), ct);
+                    // A tracked row and a save, not one UPDATE statement: a friend row and a Player List
+                    // row both show the image, and the save is what tells every topic that shows a user.
+                    var seen = await db.Users.FirstOrDefaultAsync(x => x.Id == userId && x.CurrentAvatarImageUrl != u.User.CurrentAvatarImageUrl, ct);
+                    if (seen is null) break;
+                    seen.CurrentAvatarImageUrl = u.User.CurrentAvatarImageUrl;
+                    seen.CurrentAvatarThumbnailImageUrl = u.User.CurrentAvatarThumbnailImageUrl;
+                    await db.SaveChangesAsync(ct);
                     break;
                 }
         }

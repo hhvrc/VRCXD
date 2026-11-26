@@ -75,6 +75,9 @@ public sealed class PreviousInstanceTests
                 db.Users.Add(new User { Id = Regular, DisplayName = "Regular", FirstSeenAt = Start });
                 db.Instances.Add(new Instance { Location = Lounge, WorldId = WorldId, InstanceId = "247~region(eu)", InstanceName = "247", Type = InstanceAccessType.Public });
                 InstanceVisit Stay(int fromMinutes, int toMinutes) => new() { UserId = Regular, InstanceLocation = Lounge, JoinedAt = Start.AddMinutes(fromMinutes), LeftAt = Start.AddMinutes(toMinutes), Source = VisitSource.GameLog };
+                // The account was there for all three: its own game log is what saw them.
+                InstanceVisit Own(int fromMinutes, int toMinutes) => new() { UserId = Account, InstanceLocation = Lounge, JoinedAt = Start.AddMinutes(fromMinutes), LeftAt = Start.AddMinutes(toMinutes), Source = VisitSource.GameLog };
+                db.InstanceVisits.AddRange(Own(0, 60), Own(2 * 24 * 60, 2 * 24 * 60 + 15));
                 db.InstanceVisits.AddRange(Stay(0, 30), Stay(40, 60), Stay(2 * 24 * 60, 2 * 24 * 60 + 15));
                 await db.SaveChangesAsync();
             }

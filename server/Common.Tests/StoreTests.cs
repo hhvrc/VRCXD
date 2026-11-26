@@ -277,7 +277,8 @@ public class StoreTests
         var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance);
         var pending = new InMemoryPendingPresenceQueue();
         var friends = new VRCX.Common.Features.Friends.FriendWriter(Store, new VRCX.Common.Features.Friends.FriendsTopic(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendsTopic>.Instance));
-        var ingestor = new PipelineIngestor(dbs, Store, bus, new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance), friends, NullLogger<PipelineIngestor>.Instance);
+        var debouncer = new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance);
+        var ingestor = new PipelineIngestor(dbs, Store, bus, debouncer, friends, NullLogger<PipelineIngestor>.Instance);
 
         async Task Send(string frame) => await ingestor.HandleAsync("usr_me", PipelineEvent.Parse(frame), CancellationToken.None);
 
@@ -287,6 +288,8 @@ public class StoreTests
         await Send("""{"type":"notification","content":"{\"id\":\"not_1\",\"type\":\"invite\",\"senderUserId\":\"usr_a\",\"senderUsername\":\"alice\",\"message\":\"come\",\"details\":\"{\\\"worldId\\\":\\\"wrld_x:1~region(eu)\\\",\\\"worldName\\\":\\\"X\\\"}\",\"created_at\":\"2026-10-31T12:00:00.000Z\"}"}""");
         await Send("""{"type":"see-notification","content":"not_1"}""");
         await Send("""{"type":"friend-offline","content":"{\"userId\":\"usr_a\",\"platform\":\"android\"}"}""");
+        // An online friend's offline is held for the pending-offline delay before it is written.
+        await Assert.That(await debouncer.SweepAsync(DateTimeOffset.UtcNow + PresenceDebouncer.Delay + TimeSpan.FromSeconds(1), CancellationToken.None)).IsEqualTo(1);
         await Send("""{"type":"friend-delete","content":"{\"userId\":\"usr_a\"}"}""");
 
         await using var check = dbs.CreateDbContext();
@@ -347,7 +350,8 @@ public class StoreTests
         await using var check = dbs.CreateDbContext();
         var rows = await check.Notifications.Where(n => n.OwnerUserId == "usr_me").OrderBy(n => n.Type).ToListAsync();
         await Assert.That(rows.Select(n => n.Type)).IsEquivalentTo(["group.queueReady", "instance.closed"]);
-        await Assert.That(rows[0].Message).StartsWith("Instance ready to join Queue World");
+        // The access is named as the original's displayLocation names it, not by its label.
+        await Assert.That(rows[0].Message).IsEqualTo("Instance ready to join Queue World groupPublic");
         await Assert.That(rows[0].Link).IsEqualTo("group:grp_q");
         await Assert.That(rows[1].Message).IsEqualTo("Instance Closed");
     }

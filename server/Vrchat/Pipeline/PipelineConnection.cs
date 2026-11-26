@@ -16,7 +16,8 @@ public static class PipelineConnection
         string token,
         ILogger logger,
         Uri? address,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default,
+        Action? onConnected = null)
     {
         using var socket = new ClientWebSocket();
         // ClientWebSocket shares nothing with the HttpClient - without this
@@ -28,6 +29,7 @@ public static class PipelineConnection
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
         await socket.ConnectAsync(new Uri($"{address ?? VrchatEndpoint.Default.Pipeline}?auth={Uri.EscapeDataString(token)}"), ct);
         logger.LogInformation("Pipeline websocket connected");
+        onConnected?.Invoke();
 
         var buffer = new byte[16 * 1024];
         while (socket.State == WebSocketState.Open && !ct.IsCancellationRequested)

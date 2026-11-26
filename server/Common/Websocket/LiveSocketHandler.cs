@@ -31,6 +31,7 @@ public sealed class LiveSocketHandler(
     VRCX.Common.Services.Live.Photon.PhotonService photon,
     IpcIngestor ipcIngestor,
     TopicHub topicHub,
+    VRCX.Common.Features.StatusAutomation.StatusAutomationRunner statusRules,
     ILogger<LiveSocketHandler> logger)
 {
     private const int MaxFrameBytes = 4 * 1024 * 1024;
@@ -241,6 +242,8 @@ public sealed class LiveSocketHandler(
                         // runCheckVRChatDebugLoggingFlow, a minute after the agent says how VRChat is and whenever it starts or stops.
                         if (wasRunning != message.GameState.Running) debugLogging.Schedule(session.ClientId, session.AccountId);
                         session.GameRunning = message.GameState.Running;
+                        // The game starting or stopping is something a status rule may ask about.
+                        if (wasRunning != message.GameState.Running) statusRules.Request(session.AccountId);
                         if (desktopConnection is not null) discordPresence.Changed(session.ClientId, session.AccountId, session.CurrentInstanceLocation);
                         quietClose?.Cancel();
                         stoppedAt = null;
@@ -302,7 +305,12 @@ public sealed class LiveSocketHandler(
         finally
         {
             if (!session.ClientId.StartsWith("anon-", StringComparison.Ordinal)) gameClients.Disconnected(session.ClientId);
-            if (desktopConnection is not null) desktops.Detach(session.ClientId, desktopConnection);
+            if (desktopConnection is not null)
+            {
+                desktops.Detach(session.ClientId, desktopConnection);
+                // A PC that is gone no longer says the game runs.
+                statusRules.Request(session.AccountId);
+            }
             await closing.CancelAsync();
             quietClose?.Dispose();
             await writer;

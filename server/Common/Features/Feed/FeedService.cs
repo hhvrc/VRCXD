@@ -57,6 +57,39 @@ public sealed class FeedQuery
     public DateTimeOffset? From { get; init; }
     public DateTimeOffset? To { get; init; }
     public int Limit { get; init; } = 500;
+    /// <summary>Only this user's rows.</summary>
+    public string? UserId { get; init; }
+    /// <summary>Only the rows that come after this one in the feed's order: where a page continues, however deep it is.</summary>
+    public FeedCursor? After { get; init; }
+}
+
+/// <summary>
+/// A place in the feed: a row's time, its id and which table it is from. The feed is ordered by
+/// those three, newest first, so the rows after a cursor are the same whatever was read before
+/// and a page deep into the feed costs what the first page costs. As text it is opaque to callers.
+/// </summary>
+public sealed record FeedCursor(DateTimeOffset At, long RowId, int Source)
+{
+    public static FeedCursor Of(FeedEntry row) => new(row.CreatedAt, row.RowId, FeedService.SourceOf(row.Type));
+
+    public string Text => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{At.UtcTicks}.{RowId}.{Source}");
+
+    public static FeedCursor? Parse(string? text)
+    {
+        var parts = (text ?? "").Trim().Split('.');
+        return parts.Length == 3
+               && long.TryParse(parts[0], System.Globalization.CultureInfo.InvariantCulture, out var ticks) && ticks >= 0 && ticks <= DateTimeOffset.MaxValue.UtcTicks
+               && long.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var id)
+               && int.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, out var source)
+            ? new FeedCursor(new DateTimeOffset(ticks, TimeSpan.Zero), id, source)
+            : null;
+    }
+
+    /// <summary>
+    /// The highest id a row of the table <paramref name="source"/> may have at the cursor's own
+    /// instant and still come after it: ids are per table, so two tables can hold the same one.
+    /// </summary>
+    internal long IdBelow(int source) => source < Source ? RowId + 1 : RowId;
 }
 
 public interface IFeedService
@@ -73,6 +106,11 @@ public interface IFeedService
 public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFeedService
 {
     public static readonly string[] AllTypes = ["GPS", "Online", "Offline", "Status", "Avatar", "Bio"];
+
+    private const int PresenceSource = 3, StatusSource = 2, BioSource = 1, AvatarSource = 0;
+
+    /// <summary>Which table a feed type's rows are in: what orders two rows with the same time and id.</summary>
+    public static int SourceOf(string type) => type switch { "Status" => StatusSource, "Bio" => BioSource, "Avatar" => AvatarSource, _ => PresenceSource };
 
     /// <summary>The feed types in a comma separated list, as GET feed takes them. Names that are not feed types are dropped; none means all.</summary>
     public static string[] ParseTypes(string? types) =>
@@ -113,6 +151,12 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
                              || ((e.Kind == PresenceKind.Offline || e.Kind == PresenceKind.Active) && e.PreviousState == UserState.Online)
                              || (e.Kind == PresenceKind.Online && e.PreviousState != UserState.Online));
             q = ApplyDates(q, e => e.At, query);
+            if (query.UserId is { } presenceOf) q = q.Where(e => e.UserId == presenceOf);
+            if (query.After is { } afterPresence)
+            {
+                var (at, below) = (afterPresence.At, afterPresence.IdBelow(PresenceSource));
+                q = q.Where(e => e.At < at || (e.At == at && e.Id < below));
+            }
             if (search.Length > 0)
             {
                 q = locationSearch
@@ -177,6 +221,12 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
         {
             var q = db.UserStatusChanges.AsNoTracking().Where(c => friendIds.Contains(c.UserId));
             q = ApplyDates(q, c => c.ChangedAt, query);
+            if (query.UserId is { } statusOf) q = q.Where(c => c.UserId == statusOf);
+            if (query.After is { } afterStatus)
+            {
+                var (at, below) = (afterStatus.At, afterStatus.IdBelow(StatusSource));
+                q = q.Where(c => c.ChangedAt < at || (c.ChangedAt == at && c.Id < below));
+            }
             if (search.Length > 0)
                 q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like) || EF.Functions.ILike(c.Status, like) || (c.StatusDescription != null && EF.Functions.ILike(c.StatusDescription, like)));
             rows.AddRange(await q.OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id).Take(limit)
@@ -191,6 +241,12 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
         {
             var q = db.UserBioChanges.AsNoTracking().Where(c => friendIds.Contains(c.UserId));
             q = ApplyDates(q, c => c.ChangedAt, query);
+            if (query.UserId is { } bioOf) q = q.Where(c => c.UserId == bioOf);
+            if (query.After is { } afterBio)
+            {
+                var (at, below) = (afterBio.At, afterBio.IdBelow(BioSource));
+                q = q.Where(c => c.ChangedAt < at || (c.ChangedAt == at && c.Id < below));
+            }
             if (search.Length > 0)
                 q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like) || (c.Bio != null && EF.Functions.ILike(c.Bio, like)) || (c.PreviousBio != null && EF.Functions.ILike(c.PreviousBio, like)) || c.BioLinks.Any(l => EF.Functions.ILike(l, like)));
             rows.AddRange(await q.OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id).Take(limit)
@@ -205,6 +261,12 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
         {
             var q = db.UserAvatarChanges.AsNoTracking().Where(c => friendIds.Contains(c.UserId));
             q = ApplyDates(q, c => c.ChangedAt, query);
+            if (query.UserId is { } avatarOf) q = q.Where(c => c.UserId == avatarOf);
+            if (query.After is { } afterAvatar)
+            {
+                var (at, below) = (afterAvatar.At, afterAvatar.IdBelow(AvatarSource));
+                q = q.Where(c => c.ChangedAt < at || (c.ChangedAt == at && c.Id < below));
+            }
             if (search.Length > 0)
             {
                 // The original's "public"/"private" words filter own vs other people's avatars.
@@ -223,7 +285,8 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
                 }).ToListAsync(ct));
         }
 
-        return rows.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.RowId).Take(limit).ToList();
+        // The table breaks a tie of time and id, so the order is total and a cursor names one place in it.
+        return rows.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.RowId).ThenByDescending(r => SourceOf(r.Type)).Take(limit).ToList();
     }
 
     private static IQueryable<T> ApplyDates<T>(IQueryable<T> q, System.Linq.Expressions.Expression<Func<T, DateTimeOffset>> at, FeedQuery query)

@@ -39,6 +39,9 @@ public sealed class FakePipeline(VrcxScenario scenario)
     public Task SendStringAsync(string type, string content) =>
         SendRawAsync(new JsonObject { ["type"] = type, ["content"] = content }.ToJsonString());
 
+    /// <summary>What the real loop runs when its websocket opens again after an unexpected close.</summary>
+    public Task ReconnectedAsync() => scenario.PipelineService.ResyncAfterReconnectAsync(Account, CancellationToken.None);
+
     // ---- friends --------------------------------------------------------
 
     private static JsonObject FriendContent(FakeUser user, string? location = null, string? travelingTo = null, FakeWorld? world = null, string? platform = null)

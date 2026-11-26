@@ -217,13 +217,63 @@ public sealed class Account
     public bool SharedConnectionsOptOut { get; set; }
     /// <summary>False once VRChat answered 401 - the row stays so history keeps its owner, but nothing runs for it.</summary>
     public bool SessionValid { get; set; } = true;
+    /// <summary>
+    /// When VRChat ended the session (a confirmed 401), until a login works or the account is logged
+    /// out. It tells a lost session, which the saved password keeps trying to bring back, from a logout.
+    /// </summary>
+    public DateTimeOffset? SessionLostAt { get; set; }
+    /// <summary>Why the lost session is not back yet, as the last automatic login found it (<see cref="VRCX.Common.Features.Accounts.SessionLostReason"/>). Null while none has answered.</summary>
+    public string? SessionLostReason { get; set; }
+    /// <summary>How many automatic logins were sent to VRChat since the session was lost.</summary>
+    public int AutoLoginAttempts { get; set; }
+    /// <summary>When the next automatic login is due; null when none will be made.</summary>
+    public DateTimeOffset? NextAutoLoginAt { get; set; }
+    /// <summary>When this loss was reported to the account's webhook, so it is reported once; null while it has not been.</summary>
+    public DateTimeOffset? SessionLostAlertAt { get; set; }
     public DateTimeOffset LoggedInAt { get; set; }
     /// <summary>The app settings the original kept in its config file; what the server asks the desktop app to do.</summary>
     public AccountSettings Settings { get; set; } = new();
+    /// <summary>Status automation by rules: the rules, their order and the time zone they are read in.</summary>
+    public StatusAutomationSettings StatusAutomation { get; set; } = new();
+    /// <summary>What those rules hold on the account right now and what to put back; written by the server only.</summary>
+    public StatusAutomationState StatusAutomationState { get; set; } = new();
+    /// <summary>What the account is notified about and where. Null until it has settings of its own: the original's defaults apply, and a browser may still import its own.</summary>
+    public NotificationSettings? NotificationSettings { get; set; }
     public DateTimeOffset? LastFriendSyncAt { get; set; }
     public DateTimeOffset? LastFullSyncAt { get; set; }
 
     public ICollection<Friendship> Friendships { get; set; } = [];
+    public AccountWebhook? Webhook { get; set; }
+}
+
+/// <summary>
+/// Where the server reports what the account's owner should hear about with no tab open: a Discord
+/// webhook or any address that takes a JSON POST. The address lets anyone post there, so it is
+/// kept encrypted and never returned in full.
+/// </summary>
+public sealed class AccountWebhook
+{
+    public required string AccountId { get; set; }
+    public Account Account { get; set; } = null!;
+    public bool Enabled { get; set; }
+    /// <summary>See <see cref="VRCX.Common.Features.Notifications.Webhooks.WebhookFormats"/>.</summary>
+    public required string Format { get; set; }
+    /// <summary>A lost session and its return are posted.</summary>
+    public bool SessionAlerts { get; set; } = true;
+    /// <summary>The notifications the account's webhook column lets through are posted.</summary>
+    public bool FeedNotifications { get; set; }
+    /// <summary>The address, encrypted with the server's Data Protection keys. Null when none is set.</summary>
+    public byte[]? UrlSecret { get; set; }
+    /// <summary>What the API shows of the address: its host and its last four characters.</summary>
+    public string? UrlHint { get; set; }
+    /// <summary>A session_lost message was delivered and the session is not back yet: its return is reported too.</summary>
+    public bool RecoveryOwed { get; set; }
+    public DateTimeOffset? LastDeliveryAt { get; set; }
+    /// <summary>The event of the last message sent, such as session_lost.</summary>
+    public string? LastDeliveryEvent { get; set; }
+    public bool LastDeliveryOk { get; set; }
+    /// <summary>What came of it, in words: the status answered, or why it was not sent. Never the address.</summary>
+    public string? LastDeliveryResult { get; set; }
 }
 
 public sealed class StoredCookie

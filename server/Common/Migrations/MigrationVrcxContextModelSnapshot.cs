@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261118233240_DropNameIndexes";
+    public override string LastMigrationId => "20261126034230_AccountNotificationSettings";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -41,6 +41,10 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("ApiEndpoint")
                     .HasColumnType("text");
+
+                b.Property<int>("AutoLoginAttempts")
+                    .HasColumnType("integer")
+                    .HasColumnName("auto_login_attempts");
 
                 b.Property<DateTimeOffset?>("AvatarHistoryClearedAt")
                     .HasColumnType("timestamp with time zone")
@@ -80,8 +84,28 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("logged_in_at");
 
+                b.Property<DateTimeOffset?>("NextAutoLoginAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("next_auto_login_at");
+
+                b.Property<string>("NotificationSettings")
+                    .HasColumnType("jsonb")
+                    .HasColumnName("notification_settings");
+
                 b.Property<string>("PipelineEndpoint")
                     .HasColumnType("text");
+
+                b.Property<DateTimeOffset?>("SessionLostAlertAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("session_lost_alert_at");
+
+                b.Property<DateTimeOffset?>("SessionLostAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("session_lost_at");
+
+                b.Property<string>("SessionLostReason")
+                    .HasColumnType("text")
+                    .HasColumnName("session_lost_reason");
 
                 b.Property<bool>("SessionValid")
                     .HasColumnType("boolean")
@@ -96,6 +120,16 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasColumnType("boolean")
                     .HasColumnName("shared_connections_opt_out");
 
+                b.Property<string>("StatusAutomation")
+                    .IsRequired()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("status_automation");
+
+                b.Property<string>("StatusAutomationState")
+                    .IsRequired()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("status_automation_state");
+
                 b.Property<bool>("TwoFactorEnabled")
                     .HasColumnType("boolean")
                     .HasColumnName("two_factor_enabled");
@@ -108,6 +142,70 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasName("accounts_pkey");
 
                 b.ToTable("accounts");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.AccountWebhook", b =>
+            {
+                b.Property<string>("AccountId")
+                    .HasColumnType("text")
+                    .HasColumnName("account_id");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("boolean")
+                    .HasColumnName("enabled");
+
+                b.Property<bool>("FeedNotifications")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("feed_notifications");
+
+                b.Property<string>("Format")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("format");
+
+                b.Property<DateTimeOffset?>("LastDeliveryAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("last_delivery_at");
+
+                b.Property<string>("LastDeliveryEvent")
+                    .HasColumnType("text")
+                    .HasColumnName("last_delivery_event");
+
+                b.Property<bool>("LastDeliveryOk")
+                    .HasColumnType("boolean")
+                    .HasColumnName("last_delivery_ok");
+
+                b.Property<string>("LastDeliveryResult")
+                    .HasColumnType("text")
+                    .HasColumnName("last_delivery_result");
+
+                b.Property<bool>("RecoveryOwed")
+                    .HasColumnType("boolean")
+                    .HasColumnName("recovery_owed");
+
+                b.Property<bool>("SessionAlerts")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(true)
+                    .HasColumnName("session_alerts");
+
+                b.Property<string>("UrlHint")
+                    .HasColumnType("text")
+                    .HasColumnName("url_hint");
+
+                b.Property<byte[]>("UrlSecret")
+                    .HasColumnType("bytea")
+                    .HasColumnName("url_secret");
+
+                b.HasKey("AccountId")
+                    .HasName("account_webhooks_pkey");
+
+                b.ToTable("account_webhooks", t =>
+                    {
+                        t.HasCheckConstraint("ck_account_webhooks_format", "format IN ('discord', 'plain')");
+                    });
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.Avatar", b =>
@@ -2468,6 +2566,18 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                 b.Navigation("User");
             });
 
+        modelBuilder.Entity("VRCX.Common.VrcxDb.AccountWebhook", b =>
+            {
+                b.HasOne("VRCX.Common.VrcxDb.Account", "Account")
+                    .WithOne("Webhook")
+                    .HasForeignKey("VRCX.Common.VrcxDb.AccountWebhook", "AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_account_webhooks_account_id");
+
+                b.Navigation("Account");
+            });
+
         modelBuilder.Entity("VRCX.Common.VrcxDb.Avatar", b =>
             {
                 b.HasOne("VRCX.Common.VrcxDb.User", "Author")
@@ -3153,6 +3263,8 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("VRCX.Common.VrcxDb.Account", b =>
             {
                 b.Navigation("Friendships");
+
+                b.Navigation("Webhook");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.Group", b =>

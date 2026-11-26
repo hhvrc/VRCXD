@@ -44,7 +44,7 @@ public class VrchatClientTests
         await Assert.That(friendsPlus.InstanceLocation).IsEqualTo("wrld_a:12345~hidden(usr_b)~region(eu)~nonce(abc)");
 
         var group = VrchatLocation.Parse("wrld_a:99~group(grp_c)~groupAccessType(plus)~region(us)");
-        await Assert.That((group.AccessType, group.GroupId, group.GroupAccessType, group.AccessTypeName)).IsEqualTo(("group", "grp_c", "plus", "Group+"));
+        await Assert.That((group.AccessType, group.GroupId, group.GroupAccessType, group.AccessTypeName)).IsEqualTo(("group", "grp_c", "plus", "Group Plus"));
 
         var invitePlus = VrchatLocation.Parse("wrld_a:1~private(usr_b)~canRequestInvite~region(jp)");
         await Assert.That(invitePlus.AccessTypeName).IsEqualTo("Invite+");

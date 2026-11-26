@@ -104,6 +104,34 @@ public class VrchatRateLimiterTests
         await Assert.That(clock.Elapsed).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(280));
     }
 
+    // Beyond the original, whose limiter is one PC's: the pages of other accounts queued behind a
+    // refused one would be refused too, so they wait out its backoff.
+    [Test]
+    public async Task A_429_on_a_paced_request_holds_the_rules_other_requests_for_the_backoff()
+    {
+        var rule = new VrchatRateRule("users", new System.Text.RegularExpressions.Regex("/users/"), new VrchatRateLimiter([]), MaxRetries: 1, RetryBaseDelay: TimeSpan.FromMilliseconds(400));
+        var first = true;
+        var arrivals = new System.Collections.Concurrent.ConcurrentQueue<TimeSpan>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var backend = new ScriptedBackend(() =>
+        {
+            arrivals.Enqueue(clock.Elapsed);
+            if (!first) return Ok();
+            first = false;
+            return TooManyRequests(null);
+        });
+        using var http = new HttpClient(new VrchatThrottlingHandler(backend, new VrchatRatePolicy([rule])));
+
+        var refused = http.GetAsync(new Uri(Api, "users/usr_a"));
+        await Task.Delay(100);
+        using var other = await http.GetAsync(new Uri(Api, "users/usr_b"));
+        using var retried = await refused;
+
+        await Assert.That((other.StatusCode, retried.StatusCode)).IsEqualTo((HttpStatusCode.OK, HttpStatusCode.OK));
+        // Nothing reached VRChat between the refusal and the end of its backoff.
+        await Assert.That(arrivals.Skip(1).Min()).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(380));
+    }
+
     [Test]
     public async Task A_retry_after_pauses_every_client_sharing_the_policy_and_the_request_is_sent_again()
     {

@@ -56,6 +56,7 @@ The `VRCX:*` configuration schema, as environment variables:
 | `VRCX__METRICS__ALLOWEDNETWORKS` |   | private ranges  | Who may read `/metrics` and `/1/health` (CIDR list)          |
 | `VRCX__API__PATHBASE`     |          |                 | e.g. `/api` when reverse-proxied on a shared host            |
 | `VRCX__MCP__ENABLED`      |          | `false`         | Serve the MCP endpoint `/1/mcp` for AI assistants (see MCP below) |
+| `VRCX__WEBHOOKS__ALLOWPRIVATEADDRESSES` | | `false`    | Let an account's webhook point at loopback and private addresses, also over plain http (see Webhook below) |
 
 Layered appsettings as in OpenShock: `appsettings.json`, `appsettings.Container.json`,
 `appsettings.{Environment}.json`, `appsettings.Custom.json`, then environment, user secrets,
@@ -83,6 +84,7 @@ notification sender) but have never fetched it. Stubs never produce history when
 | `favorites`, `favorite_groups`, `player_moderations`, `user_notes` | VRChat-side per-account lists, synced wholesale. |
 | `user_memos`, `world_memos`, `avatar_memos`, `avatar_tags`, `avatar_usages` | VRCXD's own local data. |
 | `video_plays`, `portal_spawns`, `sticker_spawns`, `resource_loads` | Game-log facts that are not presence. |
+| `account_webhooks` | One row per account that has a webhook: the address (encrypted with the keys in `VRCX__KEYS__DIR`), its masked form, format, switch, what it carries (session alerts, notifications), and the last delivery. |
 | `game_log_clients` | One row per log-shipping PC: which account plays there, which instance it is in, and how far its log was stored (what a reconnect resumes from). |
 
 Postgres-native enums (`[PgEnum]`, registered through `NpgsqlEnumExtensions`): `user_state`,
@@ -128,9 +130,9 @@ Table and column names are explicit snake_case in `VrcxContext`.
   its value is derived from the token and opens nothing else. `?token=` still works on those two
   paths for scripts, but puts the token in proxy logs. The web UI generates its
   TypeScript from the same `.proto` (protobuf-es / buf). Clients can also subscribe to live
-  topics: independent snapshot-then-delta streams with per-subscription revisions. The friend list and
-  the notification center come only from the `friends` and `notifications` topics; see
-  [`docs/live-topics.md`](../docs/live-topics.md).
+  topics: independent snapshot-then-delta streams with per-subscription revisions. The friend list,
+  the notification center and the Player List come only from the `friends`, `notifications` and
+  `current_instance` topics; see [`docs/live-topics.md`](../docs/live-topics.md).
 - Game-log lines become rows through `GameLogIngestor`: the PC's own instance visits
   (`source = game_log`), other players' visits from OnPlayerJoined/Left, video plays and portal
   spawns. Everything the ingestion writes is announced on `ILiveEventBus` after commit, so a
@@ -157,8 +159,185 @@ with stable `type` strings (`Login.InvalidCredentials`, `User.NotFound`, …). O
 | `GET /1/accounts/{id}/feed?types=&search=&vip=&from=&to=&limit=` | The feed: friends' moves (GPS), online/offline, status, bio and avatar changes |
 | `GET /1/accounts/{id}/activity?from=&to=`, `/activity/dates` | Instance activity from the game log, for the chart |
 | `GET /1/accounts/{id}/hot-worlds?days=`, `/hot-worlds/{worldId}/friends?days=` | Worlds friends moved into most, and who |
+| `GET /1/accounts/{id}/social/summary`, `/social/me`, `/social/me/timeline?bucket=`, `/social/me/streaks` | The social aggregates (below): a period in one answer, and the account's own playtime, top worlds, buckets and streaks |
+| `GET /1/accounts/{id}/social/copresence?audience=&orderBy=&worldId=`, `/social/fading-friends`, `/social/recall?name=&world=&withUserId=`, `/social/users/{userId}/companions` | Who the account spent time with, who it sees less of, finding people it met, and who someone comes with |
+| `GET /1/accounts/{id}/social/best-time?userIds=`, `/social/users/{userId}/pattern`, `/social/invites`, `/social/friend-changes`, `/social/circles` | When friends are online, invite and profile-change counts per user, and friend circles from the stored mutual links |
 | `GET /1/accounts/{id}/mutuals`, `GET`/`POST`/`DELETE …/mutuals/fetch`, `POST …/mutuals/{userId}/refresh` | The mutual-friend network and its background fetch |
 | `GET`/`PUT /1/accounts/{id}/settings` | The original's app settings (screenshot helper, YouTube key, quit fix, resource loads) |
+| `GET`/`PUT /1/accounts/{id}/webhook`, `POST /1/accounts/{id}/webhook/test` | The account's webhook (below); the address is only ever returned masked |
+| `GET`/`PUT /1/accounts/{id}/notification-settings`, `POST .../import`, `.../do-not-disturb`, `.../test` | What the account is notified about and where (Notifications, below) |
+| `GET`/`PUT /1/accounts/{id}/status-automation`, `POST /1/accounts/{id}/status-automation/preview` | The status rules (below), and what they would do right now and why |
+
+### Notifications
+
+The server decides what an account is notified about, with no page open
+(`Common/Features/Notifications/Routing/`). It is the original's notification store moved here:
+the browser used to decide and relay to the PC through the server, and raised nothing while no
+tab was open.
+
+- **Kinds and scopes** (`NotificationKinds`, from the original's
+  `shared/constants/feedFilters.js`): 42 event kinds (`OnPlayerJoined`, `Online`, `GPS`, `invite`,
+  `friendRequest`, `group.announcement`, `VideoPlay`, `BlockedOnPlayerJoined`, the Photon kinds,
+  ...), each with the scopes its options allow in the original: Off/On, Off/VIP/Friends, or
+  Off/VIP/Friends/Everyone (VIP is a favorite friend).
+- **Channels**, each with a scope per kind: `desktop` (the PC's toast), `xsOverlay`, `ovrToolkit`,
+  `overlay` (the agent's own SteamVR overlay) and `wrist` (the wrist feed) go to the PC's agent
+  over `/1/ws` as `ShowNotification` and `UpdateWristFeed`; `browser` and `tts` go to open pages
+  as a `BrowserNotification` event (a toast, a line to speak); `webhook` goes to the account's
+  webhook. The original has one column for everything that pops up and one for the wrist; every
+  channel but the wrist takes the first one's options and defaults. Speech is decided here but
+  spoken by a page: the agent has no speech.
+- **Decision** (`NotificationDecider`, no IO): the original's four queues and `playNoty`. A
+  scope reads as its queue reads it (the notification and friend log queues let Friends through
+  for anyone). Nothing plays that is more than a minute old, the same kind and name plays once
+  per time, joins within 30 seconds of the account entering an instance and leaves within 5
+  seconds of it leaving are not announced, nor are the account's own. Each toast channel then
+  has its When-to-show condition (`desktopToast`, `browserToast`, `notificationTts`,
+  `overlayToast`: Never, Desktop Mode, Inside VR, Outside VR, Game Running, Game Closed, Always).
+  The wrist feed has none of these rules: it is a list of 25 rows, with travelling friends pinned
+  on top.
+- **Do Not Disturb**: on for an hour, three, or until turned off
+  (`POST .../notification-settings/do-not-disturb` with `{"duration": "1h" | "3h" | "untilOff" | "off"}`),
+  optionally ending when the game next starts on the account's PC, and by default also while the
+  account's own status is Do Not Disturb (busy), as the original plays nothing then. It silences
+  `desktop`, `xsOverlay`, `ovrToolkit`, `overlay`, `tts`, `browser` and `webhook`. The wrist feed
+  and the notification list keep filling. The Send Test Notification button
+  (`POST .../notification-settings/test`) shows through it.
+- **Router** (`NotificationRouter`, run by `NotificationRouterService`): hears every event on
+  `ILiveEventBus`, which is only written to after a commit, and the presence changes
+  `CurrentInstanceWriter` reports. It handles what gathered as one batch and reads friends,
+  favorites, moderations, users and the instance once per batch, so a burst of 80 joins costs the
+  same round trips as 8 (`QueryCountTests`). It never asks VRChat. At most five notifications of
+  a batch get a picture for the PC.
+- **Webhook** (`NotificationWebhookQueue`): per account, posts start at least 3 seconds apart
+  (20 a minute at most, under the roughly 30 a minute a Discord webhook takes); what arrives in
+  the meantime goes out as one message of up to 20 lines, and the rest is counted in it
+  ("and 60 more") and dropped. A single notification is the event `notification`, several
+  `notifications`.
+- **Settings** are a jsonb column on the account, null until it has its own (the original's
+  defaults apply). `PUT` refuses an unknown channel, kind, scope or condition
+  (`NotificationSettings.Invalid`). `POST .../import` takes what a browser kept in `localStorage`
+  (the original's `sharedFeedFilters` and the single settings) and stores it only while the
+  account has none, in one statement, so the first import wins and a later one changes nothing.
+- What is kept in memory and lost on a restart: the wrist feed's rows and the once-only map.
+
+### Webhook
+
+`/1/health` only helps when something polls it. Each account can also have a webhook, set on the
+web client's Settings page (System) or with `PUT /1/accounts/{id}/webhook`
+(`{"enabled": true, "format": "discord" | "plain", "url": "https://...", "sessionAlerts": true,
+"feedNotifications": false}`; a null `url` keeps the saved address, an empty one removes it, and
+the two switches say what the one webhook carries: session alerts are on and notifications off
+until changed). The server posts to it:
+
+| Event | When |
+| --- | --- |
+| `session_lost` | VRChat ended the session and the automatic login did not bring it straight back: it answered anything but success (no answer from VRChat, a two-factor code wanted, the saved password refused, no usable saved password), or it has not answered a minute after the loss. A loss the first automatic login repairs is not reported. Sent once per loss, also across a restart. The text says which case it is and what to do. |
+| `session_recovered` | The account is collected again, by an automatic login or your own. Only sent after a `session_lost` that was delivered; not after a logout. |
+| `test` | The Send test button, or `POST /1/accounts/{id}/webhook/test`. Works with the switch off. |
+| `notification`, `notifications` | With `feedNotifications` on: what the account's `webhook` column lets through (Notifications, above), one at a time or a burst as one message. |
+
+`discord` sends the JSON a Discord webhook takes (one embed, no mentions). `plain` sends
+`{"event", "title", "text", "severity", "at", "fields": [{"name", "value"}]}` with `severity` one
+of `info`, `success`, `warning`, `error`, for anything else that takes a POST.
+
+The address lets anyone post to the receiver, so it is stored encrypted with the keys in
+`VRCX__KEYS__DIR` (a new keys directory means entering it again), returned only as its host and
+last four characters, and never logged. Because the server posts to it from inside its own
+network, an address must be `https`, hold no user name or password, and not resolve to a loopback,
+private, link-local, metadata or otherwise reserved address; every address a name resolves to has
+to pass, and it is checked again when connecting. `VRCX__WEBHOOKS__ALLOWPRIVATEADDRESSES=true`
+lets loopback and the private ranges in, also over plain `http` (a receiver on the same machine or
+LAN); link-local and metadata addresses stay refused. Redirects are not followed. A try times out
+after 10 seconds; a 5xx, a 429 or no answer is tried twice more (after 1 and 5 seconds, or the
+receiver's `Retry-After` up to 30 seconds), anything else is not.
+
+`GET /1/accounts` and the MCP `list_accounts` tool carry a `session` object per account: `lostAt`,
+`lostReason` (`auto_login_failed`, `auto_login_paused`, `needs_two_factor`, `password_refused`,
+`no_saved_password`, `primary_password`), `autoLoginAttempts`, `nextAutoLoginAt` and
+`lastWebhookDelivery` (`at`, `event`, `delivered`, `result`).
+
+### Status automation
+
+Two things can change an account's status for it, and only one of them at a time.
+
+The original's Auto Status (`AccountAutomation.UpdateStatusAsync`, every 3 seconds as upstream's
+`updateAutoStateChange`): one status while alone and one in company, from the `autoStateChange*`
+fields of the account's settings. It runs while the rules below are off, unchanged.
+
+Status rules (`Common/Features/StatusAutomation/`), VRCXD's own, take over once
+`status-automation.enabled` is true. The stored document is
+`{enabled, timeZone, order, timeRules[], contextRules[]}`; a rule is `{id, name, enabled, priority,
+stopProcessing, conditions, status?, statusDescription?, inviteAutoReply?}`.
+
+- **Evaluation** (`StatusRuleEvaluator`, no IO). Each list is sorted by `priority` (lower first,
+  ties in list order). The first enabled rule whose conditions all hold claims each field it sets;
+  a later rule may claim fields still free, until a matching rule has `stopProcessing`. `order` is
+  `contextFirst` (the default) or `timeFirst`: context rules are asked first because where the
+  account is and who is there is the more specific fact, so "in a private instance with friends"
+  beats "evenings" and the time rules fill in what is left.
+- **Conditions**, all optional and all of which must hold: `timeStart`/`timeEnd` (`HH:mm`, may
+  cross midnight) and `weekdays` (0 Sunday to 6, of the day the window started on), read in the
+  account's IANA `timeZone` from the tz database NodaTime carries, so a window keeps its wall-clock
+  hours when the clocks change; `gameRunning`; `inInstance`; `instanceTypes` (`public`, `friends+`,
+  `friends`, `invite+`, `invite`, `groupPublic`, `groupPlus`, `groupOnly`); `groupIds`;
+  `minPlayers`/`maxPlayers` (the account included) and `minFriends`/`maxFriends`; `friendIds`;
+  `friendGroups` (`friend:group_N`, `local:Name`); `worldGroups` (`world:worlds1`, `local:Name`).
+  Time rules take only the time conditions. Everything comes from what is stored
+  (`StatusAutomationReader`): the Player List's instance and players, the friends VRChat's presence
+  places in that instance, friendships, favorites, and whether a PC of the account reports the game
+  running. VRChat is not asked.
+- **Triggers** (`StatusAutomationRunner`). Nothing polls. The commits that change an account's
+  stay, the players of its instance, a friend's presence there, a friendship or its own status ask
+  for an evaluation (through `CurrentInstanceWriter`), as do the game starting or stopping, a PC
+  disconnecting and a save of the rules; `StatusAutomationService` evaluates what was asked once a
+  second, and `StatusAutomationTickJob` every live account with rules once a minute for the time
+  windows. An account whose rules are off is looked at once and then skipped.
+- **Writes**. One `PUT users/{id}` per evaluation at most, with only the fields that differ, and
+  none when the status already matches. Before a write the current user is read once
+  (`GET auth/user`), so a change made in the game a moment ago is seen. Two automated writes of an
+  account are at least 3 seconds apart, the interval of upstream's auto status loop
+  (`legacy/src/stores/updateLoop.js`, `nextAutoStateChange`); a write that is due sooner waits.
+  A failed write is not tried again for a minute.
+- **Restore** (`StatusPlanner`, no IO; `accounts.status_automation_state`). When a rule first
+  claims a field, the value it had is kept as the baseline and put back when no rule claims the
+  field any more (also when the rules are turned off while they hold it). If the status or
+  description is then changed by hand, in VRCXD or anywhere else, the server sees it in the current
+  user: that value is the new baseline, nothing is put back, and the outcome that was overridden is
+  not written again until the rules ask for something else.
+- **Invite requests**. A rule's `inviteAutoReply` decides, while it holds, whether invite requests
+  from favorites are answered: `false` stops them, `true` answers as Auto Accept Invite Requests is
+  set, and every favorite when that setting is off.
+- **Limits** checked on save (`StatusAutomation.Invalid`, 400): 32 rules per list, names and ids of
+  64 characters, a status description of VRChat's 32, 50 choices per condition, known statuses,
+  instance types and time zones.
+
+`POST .../status-automation/preview` answers `{evaluation: {status, statusDescription,
+inviteAutoReply, rules: [{id, list, outcome, failed[], claimed[]}], localTime, weekday, timeZone},
+context, currentStatus, currentStatusDescription, active, overridden, baselineStatus,
+baselineStatusDescription}` for the rules in the body (unsaved) or the stored ones: the editor's
+live preview. `outcome` is `matched`, `failed` (with the conditions that did not hold), `disabled`
+or `notReached`.
+
+### Social aggregates
+
+The `social/` routes answer questions over a period from what is already stored, each in a
+bounded number of SQL statements (`QueryCountTests`) and never by asking VRChat. They are
+`Common/Features/Activity`; the Activity page and the MCP tools call the same queries.
+
+- Every route but `circles` takes a period: `window=` (`7d`, `30d`, `24h`, `this week`,
+  `last month`, `2026`, `2026-10`, `2026-10-05`, `all`) or `from=`/`to=` instants, and
+  `utcOffsetMinutes=` (local time is UTC plus the offset). The offset decides where a calendar
+  period begins and which local hour, weekday and day something falls on. The default is `30d`
+  (`all` for `recall`, `companions` and `streaks`).
+- Time with other players is the overlap of their stay with the account's own stay in the same
+  instance, cut to the window, from the game log read through `GameLogScope`: an account never
+  counts what another account's PC logged. A stay whose end was never logged runs to the
+  account's next stay, a day at most.
+- Friends being online (`best-time`, `pattern`) comes from the presence events the VRChat
+  connection recorded; `circles` from the mutual-friend links the last fetch stored.
+- Every answer carries `summary`, the answer as a sentence, and `caveats`, what the stored data
+  cannot know about it ("the game log starts on ...", "only what the server observed").
 
 ## MCP
 
@@ -181,6 +360,26 @@ paged (50 rows by default, 200 at most). It is off by default because a client h
 token reads the whole stored history, as the web UI can. The tools live in `API/Mcp/`; their
 query logic is shared with the endpoints in `Common/Services/Queries/` and, for the features that
 have moved, `Common/Features/`.
+
+Beside the lookup tools there is a tool per social aggregate (above), so a question over a period
+is one call and not a loop over a lookup tool: `get_copresence_summary`, `get_fading_friends`,
+`get_best_time_to_play`, `get_friend_activity_pattern`, `get_my_activity`,
+`get_activity_timeline`, `get_activity_streaks`, `get_invite_history`, `get_friend_changes`,
+`recall_encounter`, `get_companions_of`, `get_friend_circles` and `summarize_social_period`.
+Their results are the aggregate's own, with its `summary` and `caveats`.
+
+- Periods: every tool that takes one takes `timeWindow` (the forms above) or `from`/`to`, and
+  `utcOffsetMinutes`. `get_hot_worlds` keeps `days`. A test fails when a tool that takes a period
+  or answers in local hours, weekdays or days lacks `utcOffsetMinutes`.
+- Users: a user argument takes a `usr_` id or a display name. A name is looked up as `find_user`
+  does and taken when one candidate matches it exactly, or is the only current friend among the
+  candidates, or was met at least three times as often as the next. Otherwise the result is
+  `needsDisambiguation` with the candidates, their `encounterCount` and `lastSeen`, and the
+  caller calls again with a `userId`; the endpoint is stateless, so nothing is asked back.
+  Results echo `resolvedUser`.
+- `search_feed` continues with `cursor` = `nextCursor`, which reads one page however deep it is
+  (`offset` still works and re-reads the pages before it). A search needs a bound: `user`, a
+  lower time bound (`timeWindow` or `from`), or `allHistory=true`.
 
 ## Run
 
@@ -227,7 +426,8 @@ HTTPS: set `VRCX_SITE` to a domain that points at the server and forward ports 8
 token travels in plain HTTP, so keep `VRCX_BIND` on the LAN address and do not forward the port.
 
 Watch `GET /1/health` (allowed from private networks): it says `degraded` and names the account
-when a VRChat session is lost or friend sync stalls, while still answering 200.
+when a VRChat session is lost or friend sync stalls, while still answering 200. To be told
+instead of having to look, give the account a webhook (Webhook, above).
 
 To import the original VRCX's database, upload it on the Settings page (Advanced, Import from
 VRCX), or run the command line tool; see `LegacyImport/README.md`.

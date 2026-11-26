@@ -496,44 +496,10 @@ public sealed class MediaSaverTests
     }
 }
 
-// Notifications and Export to Calendar, shown by the PC's agent.
-public sealed class AgentNotifyTests
+// Export to Calendar, opened by the PC's agent. What the agent shows as notifications and on the
+// wrist is decided by the server and tested in NotificationRouterTests.
+public sealed class AgentCalendarTests
 {
-    [Test]
-    public async Task A_notification_reaches_the_pc_with_its_overlays()
-    {
-        await using var app = await VrcxScenario.StartAsync();
-        await app.LoginAsync();
-        await using var pc = await app.ConnectDesktopAsync("pc-notify");
-        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
-
-        var sent = app.Api.PostAsJsonAsync(app.AccountPath("agent/notify"), new
-        {
-            title = "Bee",
-            body = "has come online",
-            overlayText = "Bee has logged in",
-            desktop = true,
-            xsoverlay = true,
-            ovrtoolkitHud = true,
-            ovrtoolkitWrist = false,
-            timeout = 3,
-            opacity = 0.5,
-            steamvrOverlay = true,
-            position = "bottomRight",
-            dark = true,
-        });
-        var action = await pc.NextActionAsync();
-        await Assert.That(action.ShowNotification.Title).IsEqualTo("Bee");
-        await Assert.That(action.ShowNotification.OverlayText).IsEqualTo("Bee has logged in");
-        await Assert.That(action.ShowNotification.Xsoverlay).IsTrue();
-        await Assert.That(action.ShowNotification.OvrtoolkitWrist).IsFalse();
-        await Assert.That((action.ShowNotification.SteamvrOverlay, action.ShowNotification.Position, action.ShowNotification.Dark)).IsEqualTo((true, "bottomRight", true));
-        await Assert.That(action.ShowNotification.Timeout).IsEqualTo(3);
-        await Assert.That(action.ShowNotification.Image.IsEmpty).IsTrue();
-        await pc.CompleteAsync(action);
-        await Assert.That((await sent).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-    }
-
     [Test]
     public async Task Export_to_calendar_sends_the_events_ics_to_the_pc()
     {
@@ -549,29 +515,6 @@ public sealed class AgentNotifyTests
         await Assert.That(action.OpenCalendarFile.Ics).IsEqualTo(ics);
         await pc.CompleteAsync(action);
         await Assert.That((await opened).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-    }
-}
-
-public sealed class AgentWristFeedTests
-{
-    [Test]
-    public async Task The_wrist_feed_reaches_the_pc_with_at_most_25_rows()
-    {
-        await using var app = await VrcxScenario.StartAsync();
-        await app.LoginAsync();
-        await using var pc = await app.ConnectDesktopAsync("pc-wrist");
-        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
-
-        var rows = Enumerable.Range(0, 30).Select(i => new { time = "12:00", name = $"Bee{i}", text = "has logged in", friend = true, favorite = i == 0 });
-        var sent = app.Api.PostAsJsonAsync(app.AccountPath("agent/wrist-feed"), new { rows, background = true, hideDevices = false, status = "12 (3)", locationSinceMs = 1_000L, cpuUsage = true, minimal = false, onlineFriends = 7, cpuLabel = "CPU:" });
-        var action = await pc.NextActionAsync();
-        await Assert.That(action.UpdateWristFeed.Rows.Count).IsEqualTo(25);
-        await Assert.That((action.UpdateWristFeed.Rows[0].Name, action.UpdateWristFeed.Rows[0].Favorite)).IsEqualTo(("Bee0", true));
-        await Assert.That((action.UpdateWristFeed.Background, action.UpdateWristFeed.Status)).IsEqualTo((true, "12 (3)"));
-        await Assert.That((action.UpdateWristFeed.LocationSinceMs, action.UpdateWristFeed.CpuUsage, action.UpdateWristFeed.Minimal, action.UpdateWristFeed.OnlineFriends, action.UpdateWristFeed.CpuLabel))
-            .IsEqualTo((1_000UL, true, false, 7u, "CPU:"));
-        await pc.CompleteAsync(action);
-        await Assert.That((await sent).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
     }
 }
 

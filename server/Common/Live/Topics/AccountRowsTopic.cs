@@ -107,6 +107,17 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
     }
 
     /// <summary>
+    /// Rows were written in bulk for accounts nobody listed (the import of an original VRCX
+    /// database): every subscribed account's rows are read again.
+    /// </summary>
+    public void AllChanged()
+    {
+        List<string> accounts;
+        lock (_gate) accounts = [.. _feeds.Keys];
+        foreach (var accountId in accounts) Changed(accountId, null);
+    }
+
+    /// <summary>
     /// Something the rows show changed (committed) that is not a row's own key, such as the name of
     /// a user rows refer to: in every account, the rows already sent that match are read again.
     /// </summary>

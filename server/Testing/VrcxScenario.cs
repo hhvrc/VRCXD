@@ -98,9 +98,12 @@ public sealed class VrcxScenario : IAsyncDisposable
     private async Task StartHostAsync()
     {
         _host = await ScenarioHost.StartAsync(new ScenarioHostSettings(
-            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql));
+            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks));
         _pipelineService = null;
         _api = null;
+        // The notification router hears events from the moment it exists; its loop is a hosted
+        // service, which a scenario does not run, so it is made here and driven by Jobs.NotificationsAsync.
+        _ = _host.Services.GetRequiredService<Common.Features.Notifications.Routing.NotificationRouter>();
     }
 
     // ---- the pieces ------------------------------------------------------
@@ -127,6 +130,12 @@ public sealed class VrcxScenario : IAsyncDisposable
 
     /// <summary>The SQL commands the server sent (one per round trip), for bounding a flow's queries.</summary>
     public SqlCommandCounter Sql { get; } = new();
+
+    /// <summary>
+    /// Where the owner's webhooks end: every POST the server makes to a webhook address, with the
+    /// answers and the name resolution a test sets. Nothing goes to the network.
+    /// </summary>
+    public FakeWebhookReceiver Webhooks { get; } = new();
 
     /// <summary>What the server logged.</summary>
     public CapturedLogs Logs { get; } = new();
@@ -336,4 +345,23 @@ public sealed class ScenarioJobs(VrcxScenario scenario)
     public Task<string?> AutoStatusAsync(string? accountId = null) =>
         scenario.Services.GetRequiredService<Common.Services.Automation.AccountAutomation>()
             .UpdateStatusAsync(accountId ?? scenario.AccountId ?? throw new InvalidOperationException("Log in first"), CancellationToken.None);
+
+    /// <summary>
+    /// One pass of the status rules loop (StatusAutomationService): every account something asked
+    /// to be evaluated, and whose deferred write is due at the scenario clock's now. Returns what
+    /// each evaluation did; empty when nothing asked.
+    /// </summary>
+    public Task<IReadOnlyList<Common.Features.StatusAutomation.StatusRunResult>> StatusRulesAsync() =>
+        scenario.Services.GetRequiredService<Common.Features.StatusAutomation.StatusAutomationRunner>().RunPendingAsync(CancellationToken.None);
+
+    /// <summary>
+    /// One pass of the notification router's loop (NotificationRouterService): every event published
+    /// since the last pass is decided and delivered as one batch. Returns what went where.
+    /// </summary>
+    public Task<IReadOnlyList<Common.Features.Notifications.Routing.RoutedNotification>> NotificationsAsync() =>
+        scenario.Services.GetRequiredService<Common.Features.Notifications.Routing.NotificationRouter>().RunPendingAsync(CancellationToken.None);
+
+    /// <summary>The minute's Hangfire tick of the status rules (StatusAutomationTickJob). Returns how many accounts were written to.</summary>
+    public Task<int> StatusRulesTickAsync() =>
+        ActivatorUtilities.CreateInstance<StatusAutomationTickJob>(scenario.Services).Execute();
 }

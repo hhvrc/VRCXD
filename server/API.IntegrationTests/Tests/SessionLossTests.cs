@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using VRCX.Testing;
 
@@ -35,5 +36,39 @@ public sealed class SessionLossTests
         var health = await app.GetJsonAsync("/1/health");
         await Assert.That(health.GetProperty("status").GetString()).IsEqualTo("degraded");
         await Assert.That(health.GetProperty("entries").GetProperty("accounts").GetProperty("description").GetString()).Contains("session invalid");
+    }
+
+    // The pipeline connection of an account that logged out stayed open until VRChat closed it, and
+    // every frame it still carried was stored.
+    [Test]
+    public async Task Logging_out_ends_what_lives_with_the_session_and_a_frame_that_comes_after_stores_nothing()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice", u => u.OnlineAt("wrld_logout:1~region(eu)"));
+        var bob = app.Vrchat.User("usr_bob", "Bob");
+        await app.LoginAsync();
+        var sessions = app.Services.GetRequiredService<VRCX.Common.Services.Sessions.IAccountSessionManager>();
+        var client = sessions.Require(app.AccountId!);
+        await Assert.That(client.Disposed.IsCancellationRequested).IsFalse();
+        async Task<(int Presence, int Notifications)> StoredAsync()
+        {
+            await using var db = app.CreateDbContext();
+            return (db.PresenceEvents.Count(e => e.UserId == alice.Id), db.Notifications.Count(n => n.OwnerUserId == app.AccountId));
+        }
+        var before = await StoredAsync();
+
+        var logout = await app.Api.DeleteAsync(app.AccountPath("session"));
+        await VrcxScenario.EnsureSuccessAsync(logout, "logout");
+
+        // What the pipeline loop reads with: cancelled, so the socket closes now.
+        await Assert.That(client.Disposed.IsCancellationRequested).IsTrue();
+        await Assert.That(sessions.Get(app.AccountId!)).IsNull();
+
+        // Frames that were already on their way.
+        var calls = app.Vrchat.Calls.Count;
+        await app.Pipeline.FriendLocationAsync(alice, "wrld_logout:2~region(eu)");
+        await app.Pipeline.NotificationAsync(app.Vrchat.Notification("requestInvite", bob, n => n.Message("can I join")));
+        await Assert.That(await StoredAsync()).IsEqualTo(before);
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(calls);
     }
 }

@@ -221,6 +221,122 @@ public sealed class SavedCredentialsTests
         await Assert.That(relogin.GetProperty("status").GetString()).IsEqualTo("needsTwoFactor");
     }
 
+    private static AccountSessionManager QuickRetries(VrcxScenario app)
+    {
+        var sessions = (AccountSessionManager)app.Services.GetRequiredService<IAccountSessionManager>();
+        sessions.AutoLoginRetryLadder = [TimeSpan.FromMilliseconds(50)];
+        return sessions;
+    }
+
+    [Test]
+    public async Task A_login_VRChat_could_not_answer_is_tried_again_until_it_works()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        QuickRetries(app);
+        await using var live = await app.ConnectLiveAsync();
+        // VRChat is down for the first two password logins, then back.
+        var failures = 0;
+        ExpiringSession? session = null;
+        session = ExpireSession(app, _ =>
+        {
+            if (Interlocked.Increment(ref failures) <= 2) return FakeVrchatApi.Error(HttpStatusCode.ServiceUnavailable, "down");
+            session!.Expired = false;
+            return FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
+        });
+
+        await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+
+        await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "failed");
+        var success = await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "success");
+        await Assert.That(success.SessionValid).IsTrue();
+        await Assert.That(failures).IsEqualTo(3);
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.SavedCredentials.AnyAsync(c => c.AccountId == accountId)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_refused_password_and_a_wanted_code_are_not_tried_again()
+    {
+        foreach (var answer in new Func<FakeRequest, HttpResponseMessage>[]
+        {
+            _ => FakeVrchatApi.Error(HttpStatusCode.Unauthorized, "Invalid Username/Email or Password"),
+            _ => FakeVrchatApi.Ok(new JsonObject { ["requiresTwoFactorAuth"] = new JsonArray("totp", "otp") }),
+        })
+        {
+            await using var app = await VrcxScenario.StartAsync();
+            var accountId = await LoginSavingAsync(app);
+            QuickRetries(app);
+            await using var live = await app.ConnectLiveAsync();
+            var logins = 0;
+            ExpireSession(app, r =>
+            {
+                Interlocked.Increment(ref logins);
+                return answer(r);
+            });
+
+            await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+            await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin is "invalid" or "failed");
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+
+            await Assert.That(logins).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    public async Task Logging_out_ends_the_retries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        var sessions = QuickRetries(app);
+        sessions.AutoLoginRetryLadder = [TimeSpan.FromMilliseconds(300)];
+        await using var live = await app.ConnectLiveAsync();
+        var logins = 0;
+        ExpireSession(app, _ =>
+        {
+            Interlocked.Increment(ref logins);
+            return FakeVrchatApi.Error(HttpStatusCode.ServiceUnavailable, "down");
+        });
+
+        await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+        await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "failed");
+        await sessions.LogoutAsync(accountId, CancellationToken.None);
+        var after = logins;
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        await Assert.That(logins).IsEqualTo(after);
+    }
+
+    [Test]
+    public async Task A_session_lost_before_a_restart_is_still_logged_in_again_after_it()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        var down = true;
+        ExpiringSession? session = null;
+        session = ExpireSession(app, _ =>
+        {
+            if (down) return FakeVrchatApi.Error(HttpStatusCode.ServiceUnavailable, "down");
+            session!.Expired = false;
+            return FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
+        });
+        await using (var live = await app.ConnectLiveAsync())
+        {
+            await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+            await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "failed");
+        }
+
+        // VRChat is back by the time the server is: its start is what tries again.
+        down = false;
+        await app.RestartAsync();
+        var sessions = app.Services.GetRequiredService<IAccountSessionManager>();
+        await sessions.ResumeAllAsync(CancellationToken.None);
+
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (sessions.Get(accountId) is null && DateTime.UtcNow < deadline) await Task.Delay(50);
+        await Assert.That(sessions.Get(accountId)).IsNotNull();
+    }
+
     [Test]
     public async Task Auto_login_stops_after_three_attempts_within_an_hour()
     {

@@ -26,7 +26,8 @@ internal sealed record ScenarioHostSettings(
     Action<IServiceCollection>? ConfigureServices,
     SyncTracker Syncs,
     bool EnableMcp,
-    SqlCommandCounter Sql);
+    SqlCommandCounter Sql,
+    FakeWebhookReceiver Webhooks);
 
 /// <summary>
 /// The real API (its Program) on a TestServer, or on Kestrel for the browser tests. VRChat is the
@@ -113,6 +114,9 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(settings.Time));
             services.Replace(ServiceDescriptor.Singleton(settings.Time));
             services.ConfigureDbContext<VRCX.Common.VrcxDb.VrcxContext>((_, options) => options.AddInterceptors(settings.Sql));
+            // The owner's webhooks end at the scenario's receiver, and their host names are not looked up.
+            services.Replace(ServiceDescriptor.Singleton<VRCX.Common.Features.Notifications.Webhooks.IWebhookHostResolver>(settings.Webhooks));
+            services.AddHttpClient(VRCX.Common.Features.Notifications.Webhooks.WebhookSender.ClientName).ConfigurePrimaryHttpMessageHandler(() => settings.Webhooks);
             services.AddSingleton<AccountSyncService>();
             services.Replace(ServiceDescriptor.Singleton<IAccountSyncService>(sp => new TrackedAccountSyncService(sp.GetRequiredService<AccountSyncService>(), settings.Syncs)));
 

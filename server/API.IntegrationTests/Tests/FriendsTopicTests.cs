@@ -1,3 +1,4 @@
+using VRCX.Testing.Desktop;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using VRCX.Common.Features.Friends;
@@ -358,4 +359,61 @@ public sealed class FriendsTopicTests
     }
 
     private static StringContent JsonContent(string json) => new(json, System.Text.Encoding.UTF8, "application/json");
+
+    // The Photon stream's avatar images were written with one UPDATE statement, which told the
+    // Player List by hand and the friend list not at all.
+    [Test]
+    public async Task An_avatar_image_the_photon_stream_shows_reaches_the_friends_row()
+    {
+        var (app, alice, _) = await StartAsync();
+        await using var _ = app;
+        await using var live = await app.ConnectLiveAsync();
+        var before = Row(await live.SubscribeSnapshotAsync(1, "friends", app.AccountId), alice.Id);
+        await using var pc = await app.ConnectDesktopAsync("pc-topic-photon");
+        await pc.SendLogAsync(GameLog.Location(Lobby, "Lobby"));
+        await pc.GameStateAsync(true);
+
+        const string image = "https://api.vrchat.cloud/api/1/file/file_topic_photon/1/file";
+        const string thumbnail = "https://api.vrchat.cloud/api/1/image/file_topic_photon/1/256";
+        string Player(string id, string name, string extra = "") =>
+            $$"""{"user":{"id":"{{id}}","displayName":"{{name}}","status":"active","statusDescription":""{{extra}}},"avatarDict":{"id":"avtr_topic_photon","name":"Avatar","authorId":"usr_author","releaseStatus":"public"},"inVRMode":true,"canModerateInstance":false,"groupOnNameplate":""}""";
+        var seenImages = $$""","currentAvatarImageUrl":"{{image}}","currentAvatarThumbnailImageUrl":"{{thumbnail}}" """;
+        var joined = $$$"""{"type":"OnOperationResponse","OnOperationResponseData":{"OperationCode":226,"Parameters":{"248":{"248":1},"254":1,"249":{"1":{{{Player(app.AccountId!, "Me")}}},"2":{{{Player(alice.Id, "Alice", seenImages)}}}},"252":[1,2]}},"dt":"{{{app.Time.GetUtcNow():O}}}"}""";
+        await pc.SendIpcAsync(Ipc.Photon(joined));
+
+        var delta = await live.DeltaAsync(1, d => d.Friends.Upserts.Any(f => f.UserId == alice.Id && f.ThumbnailImageUrl != before.ThumbnailImageUrl));
+        var rest = (await app.GetJsonAsync(app.AccountPath("friends"))).EnumerateArray().Single(f => f.GetProperty("userId").GetString() == alice.Id);
+        await Assert.That(delta.Friends.Upserts.Single(f => f.UserId == alice.Id).ThumbnailImageUrl).IsEqualTo(rest.GetProperty("thumbnailImageUrl").GetString());
+        await using var db = app.CreateDbContext();
+        await Assert.That(db.Users.Single(u => u.Id == alice.Id).CurrentAvatarImageUrl).IsEqualTo(image);
+    }
+
+    // Presence put right in Redis from the log (Redis was away when the event was stored) is written
+    // outside any unit of work, so no commit told the topic.
+    [Test]
+    public async Task Presence_put_right_from_the_log_when_redis_comes_back_reaches_the_friends_row()
+    {
+        var (app, alice, _) = await StartAsync();
+        await using var _ = app;
+        await using var live = await app.ConnectLiveAsync();
+        await Assert.That(Row(await live.SubscribeSnapshotAsync(1, "friends", app.AccountId), alice.Id).State).IsEqualTo("online");
+
+        // Logged while Redis was away: the log has it, the cache does not.
+        await using (var db = app.CreateDbContext())
+        {
+            db.PresenceEvents.Add(new PresenceEvent
+            {
+                UserId = alice.Id, At = DateTimeOffset.UtcNow.AddSeconds(5), Kind = PresenceKind.Offline, Location = "offline",
+                PreviousLocation = Lobby, PreviousState = UserState.Online,
+            });
+            await db.SaveChangesAsync();
+        }
+        await live.AssertNoDeltaAsync(1, Quiet);
+
+        var replaced = await app.Services.GetRequiredService<VRCX.Common.Services.Presence.RedisPresenceCache>().ReconcileAsync(CancellationToken.None);
+
+        await Assert.That(replaced).IsGreaterThanOrEqualTo(1);
+        var delta = await live.DeltaAsync(1, d => d.Friends.Upserts.Any(f => f.UserId == alice.Id));
+        await Assert.That(delta.Friends.Upserts.Single(f => f.UserId == alice.Id).State).IsEqualTo("offline");
+    }
 }

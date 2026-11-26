@@ -16,7 +16,7 @@ public static class McpSetup
     public static readonly Type[] ToolTypes =
     [
         typeof(AccountTools), typeof(FriendTools), typeof(UserTools), typeof(FeedTools),
-        typeof(GameLogTools), typeof(ListTools), typeof(ContentTools), typeof(MemoTools),
+        typeof(GameLogTools), typeof(ListTools), typeof(ContentTools), typeof(MemoTools), typeof(ActivityTools),
     ];
 
     public const string Instructions = """
@@ -29,9 +29,18 @@ public static class McpSetup
         `account` (usr_ id or display name); leave it out only when list_accounts shows one account.
         Every result names the account it used.
 
+        Users: a user argument takes a usr_ id or a display name. A name is looked up among the
+        stored users; when it fits several and none stands out, the result has no answer but
+        `needsDisambiguation` with the candidates (encounterCount and lastSeen tell them apart):
+        ask the user or pick one, and call again with its userId. Results echo `resolvedUser`.
+
+        Periods: tools that take a period take `timeWindow` (7d, 30d, this week, last month, 2026,
+        2026-10, all) or `from`/`to` instants, and `utcOffsetMinutes`: the user's offset from UTC.
+        Pass it whenever hours, weekdays, days or calendar periods matter; without it they are UTC.
+
         Which tool:
         - Who is online / where is X now: get_online_friends, or get_user for one person.
-        - Names to ids: find_user first; the other user tools take usr_ ids.
+        - Candidates for a name: find_user.
         - Where was X / when did X come online / status or avatar changes: search_feed (friends),
           get_user_history (anyone the server saw).
         - What did I do / who was I with: get_game_sessions, get_game_log; who was in one instance:
@@ -42,6 +51,26 @@ public static class McpSetup
         - Popular with friends: get_hot_worlds. Lists VRChat keeps: get_notifications,
           get_favorites, get_moderations. Stored content: get_world, get_avatar, get_group.
         - Notes for later: set_user_memo, set_world_memo, set_avatar_memo (replace the whole memo).
+        - Questions over a period, answered in one call:
+          who I spend my time with, strangers I keep meeting: get_copresence_summary;
+          friends I see less of: get_fading_friends; when friends are online: get_best_time_to_play,
+          get_friend_activity_pattern for one friend; my own playtime, top worlds and habits:
+          get_my_activity, get_activity_timeline, get_activity_streaks; who invites me:
+          get_invite_history; who changes status or avatar most: get_friend_changes; "who was that
+          person I met in X": recall_encounter; who someone comes with: get_companions_of; my friend
+          groups: get_friend_circles; a recap of a week, month or year: summarize_social_period.
+
+        Prefer an aggregate tool over looping a lookup tool. Whenever the question is a ranking, a
+        total or a comparison over a period, one of the tools above answers it in one call from SQL;
+        do not call get_user, get_user_history or get_instance_players once per row of a ranked
+        list, and do not page through search_feed or get_game_sessions to add things up. Use the
+        lookup tools for the one or two people or instances the user then asks about.
+
+        Aggregate results carry `summary` and `caveats`. `summary` is the answer in one sentence,
+        computed from the same rows: quote or paraphrase it rather than recomputing. `caveats` lists
+        what the stored data cannot know for this answer (when the game log or the presence data
+        starts, what is only counted while the agent runs): pass on the ones that bear on what you
+        tell the user.
 
         Caveat: history only covers what the server observed while it was running and logged in,
         and the game log only what the agent shipped while it ran. Not observed is not the same as
@@ -49,12 +78,14 @@ public static class McpSetup
         not happen. Profiles are stored copies and can be stale.
 
         Lists are paged: 50 rows unless `limit` says otherwise, at most 200; when `truncated` is
-        true, call again with `offset` = `nextOffset` (or the cursor the tool names).
+        true, call again with `offset` = `nextOffset` (or the cursor the tool names; search_feed
+        continues with `cursor` = `nextCursor`).
         """;
 
     public static IServiceCollection AddVrcxMcp(this IServiceCollection services)
     {
         services.AddScoped<McpAccountResolver>();
+        services.AddScoped<McpUserResolver>();
         services.AddMcpServer(options =>
             {
                 options.ServerInfo = new Implementation { Name = "vrcxd", Version = typeof(McpSetup).Assembly.GetName().Version?.ToString() ?? "0" };

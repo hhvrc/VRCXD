@@ -6,7 +6,8 @@ namespace VRCX.Vrchat;
 /// Applies the <see cref="VrchatRatePolicy"/> to what a client sends. A request under one of its
 /// rules waits for that rule's pace and has a 429 retried with the rule's backoff. Every other
 /// request goes straight out, and a 429 without a Retry-After is handed back to the caller as
-/// VRChat's answer. A 429 with a Retry-After pauses everything the policy covers until it has
+/// VRChat's answer. While a refused request under a rule backs off, the rule's other requests
+/// wait. A 429 with a Retry-After pauses everything the policy covers until it has
 /// passed, and the refused request is then sent again.
 /// </summary>
 public sealed class VrchatThrottlingHandler(HttpMessageHandler inner, VrchatRatePolicy policy) : DelegatingHandler(inner)
@@ -33,8 +34,11 @@ public sealed class VrchatThrottlingHandler(HttpMessageHandler inner, VrchatRate
             if (rule is null || retries >= rule.MaxRetries) return response;
 
             response.Dispose();
-            // The original's executeWithBackoff: the base delay, doubled on every retry.
-            await Task.Delay(rule.RetryBaseDelay * Math.Pow(2, retries++), cancellationToken);
+            // The original's executeWithBackoff: the base delay, doubled on every retry. The rule's
+            // other requests wait it out too, whichever account they are for.
+            var backoff = rule.RetryBaseDelay * Math.Pow(2, retries++);
+            rule.Limiter.Hold(backoff);
+            await Task.Delay(backoff, cancellationToken);
         }
     }
 

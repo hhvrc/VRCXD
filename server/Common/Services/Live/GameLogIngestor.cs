@@ -172,6 +172,13 @@ public sealed class GameLogIngestor(
     /// How often each event or spawn has come up in the batch being stored. These rows have no natural
     /// key (two portals in one second are two rows), so a resent batch is recognised by count: the n-th
     /// identical row of a batch is stored only while fewer than n are stored already.
+    /// <para>
+    /// The count starts again with every batch, so this is only right while all the identical rows of
+    /// one second come in one batch. The agent keeps a second whole (agent/src/live.rs, batches). An
+    /// agent older than that may cut a batch between two identical rows of one second; the second
+    /// of them is then the first of its batch, one such row is stored already, and it is taken for
+    /// a resend and dropped. A resent batch is never stored twice by this, whichever agent sent it.
+    /// </para>
     /// </summary>
     private sealed class Repeats
     {
@@ -809,11 +816,11 @@ public sealed class GameLogIngestor(
         {
             if (visit.LeftAt is not null) continue;
             visit.LeftAt = at;
-            published.Add(LiveEvents.Visit(me.Id, me.DisplayName, visit.InstanceLocation, VrchatLocation.Parse(visit.InstanceLocation).WorldId, joined: false, VisitSource.GameLog));
+            published.Add(LiveEvents.Visit(me.Id, me.DisplayName, visit.InstanceLocation, VrchatLocation.Parse(visit.InstanceLocation).WorldId, joined: false, VisitSource.GameLog, session.AccountId, at));
         }
         if (await AlreadyStoredAsync(db, lookups, me.Id, instance.Location, at, ct)) return;
         db.InstanceVisits.Add(new InstanceVisit { UserId = me.Id, InstanceLocation = instance.Location, JoinedAt = at, Source = VisitSource.GameLog });
-        published.Add(LiveEvents.Visit(me.Id, me.DisplayName, instance.Location, instance.WorldId, joined: true, VisitSource.GameLog));
+        published.Add(LiveEvents.Visit(me.Id, me.DisplayName, instance.Location, instance.WorldId, joined: true, VisitSource.GameLog, session.AccountId, at));
     }
 
     private async Task PlayerAsync(VrcxContext db, GameLogSession session, BatchLookups lookups, LogPlayer player, bool joined, DateTimeOffset at, List<ServerEvent> published, CancellationToken ct)
@@ -836,13 +843,13 @@ public sealed class GameLogIngestor(
             open?.LeftAt = at;
             if (await AlreadyStoredAsync(db, lookups, userId, session.CurrentInstanceLocation, at, ct)) return;
             db.InstanceVisits.Add(new InstanceVisit { UserId = userId, InstanceLocation = session.CurrentInstanceLocation, JoinedAt = at, Source = VisitSource.GameLog });
-            published.Add(LiveEvents.Visit(userId, user.DisplayName, session.CurrentInstanceLocation, worldId, joined: true, VisitSource.GameLog));
+            published.Add(LiveEvents.Visit(userId, user.DisplayName, session.CurrentInstanceLocation, worldId, joined: true, VisitSource.GameLog, session.AccountId, at));
         }
         else if (open is not null)
         {
             session.AvatarsByName.Remove(player.DisplayName);
             open.LeftAt = at;
-            published.Add(LiveEvents.Visit(userId, user.DisplayName, open.InstanceLocation, worldId, joined: false, VisitSource.GameLog));
+            published.Add(LiveEvents.Visit(userId, user.DisplayName, open.InstanceLocation, worldId, joined: false, VisitSource.GameLog, session.AccountId, at));
         }
     }
 
@@ -871,7 +878,7 @@ public sealed class GameLogIngestor(
             if (visit.LeftAt is not null) continue;
             visit.LeftAt = at;
             var name = visit.User?.DisplayName ?? (await db.Users.FindAsync([visit.UserId], ct))?.DisplayName ?? "";
-            published.Add(LiveEvents.Visit(visit.UserId, name, location, worldId, joined: false, VisitSource.GameLog));
+            published.Add(LiveEvents.Visit(visit.UserId, name, location, worldId, joined: false, VisitSource.GameLog, session.AccountId, at));
         }
     }
 

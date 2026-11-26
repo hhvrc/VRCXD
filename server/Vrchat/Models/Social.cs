@@ -140,6 +140,34 @@ public sealed record DeviceCodeGrant
     public required string VerificationUrlComplete { get; init; }
     public int Interval { get; init; }
     public int ExpiresIn { get; init; }
+
+    /// <summary>
+    /// Whether the verification address may be shown as a QR code: https, on VRChat's own site (or,
+    /// for a custom API endpoint, on that endpoint's host), with no user or password in it and on
+    /// the default port. VRChat's is https://vrchat.com/...; a custom endpoint is a host the
+    /// server's owner already trusts with the account's password, so its own login page is trusted
+    /// too, and no other.
+    /// </summary>
+    public static bool IsTrustedVerificationUrl(string? url, VrchatEndpoint endpoint)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var address)) return false;
+        if (address.Scheme != Uri.UriSchemeHttps || address.UserInfo.Length > 0 || !address.IsDefaultPort) return false;
+        var host = address.IdnHost;
+        if (host.Equals("vrchat.com", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".vrchat.com", StringComparison.OrdinalIgnoreCase)) return true;
+        return !endpoint.IsDefault && host.Equals(endpoint.Api.IdnHost, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The grant with times a caller can loop on. The original polls at VRChat's interval, or every
+    /// 5 seconds when it gives none, and VRChat's codes last 5 minutes; an answer outside 5 to 60
+    /// seconds between polls, or a code said to live longer than 5 minutes (or not at all), is not
+    /// believed.
+    /// </summary>
+    public DeviceCodeGrant WithSaneTimes() => this with
+    {
+        Interval = Interval <= 0 ? 5 : Math.Clamp(Interval, 5, 60),
+        ExpiresIn = ExpiresIn <= 0 ? 300 : Math.Min(ExpiresIn, 300),
+    };
 }
 
 /// <summary>What auth/twofactorauth/{method}/verify answers.</summary>

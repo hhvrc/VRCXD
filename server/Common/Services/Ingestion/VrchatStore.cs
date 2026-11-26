@@ -139,6 +139,12 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
 
     // ---- users ------------------------------------------------------------
 
+    /// <summary>
+    /// Stores a user object, without its state: the user inside a pipeline friend event carries a
+    /// state that is not to be believed (the original overrides it, "JANK"), and a state written
+    /// here would have no presence_events row. Whoever knows the state is to be trusted applies
+    /// it through <see cref="ApplyPresenceAsync"/>.
+    /// </summary>
     public Task<User> UpsertUserAsync(VrcxContext db, Vrc.User api, DateTimeOffset now, CancellationToken ct) =>
         ApplyUserAsync(db, api.Id, now, new UserFields
         {
@@ -148,7 +154,6 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             Pronouns = api.Pronouns,
             Status = api.Status,
             StatusDescription = api.StatusDescription,
-            State = api.State,
             Tags = api.Tags.ToArray(),
             DeveloperType = api.DeveloperType,
             CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
@@ -519,6 +524,20 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         return presence;
     }
 
+    /// <summary>The presence of all of these in one read, for a loop that then asks for each.</summary>
+    public async Task PreloadPresenceAsync(VrcxContext db, IReadOnlyCollection<string> userIds, CancellationToken ct)
+    {
+        var known = await presenceCache.GetManyAsync(userIds, ct);
+        foreach (var id in userIds) db.Presence.Remember(id, known.GetValueOrDefault(id) ?? UserPresence.Unknown);
+    }
+
+    /// <summary>The state of someone whose presence is not tracked (never a friend): noted, with no presence_events row.</summary>
+    public void NoteUntrackedState(VrcxContext db, string userId, UserPresence current, UserState state, string? platform)
+    {
+        var after = current with { State = state, Platform = platform ?? current.Platform };
+        if (after != current) db.Presence.Change(userId, current, after);
+    }
+
     public async Task<PresenceEvent?> ApplyPresenceAsync(
         VrcxContext db, User user, PresenceKind kind, string? location, string? travelingToLocation, string? platform,
         DateTimeOffset now, CancellationToken ct)
@@ -541,14 +560,15 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
 
         // "traveling" is not a place: remember where they were and wait for the arrival, like the
         // original does (it logs the move from the pre-travel location once the new one is known).
-        if (kind == PresenceKind.Location && newLocation == "traveling")
+        // The friend list says "traveling" too, with no destination, for someone already online.
+        if (newLocation == "traveling" && (kind == PresenceKind.Location || (kind == PresenceKind.Online && current.State == UserState.Online && current.PresenceChangedAt is not null)))
         {
             db.Presence.Change(user.Id, current, current with
             {
                 LocationBeforeTraveling = current.Location != "traveling" ? current.Location : current.LocationBeforeTraveling,
                 TravelingSince = current.Location != "traveling" ? now : current.TravelingSince,
                 Location = "traveling",
-                TravelingToLocation = traveling,
+                TravelingToLocation = traveling ?? (current.Location == "traveling" ? current.TravelingToLocation : null),
                 PresenceChangedAt = now,
             });
             return null;
@@ -1046,18 +1066,26 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// their friendship ended unless <paramref name="stillFriends"/> says the
     /// list just missed them. Presence is applied from the current user's
     /// online/active id lists (the list endpoint has no state field).
+    /// The list took a while to fetch, and the pipeline kept reporting meanwhile: what changed
+    /// after <paramref name="fetchStarted"/> is newer than the list and is left as it is. An online
+    /// friend the list calls offline or active goes to <paramref name="holdOffline"/> first, the
+    /// original's pending offline, and is only written here when that says no.
     /// </summary>
     public async Task<FriendSyncResult> SyncFriendsAsync(
-        VrcxContext db, string ownerId, CurrentUser me, IReadOnlyList<LimitedUserFriend> friends, IReadOnlySet<string> stillFriends, DateTimeOffset now, CancellationToken ct)
+        VrcxContext db, string ownerId, CurrentUser me, IReadOnlyList<LimitedUserFriend> friends, IReadOnlySet<string> stillFriends, DateTimeOffset now, CancellationToken ct,
+        DateTimeOffset? fetchStarted = null, Func<string, PresenceKind, string?, Task<bool>>? holdOffline = null)
     {
         var online = me.OnlineFriends.ToHashSet(StringComparer.Ordinal);
         var active = me.ActiveFriends.ToHashSet(StringComparer.Ordinal);
 
         var open = await db.Friendships.Where(f => f.OwnerUserId == ownerId && f.EndedAt == null).ToDictionaryAsync(f => f.FriendUserId, ct);
         var nextNumber = await db.Friendships.Where(f => f.OwnerUserId == ownerId).Select(f => (int?)f.FriendNumber).MaxAsync(ct) ?? 0;
+        // A friend-delete that arrived while the list was being read: the list still has them.
+        var justEnded = fetchStarted is { } started
+            ? (await db.Friendships.Where(f => f.OwnerUserId == ownerId && f.EndedAt != null && f.EndedAt > started).Select(f => f.FriendUserId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal)
+            : [];
 
-        var known = await presenceCache.GetManyAsync(friends.Select(f => f.Id).ToArray(), ct);
-        foreach (var friend in friends) db.Presence.Remember(friend.Id, known.GetValueOrDefault(friend.Id) ?? UserPresence.Unknown);
+        await PreloadPresenceAsync(db, friends.Select(f => f.Id).ToArray(), ct);
         await PreloadUsersAsync(db, friends.Select(f => f.Id), ct);
         await PreloadLocationsAsync(db, friends.Select(f => f.Location), ct);
 
@@ -1067,13 +1095,18 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         {
             var user = await UpsertFriendAsync(db, friend, now, ct);
             var kind = online.Contains(friend.Id) ? PresenceKind.Online : active.Contains(friend.Id) ? PresenceKind.Active : PresenceKind.Offline;
-            await ApplyPresenceAsync(db, user, kind, friend.Location, null, friend.Platform, now, ct);
+            var current = await GetPresenceAsync(db, user.Id, ct);
+            var newer = fetchStarted is not null && current.PresenceChangedAt > fetchStarted;
+            var leaving = kind != PresenceKind.Online && current.State == UserState.Online && current.PresenceChangedAt is not null;
+            if (!newer && !(leaving && holdOffline is not null && await holdOffline(user.Id, kind, friend.Platform)))
+                await ApplyPresenceAsync(db, user, kind, friend.Location, null, friend.Platform, now, ct);
 
             if (open.Remove(friend.Id, out var friendship))
             {
                 confirmed.Add(friendship.Id);
                 continue;
             }
+            if (justEnded.Contains(friend.Id)) continue;
             db.Friendships.Add(new Friendship
             {
                 OwnerUserId = ownerId,

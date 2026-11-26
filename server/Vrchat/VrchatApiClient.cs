@@ -72,7 +72,20 @@ public sealed class VrchatApiClient : IDisposable
         return new VrchatApiClient(http, cookies, endpoint, time);
     }
 
-    public void Dispose() => _http.Dispose();
+    private readonly CancellationTokenSource _disposed = new();
+
+    /// <summary>
+    /// Cancelled when this client is disposed. The session manager disposes an account's client
+    /// when the account logs out, when its session turns out to be gone, and when it logs in anew,
+    /// so whatever runs for as long as the session lives (the pipeline connection) ends with it.
+    /// </summary>
+    public CancellationToken Disposed => _disposed.Token;
+
+    public void Dispose()
+    {
+        _disposed.Cancel();
+        _http.Dispose();
+    }
 
     // ---- auth -------------------------------------------------------------
 
@@ -180,16 +193,31 @@ public sealed class VrchatApiClient : IDisposable
         await GetRequiredAsync<List<LimitedUserFriend>>($"auth/user/friends?offline={(offline ? "true" : "false")}&n={n}&offset={offset}", ct);
 
     /// <summary>Every friend, online and offline, paged until a short page comes back.</summary>
-    public async Task<IReadOnlyList<LimitedUserFriend>> GetAllFriendsAsync(CancellationToken ct = default)
+    /// <remarks>
+    /// A row that does not decode is left out and handed to <paramref name="onBadRow"/>, so one
+    /// friend VRChat describes in a shape the model does not know costs that friend's row and not
+    /// the whole list. The page still counts as full by the rows VRChat sent.
+    /// </remarks>
+    public async Task<IReadOnlyList<LimitedUserFriend>> GetAllFriendsAsync(CancellationToken ct = default, Action<JsonException, string>? onBadRow = null)
     {
         var all = new Dictionary<string, LimitedUserFriend>();
         foreach (var offline in new[] { false, true })
         {
             for (var offset = 0; ; offset += 100)
             {
-                var page = await GetFriendsAsync(offline, offset, 100, ct);
-                foreach (var friend in page) all[friend.Id] = friend;
-                if (page.Count < 100) break;
+                var rows = await GetRequiredAsync<List<JsonElement>>($"auth/user/friends?offline={(offline ? "true" : "false")}&n=100&offset={offset}", ct);
+                foreach (var row in rows)
+                {
+                    try
+                    {
+                        if (row.Deserialize<LimitedUserFriend>(VrchatJson.Options) is { } friend) all[friend.Id] = friend;
+                    }
+                    catch (JsonException ex)
+                    {
+                        onBadRow?.Invoke(ex, row.GetRawText());
+                    }
+                }
+                if (rows.Count < 100) break;
             }
         }
         return all.Values.ToList();
@@ -1197,9 +1225,20 @@ public sealed class VrchatApiClient : IDisposable
         }
         var answer = await pending.Answer.WaitAsync(ct);
         if (answer.Status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden && !endpoint.StartsWith("auth/user", StringComparison.Ordinal))
-            _failedGets[endpoint] = (_time.GetUtcNow(), answer.Status);
+        {
+            var at = _time.GetUtcNow();
+            // An entry is otherwise only dropped when its own path is asked again, and most are not
+            // (a user or world looked up once): the client of an account lives for weeks. Those
+            // older than the 15 minutes say nothing any more and go when a new one comes.
+            foreach (var old in _failedGets)
+                if (at - old.Value.At >= FailedGetQuiet) _failedGets.TryRemove(old);
+            _failedGets[endpoint] = (at, answer.Status);
+        }
         return answer;
     }
+
+    /// <summary>How many refused GETs are remembered, for tests.</summary>
+    public int FailedGetCount => _failedGets.Count;
 
     private async Task<GetAnswer> SendGetAsync(string path)
     {

@@ -126,4 +126,41 @@ public class VrchatRequestRulesTests
         public override DateTimeOffset GetUtcNow() => _now;
         public void Advance(TimeSpan by) => _now += by;
     }
+
+    [Test]
+    public async Task Refusals_older_than_the_fifteen_minutes_are_forgotten_when_a_new_one_comes()
+    {
+        var time = new ManualClock();
+        var backend = new Backend(_ => Status(HttpStatusCode.NotFound));
+        using var client = VrchatApiClient.Create(inner: backend, rates: VrchatRatePolicy.None, time: time);
+
+        // Looked up once and never again: nothing else would ever drop these.
+        for (var i = 0; i < 50; i++) await client.GetUserAsync($"usr_gone_{i}");
+        await Assert.That(client.FailedGetCount).IsEqualTo(50);
+
+        time.Advance(VrchatApiClient.FailedGetQuiet - TimeSpan.FromSeconds(1));
+        await client.GetUserAsync("usr_gone_recent");
+        await Assert.That(client.FailedGetCount).IsEqualTo(51);
+
+        time.Advance(TimeSpan.FromSeconds(2));
+        await client.GetUserAsync("usr_gone_now");
+        await Assert.That(client.FailedGetCount).IsEqualTo(2);
+        // The one still inside its fifteen minutes is still not asked again.
+        var calls = backend.Calls;
+        await client.GetUserAsync("usr_gone_recent");
+        await Assert.That(backend.Calls).IsEqualTo(calls);
+    }
+
+    [Test]
+    public async Task Disposing_the_client_cancels_what_runs_for_as_long_as_its_session()
+    {
+        var client = VrchatApiClient.Create(inner: new Backend(_ => Status(HttpStatusCode.NotFound)), rates: VrchatRatePolicy.None);
+        var session = client.Disposed;
+        await Assert.That(session.IsCancellationRequested).IsFalse();
+
+        client.Dispose();
+        client.Dispose();
+
+        await Assert.That(session.IsCancellationRequested).IsTrue();
+    }
 }

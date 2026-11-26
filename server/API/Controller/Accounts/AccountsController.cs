@@ -51,6 +51,7 @@ public sealed class AccountsController(AccountSessionRunner runner, AccountQueri
             IconFrame = a.IconFrame,
             HasSavedCredentials = a.HasSavedCredentials,
             SavedCredentialsNeedPrimaryPassword = a.SavedCredentialsNeedPrimaryPassword,
+            Session = a.Session,
         }).ToArray();
 
     /// <summary>

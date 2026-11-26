@@ -98,6 +98,8 @@ internal sealed class TrackedAccountSyncService(IAccountSyncService inner, SyncT
         await inner.SyncEverythingAsync(accountId, ct);
     }
 
+    public Task RefetchFriendAsync(string accountId, string userId, CancellationToken ct) => inner.RefetchFriendAsync(accountId, userId, ct);
+    public Task SyncNotificationsAsync(string accountId, CancellationToken ct) => inner.SyncNotificationsAsync(accountId, ct);
     public Task<User?> RefreshUserAsync(string accountId, string userId, CancellationToken ct) => inner.RefreshUserAsync(accountId, userId, ct);
     public Task RefreshProfileAsync(string accountId, string userId, CancellationToken ct) => inner.RefreshProfileAsync(accountId, userId, ct);
     public Task<World?> RefreshWorldAsync(string accountId, string worldId, CancellationToken ct) => inner.RefreshWorldAsync(accountId, worldId, ct);

@@ -88,8 +88,17 @@ public sealed class RedisPresenceCache : IPresenceCache
             writes.Add(new PresenceWrite(userId, presence, current?.CurrentInstanceLocation));
         }
         foreach (var chunk in writes.Chunk(500)) await SetManyAsync(chunk, ct);
+        // Written outside any unit of work, so no commit hook tells the topics whose rows show presence.
+        if (writes.Count > 0) Reconciled?.Invoke(writes.Select(w => w.UserId).ToList());
         return writes.Count;
     }
+
+    /// <summary>
+    /// Raised with the users whose presence <see cref="ReconcileAsync"/> replaced. The friend and
+    /// current instance writers listen (wired where the cache is registered) and have their topics
+    /// read those rows again.
+    /// </summary>
+    public event Action<IReadOnlyCollection<string>>? Reconciled;
 
     private async Task ReconcileQuietlyAsync()
     {

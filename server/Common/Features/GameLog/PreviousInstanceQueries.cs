@@ -55,7 +55,9 @@ public sealed class PreviousInstanceQueries(VrcxContext db)
     public async Task<List<PreviousInstanceResponse>> ListAsync(string accountId, string? userId, string? worldId, string? groupId, CancellationToken cancellationToken)
     {
         var visits = db.InstanceVisits.AsNoTracking();
-        visits = userId is not null ? visits.Where(v => v.UserId == userId)
+        // Another user's game-log stays are this account's to list only where its own game log saw
+        // them (GameLogScope); where VRChat's connection placed them is not from any PC's log.
+        visits = userId is not null ? visits.Where(v => v.UserId == userId).SeenBy(db.InstanceVisits, accountId, or: v => v.Source != VisitSource.GameLog || v.UserId == accountId)
             : worldId is not null ? visits.Where(v => v.UserId == accountId && v.Instance.WorldId == worldId)
             : groupId is not null ? visits.Where(v => v.UserId == accountId && v.Instance.GroupId == groupId)
             : visits.Where(v => false);
@@ -96,8 +98,11 @@ public sealed class PreviousInstanceQueries(VrcxContext db)
     /// <summary>Who was seen in one instance: a total per player, and each stay for the chart.</summary>
     public async Task<PreviousInstancePlayersResponse> PlayersAsync(string accountId, string location, CancellationToken cancellationToken)
     {
+        // Who was there while the account was: the same instance at another time, seen by another
+        // account's PC, is not this account's to list (GameLogScope).
         var rows = await db.InstanceVisits.AsNoTracking()
             .Where(v => v.InstanceLocation == location)
+            .SeenBy(db.InstanceVisits, accountId, or: v => v.Source != VisitSource.GameLog || v.UserId == accountId)
             .OrderBy(v => v.JoinedAt).ThenBy(v => v.Id)
             .Select(v => new PreviousInstanceStayResponse { Id = v.Id, UserId = v.UserId, DisplayName = v.User.DisplayName, JoinedAt = v.JoinedAt, LeftAt = v.LeftAt })
             .ToListAsync(cancellationToken);

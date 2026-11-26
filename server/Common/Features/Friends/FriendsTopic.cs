@@ -103,6 +103,17 @@ public sealed class FriendsTopic(IDbContextFactory<VrcxContext> dbFactory, IPres
         foreach (var (feed, ids) in marks) Mark(feed, ids);
     }
 
+    /// <summary>
+    /// Friendships, profiles or memos were written in bulk with no list of whose (the import of an
+    /// original VRCX database): every subscribed account's rows are read again.
+    /// </summary>
+    internal void AllChanged()
+    {
+        List<Feed> feeds;
+        lock (_gate) feeds = [.. _feeds.Values];
+        foreach (var feed in feeds) Mark(feed, null);
+    }
+
     /// <summary>The account's friendship with these users opened or ended (committed).</summary>
     internal void FriendshipsChanged(string accountId, IReadOnlyCollection<string> userIds)
     {

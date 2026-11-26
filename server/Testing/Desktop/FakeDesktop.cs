@@ -103,6 +103,15 @@ public sealed class FakeDesktop : LiveSocket
         m.MessageCase == ServerMessage.MessageOneofCase.Action
         && m.Action.ActionCase is not (ClientAction.ActionOneofCase.SendIpc or ClientAction.ActionOneofCase.ApplyAgentSettings);
 
+    /// <summary>The next notification the server decided this PC shows (the router's desktop and overlay channels).</summary>
+    public async Task<ShowNotification> NextNotificationAsync(Func<ShowNotification, bool>? match = null, TimeSpan? timeout = null) =>
+        (await NextAsync(m => m.MessageCase == ServerMessage.MessageOneofCase.Action && m.Action.ActionCase == ClientAction.ActionOneofCase.ShowNotification
+            && (match?.Invoke(m.Action.ShowNotification) ?? true), timeout, "notification")).Action.ShowNotification;
+
+    /// <summary>The next wrist feed the server sent this PC.</summary>
+    public async Task<WristFeed> NextWristFeedAsync(TimeSpan? timeout = null) =>
+        (await NextAsync(m => m.MessageCase == ServerMessage.MessageOneofCase.Action && m.Action.ActionCase == ClientAction.ActionOneofCase.UpdateWristFeed, timeout, "wrist feed")).Action.UpdateWristFeed;
+
     /// <summary>The next settings push (on connect, or after the account's settings were saved).</summary>
     public async Task<AgentSettings> NextAgentSettingsAsync(TimeSpan? timeout = null) =>
         (await NextAsync(m => m.MessageCase == ServerMessage.MessageOneofCase.Action && m.Action.ActionCase == ClientAction.ActionOneofCase.ApplyAgentSettings, timeout, "agent settings")).Action.ApplyAgentSettings;

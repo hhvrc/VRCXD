@@ -783,4 +783,35 @@ public sealed class LegacyImportTests
             return fixture;
         }
     }
+
+    // The import writes with COPY and plain SQL, which no change tracker sees: a page that had the
+    // friend list or the notifications open kept showing what it had before the import.
+    [Test]
+    public async Task An_import_has_the_friends_and_notifications_topics_send_what_it_brought()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
+        var file = await File.ReadAllBytesAsync(fixture.Path);
+        await using var live = await app.ConnectLiveAsync();
+        var friends = await live.SubscribeSnapshotAsync(1, "friends", app.AccountId);
+        var notifications = await live.SubscribeSnapshotAsync(2, "notifications", app.AccountId);
+        await Assert.That(friends.Friends.Friends).IsEmpty();
+        await Assert.That(notifications.Notifications.Notifications).IsEmpty();
+
+        var uploadId = await UploadAsync(app, file, parts: 1);
+        var imported = await RunAsync(app, $"/1/legacy-import/{uploadId}/import");
+        await Assert.That(imported.GetProperty("state").GetString()).IsEqualTo("imported");
+
+        var friendsDelta = await live.DeltaAsync(1);
+        var restFriends = (await app.GetJsonAsync(app.AccountPath("friends"))).EnumerateArray().Select(f => f.GetProperty("userId").GetString()!).ToList();
+        await Assert.That(restFriends).Contains(Alice);
+        await Assert.That(friendsDelta.Friends.Upserts.Select(f => f.UserId)).IsEquivalentTo(restFriends);
+
+        var notificationsDelta = await live.DeltaAsync(2);
+        var restNotifications = (await app.GetJsonAsync(app.AccountPath("notifications?pageSize=500&includeHidden=true"))).GetProperty("items").EnumerateArray().Select(n => n.GetProperty("id").GetString()!).ToList();
+        await Assert.That(restNotifications).Contains("not_v2");
+        await Assert.That(notificationsDelta.Notifications.Upserts.Select(n => n.Id)).IsEquivalentTo(restNotifications);
+    }
 }

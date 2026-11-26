@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.Common.Features.Accounts;
+using VRCX.Common.Features.GameLog;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.VrcxDb;
 
@@ -11,7 +12,7 @@ namespace VRCX.Common.Features.Moderation;
 /// chatbox, disabled avatar interaction), done on VRChat with the account's own session and then
 /// recorded here. A method returns null when it worked, else the problem to answer with.
 /// </summary>
-public sealed class ModerationActions(VrcxContext db, AccountSessionRunner runner, VrchatStore store)
+public sealed class ModerationActions(VrcxContext db, AccountSessionRunner runner, VrchatStore store, CurrentInstanceWriter currentInstance)
 {
     /// <summary>Blocks, mutes, disables the chatbox of, or disables avatar interaction with a user.</summary>
     public Task<VrcxProblem?> SendAsync(string accountId, string userId, string type, CancellationToken ct) =>
@@ -36,9 +37,7 @@ public sealed class ModerationActions(VrcxContext db, AccountSessionRunner runne
         runner.RunAsync(accountId, async client =>
         {
             await client.DeletePlayerModerationAsync(userId, type, ct);
-            await db.PlayerModerations
-                .Where(m => m.OwnerUserId == accountId && m.TargetUserId == userId && m.Type == type)
-                .ExecuteDeleteAsync(ct);
+            await currentInstance.DeleteModerationsAsync(db, accountId, type, userId, ct);
         }, ct);
 
     /// <summary>Removes every moderation of one kind from the account.</summary>
@@ -46,7 +45,7 @@ public sealed class ModerationActions(VrcxContext db, AccountSessionRunner runne
         runner.RunAsync(accountId, async client =>
         {
             await client.DeletePlayerModerationsOfTypeAsync(type, ct);
-            await db.PlayerModerations.Where(m => m.OwnerUserId == accountId && m.Type == type).ExecuteDeleteAsync(ct);
+            await currentInstance.DeleteModerationsAsync(db, accountId, type, null, ct);
         }, ct);
 
     /// <summary>Fetches the account's moderations from VRChat now instead of waiting for the next sync.</summary>

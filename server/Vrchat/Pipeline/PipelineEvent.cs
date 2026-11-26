@@ -15,6 +15,8 @@ public closed record PipelineEvent
     public required string Type { get; init; }
     /// <summary>The decoded content, for logging and for types this library doesn't model.</summary>
     public JsonElement Content { get; init; }
+    /// <summary>Why the content did not decode as modelled, when it did not. The consumer warns about these.</summary>
+    public string? Malformed { get; init; }
 
     public static PipelineEvent Parse(string frame)
     {
@@ -85,11 +87,32 @@ public closed record PipelineEvent
                 _ => new UnknownEvent { Type = type, Content = content },
             };
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
             // A payload we mis-modelled must not take the connection down;
             // the consumer logs these and moves on.
-            return new UnknownEvent { Type = type, Content = content };
+            return (PipelineEvent?)WithoutEmbedded(type, content, ex) ?? new UnknownEvent { Type = type, Content = content, Malformed = ex.Message };
+        }
+    }
+
+    /// <summary>
+    /// A friend event whose embedded user or world would not decode still says who came online,
+    /// left or moved: it is read again without them, so the friend's presence is not lost with the
+    /// profile fields.
+    /// </summary>
+    private static FriendEvent? WithoutEmbedded(string type, JsonElement content, JsonException why)
+    {
+        if (!type.StartsWith("friend-", StringComparison.Ordinal) || content.ValueKind != JsonValueKind.Object) return null;
+        try
+        {
+            var bare = System.Text.Json.Nodes.JsonObject.Create(content)!;
+            if (!bare.Remove("user") & !bare.Remove("world")) return null;
+            var payload = bare.Deserialize<FriendPayload>(VrchatJson.Options);
+            return payload is null ? null : new FriendEvent { Type = type, Content = content, Payload = payload, Malformed = why.Message };
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 

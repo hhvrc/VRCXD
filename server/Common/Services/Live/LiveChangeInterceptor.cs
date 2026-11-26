@@ -11,7 +11,7 @@ namespace VRCX.Common.Services.Live;
 /// path made it: the pipeline, a sync, a page's refresh, or the scheduled profile and stub refreshes.
 /// The events are read from the change tracker before the save and published once it commits.
 /// </summary>
-public sealed class LiveChangeInterceptor(ILiveEventBus bus) : SaveChangesInterceptor
+public sealed class LiveChangeInterceptor(ILiveEventBus bus, AfterCommit? afterCommit = null) : SaveChangesInterceptor
 {
     private readonly ConditionalWeakTable<DbContext, List<ServerEvent>> _pending = new();
 
@@ -27,15 +27,17 @@ public sealed class LiveChangeInterceptor(ILiveEventBus bus) : SaveChangesInterc
         return result;
     }
 
-    public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+    public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
     {
-        Publish(eventData.Context);
-        return ValueTask.FromResult(result);
+        if (eventData.Context is { } context && Take(context) is { } publish)
+            await AfterCommit.RunAsync(afterCommit, context, publish, cancellationToken);
+        return result;
     }
 
     public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
     {
-        Publish(eventData.Context);
+        if (eventData.Context is { } context && Take(context) is { } publish)
+            AfterCommit.RunAsync(afterCommit, context, publish, CancellationToken.None).AsTask().GetAwaiter().GetResult();
         return result;
     }
 
@@ -56,11 +58,16 @@ public sealed class LiveChangeInterceptor(ILiveEventBus bus) : SaveChangesInterc
         _pending.AddOrUpdate(db, Changes(db));
     }
 
-    private void Publish(DbContext? context)
+    /// <summary>The events of the save that just ran, as a step to run once it is committed (<see cref="AfterCommit"/>); null when none.</summary>
+    private Func<CancellationToken, ValueTask>? Take(DbContext context)
     {
-        if (context is null || !_pending.TryGetValue(context, out var events)) return;
+        if (!_pending.TryGetValue(context, out var events)) return null;
         _pending.Remove(context);
-        foreach (var e in events) bus.Publish(e);
+        return _ =>
+        {
+            foreach (var e in events) bus.Publish(e);
+            return ValueTask.CompletedTask;
+        };
     }
 
     /// <summary>A UserChanged per user with new history rows, and a ContentChanged per world, group or avatar written.</summary>

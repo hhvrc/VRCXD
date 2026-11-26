@@ -31,6 +31,14 @@ public static class AccountError
     public static VrcxProblem NoAccounts => new("Account.NoAccounts", "No VRChat account is logged into this server", HttpStatusCode.Conflict);
 }
 
+public static class WebhookError
+{
+    public static VrcxProblem InvalidUrl(string detail) => new("Webhook.InvalidUrl", "The webhook address is not one the server will post to", HttpStatusCode.BadRequest, detail);
+    public static VrcxProblem UnknownFormat => new("Webhook.UnknownFormat", "The webhook format must be discord or plain", HttpStatusCode.BadRequest);
+    public static VrcxProblem NotConfigured => new("Webhook.NotConfigured", "No webhook address is saved for this account", HttpStatusCode.Conflict);
+    public static VrcxProblem Unreadable => new("Webhook.Unreadable", "The saved webhook address cannot be decrypted with the server's current keys; enter it again", HttpStatusCode.Conflict);
+}
+
 public static class UserError
 {
     public static VrcxProblem UserNotFound => new("User.NotFound", "User not found", HttpStatusCode.NotFound);
@@ -90,4 +98,20 @@ public static class LegacyImportError
     public static VrcxProblem NoSpace(long free) => new("LegacyImport.NoSpace", "There is not enough free disk space on the server for the file", HttpStatusCode.InsufficientStorage, $"{free} bytes are free");
     public static VrcxProblem NotSqlite => new("LegacyImport.NotSqlite", "That is not an SQLite database; pick VRCX.sqlite3", HttpStatusCode.UnsupportedMediaType);
     public static VrcxProblem PastTheEnd => new("LegacyImport.PastTheEnd", "More was sent than the file's size", HttpStatusCode.BadRequest);
+}
+
+public static class ActivityError
+{
+    public static VrcxProblem BadTimeWindow(string detail) => new("Activity.BadTimeWindow", "That is not a period the server understands", HttpStatusCode.BadRequest, detail);
+    public static VrcxProblem BadArgument(string detail) => new("Activity.BadArgument", "An argument has a value the server does not take", HttpStatusCode.BadRequest, detail);
+}
+
+public static class NotificationSettingsError
+{
+    public static VrcxProblem Invalid(string detail) => new("NotificationSettings.Invalid", "The notification settings cannot be saved as they are", HttpStatusCode.BadRequest, detail);
+}
+
+public static class StatusAutomationError
+{
+    public static VrcxProblem Invalid(string detail) => new("StatusAutomation.Invalid", "The status rules cannot be saved as they are", HttpStatusCode.BadRequest, detail);
 }

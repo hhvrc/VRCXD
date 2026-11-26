@@ -14,6 +14,7 @@ and Redis) against a fake VRChat. Every test gets its own world:
 | `LiveClient` (`app.ConnectLiveAsync`) | A browser's live connection on `/1/ws`. `WaitForAsync<T>(match)` awaits a `ServerEvent` payload; `AssertNoneAsync<T>` proves one did not come. |
 | `ScenarioClock` (`app.Time`) | The server's `TimeProvider`: wall clock plus an offset the test moves with `Advance`. |
 | `SyncTracker` (`app.Syncs`) | Counts friend and full syncs. A login through `app.Api` returns only after the full sync it starts in the background has finished, so tests never race it. |
+| `FakeWebhookReceiver` (`app.Webhooks`) | Where the owner's webhooks end: the handler behind the server's `webhooks` HTTP client and its name resolver. Records every POST (`Received`, `WaitForEventAsync`), answers 204 unless `AnswerNext` says otherwise, and resolves every host name to a public documentation address unless `Resolve(host, addresses)` points it elsewhere. |
 | `CapturedLogs` (`app.Logs`) | Everything the server logged. `VRCX_TEST_LOG=1` echoes it to the console. |
 
 ```csharp
@@ -48,6 +49,13 @@ and `app.Sql` to count the SQL round trips a flow makes:
 var trips = await app.Sql.CountAsync(() => app.Jobs.FriendSyncAsync());
 await Assert.That(trips).IsLessThanOrEqualTo(16).Because(app.Sql.Describe());
 ```
+
+The notification router's loop is a hosted service too, so a scenario runs it by hand:
+`await app.Jobs.NotificationsAsync()` decides and delivers everything published since the last
+pass and returns what went where. The PC's side is `pc.NextNotificationAsync()` and
+`pc.NextWristFeedAsync()`, a page's is `live.WaitForAsync<BrowserNotification>()`, and the
+webhook's is `app.Webhooks`. Call it once after `LoginAsync` when a test's own pass should hold
+only what the test did.
 
 `QueryCountTests` bounds the syncs and game-log batches this way, and `VrchatRequestBudgetTests`
 pins how often flows call VRChat (`app.Vrchat.CountOf`, `AssertNotCalled`).

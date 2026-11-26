@@ -60,6 +60,23 @@ public interface IAccountSessionManager
     Task<AutoLoginOutcome> AutoLoginAsync(string accountId, CancellationToken ct);
 }
 
+/// <summary>
+/// What happens to an account's session, raised by the session manager for whoever reports it to
+/// the owner (<c>Features/Accounts/SessionAlerts</c>). The manager decides nothing about that
+/// itself. Implementations must not throw and must not hold the caller up.
+/// </summary>
+public interface ISessionEvents
+{
+    /// <summary>VRChat ended the session (a confirmed 401); an automatic login is about to start.</summary>
+    Task LostAsync(string accountId, DateTimeOffset lostAt, CancellationToken cancellationToken);
+    /// <summary>An automatic login for a lost session answered; <paramref name="nextAt"/> is when the next one is due, null when none will be made.</summary>
+    Task AutoLoginTriedAsync(string accountId, AutoLoginOutcome outcome, DateTimeOffset? nextAt, CancellationToken cancellationToken);
+    /// <summary>A lost session is back, by an automatic login or someone's own.</summary>
+    Task RestoredAsync(string accountId, CancellationToken cancellationToken);
+    /// <summary>The account was logged out while its session was lost: nobody is waiting for it any more.</summary>
+    Task LoggedOutAsync(string accountId, CancellationToken cancellationToken);
+}
+
 public enum AutoLoginOutcome
 {
     /// <summary>One is already running for the account.</summary>
@@ -85,6 +102,7 @@ public sealed class AccountSessionManager(
     ILiveEventBus bus,
     Microsoft.AspNetCore.DataProtection.IDataProtectionProvider protection,
     SavedCredentialStore credentials,
+    ISessionEvents events,
     TimeProvider time,
     ILogger<AccountSessionManager> logger) : IAccountSessionManager, IDisposable
 {
@@ -95,7 +113,46 @@ public sealed class AccountSessionManager(
     private const string EncryptedPrefix = "dp1:";
 
     private readonly ConcurrentDictionary<string, VrchatApiClient> _byAccount = new();
-    private readonly ConcurrentDictionary<string, VrchatApiClient> _pending = new();
+
+    /// <summary>A login waiting for its second step, with the client that holds its half-made session.</summary>
+    private sealed record PendingLogin(VrchatApiClient Client, DateTimeOffset ExpiresAt, string? DeviceCode = null);
+
+    private readonly ConcurrentDictionary<string, PendingLogin> _pending = new();
+
+    /// <summary>
+    /// How long a login may wait for its 2FA code. Nothing else ends one whose page was closed, and
+    /// each holds a client with its connections. The same hour the saved-password store keeps the
+    /// password of such a login for (<see cref="SavedCredentialStore.Hold"/>).
+    /// </summary>
+    public static readonly TimeSpan TwoFactorWait = TimeSpan.FromHours(1);
+
+    /// <summary>How many logins wait for their second step, for tests.</summary>
+    public int PendingLoginCount => _pending.Count;
+
+    private string AddPending(VrchatApiClient client, TimeSpan wait, string? deviceCode = null)
+    {
+        DropExpiredPending();
+        var pendingId = Guid.NewGuid().ToString("N");
+        _pending[pendingId] = new PendingLogin(client, time.GetUtcNow() + wait, deviceCode);
+        return pendingId;
+    }
+
+    /// <summary>The waiting login, or null when there is none or its time is up (it is dropped then).</summary>
+    private PendingLogin? FindPending(string pendingId)
+    {
+        if (!_pending.TryGetValue(pendingId, out var pending)) return null;
+        if (pending.ExpiresAt > time.GetUtcNow()) return pending;
+        AbandonPending(pendingId);
+        return null;
+    }
+
+    /// <summary>Run whenever a login starts waiting, so the ones nobody came back to cannot pile up.</summary>
+    private void DropExpiredPending()
+    {
+        var now = time.GetUtcNow();
+        foreach (var (id, pending) in _pending)
+            if (pending.ExpiresAt <= now) AbandonPending(id);
+    }
 
     public IReadOnlyCollection<string> ActiveAccountIds => _byAccount.Keys.ToList();
 
@@ -129,9 +186,7 @@ public sealed class AccountSessionManager(
                 await AdoptAsync(client, ok.User, username, ct, autoLogin);
                 return new LoginOutcome.LoggedIn(ok.User.Id, ok.User.DisplayName);
             case LoginResult.RequiresTwoFactor twoFactor:
-                var pendingId = Guid.NewGuid().ToString("N");
-                _pending[pendingId] = client;
-                return new LoginOutcome.NeedsTwoFactor(pendingId, twoFactor.Methods);
+                return new LoginOutcome.NeedsTwoFactor(AddPending(client, TwoFactorWait), twoFactor.Methods);
             case LoginResult.InvalidCredentials bad:
                 client.Dispose();
                 return new LoginOutcome.Rejected(bad.Message ?? "Invalid username or password");
@@ -143,7 +198,7 @@ public sealed class AccountSessionManager(
 
     public async Task<LoginOutcome> CompleteTwoFactorAsync(string pendingId, TwoFactorMethod method, string code, CancellationToken ct)
     {
-        if (!_pending.TryGetValue(pendingId, out var client))
+        if (FindPending(pendingId) is not { Client: var client })
             return new LoginOutcome.UnknownAttempt();
 
         if (!await client.VerifyTwoFactorAsync(method, code, ct))
@@ -158,8 +213,6 @@ public sealed class AccountSessionManager(
         return new LoginOutcome.LoggedIn(user.Id, user.DisplayName);
     }
 
-    private readonly ConcurrentDictionary<string, string> _deviceCodes = new();
-
     public async Task<(string PendingId, DeviceCodeGrant Code)> StartDeviceLoginAsync(CancellationToken ct)
     {
         var client = clientFactory.Create();
@@ -173,21 +226,26 @@ public sealed class AccountSessionManager(
             client.Dispose();
             throw;
         }
-        var pendingId = Guid.NewGuid().ToString("N");
-        _pending[pendingId] = client;
-        _deviceCodes[pendingId] = code.DeviceCode;
-        return (pendingId, code);
+        // The address is shown as a QR code for a phone that is signed in to VRChat to open and
+        // approve: it is only handed on when it is VRChat's own, so nothing that answered in
+        // VRChat's place can send that phone elsewhere.
+        if (!DeviceCodeGrant.IsTrustedVerificationUrl(code.VerificationUrlComplete, client.Endpoint))
+        {
+            client.Dispose();
+            throw new VrchatApiException(HttpStatusCode.BadGateway, "POST", "auth/device/code", "VRChat answered a QR login address that is not an https address on its own site");
+        }
+        code = code.WithSaneTimes();
+        return (AddPending(client, TimeSpan.FromSeconds(code.ExpiresIn), code.DeviceCode), code);
     }
 
     public async Task<LoginOutcome> PollDeviceLoginAsync(string pendingId, CancellationToken ct)
     {
-        if (!_pending.TryGetValue(pendingId, out var client) || !_deviceCodes.TryGetValue(pendingId, out var deviceCode))
+        if (FindPending(pendingId) is not { Client: var client, DeviceCode: { } deviceCode })
             return new LoginOutcome.UnknownAttempt();
         if (!await client.PollDeviceLoginAsync(deviceCode, ct)) return new LoginOutcome.Pending();
 
         var user = await client.GetCurrentUserAsync(ct);
         _pending.TryRemove(pendingId, out _);
-        _deviceCodes.TryRemove(pendingId, out _);
         await AdoptAsync(client, user, null, ct);
         return new LoginOutcome.LoggedIn(user.Id, user.DisplayName);
     }
@@ -200,8 +258,7 @@ public sealed class AccountSessionManager(
 
     public void AbandonPending(string pendingId)
     {
-        _deviceCodes.TryRemove(pendingId, out _);
-        if (_pending.TryRemove(pendingId, out var client)) client.Dispose();
+        if (_pending.TryRemove(pendingId, out var pending)) pending.Client.Dispose();
     }
 
     private async Task AdoptAsync(VrchatApiClient client, CurrentUser user, string? username, CancellationToken ct, string autoLogin = "")
@@ -217,8 +274,10 @@ public sealed class AccountSessionManager(
             account = new Account { UserId = user.Id, LoggedInAt = DateTimeOffset.UtcNow };
             db.Accounts.Add(account);
         }
+        var wasLost = account.SessionLostAt is not null;
         account.Username = username ?? account.Username ?? user.Username;
         account.SessionValid = true;
+        account.SessionLostAt = null;
         account.LoggedInAt = DateTimeOffset.UtcNow;
         account.Cookies = Snapshot(client.Cookies);
         account.ApiEndpoint = client.Endpoint.IsDefault ? null : client.Endpoint.Api.ToString();
@@ -226,6 +285,7 @@ public sealed class AccountSessionManager(
         await db.SaveChangesAsync(ct);
         logger.LogInformation("VRChat session for {DisplayName} ({UserId}) is live", user.DisplayName, user.Id);
         bus.Publish(LiveEvents.Account(user.Id, user.DisplayName, true, autoLogin));
+        if (wasLost) await events.RestoredAsync(user.Id, ct);
     }
 
     // ---- persistence ------------------------------------------------------
@@ -243,6 +303,7 @@ public sealed class AccountSessionManager(
     public async Task<int> ResumeAllAsync(CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await ResumeLostSessionsAsync(db, ct);
         var accounts = await db.Accounts.AsNoTracking().Where(a => a.SessionValid).ToListAsync(ct);
         var resumed = 0;
         foreach (var account in accounts)
@@ -300,18 +361,57 @@ public sealed class AccountSessionManager(
             }
         }
         if (_byAccount.TryRemove(accountId, out var client)) client.Dispose();
+        var lostAt = time.GetUtcNow();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await db.Accounts.Where(a => a.UserId == accountId)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.SessionValid, false), ct);
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.SessionValid, false).SetProperty(a => a.SessionLostAt, lostAt), ct);
         logger.LogWarning("VRChat session for {AccountId} is no longer valid - log in again", accountId);
         bus.Publish(LiveEvents.Account(accountId, "", false));
+        await events.LostAsync(accountId, lostAt, ct);
         // As the original's 401 handler: try the saved password, off the caller's request.
+        StartAutoLogin(accountId);
+    }
+
+    /// <summary>
+    /// How long to wait before each further automatic login after one that did not get an answer
+    /// about the password: a minute, ten minutes, then every hour for as long as it takes.
+    /// </summary>
+    /// <remarks>Settable, on the one server, so a test need not wait.</remarks>
+    public IReadOnlyList<TimeSpan> AutoLoginRetryLadder { get; set; } = [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(10), TimeSpan.FromHours(1)];
+
+    private readonly ConcurrentDictionary<string, byte> _autoLoginRetrying = new();
+
+    /// <summary>
+    /// Logs in again with the saved password, in the background, until VRChat answers about the
+    /// password itself. The original tries once and leaves the rest to the person at the desk; a
+    /// server nobody is looking at would stop collecting for good because VRChat was unreachable
+    /// for a minute. Only an answer that more tries cannot change ends it: the password refused, a
+    /// 2FA code wanted, or no usable saved password. Everything else (no network, VRChat down, a
+    /// rate limit, the original's three-an-hour cap) is tried again down the ladder.
+    /// </summary>
+    private void StartAutoLogin(string accountId)
+    {
+        if (!_autoLoginRetrying.TryAdd(accountId, 0)) return;
         var stopping = _stopping.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                await AutoLoginAsync(accountId, stopping);
+                for (var attempt = 0; ; attempt++)
+                {
+                    // Busy is someone's own try of the saved password (the Log in again button): if
+                    // that one fails too, this is still what tries again.
+                    var outcome = await AutoLoginAsync(accountId, stopping);
+                    var ladder = AutoLoginRetryLadder;
+                    var wait = ladder[Math.Min(attempt, ladder.Count - 1)];
+                    var again = outcome is AutoLoginOutcome.Failed or AutoLoginOutcome.TooManyAttempts or AutoLoginOutcome.Busy;
+                    await events.AutoLoginTriedAsync(accountId, outcome, again ? time.GetUtcNow() + wait : null, stopping);
+                    if (!again) return;
+                    logger.LogWarning("Automatic login for {AccountId} got no answer about the password ({Outcome}); trying again in {Wait}", accountId, outcome, wait);
+                    await Task.Delay(wait, time, stopping);
+                    // Someone logged in meanwhile, or logged the account out.
+                    if (_byAccount.ContainsKey(accountId) || !await SessionWasLostAsync(accountId, stopping)) return;
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !stopping.IsCancellationRequested)
             {
@@ -321,7 +421,34 @@ public sealed class AccountSessionManager(
             {
                 // Shutting down.
             }
+            finally
+            {
+                _autoLoginRetrying.TryRemove(accountId, out _);
+            }
         }, CancellationToken.None);
+    }
+
+    /// <summary>Whether the account's session ended on VRChat's side and has not been logged in or out since.</summary>
+    private async Task<bool> SessionWasLostAsync(string accountId, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.Accounts.AnyAsync(a => a.UserId == accountId && !a.SessionValid && a.SessionLostAt != null, ct);
+    }
+
+    private int _lostSessionsResumed;
+
+    /// <summary>
+    /// After a restart: the accounts whose session was lost before it are logged in again too, so
+    /// a restart during an outage does not end the retries.
+    /// </summary>
+    private async Task ResumeLostSessionsAsync(VrcxContext db, CancellationToken ct)
+    {
+        if (Volatile.Read(ref _lostSessionsResumed) == 1) return;
+        var lost = await db.Accounts.AsNoTracking().Where(a => !a.SessionValid && a.SessionLostAt != null).Select(a => a.UserId).ToListAsync(ct);
+        foreach (var accountId in lost)
+            if (await credentials.FindAsync(accountId, ct) is not null) StartAutoLogin(accountId);
+        // Only once it has worked: a database that was not up yet at the first try is asked again.
+        Volatile.Write(ref _lostSessionsResumed, 1);
     }
 
     private readonly ConcurrentDictionary<string, byte> _autoLoggingIn = new();
@@ -439,9 +566,12 @@ public sealed class AccountSessionManager(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var account = await db.Accounts.FindAsync([accountId], ct);
         if (account is null) return;
+        var wasLost = account.SessionLostAt is not null;
         account.SessionValid = false;
+        account.SessionLostAt = null;
         account.Cookies = [];
         await db.SaveChangesAsync(ct);
+        if (wasLost) await events.LoggedOutAsync(accountId, ct);
     }
 
     /// <summary>A stored cookie value in clear; one stored before encryption is read as it is.</summary>
@@ -464,7 +594,7 @@ public sealed class AccountSessionManager(
     {
         _stopping.Cancel();
         foreach (var client in _byAccount.Values) client.Dispose();
-        foreach (var client in _pending.Values) client.Dispose();
+        foreach (var pending in _pending.Values) pending.Client.Dispose();
     }
 }
 

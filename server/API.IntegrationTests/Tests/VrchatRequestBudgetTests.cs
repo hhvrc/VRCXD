@@ -8,6 +8,7 @@ using VRCX.Common.Services;
 using VRCX.Common.Services.Sessions;
 using VRCX.Common.Services.Sync;
 using VRCX.Testing;
+using VRCX.Testing.Desktop;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -291,5 +292,227 @@ public sealed class VrchatRequestBudgetTests
         app.Time.Advance(VrchatReadCache.RefreshMinAge + TimeSpan.FromSeconds(1));
         await app.GetJsonAsync(paths[0]);
         await Assert.That(app.Vrchat.CountOf("GET", $"users/{bob.Id}")).IsEqualTo(2);
+    }
+
+    // ---- friend presence -----------------------------------------------------
+
+    // The 5-minute refresh reads VRChat's own online/active id lists from the getCurrentUser it makes
+    // anyway. A friend is asked about only when those lists and the stored state disagree; the
+    // pipeline's own contradictions and a reconnect are pinned in FriendPresenceTests.
+    [Test]
+    public async Task The_five_minute_refresh_asks_about_no_friend_while_the_lists_agree_with_what_is_stored()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var online = app.Vrchat.Friend("usr_budget_online", "Online", u => u.OnlineAt("wrld_budget:1~region(eu)"));
+        var offline = app.Vrchat.Friend("usr_budget_offline", "Offline");
+        await app.LoginAsync();
+        var before = app.Vrchat.Calls.Count;
+
+        await app.Jobs.FriendSyncAsync();
+        await app.Jobs.FriendSyncAsync();
+
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{online.Id}")).IsEqualTo(0);
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{offline.Id}")).IsEqualTo(0);
+        // One getCurrentUser per refresh and nothing else.
+        await Assert.That(app.Vrchat.Calls.Count - before).IsEqualTo(2);
+    }
+
+    // VRChat's lists and its own record of a friend can disagree for as long as they like.
+    [Test]
+    public async Task A_friend_the_lists_call_online_and_their_record_does_not_is_asked_about_once()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var bob = app.Vrchat.Friend("usr_budget_bob", "Bob");
+        await app.LoginAsync();
+        var record = bob.Json.DeepClone().ToJsonString();
+        app.Vrchat.Json("GET", $"users/{bob.Id}", record);
+        bob.OnlineAt("wrld_budget:1~region(eu)");
+
+        for (var i = 0; i < 3; i++)
+        {
+            app.Time.Advance(AccountSyncService.RefetchThrottle + TimeSpan.FromSeconds(1));
+            await app.Jobs.FriendSyncAsync();
+        }
+
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{bob.Id}")).IsEqualTo(1);
+    }
+
+    // A socket that keeps dropping reconnects faster than the friend list can be read.
+    [Test]
+    public async Task Reconnects_while_the_friend_list_is_being_read_cost_one_more_read_not_one_each()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_budget_alice", "Alice");
+        await app.LoginAsync();
+        var before = app.Vrchat.CountOf("GET", "auth/user");
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => app.Pipeline.ReconnectedAsync()));
+
+        // One getCurrentUser per friend list read: the one under way and at most one more after it.
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user") - before).IsLessThanOrEqualTo(2);
+    }
+
+    // ---- status automation by rules ----------------------------------------
+    // The rules write the status with PUT users/{id}, after one GET auth/user to see what VRChat
+    // has. Both are counted: a rule may match for hours, and its conditions may change every second.
+
+    private static int StatusWrites(VrcxScenario app) => app.Vrchat.CountOf("PUT", $"users/{app.AccountId}");
+
+    [Test]
+    public async Task A_status_rule_that_keeps_matching_writes_once()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(configure: u => u.Status("active", "hello"));
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-budget-rules");
+        await pc.GameRunningAsync(true);
+        await StatusAutomationTests.SaveAsync(app, context: [StatusAutomationTests.Rule("in game", "busy", "in game", when: new() { InInstance = true })]);
+        await app.Jobs.StatusRulesAsync();
+        app.Vrchat.ClearRequests();
+
+        await pc.SendLogAsync(GameLog.Location("wrld_budget_rules:1~region(eu)", "Rules"), GameLog.PlayerJoined("Me", app.AccountId));
+        await app.Jobs.StatusRulesAsync();
+        await Assert.That(StatusWrites(app)).IsEqualTo(1);
+
+        // Twenty players come and go, the loop runs after each, and the clock ticks for an hour.
+        for (var i = 0; i < 20; i++)
+        {
+            await pc.SendLogAsync(GameLog.PlayerJoined($"Guest {i}", $"usr_budget_guest{i:D2}"));
+            await app.Jobs.StatusRulesAsync();
+            if (i % 2 == 0) await pc.SendLogAsync(GameLog.PlayerLeft($"Guest {i}", $"usr_budget_guest{i:D2}"));
+            app.Time.Advance(TimeSpan.FromMinutes(3));
+            await app.Jobs.StatusRulesAsync();
+            await app.Jobs.StatusRulesTickAsync();
+        }
+
+        await Assert.That(StatusWrites(app)).IsEqualTo(1);
+        // VRChat is asked what the status is only when a write is due.
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.Requests.Count).IsEqualTo(2);
+    }
+
+    private static async Task<DateTimeOffset?> LastStatusWriteAsync(VrcxScenario app)
+    {
+        await using var db = app.CreateDbContext();
+        return (await db.Accounts.AsNoTracking().SingleAsync(a => a.UserId == app.AccountId)).StatusAutomationState.LastWriteAt;
+    }
+
+    /// <summary>
+    /// One pass of the status rules' loop, held to the spacing by the clock the runner reads and not
+    /// by how long the pass took: a write comes no sooner than the spacing after the write before
+    /// it, and a write is put off only while that spacing has not passed. The scenario clock runs
+    /// with the wall clock, so a count of writes over a number of passes would depend on how fast
+    /// the machine made them. Returns how many writes the pass made.
+    /// </summary>
+    private static async Task<int> SpacedStatusPassAsync(VrcxScenario app)
+    {
+        var spacing = VRCX.Common.Features.StatusAutomation.StatusAutomationRunner.MinWriteSpacing;
+        var last = await LastStatusWriteAsync(app);
+        var writesBefore = StatusWrites(app);
+        // The runner reads the clock after this, so its own reading is later.
+        var before = app.Time.GetUtcNow();
+        var results = await app.Jobs.StatusRulesAsync();
+
+        var written = results.Count(r => r.Outcome == VRCX.Common.Features.StatusAutomation.StatusRunOutcome.Written);
+        await Assert.That(written).IsLessThanOrEqualTo(1);
+        await Assert.That(StatusWrites(app) - writesBefore).IsEqualTo(written);
+        var now = await LastStatusWriteAsync(app);
+        if (written == 1)
+        {
+            await Assert.That(now).IsNotNull();
+            if (last is { } previous) await Assert.That(now!.Value - previous).IsGreaterThanOrEqualTo(spacing);
+        }
+        else await Assert.That(now).IsEqualTo(last);
+        if (results.Any(r => r.Outcome == VRCX.Common.Features.StatusAutomation.StatusRunOutcome.Deferred))
+        {
+            await Assert.That(last).IsNotNull();
+            await Assert.That(before - last!.Value).IsLessThan(spacing);
+        }
+        return written;
+    }
+
+    [Test]
+    public async Task Status_rule_conditions_that_flap_write_no_more_often_than_the_originals_auto_status()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(configure: u => u.Status("active", "hello"));
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-budget-flap");
+        await pc.GameRunningAsync(true);
+        await pc.SendLogAsync(GameLog.Location("wrld_budget_flap:1~region(eu)", "Flap"), GameLog.PlayerJoined("Me", app.AccountId));
+        await StatusAutomationTests.SaveAsync(app, context: [StatusAutomationTests.Rule("company", "ask me", when: new() { MinPlayers = 2 })]);
+        await app.Jobs.StatusRulesAsync();
+        app.Vrchat.ClearRequests();
+        await Assert.That(await LastStatusWriteAsync(app)).IsNull();
+        var spacing = VRCX.Common.Features.StatusAutomation.StatusAutomationRunner.MinWriteSpacing;
+
+        // Someone joins and leaves ten times: the first join is written at once, and nothing else
+        // until the spacing has passed since the write before. Each pass is held to that by the
+        // clock (SpacedStatusPassAsync), so a slow machine that takes longer than the spacing over
+        // these passes is held to the same rule as a fast one that makes them all inside it.
+        var started = app.Time.GetUtcNow();
+        var written = 0;
+        for (var i = 0; i < 10; i++)
+        {
+            await pc.SendLogAsync(GameLog.PlayerJoined("Flapper", "usr_budget_flapper"));
+            written += await SpacedStatusPassAsync(app);
+            if (i == 0) await Assert.That(written).IsEqualTo(1);
+            await pc.SendLogAsync(GameLog.PlayerLeft("Flapper", "usr_budget_flapper"));
+            written += await SpacedStatusPassAsync(app);
+        }
+        await Assert.That(StatusWrites(app)).IsEqualTo(written);
+        await Assert.That(written).IsLessThanOrEqualTo((int)((app.Time.GetUtcNow() - started) / spacing) + 1);
+        // VRChat is asked what the status is only when a write is due.
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user")).IsEqualTo(written);
+
+        // Once the spacing has passed, the write that is due is made and none is put off: back to
+        // what it was, since they left.
+        app.Time.Advance(spacing + TimeSpan.FromSeconds(1));
+        var due = await app.Jobs.StatusRulesAsync();
+        await Assert.That(due.Any(r => r.Outcome == VRCX.Common.Features.StatusAutomation.StatusRunOutcome.Deferred)).IsFalse();
+        written += due.Count(r => r.Outcome == VRCX.Common.Features.StatusAutomation.StatusRunOutcome.Written);
+        await Assert.That(StatusWrites(app)).IsEqualTo(written);
+        // The status changed twice, to "ask me" and back, however the passes fell: an even count.
+        await Assert.That(written % 2).IsEqualTo(0);
+        await Assert.That((string?)app.Vrchat.Me!.Json["status"]).IsEqualTo("active");
+
+        // Flapping on for a minute of real play, one pass of the loop a second: never more than
+        // one write per spacing, and the writes do go on.
+        var before = StatusWrites(app);
+        started = app.Time.GetUtcNow();
+        for (var second = 0; second < 30; second++)
+        {
+            app.Time.Advance(TimeSpan.FromSeconds(1));
+            await pc.SendLogAsync(second % 2 == 0 ? GameLog.PlayerJoined("Flapper", "usr_budget_flapper") : GameLog.PlayerLeft("Flapper", "usr_budget_flapper"));
+            await SpacedStatusPassAsync(app);
+        }
+        await Assert.That(StatusWrites(app) - before).IsGreaterThanOrEqualTo(1);
+        await Assert.That(StatusWrites(app) - before).IsLessThanOrEqualTo((int)((app.Time.GetUtcNow() - started) / spacing) + 1);
+    }
+
+    [Test]
+    public async Task A_time_rule_writes_at_its_start_and_at_its_end_only()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(configure: u => u.Status("active", "hello"));
+        await app.LoginAsync();
+        await StatusAutomationTests.SaveAsync(app, time: [StatusAutomationTests.Rule("hour", "busy", "for an hour", when: StatusAutomationTests.WindowInTenMinutes(app))]);
+        await app.Jobs.StatusRulesAsync();
+        app.Vrchat.ClearRequests();
+
+        // Two hours of the minute's tick, across the window's start and its end.
+        var written = 0;
+        for (var minute = 0; minute < 120; minute++)
+        {
+            app.Time.Advance(TimeSpan.FromMinutes(1));
+            written += await app.Jobs.StatusRulesTickAsync();
+            await app.Jobs.StatusRulesAsync();
+        }
+
+        await Assert.That(written).IsEqualTo(2);
+        await Assert.That(StatusWrites(app)).IsEqualTo(2);
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user")).IsEqualTo(2);
+        await Assert.That((string?)app.Vrchat.Me!.Json["status"]).IsEqualTo("active");
+        await Assert.That((string?)app.Vrchat.Me.Json["statusDescription"]).IsEqualTo("hello");
     }
 }

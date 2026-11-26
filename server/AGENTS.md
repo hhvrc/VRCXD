@@ -70,7 +70,8 @@ is where its code lives.
 ## Rules
 
 - Build in Debug before you finish: `dotnet build VRCXBackend.slnx`. Debug treats warnings as
-  errors; Release, which CI builds, does not, so a Release-only build misses them.
+  errors, and so does CI's Release build (by a switch in `server.yml`); a plain local Release
+  build does not.
 - Keep `.cs` files CRLF. If you write them with a script, convert with `unix2dos` or write `\r\n`.
 - Every VRChat call must be visible in a test. Arrange with `app.Vrchat` and assert with
   `AssertCalled`, `AssertNotCalled`, `CountOf` or `Calls`. A flow that could repeat a call

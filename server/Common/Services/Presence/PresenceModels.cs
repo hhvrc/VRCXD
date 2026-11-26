@@ -73,6 +73,10 @@ public sealed class PresenceUnitOfWork
     /// <summary>Who this unit of work changed presence for and has not flushed yet (FriendWriter reads it before the save).</summary>
     public IReadOnlyCollection<string> ChangedUserIds => _changed.Keys;
 
+    /// <summary>The instances those users were in before and are in now: where someone's presence came or went.</summary>
+    public IReadOnlyCollection<string> ChangedInstanceLocations =>
+        [.. _changed.Values.Concat(_changed.Keys.Select(id => _seen.GetValueOrDefault(id)?.CurrentInstanceLocation)).OfType<string>().Distinct(StringComparer.Ordinal)];
+
     public IReadOnlyList<PresenceWrite> TakeChanges()
     {
         if (_changed.Count == 0) return [];

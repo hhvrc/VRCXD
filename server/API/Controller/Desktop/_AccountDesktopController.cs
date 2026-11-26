@@ -9,7 +9,7 @@ namespace VRCX.API.Controller.Desktop;
 
 /// <summary>
 /// The agent on the PC an account plays on, and the game there: what it relays (screenshots, the
-/// cache, VRChat's config and registry, notifications, the wrist feed, the named pipe), launching
+/// cache, VRChat's config and registry, the named pipe), launching
 /// and joining, the Photon lobby, and the custom tags programs on the PC set. Finding the agent
 /// and what this server keeps for it are Common/Features/Desktop. The routes stay under
 /// /accounts, where they were while they were part of the accounts controller.

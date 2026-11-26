@@ -315,6 +315,7 @@ message TopicSnapshot {
         FriendsSnapshot friends = 10;
         NotificationsSnapshot notifications = 11;
         LegacyImportUpdate legacy_import = 12;
+        CurrentInstanceSnapshot current_instance = 13;
     }
 }
 
@@ -326,6 +327,7 @@ message TopicDelta {
         FriendsDelta friends = 10;
         NotificationsDelta notifications = 11;
         LegacyImportUpdate legacy_import = 12;
+        CurrentInstanceDelta current_instance = 13;
     }
 }
 
@@ -436,6 +438,83 @@ message FriendEntry {
     uint32 name_hue = 21;
     string icon_frame = 22;
     string profile_effect = 23;
+}
+
+// ---- topic "current_instance": the instance the account's game is in and everyone in it, as
+// GET /1/accounts/{id}/player-list returns it (the original's currentInstanceWorld and
+// currentInstanceUsersData) ----
+
+message CurrentInstanceSnapshot {
+    CurrentInstance instance = 1;
+    // In the order they joined, then by user id.
+    repeated CurrentInstancePlayer players = 2;
+}
+
+// What changed since the message before. The account entering another instance, or leaving the
+// game, is a delta like any other: the new instance, the players who are not in it removed and the
+// ones who are upserted.
+message CurrentInstanceDelta {
+    // The instance as it is now, whole, when anything about it changed (another instance, none, or
+    // the same one with its world's record or the account's home changed). Unset: as before.
+    CurrentInstance instance = 1;
+    // Whole rows: an upsert replaces the player's row (or adds it), a removal drops it (they left).
+    repeated CurrentInstancePlayer upserts = 2;
+    repeated string removed_user_ids = 3;
+}
+
+// Where the account is. Strings are empty and timestamps unset when unknown.
+message CurrentInstance {
+    // The instance's location tag; empty when the account is not in an instance.
+    string location = 1;
+    // When the account entered it.
+    google.protobuf.Timestamp joined_at = 2;
+    // The world's record as stored; unset when the server has none or the account is in no instance.
+    CurrentInstanceWorld world = 3;
+}
+
+message CurrentInstanceWorld {
+    string id = 1;
+    string name = 2;
+    string description = 3;
+    string author_id = 4;
+    string author_name = 5;
+    string image_url = 6;
+    string thumbnail_image_url = 7;
+    string release_status = 8;
+    repeated string tags = 9;
+    repeated string platforms = 10;
+    optional uint32 capacity = 11;
+    optional uint32 recommended_capacity = 12;
+    google.protobuf.Timestamp created_at = 13;
+    google.protobuf.Timestamp updated_at = 14;
+    // The account's home world.
+    bool is_home = 15;
+}
+
+// One player in the instance: their profile as stored, their platform from Redis, and what the
+// account keeps on them. Strings are empty when unknown.
+message CurrentInstancePlayer {
+    string user_id = 1;
+    string display_name = 2;
+    // When they joined the instance.
+    google.protobuf.Timestamp joined_at = 3;
+    string trust_level = 4;
+    repeated string tags = 5;
+    string developer_type = 6;
+    string status = 7;
+    string status_description = 8;
+    string thumbnail_image_url = 9;
+    repeated string bio_links = 10;
+    // The account's VRChat note on them.
+    string note = 11;
+    // VRCXD's memo on them.
+    string memo = 12;
+    string platform = 13;
+    bool is_friend = 14;
+    bool is_blocked = 15;
+    bool is_muted = 16;
+    bool is_avatar_interaction_disabled = 17;
+    bool age_verified = 18;
 }
 
 // ---- topic "legacy_import": the original VRCX database uploaded on the Settings page, as
@@ -709,6 +788,7 @@ message CropPrints {
 }
 
 // A notification on the PC: the desktop toast (DesktopNotification), XSOverlay and OVR Toolkit.
+// The server's notification router decides it and sends it with no request_id.
 message ShowNotification {
     string title = 1;
     string body = 2;
@@ -834,7 +914,8 @@ message HudTimeout {
 }
 
 // The wrist overlay's feed (the original's wristFeedUpdate): the newest rows first, already passed
-// through the wrist feed filters, with how the overlay is drawn.
+// through the wrist feed filters, with how the overlay is drawn. The server's notification router
+// keeps it and sends it whenever a row or the bottom bar changes, with no request_id.
 message WristFeed {
     repeated WristRow rows = 1;
     // VRCX_vrBackgroundEnabled: a dark panel behind the feed.
@@ -853,7 +934,7 @@ message WristFeed {
     // minimalFeed: the bottom bar without its labels.
     bool minimal = 9;
     uint32 online_friends = 10;
-    // The bottom bar's labels in the page's language: Timer, Players, CPU, Online.
+    // The bottom bar's labels: Timer, Players, CPU, Online.
     string timer_label = 11;
     string players_label = 12;
     string cpu_label = 13;
@@ -863,7 +944,7 @@ message WristFeed {
 }
 
 message WristRow {
-    // HH:MM, in the browser's locale.
+    // HH:MM in the PC's own time zone (ClientHello.utc_offset_minutes), or hh:MM AM/PM with hour12.
     string time = 1;
     string name = 2;
     string text = 3;
@@ -901,7 +982,26 @@ message ServerEvent {
         AgentAlert agent_alert = 25;
         PhotonUpdated photon = 26;
         NowPlayingSpec now_playing_spec = 27;
+        BrowserNotification browser_notification = 28;
     }
+}
+
+// A notification the server decided the account's open pages show or speak: the browser and
+// text-to-speech channels of the notification router. The page renders it and decides nothing.
+message BrowserNotification {
+    string account_id = 1;
+    // The original's entry type (OnPlayerJoined, invite, group.queueReady, ...).
+    string kind = 2;
+    string title = 3;
+    string body = 4;
+    // The picture to show with the toast, or empty.
+    string image_url = 5;
+    // Show the title and body as a toast.
+    bool toast = 6;
+    // Not empty: speak this line.
+    string speech = 7;
+    // Play the chime of a queued instance being ready.
+    bool chime = 8;
 }
 
 // The PC's Photon lobby changed: pages showing it fetch it again. Notys carries what the original
@@ -1063,6 +1163,9 @@ message FriendshipChanged {
     // true = friendship opened, false = ended.
     bool is_friend = 4;
     uint32 friend_number = 5;
+    // The account's friend list as it was first read: a friend the server had not listed yet, not
+    // a friendship that just began. Not announced as a new friend.
+    bool initial = 6;
 }
 
 message NotificationReceived {
@@ -1085,6 +1188,9 @@ message InstanceVisitChanged {
     bool joined = 5;
     // pipeline, game_log, api
     string source = 6;
+    // For a game_log visit: the account whose game logged it. Empty when the PC's log has not
+    // named an account yet.
+    string account_id = 7;
 }
 
 // An account logged in, was resumed, or lost its session.

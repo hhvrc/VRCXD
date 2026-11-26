@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -212,5 +213,56 @@ public sealed class NotificationsTopicTests
         await live.UnsubscribeAsync(1);
         await live.PingAsync();
         await Assert.That(topic.FeedCount).IsEqualTo(0);
+    }
+
+    // The commit hooks run when SaveChanges returns, which inside an explicit transaction is before
+    // the commit: the topic read the old row through its own connection, sent nothing, and was not
+    // told again when the transaction committed. And a rollback had already been announced.
+    [Test]
+    public async Task A_change_saved_inside_a_transaction_is_announced_when_it_commits_and_not_when_it_rolls_back()
+    {
+        var (app, _, invite) = await StartAsync();
+        await using var __ = app;
+        await using var live = await app.ConnectLiveAsync();
+        await live.SubscribeSnapshotAsync(1, "notifications", app.AccountId);
+
+        await using (var db = app.CreateDbContext())
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            (await db.Notifications.SingleAsync(n => n.Id == invite.Id)).Seen = true;
+            await db.SaveChangesAsync();
+            await transaction.RollbackAsync();
+        }
+        await live.AssertNoDeltaAsync(1, Quiet);
+
+        await using (var db = app.CreateDbContext())
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            (await db.Notifications.SingleAsync(n => n.Id == invite.Id)).Seen = true;
+            await db.SaveChangesAsync();
+            // Longer than the topic waits before it reads: told at the save, it would read now and find nothing changed.
+            await Task.Delay(Quiet);
+            await Assert.That(live.Deltas(1)).IsEmpty();
+            await transaction.CommitAsync();
+        }
+        var seen = await live.DeltaAsync(1);
+        await Assert.That(seen.Notifications.Upserts.Single().Id).IsEqualTo(invite.Id);
+        await Assert.That(seen.Notifications.Upserts.Single().Seen).IsTrue();
+
+        // A transaction left without a commit or a rollback leaves nothing behind for the next one
+        // on the same pooled context to announce.
+        await using (var db = app.CreateDbContext())
+        {
+            var transaction = await db.Database.BeginTransactionAsync();
+            (await db.Notifications.SingleAsync(n => n.Id == invite.Id)).Hidden = true;
+            await db.SaveChangesAsync();
+            await transaction.DisposeAsync();
+        }
+        await using (var db = app.CreateDbContext())
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await transaction.CommitAsync();
+        }
+        await live.AssertNoDeltaAsync(1, Quiet, d => d.Rev > seen.Rev);
     }
 }

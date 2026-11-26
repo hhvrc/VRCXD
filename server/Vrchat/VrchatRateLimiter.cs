@@ -32,11 +32,33 @@ public sealed class VrchatRateLimiter
 
     public IReadOnlyList<Window> Windows => _windows;
 
+    private readonly Lock _heldLock = new();
+    private DateTimeOffset _heldUntil = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// VRChat refused one of these requests with a 429: none of them goes out for
+    /// <paramref name="backoff"/> (longer if an earlier hold outlasts it). The original backs off
+    /// only the refused request, on one PC with one account; here every account's pages queue on
+    /// this limiter, and the ones behind would be refused the same way.
+    /// </summary>
+    public void Hold(TimeSpan backoff)
+    {
+        if (backoff <= TimeSpan.Zero) return;
+        var until = _time.GetUtcNow() + backoff;
+        lock (_heldLock)
+        {
+            if (until > _heldUntil) _heldUntil = until;
+        }
+    }
+
+    private TimeSpan HeldFor(DateTimeOffset now)
+    {
+        lock (_heldLock) return _heldUntil - now;
+    }
+
     /// <summary>Returns once a request may go out, having taken one slot from every window.</summary>
     public async Task AcquireAsync(CancellationToken ct = default)
     {
-        if (_windows.Length == 0) return;
-
         await _gate.WaitAsync(ct);
         try
         {
@@ -44,9 +66,10 @@ public sealed class VrchatRateLimiter
             {
                 var now = _time.GetUtcNow();
                 var wait = NextSlotDelay(now);
+                if (HeldFor(now) is var held && held > wait) wait = held;
                 if (wait <= TimeSpan.Zero)
                 {
-                    _stamps.Enqueue(now);
+                    if (_windows.Length > 0) _stamps.Enqueue(now);
                     return;
                 }
                 await Task.Delay(wait, _time, ct);
@@ -61,6 +84,7 @@ public sealed class VrchatRateLimiter
     // Caller holds _gate.
     private TimeSpan NextSlotDelay(DateTimeOffset now)
     {
+        if (_windows.Length == 0) return TimeSpan.Zero;
         while (_stamps.Count > 0 && now - _stamps.Peek() >= _longest) _stamps.Dequeue();
 
         var wait = TimeSpan.Zero;
@@ -105,9 +129,11 @@ public sealed record VrchatRateRule(string Name, Regex Path, VrchatRateLimiter L
 /// The original builds a limiter per run on one PC with one account. Here each pace is one for the
 /// whole process, since VRChat counts per source IP and every account on this server shares one.
 ///
-/// One thing goes beyond the original: when VRChat answers 429 with a Retry-After, nothing is sent
-/// from this server until that time has passed, and the refused request is then sent again. VRChat
-/// refuses by IP, so every account's requests would be refused until then anyway.
+/// Two things go beyond the original, both because VRChat refuses by IP and every account here
+/// shares one. When VRChat answers 429 with a Retry-After, nothing is sent from this server until
+/// that time has passed, and the refused request is then sent again. And while a refused paced
+/// request backs off, the other requests under the same pace wait with it
+/// (<see cref="VrchatRateLimiter.Hold"/>): they would be refused the same way.
 /// </summary>
 public sealed class VrchatRatePolicy(IReadOnlyList<VrchatRateRule> rules, TimeProvider? time = null)
 {

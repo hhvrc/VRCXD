@@ -152,6 +152,8 @@ public sealed class UserActionsTests
             db.Worlds.Add(new World { Id = "wrld_details", Name = "w", AuthorId = friend, FirstSeenAt = at, UpdatedAt = at });
             db.Instances.Add(new Instance { Location = "wrld_details:1", WorldId = "wrld_details", InstanceId = "1", InstanceName = "1", Type = InstanceAccessType.Public, FirstSeenAt = at });
             db.InstanceVisits.AddRange(
+                // The account was there too: its own game log is what saw the friend.
+                new InstanceVisit { UserId = Account, InstanceLocation = "wrld_details:1", JoinedAt = at, LeftAt = at.AddMinutes(10), Source = VisitSource.GameLog },
                 new InstanceVisit { UserId = friend, InstanceLocation = "wrld_details:1", JoinedAt = at, LeftAt = at.AddMinutes(10), Source = VisitSource.GameLog },
                 new InstanceVisit { UserId = friend, InstanceLocation = "wrld_details:1", JoinedAt = at, LeftAt = at.AddMinutes(10), Source = VisitSource.GameLog },
                 new InstanceVisit { UserId = friend, InstanceLocation = "wrld_details:1", JoinedAt = at.AddHours(1), LeftAt = at.AddHours(2), Source = VisitSource.Pipeline });

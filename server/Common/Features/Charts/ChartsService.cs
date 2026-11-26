@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.GameLog;
 using VRCX.Common.Services;
 using VRCX.Common.VrcxDb;
 
@@ -85,8 +86,11 @@ public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory) : IC
             .ToListAsync(ct);
         var locations = own.Select(v => v.InstanceLocation).Distinct().ToList();
 
+        // Everyone's stays there while the account was: another account's PC may have logged the
+        // same instance at another time (GameLogScope).
         var detail = locations.Count == 0 ? [] : await db.InstanceVisits.AsNoTracking()
             .Where(v => v.Source == VisitSource.GameLog && v.LeftAt != null && locations.Contains(v.InstanceLocation))
+            .SeenBy(db.InstanceVisits, accountId)
             .Where(v => (v.JoinedAt >= from && v.JoinedAt <= to) || (v.LeftAt >= from && v.LeftAt <= to))
             .OrderBy(v => v.JoinedAt)
             .Select(v => new { v.Id, v.UserId, v.User.DisplayName, v.InstanceLocation, WorldName = v.Instance.World.Name, v.JoinedAt, LeftAt = v.LeftAt!.Value })

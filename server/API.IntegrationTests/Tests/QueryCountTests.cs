@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using VRCX.Common.Features.Friends;
 using VRCX.Common.Live;
 using VRCX.Common.VrcxDb;
@@ -52,6 +53,23 @@ public sealed class QueryCountTests
 
     private const int MaxFriendSyncTrips = 16;
 
+    // The 5-minute refresh compares every friend's stored state with VRChat's id lists: one read of
+    // the friendships and one of the users who changed, however many friends there are.
+    [Test]
+    public async Task The_five_minute_refresh_of_300_friends_takes_a_bounded_number_of_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var friends = await SeedFriendsAsync(app, 300);
+        await app.LoginAsync();
+        foreach (var friend in friends.Take(150)) friend.Active();
+
+        var trips = await app.Sql.CountAsync(() => app.Jobs.FriendSyncAsync());
+
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxFriendRefreshTrips).Because(app.Sql.Describe());
+    }
+
+    private const int MaxFriendRefreshTrips = 12;
+
     [Test]
     public async Task A_friends_topic_snapshot_of_300_friends_takes_a_bounded_number_of_queries()
     {
@@ -83,6 +101,45 @@ public sealed class QueryCountTests
 
     /// <summary>The account check and the one page of rows.</summary>
     private const int MaxNotificationsSnapshotTrips = 2;
+
+    [Test]
+    public async Task A_current_instance_topic_snapshot_of_80_players_takes_a_bounded_number_of_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        // Stored as the game log stores it, without a desktop app connected: what a connected one
+        // sets off in the background would be counted with the snapshot.
+        const string location = "wrld_q_instance:1~region(eu)";
+        var at = DateTimeOffset.UtcNow.AddMinutes(-10);
+        await using (var db = app.CreateDbContext())
+        {
+            db.Worlds.Add(new World { Id = "wrld_q_instance", Name = "Full House", FirstSeenAt = at });
+            db.Instances.Add(new Instance { Location = location, WorldId = "wrld_q_instance", InstanceId = "1~region(eu)", InstanceName = "1", Type = InstanceAccessType.Public, FirstSeenAt = at });
+            db.InstanceVisits.Add(new InstanceVisit { UserId = app.AccountId!, InstanceLocation = location, JoinedAt = at, Source = VisitSource.GameLog });
+            for (var i = 0; i < 80; i++)
+            {
+                db.Users.Add(new User { Id = $"usr_q_player{i:D2}", DisplayName = $"Player {i}" });
+                db.InstanceVisits.Add(new InstanceVisit { UserId = $"usr_q_player{i:D2}", InstanceLocation = location, JoinedAt = at.AddSeconds(i), Source = VisitSource.GameLog });
+                if (i % 4 == 0) db.Friendships.Add(new Friendship { OwnerUserId = app.AccountId!, FriendUserId = $"usr_q_player{i:D2}", FriendNumber = 1000 + i, StartedAt = at, LastConfirmedAt = at });
+            }
+            await db.SaveChangesAsync();
+        }
+        await using var live = await app.ConnectLiveAsync();
+
+        TopicSnapshot? snapshot = null;
+        var trips = await app.Sql.CountAsync(async () => snapshot = await live.SubscribeSnapshotAsync(1, VRCX.Common.Features.GameLog.CurrentInstanceTopic.TopicName, app.AccountId));
+
+        await Assert.That(snapshot!.CurrentInstance.Players.Count).IsEqualTo(81);
+        await Assert.That(snapshot.CurrentInstance.Players.Count(p => p.IsFriend)).IsEqualTo(20);
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxCurrentInstanceSnapshotTrips).Because(app.Sql.Describe());
+    }
+
+    /// <summary>
+    /// The account check, then what GET player-list reads: the account's stay, the world, the home,
+    /// who is in the instance, which of them are friends, and the notes, memos and moderations of
+    /// everyone there, each in one query however many players there are.
+    /// </summary>
+    private const int MaxCurrentInstanceSnapshotTrips = 9;
 
     [Test]
     public async Task A_full_sync_takes_a_bounded_number_of_queries()
@@ -134,4 +191,199 @@ public sealed class QueryCountTests
     }
 
     private const int MaxGameLogBatchTrips = 12;
+
+    // The notification router decides every join of a burst, for the PC's toast, its wrist feed and
+    // the webhook, from what it reads once for the whole batch: friends, favorites, moderations,
+    // the users and the instance are each one statement, however many players came in.
+    [Test]
+    [Arguments(8)]
+    [Arguments(80)]
+    public async Task The_notification_router_decides_a_burst_of_joins_in_a_bounded_number_of_queries(int players)
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var friends = await SeedFriendsAsync(app, 10);
+        await app.LoginAsync();
+        var settings = System.Text.Json.Nodes.JsonNode.Parse((await app.GetJsonAsync(app.AccountPath("notification-settings"))).GetRawText())!["settings"]!.AsObject();
+        settings["desktopToast"] = "Always";
+        foreach (var column in settings["channels"]!.AsObject()) column.Value!["OnPlayerJoined"] = "Everyone";
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsync(app.AccountPath("notification-settings"), System.Net.Http.Json.JsonContent.Create(settings)), "notification settings");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync(app.AccountPath("webhook"), new { enabled = true, format = "plain", url = "https://hooks.test/in/abcd", feedNotifications = true }), "webhook");
+        await using var pc = await app.ConnectDesktopAsync("pc-notify-queries");
+        await pc.GameRunningAsync(true);
+        await pc.SendLogAsync(GameLog.Location("wrld_q0:901~region(eu)", "World 0"));
+        await app.Jobs.NotificationsAsync();
+        app.Time.Advance(TimeSpan.FromSeconds(31));
+        var lines = new List<LogEntry>();
+        foreach (var f in friends.Take(Math.Min(players, 10))) lines.Add(GameLog.PlayerJoined(f.DisplayName, f.Id));
+        for (var i = lines.Count; i < players; i++) lines.Add(GameLog.PlayerJoined($"Stranger {i}", $"usr_qn{i:D2}"));
+        await pc.SendLogAsync(lines.ToArray());
+        var callsBefore = app.Vrchat.Calls.Count;
+
+        IReadOnlyList<VRCX.Common.Features.Notifications.Routing.RoutedNotification> routed = [];
+        var trips = await app.Sql.CountAsync(async () => routed = await app.Jobs.NotificationsAsync());
+
+        await Assert.That(routed.Count(r => r.Kind == "OnPlayerJoined" && r.Channels.Contains("desktop") && r.Channels.Contains("wrist") && r.Channels.Contains("webhook"))).IsEqualTo(players);
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxNotificationBatchTrips).Because(app.Sql.Describe());
+        // And VRChat is not asked about any of them.
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(callsBefore);
+    }
+
+    // Thirteen reads for the batch, a lookup and a write for each of the five pictures a batch may
+    // fetch for the PC (NotificationRouter.MaxImagesPerBatch), and the webhook's own row and result.
+    private const int MaxNotificationBatchTrips = 28;
+
+    // The social aggregates (Common/Features/Activity) rank people, hours and worlds: each is one
+    // statement over the stays, events or rows of the period, never a query per person. Seeded
+    // with a season of play: 600 own stays with ten players in each, 300 friends with a month of
+    // sessions, and the invites, profile changes and mutual links that go with them.
+    private static async Task SeedSeasonAsync(VrcxScenario app, DateTimeOffset start)
+    {
+        var me = app.AccountId!;
+        await using var db = app.CreateDbContext();
+        db.ChangeTracker.AutoDetectChangesEnabled = false;
+        for (var w = 0; w < 20; w++)
+        {
+            db.Worlds.Add(new World { Id = $"wrld_s{w:D2}", Name = $"Season World {w}", FirstSeenAt = start, UpdatedAt = start });
+            db.Instances.Add(new Instance { Location = $"wrld_s{w:D2}:1", WorldId = $"wrld_s{w:D2}", InstanceId = "1", InstanceName = "1", Type = InstanceAccessType.Public, FirstSeenAt = start });
+        }
+        for (var u = 0; u < 600; u++)
+        {
+            db.Users.Add(new User { Id = $"usr_s{u:D3}", DisplayName = $"Season Player {u}", FirstSeenAt = start, UpdatedAt = start });
+            if (u < 300) db.Friendships.Add(new Friendship { OwnerUserId = me, FriendUserId = $"usr_s{u:D3}", FriendNumber = u + 1, StartedAt = start.AddYears(-1), LastConfirmedAt = start });
+        }
+        // Ten stays a day for 60 days, 50 minutes each, with ten of the players in each.
+        for (var s = 0; s < 600; s++)
+        {
+            var joined = start.AddDays(s / 10).AddHours(8 + s % 10);
+            var location = $"wrld_s{s % 20:D2}:1";
+            db.InstanceVisits.Add(new InstanceVisit { UserId = me, InstanceLocation = location, JoinedAt = joined, LeftAt = joined.AddMinutes(50), Source = VisitSource.GameLog });
+            for (var p = 0; p < 10; p++)
+                db.InstanceVisits.Add(new InstanceVisit
+                {
+                    UserId = $"usr_s{(s * 7 + p * 53) % 600:D3}", InstanceLocation = location,
+                    JoinedAt = joined.AddMinutes(p), LeftAt = joined.AddMinutes(20 + p * 3), Source = VisitSource.GameLog,
+                });
+        }
+        // Every friend online for two hours on 20 of the days.
+        for (var f = 0; f < 300; f++)
+            for (var d = 0; d < 20; d++)
+            {
+                var online = start.AddDays(d * 3).AddHours((f + d) % 22);
+                db.PresenceEvents.Add(new PresenceEvent { UserId = $"usr_s{f:D3}", At = online, Kind = PresenceKind.Online, PreviousState = UserState.Offline });
+                db.PresenceEvents.Add(new PresenceEvent { UserId = $"usr_s{f:D3}", At = online.AddHours(2), Kind = PresenceKind.Offline, PreviousState = UserState.Online });
+            }
+        for (var n = 0; n < 300; n++)
+            db.Notifications.Add(new Notification
+            {
+                Id = $"not_s{n:D3}", OwnerUserId = me, Type = n % 3 == 0 ? "requestInvite" : "invite", Version = 1,
+                SenderUserId = $"usr_s{n % 40:D3}", ReceiverUserId = me, CreatedAt = start.AddHours(n * 4), FetchedAt = start,
+            });
+        for (var c = 0; c < 900; c++)
+        {
+            var at = start.AddHours(c);
+            db.UserStatusChanges.Add(new UserStatusChange { UserId = $"usr_s{c % 300:D3}", ChangedAt = at, Status = "busy", PreviousStatus = "active" });
+            if (c % 3 == 0) db.UserAvatarChanges.Add(new UserAvatarChange { UserId = $"usr_s{c % 150:D3}", ChangedAt = at });
+        }
+        for (var f = 0; f < 300; f++)
+        {
+            db.MutualGraphMetas.Add(new MutualGraphMeta { OwnerUserId = me, FriendUserId = $"usr_s{f:D3}", LastFetchedAt = start });
+            for (var k = 1; k <= 5; k++)
+                db.MutualFriendLinks.Add(new MutualFriendLink { OwnerUserId = me, FriendUserId = $"usr_s{f:D3}", MutualUserId = $"usr_s{(f / 30 * 30 + (f + k) % 30):D3}", FetchedAt = start });
+        }
+        await db.SaveChangesAsync();
+    }
+
+    [Test]
+    public async Task The_social_aggregates_take_a_bounded_number_of_queries_over_a_season_of_play()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var start = new DateTimeOffset(2026, 3, 1, 0, 0, 0, TimeSpan.Zero);
+        await SeedSeasonAsync(app, start);
+        var period = "from=2026-04-01T00:00:00Z&to=2026-05-01T00:00:00Z&utcOffsetMinutes=120";
+
+        // Each bound is the account check, the statements of the aggregate, and the one read of
+        // since when there is data that the caveats quote.
+        var bounds = new (string Path, int Max, string Rows)[]
+        {
+            ($"social/copresence?{period}", 3, "rows"),
+            ($"social/copresence?audience=nonFriends&orderBy=days&worldId=wrld_s03&{period}", 3, "rows"),
+            ($"social/fading-friends?{period}", 3, "rows"),
+            ($"social/best-time?{period}", 3, "best"),
+            ($"social/users/usr_s004/pattern?{period}", 4, "byHour"),
+            ($"social/users/usr_s004/companions?{period}", 4, "rows"),
+            ($"social/me?{period}", 5, "topWorlds"),
+            ($"social/me/timeline?bucket=day&{period}", 3, "rows"),
+            ($"social/me/streaks?{period}", 3, "caveats"),
+            ($"social/invites?{period}", 2, "rows"),
+            ($"social/friend-changes?{period}", 2, "rows"),
+            ($"social/recall?name=player%201&world=season&withUserId=usr_s004&{period}", 3, "rows"),
+            ("social/circles", 4, "circles"),
+            ($"social/summary?{period}", 9, "caveats"),
+        };
+        foreach (var (path, max, rows) in bounds)
+        {
+            System.Text.Json.JsonElement result = default;
+            var trips = await app.Sql.CountAsync(async () => result = await app.GetJsonAsync(app.AccountPath(path)));
+
+            await Assert.That(trips).IsLessThanOrEqualTo(max).Because(path + ": " + app.Sql.Describe());
+            // The seeded season is in every answer, so the bound is of a statement that had work to do.
+            await Assert.That(result.GetProperty(rows).GetArrayLength()).IsGreaterThan(0).Because(path);
+        }
+    }
+
+    [Test]
+    public async Task A_status_rule_evaluation_with_80_players_takes_a_bounded_number_of_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        // Stored as the game log stores it; the evaluation runs on every join, so it is counted on its own.
+        const string location = "wrld_q_rules:1~region(eu)";
+        var at = DateTimeOffset.UtcNow.AddMinutes(-10);
+        await using (var db = app.CreateDbContext())
+        {
+            db.Worlds.Add(new World { Id = "wrld_q_rules", Name = "Full House", FirstSeenAt = at });
+            db.Instances.Add(new Instance { Location = location, WorldId = "wrld_q_rules", InstanceId = "1~region(eu)", InstanceName = "1", Type = InstanceAccessType.Public, FirstSeenAt = at });
+            db.InstanceVisits.Add(new InstanceVisit { UserId = app.AccountId!, InstanceLocation = location, JoinedAt = at, Source = VisitSource.GameLog });
+            db.LocalFavorites.Add(new LocalFavorite { OwnerUserId = app.AccountId!, Type = FavoriteType.World, GroupName = "Chill", TargetId = "wrld_q_rules", CreatedAt = at });
+            for (var i = 0; i < 80; i++)
+            {
+                db.Users.Add(new User { Id = $"usr_q_rule{i:D2}", DisplayName = $"Player {i}" });
+                db.InstanceVisits.Add(new InstanceVisit { UserId = $"usr_q_rule{i:D2}", InstanceLocation = location, JoinedAt = at.AddSeconds(i), Source = VisitSource.GameLog });
+                if (i % 4 != 0) continue;
+                db.Friendships.Add(new Friendship { OwnerUserId = app.AccountId!, FriendUserId = $"usr_q_rule{i:D2}", FriendNumber = 1000 + i, StartedAt = at, LastConfirmedAt = at });
+                db.LocalFavorites.Add(new LocalFavorite { OwnerUserId = app.AccountId!, Type = FavoriteType.Friend, GroupName = "Close", TargetId = $"usr_q_rule{i:D2}", CreatedAt = at });
+            }
+            await db.SaveChangesAsync();
+        }
+        // Rules that ask about everything the evaluation can read, and whose outcome is a write.
+        await StatusAutomationTests.SaveAsync(app, context:
+        [
+            StatusAutomationTests.Rule("full", "busy", "full house", when: new()
+            {
+                InInstance = true, InstanceTypes = ["public"], MinPlayers = 81, MaxPlayers = 81, MinFriends = 20, MaxFriends = 20,
+                FriendIds = ["usr_q_rule04"], FriendGroups = ["local:Close"], WorldGroups = ["local:Chill"],
+            }),
+        ]);
+        var runner = app.Services.GetRequiredService<VRCX.Common.Features.StatusAutomation.StatusAutomationRunner>();
+
+        VRCX.Common.Features.StatusAutomation.StatusRunResult? written = null;
+        var writing = await app.Sql.CountAsync(async () => written = await runner.EvaluateAsync(app.AccountId!, CancellationToken.None));
+        await Assert.That(written!.Outcome).IsEqualTo(VRCX.Common.Features.StatusAutomation.StatusRunOutcome.Written);
+        await Assert.That(writing).IsLessThanOrEqualTo(MaxStatusRuleWriteTrips).Because(app.Sql.Describe());
+
+        // What every later join costs: the same reads, and nothing to store.
+        var again = await app.Sql.CountAsync(() => runner.EvaluateAsync(app.AccountId!, CancellationToken.None));
+        await Assert.That(again).IsLessThanOrEqualTo(MaxStatusRuleTrips).Because(app.Sql.Describe());
+    }
+
+    /// <summary>
+    /// The account with its rules, the account's PCs, what GET player-list reads (eight, each one
+    /// query however many players there are), the favorite groups of the friends there and of the
+    /// world (two each, VRChat's and the local ones), and the account's own status.
+    /// </summary>
+    private const int MaxStatusRuleTrips = 15;
+
+    /// <summary>The same, and storing what VRChat answered twice (the look before the write, and the write) with what the rules now hold.</summary>
+    private const int MaxStatusRuleWriteTrips = MaxStatusRuleTrips + 12;
 }

@@ -51,7 +51,10 @@ public sealed class LegacyImportRuns(
     DatabaseOptions database,
     TimeProvider time,
     IHostApplicationLifetime lifetime,
-    ILogger<LegacyImportRuns> logger)
+    ILogger<LegacyImportRuns> logger,
+    VRCX.Common.Features.GameLog.CurrentInstanceWriter? currentInstance = null,
+    VRCX.Common.Features.Friends.FriendWriter? friends = null,
+    VRCX.Common.Features.Notifications.NotificationWriter? notifications = null)
 {
     /// <summary>The largest part taken in one request: under the 100 MB a proxy may allow, with room for the headers.</summary>
     public const long MaxChunk = 64L * 1024 * 1024;
@@ -320,6 +323,15 @@ public sealed class LegacyImportRuns(
             }, lifetime.ApplicationStopping);
             logger.LogInformation("Legacy import {Kind} finished in {Elapsed}", dryRun ? "dry run" : "import", report.Elapsed);
             if (!dryRun) TryDelete();
+            // The import writes in bulk, with no change tracker to tell the topics: stays (it may close
+            // an open one), friendships with their users and memos, and notifications. Each topic reads
+            // its subscribed accounts' rows again.
+            if (!dryRun)
+            {
+                currentInstance?.HistoryImported();
+                friends?.HistoryImported();
+                notifications?.HistoryImported();
+            }
             Finish(uploadId, dryRun ? LegacyImportState.Checked : LegacyImportState.Imported, report, null);
         }
         catch (Exception e)

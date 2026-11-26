@@ -82,6 +82,13 @@ public static class ConfigurationExtensions
         return options;
     }
 
+    public static WebhookOptions RegisterWebhookOptions(this WebApplicationBuilder builder)
+    {
+        var options = builder.Configuration.GetSection("VRCX:Webhooks").Get<WebhookOptions>() ?? new WebhookOptions();
+        builder.Services.AddSingleton(options);
+        return options;
+    }
+
     public static McpOptions RegisterMcpOptions(this WebApplicationBuilder builder)
     {
         var options = builder.Configuration.GetSection("VRCX:Mcp").Get<McpOptions>() ?? new McpOptions();

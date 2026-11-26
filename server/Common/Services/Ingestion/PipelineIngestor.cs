@@ -9,25 +9,44 @@ namespace VRCX.Common.Services.Ingestion;
 
 public interface IPipelineIngestor
 {
-    /// <summary>Turns one decoded pipeline event for one account into rows, in its own unit of work, then publishes what changed.</summary>
-    Task HandleAsync(string accountId, PipelineEvent e, CancellationToken ct);
+    /// <summary>
+    /// Turns one decoded pipeline event for one account into rows, in its own unit of work, then
+    /// publishes what changed. Returns the id of a friend whose presence contradicts itself after
+    /// it (the original's "online friend in an offline location" and "offline friend in an
+    /// instance"), for the caller to ask VRChat about; null otherwise.
+    /// </summary>
+    Task<string?> HandleAsync(string accountId, PipelineEvent e, CancellationToken ct);
 }
 
 /// <inheritdoc />
-public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, ILiveEventBus bus, PresenceDebouncer debouncer, FriendWriter friends, ILogger<PipelineIngestor> logger, TimeProvider? time = null, VRCX.Common.Services.Live.DesktopClients? desktops = null, VRCX.Common.Services.Live.InstanceQueues? queues = null, Sessions.CurrentUserCache? currentUsers = null) : IPipelineIngestor
+public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, ILiveEventBus bus, PresenceDebouncer debouncer, FriendWriter friends, ILogger<PipelineIngestor> logger, TimeProvider? time = null, VRCX.Common.Services.Live.DesktopClients? desktops = null, VRCX.Common.Services.Live.InstanceQueues? queues = null, Sessions.CurrentUserCache? currentUsers = null, VRCX.Common.Services.Presence.PresenceLocks? presenceLocks = null) : IPipelineIngestor
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly VRCX.Common.Services.Presence.PresenceLocks _presenceLocks = presenceLocks ?? new();
 
-    public async Task HandleAsync(string accountId, PipelineEvent e, CancellationToken ct)
+    public async Task<string?> HandleAsync(string accountId, PipelineEvent e, CancellationToken ct)
     {
+        // Every account that has this friend gets the same event at the same moment, each on its own
+        // pipeline: the friend's presence is read and written by one of them at a time, until the
+        // save below has stored it, so the others find it already said (see PresenceLocks).
+        using var presenceHeld = e switch
+        {
+            FriendEvent friendEvent => await _presenceLocks.AcquireAsync([friendEvent.Payload.UserId, friendEvent.Payload.User?.Id], ct),
+            CurrentUserEvent => await _presenceLocks.AcquireAsync([accountId], ct),
+            _ => null,
+        };
         var now = _time.GetUtcNow();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var published = new List<ServerEvent>();
+        string? refetch = null;
+        // Loud enough to be seen: a shape VRChat changed loses data until the model follows.
+        if (e.Malformed is not null)
+            logger.LogWarning("Pipeline {Type} for {Account} did not decode as modelled ({Reason}): {Content}", e.Type, accountId, e.Malformed, e.Content);
 
         switch (e)
         {
             case FriendEvent friend:
-                await HandleFriendAsync(db, accountId, friend, now, published, ct);
+                refetch = await HandleFriendAsync(db, accountId, friend, now, published, ct);
                 break;
 
             case CurrentUserEvent self:
@@ -130,7 +149,11 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
 
         await db.SaveChangesAsync(ct);
         foreach (var serverEvent in published) bus.Publish(serverEvent);
+        return refetch;
     }
+
+    /// <summary>A location that says the friend is not in the game, whatever the event claims.</summary>
+    private static bool IsNoPlace(string? location) => location is null or "" or "offline" or "offline:offline";
 
     /// <summary>
     /// The original's runSetCurrentUserLocationFlow "gameLog support for Quest": with no PC game running,
@@ -148,13 +171,13 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
         foreach (var visit in open)
         {
             visit.LeftAt = now;
-            published.Add(LiveEvents.Visit(me.Id, me.DisplayName, visit.InstanceLocation, VRCX.Vrchat.VrchatLocation.Parse(visit.InstanceLocation).WorldId, joined: false, VisitSource.GameLog));
+            published.Add(LiveEvents.Visit(me.Id, me.DisplayName, visit.InstanceLocation, VRCX.Vrchat.VrchatLocation.Parse(visit.InstanceLocation).WorldId, joined: false, VisitSource.GameLog, me.Id));
         }
         if (!location.IsRealInstance) return;
 
         var instance = await store.EnsureInstanceAsync(db, location, now, ct);
         db.InstanceVisits.Add(new InstanceVisit { UserId = me.Id, InstanceLocation = instance.Location, JoinedAt = now, Source = VisitSource.GameLog });
-        published.Add(LiveEvents.Visit(me.Id, me.DisplayName, instance.Location, instance.WorldId, joined: true, VisitSource.GameLog));
+        published.Add(LiveEvents.Visit(me.Id, me.DisplayName, instance.Location, instance.WorldId, joined: true, VisitSource.GameLog, me.Id));
     }
 
     /// <summary>
@@ -199,16 +222,20 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
         if (l.IsPrivate) return "Private";
         if (l.IsTraveling) return "Traveling";
         if (l.WorldId.Length == 0) return worldName;
-        if (groupName.Length > 0) return $"{worldName} {l.AccessTypeName}({groupName})";
-        return l.InstanceId.Length > 0 ? $"{worldName} {l.AccessTypeName}" : worldName;
+        if (groupName.Length > 0) return $"{worldName} {l.OriginalAccessTypeName}({groupName})";
+        return l.InstanceId.Length > 0 ? $"{worldName} {l.OriginalAccessTypeName}" : worldName;
     }
 
-    private async Task HandleFriendAsync(VrcxContext db, string accountId, FriendEvent e, DateTimeOffset now, List<ServerEvent> published, CancellationToken ct)
+    /// <summary>Returns the friend's id when what the event says contradicts itself and VRChat has to be asked.</summary>
+    private async Task<string?> HandleFriendAsync(VrcxContext db, string accountId, FriendEvent e, DateTimeOffset now, List<ServerEvent> published, CancellationToken ct)
     {
         var p = e.Payload;
+        // The state inside the embedded user is not to be believed (the original overwrites it,
+        // "JANK") and is not stored with it: which event it is says the state, written below.
         var user = p.User is not null
             ? await store.UpsertUserAsync(db, p.User, now, ct)
             : await store.EnsureUserAsync(db, p.UserId, null, now, ct);
+        string? refetch = null;
         if (p.World is not null) await store.UpsertWorldAsync(db, p.World, now, ct);
         // The original's checkNote. A note not stored yet arrives with the next notes sync.
         if (p.User is not null) await store.ApplySeenNoteAsync(db, accountId, user.Id, p.User.Note, now, ct);
@@ -217,9 +244,14 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
         switch (e.Type)
         {
             case "friend-online":
-                await debouncer.CancelAsync(user.Id, ct);
-                presence = await store.ApplyPresenceAsync(db, user, PresenceKind.Online, p.Location ?? p.User?.Location, p.TravelingToLocation ?? p.User?.TravelingToLocation, p.Platform, now, ct);
-                break;
+                {
+                    await debouncer.CancelAsync(user.Id, ct);
+                    var location = p.Location ?? p.User?.Location;
+                    // The original's "online friend in an offline location": believed online, and asked about.
+                    if (IsNoPlace(location)) (location, refetch) = (null, user.Id);
+                    presence = await store.ApplyPresenceAsync(db, user, PresenceKind.Online, location, p.TravelingToLocation ?? p.User?.TravelingToLocation, p.Platform, now, ct);
+                    break;
+                }
             case "friend-active":
             case "friend-offline":
                 {
@@ -232,9 +264,30 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
                     break;
                 }
             case "friend-location":
-                await debouncer.CancelAsync(user.Id, ct);
-                presence = await store.ApplyPresenceAsync(db, user, PresenceKind.Location, p.Location ?? p.User?.Location, p.TravelingToLocation ?? p.User?.TravelingToLocation, p.Platform, now, ct);
-                break;
+                {
+                    var location = p.Location ?? p.User?.Location;
+                    var current = await store.GetPresenceAsync(db, user.Id, ct);
+                    if (p.User is null)
+                    {
+                        // Without the user the original applies the place and no state: a pending offline
+                        // keeps waiting, and a friend who is not online is not brought back by it. An
+                        // offline friend in an instance is its "fetch user if offline in an instance".
+                        if (current.State == UserState.Online && !IsNoPlace(location))
+                            presence = await store.ApplyPresenceAsync(db, user, PresenceKind.Location, location, p.TravelingToLocation, p.Platform, now, ct);
+                        else if (VRCX.Vrchat.VrchatLocation.Parse(location ?? "").IsRealInstance)
+                            refetch = user.Id;
+                        break;
+                    }
+                    // A move to nowhere is not a move: VRChat is asked what they are doing instead.
+                    if (IsNoPlace(location))
+                    {
+                        refetch = user.Id;
+                        break;
+                    }
+                    await debouncer.CancelAsync(user.Id, ct);
+                    presence = await store.ApplyPresenceAsync(db, user, PresenceKind.Location, location, p.TravelingToLocation ?? p.User?.TravelingToLocation, p.Platform, now, ct);
+                    break;
+                }
             case "friend-add":
                 {
                     var friendship = await friends.AddAsync(db, accountId, p.UserId, now, ct);
@@ -255,6 +308,7 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
             if (presence.InstanceLocation is not null || presence.PreviousLocation is not null)
                 published.AddRange(VisitEvents(db, user, presence));
         }
+        return refetch;
     }
 
     private async Task HandleGroupAsync(VrcxContext db, string accountId, GroupEvent e, DateTimeOffset now, CancellationToken ct)

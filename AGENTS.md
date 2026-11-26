@@ -12,6 +12,7 @@ apply only there.
 | --- | --- | --- |
 | `server/` | ASP.NET Core (.NET 11), EF Core on Postgres, Redis, Hangfire. REST under `/1/`, the protobuf websocket `/1/ws`, MCP at `/1/mcp` | `server/README.md`, `server/AGENTS.md` |
 | `server/Common/Protos/vrcx_live.proto` | The one websocket contract, shared by server, client and agent | |
+| `server/Common/Protos/location-cases.json` | How a location tag reads, as the original's `parseLocation` reads it. `VrchatLocationTests` (server) and `location-cases.test.ts` (client) each run every case; a parser change adds its case here | |
 | `server/Testing/` | The integration test harness (`VrcxScenario` and the fakes) | `server/Testing/README.md` |
 | `server/LegacyImport/` | The command line import of an original VRCX database; the importer is `server/Common/Features/LegacyImport/` | `server/LegacyImport/README.md` |
 | `client/` | SvelteKit static web client, Svelte 5 runes, paraglide i18n | `client/README.md`, `client/AGENTS.md` |
@@ -38,6 +39,7 @@ dotnet tool restore && dotnet ef migrations has-pending-model-changes --project 
 cd client
 pnpm install --frozen-lockfile
 pnpm run check                                # buf + paraglide generate, svelte-check
+pnpm run lint                                 # oxlint, correctness rules only
 pnpm test                                     # vitest
 pnpm run test:e2e                             # Playwright against server/Testing.E2EHost (Docker)
 
@@ -79,7 +81,10 @@ These are decided. Follow them; do not work around them.
   server to what the original VRCX holds itself to, no stricter and no looser: the friend list's
   pages at 60 a minute, a user's mutual friends' pages at 5 a second, and everything else sent as
   it comes. A 403 or 404 on a GET is not asked again for 15 minutes, and an identical GET under
-  way is shared. VRChat's own `Retry-After` on a 429 pauses every account. Do not add a pace
+  way is shared. VRChat's own `Retry-After` on a 429 pauses every account, and while a refused
+  paced request backs off, the other requests under its pace wait with it (every account queues
+  on one pace here; the original has one account). A friend whose presence contradicts itself is
+  fetched as the original does, at most once in 10 seconds per friend. Do not add a pace
   upstream does not have, and do not drop one it has; when upstream changes its own, port it.
   Never make a second `HttpClient` to VRChat, never call VRChat in a loop per item when a list
   endpoint or stored data answers, and pin new request patterns in `VrchatRequestBudgetTests`.
@@ -91,14 +96,20 @@ These are decided. Follow them; do not work around them.
 - **Live data is moving to topics.** `/1/ws` is moving from "notify, then the page GETs" to
   subscribed topics: a typed protobuf snapshot, then deltas, a fresh snapshot after a reconnect.
   Topics are independent streams, not request/response. New live data should be a topic, not a
-  new `ServerEvent` plus a REST refetch. The friends and notifications topics exist; see the
-  skill `add-live-topic` and ask the owner before adding another.
-- **Notification decisions move to the server (direction, not current state).** Which
-  notifications and wrist-feed rows to show will be decided on the server, so the agent and MCP
-  work with no tab open. Their settings move from browser `localStorage` into account settings,
-  imported once from `localStorage`. The agent's notify and wrist-feed relay endpoints
-  (`AgentNotify.cs`, `AgentWristFeed.cs`) go away once the server decides. Do not add new
-  decision logic of that kind to the client.
+  new `ServerEvent` plus a REST refetch. The friends, notifications and current instance topics
+  exist; see the skill `add-live-topic` and ask the owner before adding another.
+- **The server decides notifications.** Which notifications are raised, on which channel and in
+  what words is decided by the notification router, `server/Common/Features/Notifications/Routing/`:
+  `NotificationDecider` is the original's rules as one function with no IO (its filter table,
+  queues, `playNoty` and wrist feed, plus Do Not Disturb), and `NotificationRouter` hears the
+  committed events and delivers to the PC's agent (toast, overlays, wrist feed), the account's
+  webhook and open pages, with no tab open. The settings are the account's
+  (`accounts.notification_settings`, `GET`/`PUT /1/accounts/{id}/notification-settings`); a browser
+  that still holds the ones it kept in `localStorage` offers them once through the import. The
+  client renders what its own channel is sent (`BrowserNotification`) and edits the settings. Do
+  not add decision logic of that kind to the client or the agent, do not let the router ask
+  VRChat, and keep its reads per batch, never per player (`QueryCountTests`). Text-to-speech is
+  decided on the server but still spoken by an open page: the agent has no speech yet.
 - **MCP v1 is read-only plus memos.** Tools read Postgres and Redis and never call VRChat. The
   only writes are VRCXD's own memos. Any tool that writes to VRChat needs scoped, revocable
   tokens first; do not add one before they exist (skill `add-mcp-tool`).

@@ -15,8 +15,10 @@ namespace VRCX.Common.Services.Ingestion;
 /// is applied when it expires, with the time they left measured then. The waiting transitions
 /// are in Redis, so a restart inside the window does not forget them.
 /// </summary>
-public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, IPendingPresenceQueue queue, ILiveEventBus bus, FriendWriter friends, ILogger<PresenceDebouncer> logger)
+public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, IPendingPresenceQueue queue, ILiveEventBus bus, FriendWriter friends, ILogger<PresenceDebouncer> logger, PresenceLocks? presenceLocks = null)
 {
+    private readonly PresenceLocks _presenceLocks = presenceLocks ?? new();
+
     public static readonly TimeSpan Delay = TimeSpan.FromMilliseconds(170_000);
 
     /// <summary>False when the queue could not take it, so the caller applies the transition right away instead of losing it.</summary>
@@ -58,6 +60,8 @@ public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, 
         {
             try
             {
+                // A pipeline event for them may be under way for some account: one at a time.
+                using var presenceHeld = await _presenceLocks.AcquireAsync([userId], ct);
                 await using var db = await dbFactory.CreateDbContextAsync(ct);
                 var user = await db.Users.FindAsync([userId], ct);
                 if (user is null || (await store.GetPresenceAsync(db, userId, ct)).State != UserState.Online) continue;

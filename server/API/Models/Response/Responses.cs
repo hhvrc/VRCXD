@@ -47,6 +47,8 @@ public sealed class AccountResponse
     public bool HasSavedCredentials { get; init; }
     /// <summary>Whether that saved password is encrypted with the primary password, so logging in with it asks for it.</summary>
     public bool SavedCredentialsNeedPrimaryPassword { get; init; }
+    /// <summary>When VRChat ended the session, why it is not back, the automatic logins, and the last webhook message.</summary>
+    public required VRCX.Common.Features.Accounts.AccountSessionStatus Session { get; init; }
 }
 
 /// <summary>Whether new saved passwords are encrypted with the primary password.</summary>

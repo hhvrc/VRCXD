@@ -48,6 +48,9 @@ public static partial class MediaParsers
                 && System.Web.HttpUtility.ParseQueryString(url.Query)["url"] is { } inner)
                 url = new Uri(inner);
             if (videoUrl.StartsWith("https://u2b.cx/", StringComparison.Ordinal)) url = new Uri(videoUrl[15..]);
+            // The original goes by the length of the path alone, so "/stream.m3u8" on any host reads
+            // as a video id and costs a YouTube lookup. Only YouTube's own hosts carry one.
+            if (url.Host is not ("youtu.be" or "youtube.com") && !url.Host.EndsWith(".youtube.com", StringComparison.Ordinal)) return null;
             var path = url.AbsolutePath;
             var v = System.Web.HttpUtility.ParseQueryString(url.Query)["v"];
             string? id = null;

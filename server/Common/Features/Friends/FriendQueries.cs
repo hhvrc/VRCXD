@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.GameLog;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
@@ -205,12 +206,14 @@ public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPend
         var noteByUser = notes.GroupBy(n => n.TargetUserId).ToDictionary(g => g.Key, g => g.First().Note);
         var memos = await db.UserMemos.AsNoTracking().Where(m => ids.Contains(m.UserId)).ToDictionaryAsync(m => m.UserId, m => m.Memo, cancellationToken);
 
-        // Only the game log says they were in the same instance as the account. Identical rows are
-        // counted once: the same join has been stored twice in places. Summed by Postgres: a friend
-        // list of a few hundred has tens of thousands of visits behind it, and only three numbers
-        // per friend leave the database.
+        // Only the game log says they were in the same instance as the account, and only the stays
+        // that overlap the account's own there are this account's (another account's PC stores its
+        // stays in the same table). Identical rows are counted once: the same join has been stored
+        // twice in places. Summed by Postgres: a friend list of a few hundred has tens of thousands
+        // of visits behind it, and only three numbers per friend leave the database.
         var together = await db.InstanceVisits.AsNoTracking()
             .Where(v => v.Source == VisitSource.GameLog && ids.Contains(v.UserId))
+            .SeenBy(db.InstanceVisits, accountId)
             .Select(v => new { v.UserId, v.InstanceLocation, v.JoinedAt, v.LeftAt })
             .Distinct()
             .GroupBy(v => v.UserId)
@@ -404,9 +407,13 @@ public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPend
     /// </summary>
     public async Task<TimeTogetherResponse> TimeTogetherAsync(string accountId, string userId, CancellationToken cancellationToken)
     {
-        // Identical rows are counted once: the same join has been stored twice in places.
+        // The user's stays the account's own game log saw: those that overlap a stay of the account in
+        // the same instance. Another account's PC stores the stays it sees in the same table, and
+        // they are not time this account spent with the user. Identical rows are counted once: the
+        // same join has been stored twice in places.
         var visits = await db.InstanceVisits.AsNoTracking()
             .Where(v => v.Source == VisitSource.GameLog && v.UserId == userId)
+            .SeenBy(db.InstanceVisits, accountId)
             .Select(v => new { v.InstanceLocation, v.JoinedAt, v.LeftAt })
             .Distinct()
             .ToListAsync(cancellationToken);

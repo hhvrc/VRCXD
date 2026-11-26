@@ -11,7 +11,9 @@ using VRCX.Common.ExceptionHandling;
 using OpenTelemetry.Metrics;
 using VRCX.Common.Authentication;
 using VRCX.Common.Features.Friends;
+using VRCX.Common.Features.GameLog;
 using VRCX.Common.Features.Notifications;
+using VRCX.Common.Features.Notifications.Webhooks;
 using VRCX.Common.Live.Topics;
 using VRCX.Common.Authentication.AuthenticationHandlers;
 using VRCX.Common.HealthChecks;
@@ -41,17 +43,21 @@ public static class VrcxServiceHelper
         // One pooled factory, and the scoped context for request handlers is drawn from it: a
         // second options registration would map the Postgres enums twice onto the same Npgsql type
         // mapping source ("Multiple enum definitions registered for CLR type ...").
+        services.AddSingleton<AfterCommit>();
         services.AddSingleton<PresenceFlushInterceptor>();
         services.AddSingleton<LiveChangeInterceptor>();
-        services.AddSingleton(sp => new FriendWriter.CommitHook(new Lazy<FriendWriter>(sp.GetRequiredService<FriendWriter>)));
-        services.AddSingleton(sp => new NotificationWriter.CommitHook(new Lazy<NotificationWriter>(sp.GetRequiredService<NotificationWriter>)));
+        services.AddSingleton(sp => new FriendWriter.CommitHook(new Lazy<FriendWriter>(sp.GetRequiredService<FriendWriter>), sp.GetRequiredService<AfterCommit>()));
+        services.AddSingleton(sp => new NotificationWriter.CommitHook(new Lazy<NotificationWriter>(sp.GetRequiredService<NotificationWriter>), sp.GetRequiredService<AfterCommit>()));
+        services.AddSingleton(sp => new CurrentInstanceWriter.CommitHook(new Lazy<CurrentInstanceWriter>(sp.GetRequiredService<CurrentInstanceWriter>), sp.GetRequiredService<AfterCommit>()));
         services.AddSingleton(sp => new Lazy<IPresenceCache>(sp.GetRequiredService<IPresenceCache>));
         services.AddPooledDbContextFactory<VrcxContext>((sp, builder) =>
         {
             VrcxContext.ConfigureOptionsBuilder(builder, options.Conn, options.Debug);
-            // The friend writer's hook after the presence flush: it announces changes that rows read from Redis show.
+            // The friend and current instance writers' hooks after the presence flush: they announce changes that rows read from Redis show.
             builder.AddInterceptors(sp.GetRequiredService<PresenceFlushInterceptor>(), sp.GetRequiredService<LiveChangeInterceptor>(), sp.GetRequiredService<FriendWriter.CommitHook>(),
-                sp.GetRequiredService<NotificationWriter.CommitHook>());
+                sp.GetRequiredService<NotificationWriter.CommitHook>(), sp.GetRequiredService<CurrentInstanceWriter.CommitHook>(),
+                // What those do "once committed" waits here while an explicit transaction is open.
+                sp.GetRequiredService<AfterCommit>());
         });
         services.AddScoped(sp => sp.GetRequiredService<IDbContextFactory<VrcxContext>>().CreateDbContext());
 
@@ -76,7 +82,17 @@ public static class VrcxServiceHelper
         configuration.AbortOnConnectFail = false;
         services.AddSingleton<IConnectionMultiplexer>(ConnectionMultiplexer.Connect(configuration));
         services.AddSingleton<PresenceEventReader>();
-        services.AddSingleton<RedisPresenceCache>();
+        services.AddSingleton(sp =>
+        {
+            var cache = ActivatorUtilities.CreateInstance<RedisPresenceCache>(sp);
+            // The writers are resolved when it happens, not now: they depend on this cache.
+            cache.Reconciled += userIds =>
+            {
+                sp.GetService<FriendWriter>()?.PresenceReconciled(userIds);
+                sp.GetService<CurrentInstanceWriter>()?.PresenceReconciled(userIds);
+            };
+            return cache;
+        });
         services.AddSingleton<IPresenceCache>(sp => sp.GetRequiredService<RedisPresenceCache>());
         services.AddSingleton<IPendingPresenceQueue, RedisPendingPresenceQueue>();
         services.AddSingleton<IGameClientState, RedisGameClientState>();
@@ -212,10 +228,23 @@ public static class VrcxServiceHelper
         // <---- VRCX Services ---->
         services.AddSingleton<IVrchatClientFactory, VrchatClientFactory>();
         services.AddSingleton<SavedCredentialStore>();
+        // The owner's webhooks. A named client of their own: these go to the owner's receiver, not
+        // to VRChat, whose calls stay with VrchatApiClient alone. The factory's request logging is
+        // off for it, since that logs the address, which is a secret.
+        services.TryAddSingleton(new VRCX.Common.Options.WebhookOptions());
+        services.AddSingleton<IWebhookHostResolver, DnsWebhookHostResolver>();
+        services.AddHttpClient(WebhookSender.ClientName, c => c.Timeout = WebhookSender.Timeout)
+            .ConfigurePrimaryHttpMessageHandler(WebhookSender.CreateHandler)
+            .RemoveAllLoggers();
+        services.AddSingleton<WebhookSender>();
+        services.AddSingleton<AccountWebhooks>();
+        services.AddSingleton<VRCX.Common.Features.Accounts.SessionAlerts>();
+        services.AddSingleton<ISessionEvents>(sp => sp.GetRequiredService<VRCX.Common.Features.Accounts.SessionAlerts>());
         services.AddSingleton<IAccountSessionManager, AccountSessionManager>();
         services.AddSingleton<CurrentUserCache>();
         services.AddSingleton<IAvatarImageResolver, AvatarImageResolver>();
         services.AddSingleton<VrchatStore>();
+        services.AddSingleton<PresenceLocks>();
         services.AddSingleton<PresenceDebouncer>();
         services.AddSingleton<IFeedService, FeedService>();
         services.AddSingleton<AvatarFeedCleanup>();
@@ -239,6 +268,9 @@ public static class VrcxServiceHelper
         services.AddSingleton<ILiveTopic>(sp => sp.GetRequiredService<NotificationsTopic>());
         services.AddSingleton<NotificationWriter>();
         services.AddSingleton<FriendWriter>();
+        services.AddSingleton<CurrentInstanceTopic>();
+        services.AddSingleton<ILiveTopic>(sp => sp.GetRequiredService<CurrentInstanceTopic>());
+        services.AddSingleton<CurrentInstanceWriter>();
         services.AddSingleton<GameClientRegistry>();
         services.AddSingleton<VRCX.Common.Services.Sync.OwnAvatarsFetchLog>();
         services.AddSingleton<DesktopClients>();
@@ -253,6 +285,10 @@ public static class VrcxServiceHelper
         services.AddHostedService(sp => sp.GetRequiredService<DiscordPresenceService>());
         services.AddSingleton<InstanceQueues>();
         services.AddSingleton<AccountAutomation>();
+        services.AddSingleton<VRCX.Common.Features.Notifications.Routing.NotificationWebhookQueue>();
+        services.AddSingleton<VRCX.Common.Features.Notifications.Routing.NotificationRouter>();
+        services.AddSingleton<VRCX.Common.Features.StatusAutomation.StatusAutomationReader>();
+        services.AddSingleton<VRCX.Common.Features.StatusAutomation.StatusAutomationRunner>();
         services.AddSingleton<IImageFetcher, VrchatImageFetcher>();
         services.AddSingleton<ImageCache>();
 
@@ -260,6 +296,8 @@ public static class VrcxServiceHelper
         // the MCP tools share them, so neither carries query logic of its own.
         services.AddScoped<VRCX.Common.Features.Accounts.AccountQueries>();
         services.AddScoped<VRCX.Common.Features.Accounts.AccountSettingsStore>();
+        services.AddScoped<VRCX.Common.Features.StatusAutomation.StatusAutomationStore>();
+        services.AddScoped<VRCX.Common.Features.Notifications.Routing.NotificationSettingsStore>();
         services.AddScoped<VRCX.Common.Features.Accounts.AccountLogin>();
         services.AddScoped<VRCX.Common.Features.Groups.GroupStore>();
         services.AddSingleton<VRCX.Common.Features.Accounts.AccountSessionRunner>();
@@ -292,6 +330,7 @@ public static class VrcxServiceHelper
         services.AddScoped<VRCX.Common.Features.Favorites.FavoriteQueries>();
         services.AddScoped<VRCX.Common.Features.Favorites.FavoriteActions>();
         services.AddScoped<VRCX.Common.Features.UserActivity.UserActivityQueries>();
+        services.AddScoped<VRCX.Common.Features.Activity.ActivityQueries>();
         services.AddScoped<VRCX.Common.Features.QuickSearch.QuickSearchQueries>();
         services.AddScoped<VRCX.Common.Features.Avatars.AvatarHistory>();
         services.AddScoped<VRCX.Common.Features.Memos.MemoStore>();

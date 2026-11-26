@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.GameLog;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Worlds;
@@ -15,7 +16,7 @@ public sealed class WorldStatsResponse
 /// its home. The world endpoints mostly forward to VRChat (API/Controller/Worlds); this is the
 /// part of them that is this server's own.
 /// </summary>
-public sealed class AccountWorlds(VrcxContext db)
+public sealed class AccountWorlds(VrcxContext db, CurrentInstanceWriter currentInstance)
 {
     /// <summary>This account's own history in a world, from its stored visits.</summary>
     public async Task<WorldStatsResponse> StatsAsync(string accountId, string worldId, CancellationToken cancellationToken)
@@ -34,6 +35,5 @@ public sealed class AccountWorlds(VrcxContext db)
 
     /// <summary>The home world VRChat just accepted for the account (empty when cleared), stored at once rather than at the next sync.</summary>
     public Task HomeChangedAsync(string accountId, string worldId, CancellationToken cancellationToken) =>
-        db.Accounts.Where(a => a.UserId == accountId)
-            .ExecuteUpdateAsync(set => set.SetProperty(a => a.HomeLocation, worldId), cancellationToken);
+        currentInstance.SetHomeAsync(db, accountId, worldId, cancellationToken);
 }
