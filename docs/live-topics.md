@@ -61,6 +61,23 @@ page). A removal means the row left the list: it was taken off the page, or it i
 or group notice that was answered. A row shows its sender's name, so the writer also announces a
 user's display name changing, and the rows that user sent are sent again in every account.
 
+The `current_instance` topic reads `GameLogQueries.PlayerListAsync`, so its snapshot is what
+`GET /1/accounts/{id}/player-list` and the MCP tool `get_current_instance` answer: the instance the
+account's game is in (its location, when the account entered and the world's record) and one row
+per player, in the order they joined and then by user id. Its state is one instance and not a list
+of rows with keys only, so `CurrentInstanceTopic` does not derive from `AccountRowsTopic`: a feed
+that shows something that changed reads the whole player list again after the 250 ms window and
+sends what differs. A delta carries the instance when anything about it changed, the rows that
+changed and the ids of the players who left. A subscription has one snapshot, so the account
+entering another instance or leaving the game is such a delta too: the new instance (an empty
+location for none), the players who are not in it removed and those who are upserted.
+`CurrentInstanceWriter` announces after commit every stay opened or closed (the agent's game-log
+batches, the game stopping, the account's own location from VRChat when no PC game runs, the
+stays presence opens), and what a row or the header shows: the listed user fields, presence, the
+memo, the account's note, moderations and friendships, its home, and the world's record. The bulk
+writes that no change tracker sees (removing moderations, setting the home, the Photon stream's
+avatar images, the import of a VRCX database) announce through the writer's methods.
+
 The `legacy_import` topic is not an account's: it is subscribed without an `account_id`. Its state
 is the one VRCX database upload the server holds, as `GET /1/legacy-import` reports it
 (`LegacyImportRuns.Status`). The state is small, so its snapshot and every delta carry the whole
@@ -88,15 +105,20 @@ socket is down, what a topic carries is not shown as if it were current. The fri
 is waiting for the live connection once four seconds pass without a snapshot, and the
 notification center stays empty.
 
+The Player List page and the dashboard's instance widget are the `current_instance` topic's
+state (`CurrentInstanceView` in `current-instance.svelte.ts`): they say they are waiting for the
+live connection once four seconds pass without a snapshot, and only say the account is in no
+instance once the topic has said so.
+
 The friend list (`sidebar-data.svelte.ts`) is the `friends` topic's rows. The notification center
 (the sidebar bell) is the `notifications` topic's rows that are not hidden. The Notifications page
 shows more than the topic carries, so it reads its pages over REST once when it opens and lays the
 topic's rows over them (`notification-log.ts`): for the time the topic covers its rows are the
 truth, and older rows stay as read. It does not read again on an event.
 
-The `ServerEvent`s for presence, users, friendships and notifications are still sent and still
-used, but not to keep these lists: the pop-up and wrist-feed decisions, the nav badges, the feed
-and the Friend List and Friend Log pages listen to them.
+The `ServerEvent`s for presence, users, friendships, notifications, instance visits and the game
+log are still sent and still used, but not to keep these lists: the nav badges, the feed, the Game Log page, the status bar's Now Playing, the
+sidebar's Same Instance group and the Friend List and Friend Log pages listen to them.
 
 Keep each feature's encoding and reduction in a plain module:
 

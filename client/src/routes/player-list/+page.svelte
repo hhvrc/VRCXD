@@ -3,7 +3,6 @@
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import LocationWorld from '#lib/components/instance/location-world.svelte';
-	import { untrack } from 'svelte';
 	import Apple from '@lucide/svelte/icons/apple';
 	import Home from '@lucide/svelte/icons/house';
 	import IdCard from '@lucide/svelte/icons/id-card';
@@ -15,11 +14,12 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc, userHref, worldHref } from '#lib/api/links.js';
 	import { formatDateFilter, getFaviconUrl, statusClass, timeToText } from '#lib/helpers/format.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
-	import { watchLive } from '#lib/api/live.svelte.js';
+	import { CurrentInstanceView } from '#lib/live/topics/current-instance.svelte.js';
+	import type { CurrentInstancePlayer } from '#lib/live/topics/current-instance.js';
 	import { languageClass, languagesOf, trustInfo } from '#lib/people/user-display.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -33,55 +33,29 @@
 	import ChatboxBlacklistDialog from '#lib/components/photon/chatbox-blacklist-dialog.svelte';
 	import { PhotonLobby, photonMarks, type PhotonMarks } from '#lib/photon/photon.svelte.js';
 
-	// The original's PlayerList over GET /1/accounts/{id}/player-list: the current world and who the
-	// game log says is in the instance, with the Photon lobby (master, moderators, timeouts, Photon
-	// ids and the event table) when the PC runs the Photon logger.
-	type Player = {
-		userId: string;
-		displayName: string;
-		joinedAt: string;
-		trustLevel: string;
-		tags: string[];
-		developerType: string;
-		status: string;
-		statusDescription?: string | null;
-		thumbnailImageUrl?: string | null;
-		bioLinks: string[];
-		note?: string | null;
-		memo?: string | null;
-		platform?: string | null;
-		isFriend: boolean;
-		isBlocked: boolean;
-		isMuted: boolean;
-		isAvatarInteractionDisabled: boolean;
-		ageVerified: boolean;
-	};
-	type World = {
-		id: string;
-		name: string;
-		description?: string | null;
-		authorId?: string | null;
-		authorName?: string | null;
-		imageUrl?: string | null;
-		thumbnailImageUrl?: string | null;
-		releaseStatus?: string | null;
-		tags: string[];
-		platforms: string[];
-		capacity?: number | null;
-		recommendedCapacity?: number | null;
-		createdAt?: string | null;
-		updatedAt?: string | null;
-		isHome: boolean;
-	};
-	type PlayerList = { location?: string | null; joinedAt?: string | null; world?: World | null; players: Player[] };
+	// The original's PlayerList over the "current_instance" topic: the current world and who the
+	// game log says is in the instance, kept current by the server's deltas, with the Photon lobby
+	// (master, moderators, timeouts, Photon ids and the event table) when the PC runs the Photon
+	// logger.
+	type Player = CurrentInstancePlayer;
 
-	let data = $state.raw<PlayerList>({ players: [] });
-	let loading = $state(false);
-	let loadError = $state('');
-	let imageFailed = $state(false);
 	const now = $derived(clock(1000).now);
 
 	const account = $derived(vrchatAuth.ownerUserId);
+
+	const view = new CurrentInstanceView();
+	$effect(() => {
+		if (!account) return;
+		return view.follow(account);
+	});
+	const data = $derived(view.instance);
+
+	// A world image that failed is tried again when the instance has another one.
+	let imageFailed = $state(false);
+	$effect(() => {
+		void data.world?.thumbnailImageUrl;
+		imageFailed = false;
+	});
 
 	// The original's currentInstanceWorld cache badge: the live world's bundle on the PC.
 	const bundle = new BundleCache();
@@ -141,27 +115,6 @@
 		if (player.ageVerified) value += 5;
 		return value;
 	}
-
-	async function load() {
-		if (!account) return;
-		loading = true;
-		try {
-			data = await api.get<PlayerList>(accountPath(account, '/player-list'));
-			imageFailed = false;
-			loadError = '';
-		} catch (err) {
-			loadError = ApiError.from(err).message;
-		} finally {
-			loading = false;
-		}
-	}
-
-	$effect(() => {
-		if (!account) return;
-		untrack(load);
-		// Their own presence moving is the game changing instance.
-		return watchLive((event) => event.event.case === 'visit' || (event.event.case === 'presence' && event.event.value.userId === account), load, 150);
-	});
 
 	const elapsed = (from: string | null | undefined) => (from ? timeToText(Math.max(0, now - Date.parse(from)), true) : '');
 
@@ -331,7 +284,7 @@
 		</Card.Root>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto">
-			{#if loadError}<p class="mb-2 text-sm text-destructive">Couldn't load the player list: {loadError}</p>{/if}
+			{#if view.waiting}<p class="mb-2 text-sm text-muted-foreground">{m.player_list_waiting_for_live()}</p>{/if}
 			{#if data.world}
 				{@const world = data.world}
 				<div class="mb-7 flex min-h-30">
@@ -398,7 +351,7 @@
 					class="[&_td]:px-2.5! [&_td]:py-0.75! [&_th]:px-2.5! [&_th]:py-0.75! [&_tr]:h-7!"
 					rows={data.players}
 					{columns}
-					{loading}
+					loading={!view.loaded && !view.waiting}
 					paged={false}
 					rowKey={(row) => row.userId}
 					persistKey="playerList"

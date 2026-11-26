@@ -3,15 +3,13 @@
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { lookupUser } from '#lib/people/user-lookup.js';
-	import { untrack } from 'svelte';
 	import Apple from '@lucide/svelte/icons/apple';
 	import IdCard from '@lucide/svelte/icons/id-card';
 	import Monitor from '@lucide/svelte/icons/monitor';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { accountPath, api } from '#lib/api/client.js';
 	import { statusClass, timeToText } from '#lib/helpers/format.js';
-	import { watchLive } from '#lib/api/live.svelte.js';
+	import { CurrentInstanceView } from '#lib/live/topics/current-instance.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { languageClass, languagesOf, trustInfo } from '#lib/people/user-display.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -21,27 +19,18 @@
 	// The original's InstanceWidget: who is in the current instance, with the chosen columns.
 	let { config = {}, configUpdater }: { config?: Record<string, unknown>; configUpdater?: (config: Record<string, unknown>) => void } = $props();
 
-	type Player = {
-		userId: string;
-		displayName: string;
-		joinedAt: string;
-		trustLevel: string;
-		tags: string[];
-		developerType: string;
-		status: string;
-		platform?: string | null;
-		isFriend: boolean;
-		isBlocked: boolean;
-		isMuted: boolean;
-		ageVerified: boolean;
-	};
-	type PlayerList = { location?: string | null; world?: { name: string } | null; players: Player[] };
-
 	const ALL_COLUMNS = ['icon', 'displayName', 'rank', 'timer', 'platform', 'language', 'status'] as const;
 	const DEFAULT_COLUMNS = ['icon', 'displayName', 'timer'];
 	const LABELS: Record<string, string> = { icon: 'Icon', displayName: 'Display Name', rank: 'Rank', timer: 'Timer', platform: 'Platform', language: 'Language', status: 'Status' };
 
-	let data = $state.raw<PlayerList>({ players: [] });
+	// The account's "current_instance" topic: the server keeps it current, so nothing is read again here.
+	const view = new CurrentInstanceView();
+	$effect(() => {
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
+		return view.follow(account);
+	});
+	const data = $derived(view.instance);
 	const now = $derived(clock(1000).now);
 
 	const columns = $derived(Array.isArray(config.columns) && config.columns.length ? (config.columns as string[]) : DEFAULT_COLUMNS);
@@ -62,23 +51,6 @@
 		configUpdater({ ...config, columns: current.includes(column) ? current.filter((c) => c !== column) : [...current, column] });
 	}
 
-	async function load() {
-		const account = vrchatAuth.ownerUserId;
-		if (!account) return;
-		try {
-			data = await api.get<PlayerList>(accountPath(account, '/player-list'));
-		} catch {
-			data = { players: [] };
-		}
-	}
-
-	$effect(() => {
-		const account = vrchatAuth.ownerUserId;
-		if (!account) return;
-		untrack(load);
-		// Their own presence moving is the game changing instance.
-		return watchLive((event) => event.event.case === 'visit' || (event.event.case === 'presence' && event.event.value.userId === account), load, 150);
-	});
 </script>
 
 <div class="flex h-full min-h-0 flex-col">
@@ -129,7 +101,10 @@
 				</Table.Body>
 			</Table.Root>
 		</div>
-	{:else}
+	{:else if view.waiting}
+		<div class={CENTERED_NOTE}>{m.player_list_waiting_for_live()}</div>
+	{:else if view.loaded || !vrchatAuth.ownerUserId}
+		<!-- Only once the topic has said so: before that it is not known. -->
 		<div class={CENTERED_NOTE}>{m.dashboard_widget_instance_not_in_game()}</div>
 	{/if}
 </div>
