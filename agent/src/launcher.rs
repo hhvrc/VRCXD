@@ -3,7 +3,7 @@
 //! SteamVR runs, and Steam `.url` shortcuts as `steam://launch/<appid>`. What it started is
 //! followed down its process tree and, with "close on exit", closed when VRChat closes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -99,20 +99,21 @@ pub fn steam_app_dir(steam: &Path, app_id: &str) -> Option<PathBuf> {
     None
 }
 
-/// What the launcher started: by shortcut path, the processes of its tree still running.
+/// What the launcher started: by shortcut path, the processes of its tree still running, each
+/// with the time it started. The original keeps the id alone, but an id is given to a new process
+/// once its own has ended, and closing "what was started" by id then closed a stranger.
 #[derive(Default)]
-struct Started(HashMap<String, HashSet<u32>>);
+struct Started(HashMap<String, HashMap<u32, u64>>);
 
 impl Started {
     /// UpdateChildProcesses: children join their parent's set, ended processes leave it.
-    fn update(&mut self) {
-        let table = proc::table();
+    fn update(&mut self, table: &[Entry]) {
         self.0.retain(|_, pids| {
             let recursive = pids.len() == 1;
-            for pid in pids.clone() {
-                pids.extend(proc::children(&table, pid, recursive));
-                if !table.iter().any(|p| p.pid == pid) {
-                    pids.remove(&pid);
+            for process in pids.clone() {
+                pids.extend(children(table, process, recursive));
+                if !is_running(table, process) {
+                    pids.remove(&process.0);
                 }
             }
             !pids.is_empty()
@@ -120,13 +121,21 @@ impl Started {
     }
 
     /// KillChildProcesses.
-    fn kill_all(&mut self) {
-        self.update();
-        let table = proc::table();
-        for pid in self.0.values().flatten() {
-            proc::kill_tree(&table, *pid);
+    fn kill_all(&mut self, table: &[Entry]) {
+        self.update(table);
+        for (pid, started) in self.0.values().flatten() {
+            kill_tree(table, (*pid, *started));
         }
         self.0.clear();
+    }
+
+    /// The process table is only read while something is followed.
+    fn refresh(&mut self, kill: bool) {
+        if self.0.is_empty() {
+            return;
+        }
+        let table = proc::table();
+        if kill { self.kill_all(&table) } else { self.update(&table) }
     }
 }
 
@@ -139,11 +148,7 @@ fn launch(started: &Arc<Mutex<Started>>, settings: &Settings, steamvr: bool) -> 
     steam.extend(more_steam);
     {
         let mut started = started.lock().unwrap_or_else(|e| e.into_inner());
-        if settings.app_launcher_kill_on_exit {
-            started.kill_all();
-        } else {
-            started.update();
-        }
+        started.refresh(settings.app_launcher_kill_on_exit);
         for file in &files {
             let key = file.display().to_string();
             let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -154,9 +159,9 @@ fn launch(started: &Arc<Mutex<Started>>, settings: &Settings, steamvr: bool) -> 
                 continue;
             }
             match proc::start(file) {
-                Some(pid) => {
+                Some(process) => {
                     info!("app launcher started {key}");
-                    started.0.insert(key, HashSet::from([pid]));
+                    started.0.insert(key, HashMap::from([process]));
                 }
                 None => warn!("app launcher could not start {key}"),
             }
@@ -186,9 +191,9 @@ async fn start_steam_game(app_id: String, started: Arc<Mutex<Started>>) {
         .await
         .ok()
         .flatten();
-        if let Some((pid, path)) = found {
-            info!("app launcher found Steam game {app_id}: {path} ({pid})");
-            started.lock().unwrap_or_else(|e| e.into_inner()).0.insert(path, HashSet::from([pid]));
+        if let Some((process, path)) = found {
+            info!("app launcher found Steam game {app_id}: {path} ({})", process.0);
+            started.lock().unwrap_or_else(|e| e.into_inner()).0.insert(path, HashMap::from([process]));
             return;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -225,7 +230,7 @@ pub async fn run(mut game: watch::Receiver<GameStatus>) {
                         settings.app_launcher_enabled && launch(&started, &settings, status.steamvr_running)
                     } else {
                         let mut started = started.lock().unwrap_or_else(|e| e.into_inner());
-                        if settings.app_launcher_kill_on_exit { started.kill_all() } else { started.update() }
+                        started.refresh(settings.app_launcher_kill_on_exit);
                         false
                     }
                 })
@@ -238,7 +243,7 @@ pub async fn run(mut game: watch::Receiver<GameStatus>) {
             () = tokio::time::sleep(wait) => {
                 fast_ticks = fast_ticks.saturating_sub(1);
                 let started = started.clone();
-                let _ = tokio::task::spawn_blocking(move || started.lock().unwrap_or_else(|e| e.into_inner()).update()).await;
+                let _ = tokio::task::spawn_blocking(move || started.lock().unwrap_or_else(|e| e.into_inner()).refresh(false)).await;
             }
         }
     }
@@ -249,17 +254,46 @@ mod proc {
     use std::path::Path;
 
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Threading::{
-        GetProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        GetProcessId, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
     };
     use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    pub use super::{Entry, children, kill_tree};
+    pub use super::Entry;
+
+    /// When the process was created, as the FILETIME's 64 bits; 0 when Windows does not say.
+    ///
+    /// # Safety
+    /// `process` must be an open handle with PROCESS_QUERY_LIMITED_INFORMATION.
+    unsafe fn created(process: HANDLE) -> u64 {
+        let mut times = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 4];
+        let [created, exited, kernel, user] = &mut times;
+        // SAFETY: the caller's handle; the four FILETIMEs are the call's to fill.
+        if unsafe { GetProcessTimes(process, created, exited, kernel, user) } == 0 {
+            return 0;
+        }
+        u64::from(times[0].dwHighDateTime) << 32 | u64::from(times[0].dwLowDateTime)
+    }
+
+    /// When the process with this id started; 0 when it cannot be opened (a protected process).
+    fn start_time(pid: u32) -> u64 {
+        // SAFETY: the handle is checked and closed.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return 0;
+            }
+            let started = created(process);
+            CloseHandle(process);
+            started
+        }
+    }
 
     pub fn table() -> Vec<Entry> {
         let mut out = Vec::new();
@@ -278,6 +312,7 @@ mod proc {
                     pid: entry.th32ProcessID,
                     parent: entry.th32ParentProcessID,
                     name: String::from_utf16_lossy(&entry.szExeFile[..len]),
+                    started: start_time(entry.th32ProcessID),
                 });
                 ok = Process32NextW(snap, &mut entry);
             }
@@ -313,15 +348,16 @@ mod proc {
     }
 
     /// A process whose program is inside `dir`.
-    pub fn running_under(dir: &Path) -> Option<(u32, String)> {
+    pub fn running_under(dir: &Path) -> Option<((u32, u64), String)> {
         let prefix = dir.display().to_string().to_lowercase();
-        table()
-            .into_iter()
-            .find_map(|e| image_path(e.pid).filter(|p| p.to_lowercase().starts_with(&prefix)).map(|p| (e.pid, p)))
+        table().into_iter().find_map(|e| {
+            image_path(e.pid).filter(|p| p.to_lowercase().starts_with(&prefix)).map(|p| ((e.pid, e.started), p))
+        })
     }
 
-    /// Process.Start with UseShellExecute: the started process's id, when the shell gives one.
-    pub fn start(path: &Path) -> Option<u32> {
+    /// Process.Start with UseShellExecute: the started process's id and start time, when the shell
+    /// gives one.
+    pub fn start(path: &Path) -> Option<(u32, u64)> {
         let file: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let verb: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
         // SAFETY: the strings are NUL-terminated and outlive the call; the process handle is closed.
@@ -336,35 +372,60 @@ mod proc {
                 return None;
             }
             let pid = GetProcessId(info.hProcess);
+            let started = created(info.hProcess);
             CloseHandle(info.hProcess);
-            (pid != 0).then_some(pid)
+            (pid != 0).then_some((pid, started))
         }
     }
 }
 
-/// A running process: its id, its parent's, and its program's name.
+/// A running process: its id, its parent's, its program's name, and when it started (in the
+/// system's own unit, only ever compared; 0 when the system would not say).
 pub struct Entry {
     pub pid: u32,
     pub parent: u32,
     pub name: String,
+    pub started: u64,
 }
 
-/// FindChildProcesses.
-pub fn children(table: &[Entry], pid: u32, recursive: bool) -> Vec<u32> {
+/// Whether the process (its id and start time) is still the one running under that id.
+fn is_running(table: &[Entry], (pid, started): (u32, u64)) -> bool {
+    table.iter().any(|e| e.pid == pid && e.started == started)
+}
+
+/// FindChildProcesses, each child with its start time. The parent id a process carries is only a
+/// number: Windows keeps it after the parent ended, and the id may since belong to another process.
+/// So a child counts only when it started no earlier than the parent did and, where the parent's id
+/// has gone to another process, before that one started; children the parent left behind are still
+/// found, as the original finds them.
+pub fn children(table: &[Entry], (pid, started): (u32, u64), recursive: bool) -> Vec<(u32, u64)> {
+    let reused_at = table.iter().find(|e| e.pid == pid && e.started != started).map(|e| e.started);
     let mut found = Vec::new();
     for e in table.iter().filter(|e| e.parent == pid && e.pid != pid) {
-        found.push(e.pid);
+        if e.started < started || reused_at.is_some_and(|reused_at| e.started >= reused_at) {
+            continue;
+        }
+        found.push((e.pid, e.started));
         if recursive {
-            found.extend(children(table, e.pid, true));
+            found.extend(children(table, (e.pid, e.started), true));
         }
     }
     found
 }
 
-/// KillProcessTree: the children, then the process.
-pub fn kill_tree(table: &[Entry], pid: u32) {
-    for child in children(table, pid, true).into_iter().chain([pid]) {
-        let _ = crate::platform::terminate(child);
+/// The processes KillProcessTree ends: the children, then the process if it is still the same one.
+fn tree(table: &[Entry], process: (u32, u64)) -> Vec<u32> {
+    let mut pids: Vec<u32> = children(table, process, true).into_iter().map(|(pid, _)| pid).collect();
+    if is_running(table, process) {
+        pids.push(process.0);
+    }
+    pids
+}
+
+/// KillProcessTree.
+pub fn kill_tree(table: &[Entry], process: (u32, u64)) {
+    for pid in tree(table, process) {
+        let _ = crate::platform::terminate(pid);
     }
 }
 
@@ -405,22 +466,28 @@ mod proc {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    pub use super::{Entry, children, kill_tree};
+    pub use super::Entry;
 
-    /// `/proc/<pid>/stat`: the name in parentheses, then the state and the parent's id.
-    fn stat(pid: u32) -> Option<Entry> {
+    /// `/proc/<pid>/stat`: the name in parentheses, then the state, the parent's id and, as the
+    /// 22nd field, when the process started in clock ticks since boot. A zombie is left out
+    /// unless asked for.
+    fn stat(pid: u32, zombies: bool) -> Option<Entry> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         let (head, tail) = stat.rsplit_once(')')?;
         let name = head.split_once('(')?.1.to_owned();
         let mut fields = tail.split_whitespace();
         let state = fields.next()?;
         let parent = fields.next()?.parse().ok()?;
-        (state != "Z").then_some(Entry { pid, parent, name })
+        let started = fields.nth(17)?.parse().ok()?;
+        (zombies || state != "Z").then_some(Entry { pid, parent, name, started })
     }
 
     pub fn table() -> Vec<Entry> {
         let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
-        dir.filter_map(Result::ok).filter_map(|e| e.file_name().to_str()?.parse().ok()).filter_map(stat).collect()
+        dir.filter_map(Result::ok)
+            .filter_map(|e| e.file_name().to_str()?.parse().ok())
+            .filter_map(|pid| stat(pid, false))
+            .collect()
     }
 
     /// The kernel keeps 15 bytes of a process's name.
@@ -449,15 +516,16 @@ mod proc {
         out
     }
 
-    pub fn running_under(dir: &Path) -> Option<(u32, String)> {
+    pub fn running_under(dir: &Path) -> Option<((u32, u64), String)> {
         table().into_iter().find_map(|e| {
             let program = programs(e.pid).into_iter().find(|p| p.starts_with(dir))?;
-            Some((e.pid, program.display().to_string()))
+            Some(((e.pid, e.started), program.display().to_string()))
         })
     }
 
     /// Starts the shortcut on its own; a thread waits for it so it does not linger as a zombie.
-    pub fn start(path: &Path) -> Option<u32> {
+    /// Its start time is read before that thread can reap it, while the id is surely still its own.
+    pub fn start(path: &Path) -> Option<(u32, u64)> {
         let mut command = if path.extension().is_some_and(|e| e == "desktop") {
             let text = std::fs::read_to_string(path).ok()?;
             let exec = super::desktop_exec(&text)?;
@@ -478,8 +546,9 @@ mod proc {
         crate::platform::detach(&mut command);
         let mut child = command.spawn().ok()?;
         let pid = child.id();
+        let started = stat(pid, true).map(|e| e.started);
         std::thread::spawn(move || child.wait());
-        Some(pid)
+        Some((pid, started?))
     }
 
     /// A `.desktop` file (its Steam app id if it starts a Steam game) or an executable.
@@ -544,12 +613,37 @@ mod tests {
         assert_eq!(steam_id_in("obs"), None);
     }
 
+    fn entry(pid: u32, parent: u32, started: u64) -> Entry {
+        Entry { pid, parent, name: String::new(), started }
+    }
+
     #[test]
     fn a_process_tree_is_followed_down() {
-        let entry = |pid, parent| Entry { pid, parent, name: String::new() };
-        let table = [entry(1, 0), entry(2, 1), entry(3, 2), entry(4, 1), entry(5, 9)];
-        assert_eq!(children(&table, 1, false), vec![2, 4]);
-        assert_eq!(children(&table, 1, true), vec![2, 3, 4]);
+        let table = [entry(1, 0, 10), entry(2, 1, 11), entry(3, 2, 12), entry(4, 1, 13), entry(5, 9, 14)];
+        assert_eq!(children(&table, (1, 10), false), vec![(2, 11), (4, 13)]);
+        assert_eq!(children(&table, (1, 10), true), vec![(2, 11), (3, 12), (4, 13)]);
+        assert_eq!(tree(&table, (1, 10)), vec![2, 3, 4, 1]);
+    }
+
+    #[test]
+    fn a_process_id_given_to_another_process_is_not_followed_or_closed() {
+        // The launcher started process 7 at time 100. It has ended, and the id went to a stranger
+        // that started at 500 and has a child of its own (9). Process 8 is what 7 left behind;
+        // process 6 names 7 as its parent but is older than it, so its parent was an earlier 7.
+        let table = [entry(7, 1, 500), entry(9, 7, 501), entry(8, 7, 101), entry(6, 7, 50)];
+        assert!(!is_running(&table, (7, 100)));
+        assert_eq!(children(&table, (7, 100), true), vec![(8, 101)]);
+        assert_eq!(tree(&table, (7, 100)), vec![8]);
+
+        let mut started = Started(HashMap::from([("app".to_owned(), HashMap::from([(7, 100)]))]));
+        started.update(&table);
+        assert_eq!(started.0["app"], HashMap::from([(8, 101)]));
+        // With nothing of the launcher's left, the stranger's tree is not its to follow.
+        started.update(&[entry(7, 1, 500), entry(9, 7, 501)]);
+        assert!(started.0.is_empty());
+
+        // The same table read for the process that is running: it and its child, nothing older.
+        assert_eq!(tree(&table, (7, 500)), vec![9, 7]);
     }
 
     #[cfg(unix)]
@@ -574,14 +668,18 @@ mod tests {
         let me = std::process::id();
         let table = proc::table();
         let parent = table.iter().find(|e| e.pid == me).map(|e| e.parent).unwrap();
-        assert!(children(&table, parent, false).contains(&me));
+        let parent = table.iter().find(|e| e.pid == parent).map(|e| (e.pid, e.started)).unwrap();
+        assert!(children(&table, parent, false).iter().any(|&(pid, _)| pid == me));
         let dir = tempfile::tempdir().unwrap();
         let desktop = dir.path().join("sleep.desktop");
         std::fs::write(&desktop, "[Desktop Entry]\nExec=sleep 30\n").unwrap();
-        let pid = proc::start(&desktop).unwrap();
+        let (pid, started) = proc::start(&desktop).unwrap();
         std::thread::sleep(Duration::from_millis(200));
-        assert!(proc::table().iter().any(|e| e.pid == pid && e.name == "sleep"));
-        kill_tree(&proc::table(), pid);
+        assert!(proc::table().iter().any(|e| e.pid == pid && e.started == started && e.name == "sleep"));
+        // Another start time is another process: nothing is closed.
+        kill_tree(&proc::table(), (pid, started + 1));
+        assert!(!crate::platform::wait_for_exit(pid, Duration::from_millis(500)));
+        kill_tree(&proc::table(), (pid, started));
         assert!(crate::platform::wait_for_exit(pid, Duration::from_secs(5)));
     }
 }

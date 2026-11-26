@@ -3,6 +3,12 @@
 //! VRChat finishes it), a file shorter than what was read starts over, and files last written before
 //! the server's resume point are skipped.
 //!
+//! Unlike the Qt app and the original, which read every file on every pass, one file is followed at
+//! a time and the next is opened only when the followed one has ended. The server keeps one account
+//! and one instance per PC, so with two VRChat clients running, lines taken from both logs in turn
+//! made that account and instance flip between the two. The second client's log is sent whole once
+//! the first client's has ended.
+//!
 //! Sizes come from `std::fs::metadata`, which on Windows asks the open file rather than the folder
 //! listing, so a log VRChat still holds open shows its real length.
 
@@ -12,17 +18,27 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use tracing::warn;
 
-use crate::log_parser::{LogContext, parse_line};
+use crate::log_parser::{LogContext, is_quit_line, parse_line};
 use crate::proto::LogEntry;
+
+/// A followed file is left only once nothing was written to it for this long: VRChat still writes
+/// a few lines after the one that says it quits.
+const SETTLED: Duration = Duration::seconds(2);
+/// Where nothing better says whether a log's VRChat still runs (see `ended`), a log not written to
+/// for this long is taken as finished. A running VRChat is rarely silent for that long, and if it
+/// was, its later lines are still sent, after the log followed in its place.
+const SILENT: Duration = Duration::minutes(5);
 
 #[derive(Debug, Default)]
 struct FileState {
     length: u64,
     position: u64,
     waiting_for_complete_line: bool,
+    /// The file said VRChat quits, or was read to its end while no VRChat ran.
+    ended: bool,
     ctx: LogContext,
 }
 
@@ -38,7 +54,39 @@ pub struct LogWatcher {
     dir: PathBuf,
     till: DateTime<Utc>,
     files: HashMap<String, FileState>,
+    /// The file being followed.
+    current: Option<String>,
     caught_up: bool,
+}
+
+/// Whether the file has bytes the watcher has not looked at.
+fn unread(states: &HashMap<String, FileState>, file: &LogFile) -> bool {
+    match states.get(&file.name) {
+        Some(s) => s.length != file.length || !(s.position >= file.length || s.waiting_for_complete_line),
+        None => file.length > 0,
+    }
+}
+
+/// Whether the VRChat that wrote this fully read file is done with it. In the order asked: the file
+/// says so; no VRChat runs on this PC; on Windows, the file opens with no sharing, which it does
+/// not while VRChat holds it (a crashed or killed VRChat writes no quit line); elsewhere, where
+/// that cannot be asked, it has been silent for a long time.
+fn ended(file: &LogFile, state: &FileState, game_running: bool, now: DateTime<Utc>) -> bool {
+    let silent = now - file.modified;
+    let closed = state.ended
+        || !game_running
+        || if cfg!(windows) { crate::platform::is_file_unlocked(&file.path) } else { silent >= SILENT };
+    closed && silent >= SETTLED
+}
+
+/// Whether this is a name VRChat gives a log, `output_log_2025-01-01_00-00-00.txt`. A copy somebody
+/// left beside it (`output_log_2025-01-01_00-00-00 - Copy.txt`, `output_log_old.txt`) is not read:
+/// its lines would be sent a second time under another file name.
+fn is_log_name(name: &str) -> bool {
+    const SHAPE: &[u8] = b"0000-00-00_00-00-00";
+    let Some(stamp) = name.strip_prefix("output_log_").and_then(|n| n.strip_suffix(".txt")) else { return false };
+    stamp.len() == SHAPE.len()
+        && stamp.bytes().zip(SHAPE).all(|(c, &shape)| if shape == b'0' { c.is_ascii_digit() } else { c == shape })
 }
 
 fn list_log_files(dir: &Path) -> Vec<LogFile> {
@@ -47,7 +95,7 @@ fn list_log_files(dir: &Path) -> Vec<LogFile> {
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
-            if !name.starts_with("output_log_") || !name.ends_with(".txt") {
+            if !is_log_name(&name) {
                 return None;
             }
             let path = entry.path();
@@ -63,7 +111,9 @@ fn list_log_files(dir: &Path) -> Vec<LogFile> {
             })
         })
         .collect();
-    files.sort_by_key(|f| f.created);
+    // The name carries the second VRChat started, which settles two files created in one tick of
+    // the filesystem's clock.
+    files.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.name.cmp(&b.name)));
     files
 }
 
@@ -112,6 +162,7 @@ fn read_new_lines(
             if line.is_empty() {
                 continue;
             }
+            state.ended |= is_quit_line(line);
             if let Some((dt, entry)) = parse_line(&mut state.ctx, line, till, now) {
                 out.push(LogEntry {
                     created_at: Some(prost_types::Timestamp { seconds: dt.timestamp(), nanos: 0 }),
@@ -133,47 +184,61 @@ fn read_new_lines(
 impl LogWatcher {
     /// Lines at or before `till` are skipped: pass the newest entry the server already has.
     pub fn new(dir: PathBuf, till: DateTime<Utc>) -> Self {
-        Self { dir, till, files: HashMap::new(), caught_up: false }
+        Self { dir, till, files: HashMap::new(), current: None, caught_up: false }
     }
 
-    /// Whether the last poll read everything there was.
+    /// Whether the last poll read everything it may read now: the followed file to its end. Other
+    /// files may be waiting for that one to end.
     pub fn caught_up(&self) -> bool {
         self.caught_up
     }
 
-    /// Reads what was appended since the last call, oldest file first.
-    pub fn poll(&mut self, max_bytes: u64) -> Vec<LogEntry> {
+    /// Reads what was appended to the followed file since the last call and, when that file has
+    /// ended, goes on with the oldest file that has something unread. `game_running` is whether any
+    /// VRChat runs on this PC.
+    pub fn poll(&mut self, max_bytes: u64, game_running: bool) -> Vec<LogEntry> {
+        self.poll_at(max_bytes, game_running, Utc::now())
+    }
+
+    fn poll_at(&mut self, max_bytes: u64, game_running: bool, now: DateTime<Utc>) -> Vec<LogEntry> {
         let mut entries = Vec::new();
         let mut remaining = max_bytes;
         if remaining == 0 {
             return entries;
         }
-        let files = list_log_files(&self.dir);
+        let mut files = list_log_files(&self.dir);
         self.files.retain(|name, _| files.iter().any(|f| &f.name == name));
-
+        files.retain(|f| f.modified >= self.till);
         for file in &files {
-            if remaining == 0 {
-                break;
-            }
-            if file.modified < self.till {
-                continue;
-            }
-            let state = self.files.entry(file.name.clone()).or_default();
-            if file.length < state.position {
+            if self.files.get(&file.name).is_some_and(|s| file.length < s.position) {
                 // Truncated or replaced: start over.
-                *state = FileState::default();
+                self.files.remove(&file.name);
             }
-            if state.length == file.length && (state.position >= file.length || state.waiting_for_complete_line) {
-                continue;
-            }
-            state.length = file.length;
-            read_new_lines(file, state, self.till, &mut entries, &mut remaining);
         }
 
-        self.caught_up = files
-            .iter()
-            .filter(|f| f.modified >= self.till && f.length > 0)
-            .all(|f| self.files.get(&f.name).is_some_and(|s| s.position >= f.length || s.waiting_for_complete_line));
+        self.caught_up = loop {
+            // The followed file, else the one that became active first of those with unread lines.
+            let followed = self.current.as_ref().and_then(|name| files.iter().find(|f| &f.name == name));
+            let Some(file) = followed.or_else(|| files.iter().find(|f| unread(&self.files, f))) else { break true };
+            self.current = Some(file.name.clone());
+            let read = unread(&self.files, file);
+            let state = self.files.entry(file.name.clone()).or_default();
+            if read {
+                state.length = file.length;
+                read_new_lines(file, state, self.till, &mut entries, &mut remaining);
+            }
+            if !(state.position >= file.length || state.waiting_for_complete_line) {
+                break false;
+            }
+            // With no VRChat running nothing writes it any more, whatever runs when the next
+            // file turns up.
+            state.ended |= !game_running;
+            let waiting = files.iter().any(|f| f.name != file.name && unread(&self.files, f));
+            if !waiting || !ended(file, &self.files[&file.name], game_running, now) {
+                break true;
+            }
+            self.current = None;
+        };
         entries
     }
 }
@@ -195,11 +260,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("output_log_2025-01-01_00-00-00.txt");
         File::create(&log).unwrap();
-        // Only output_log_*.txt is VRChat's.
-        append(&dir.path().join("unrelated.txt"), "2021.06.23 12:02:56 Log        -  VR Disabled\n");
+        // Only output_log_<date>_<time>.txt is VRChat's.
+        for other in ["unrelated.txt", "output_log_2025-01-01_00-00-00 - Copy.txt", "output_log_old.txt"] {
+            append(&dir.path().join(other), "2021.06.23 12:02:56 Log        -  VR Disabled\n");
+        }
 
         let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH);
-        assert!(watcher.poll(u64::MAX).is_empty());
+        assert!(watcher.poll(u64::MAX, true).is_empty());
 
         append(
             &log,
@@ -207,7 +274,7 @@ mod tests {
              2021.06.23 12:02:57 Log        -  [Behaviour] Joining wrld_x:1\r\n\
              2021.06.23 12:02:58 Log        -  VR Dis",
         );
-        let entries = watcher.poll(u64::MAX);
+        let entries = watcher.poll(u64::MAX, true);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].file_name, "output_log_2025-01-01_00-00-00.txt");
         assert!(
@@ -217,10 +284,26 @@ mod tests {
 
         // The partial line is picked up once it's finished, not dropped or halved.
         append(&log, "abled\n");
-        let entries = watcher.poll(u64::MAX);
+        let entries = watcher.poll(u64::MAX, true);
         assert_eq!(entries.len(), 1);
         assert!(matches!(entries[0].entry, Some(Entry::DesktopMode(_))));
-        assert!(watcher.poll(u64::MAX).is_empty());
+        assert!(watcher.poll(u64::MAX, true).is_empty());
+    }
+
+    #[test]
+    fn only_vrchats_own_log_names_are_read() {
+        assert!(is_log_name("output_log_2025-01-01_00-00-00.txt"));
+        for other in [
+            "output_log_2025-01-01_00-00-00 - Copy.txt",
+            "output_log_2025-01-01_00-00-00.txt.bak",
+            "output_log_2025-01-01_00-00-0x.txt",
+            "output_log_2025-01-01 00-00-00.txt",
+            "output_log_.txt",
+            "output_log_\u{0661}025-01-01_00-00-00.txt",
+            "Player.log",
+        ] {
+            assert!(!is_log_name(other), "{other}");
+        }
     }
 
     #[test]
@@ -235,7 +318,7 @@ mod tests {
              2021.06.23 12:02:57 Log        -  [Behaviour] Joining wrld_x:1\r\n\
              2021.06.23 12:02:58 Log        -  [Behaviour] OnPlayerJoined Bob (usr_bob)\r\n",
         );
-        assert_eq!(watcher.poll(u64::MAX).len(), 2);
+        assert_eq!(watcher.poll(u64::MAX, true).len(), 2);
 
         // Rewritten shorter than what was read: the only truncation signal there is.
         File::create(&log).unwrap();
@@ -244,11 +327,135 @@ mod tests {
             "2021.06.23 13:00:00 Log        -  [Behaviour] Entering Room: Other\r\n\
              2021.06.23 13:00:01 Log        -  [Behaviour] Joining wrld_y:2\r\n",
         );
-        let entries = watcher.poll(u64::MAX);
+        let entries = watcher.poll(u64::MAX, true);
         assert_eq!(entries.len(), 1);
         assert!(
             matches!(&entries[0].entry, Some(Entry::Location(l)) if l.world_name == "Other" && l.location == "wrld_y:2")
         );
+    }
+
+    /// A log as a running VRChat has it: held open for writing.
+    fn live(path: &Path) -> File {
+        std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap()
+    }
+
+    fn joined(second: u32, name: &str) -> String {
+        format!("2021.06.23 12:02:{second:02} Log        -  [Behaviour] OnPlayerJoined {name}\r\n")
+    }
+
+    const QUIT: &str = "2021.06.23 12:03:00 Log        -  VRCApplication: HandleApplicationQuit at 60.5\r\n";
+
+    /// Which file each entry came from, by the file name's last digit.
+    fn sources(entries: &[LogEntry]) -> String {
+        entries.iter().map(|e| e.file_name.trim_end_matches(".txt").chars().last().unwrap()).collect()
+    }
+
+    #[test]
+    fn two_logs_growing_at_once_are_sent_one_after_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = live(&dir.path().join("output_log_2025-01-04_00-00-01.txt"));
+        let mut second = live(&dir.path().join("output_log_2025-01-04_00-00-02.txt"));
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH);
+
+        first.write_all(joined(1, "a").as_bytes()).unwrap();
+        second.write_all(joined(1, "b").as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll(u64::MAX, true)), "1");
+        // Caught up with the file it follows, though the other one waits.
+        assert!(watcher.caught_up());
+
+        second.write_all(joined(2, "c").as_bytes()).unwrap();
+        first.write_all(joined(3, "d").as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll(u64::MAX, true)), "1");
+        assert!(watcher.poll(u64::MAX, true).is_empty());
+
+        // The first client quits: its log is finished, and the second client's log follows whole,
+        // from its first line, once the first has been quiet for a moment.
+        first.write_all(QUIT.as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll(u64::MAX, true)), "1");
+        let entries = watcher.poll_at(u64::MAX, true, Utc::now() + Duration::seconds(10));
+        assert_eq!(sources(&entries), "22");
+        assert!(matches!(&entries[0].entry, Some(Entry::PlayerJoined(p)) if p.display_name == "b"));
+
+        second.write_all(joined(4, "e").as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll(u64::MAX, true)), "2");
+    }
+
+    #[test]
+    fn a_log_whose_vrchat_is_gone_hands_over_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let first_path = dir.path().join("output_log_2025-01-05_00-00-01.txt");
+        let mut first = live(&first_path);
+        let mut second = live(&dir.path().join("output_log_2025-01-05_00-00-02.txt"));
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH);
+        first.write_all(joined(1, "a").as_bytes()).unwrap();
+        second.write_all(joined(1, "b").as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll(u64::MAX, true)), "1");
+
+        // The first client crashed: no quit line, but nothing holds or writes its log any more.
+        drop(first);
+        assert_eq!(sources(&watcher.poll_at(u64::MAX, true, Utc::now() + SILENT)), "2");
+
+        // Lines that still reach the log that was left wait for the followed one to end.
+        append(&first_path, &joined(5, "late"));
+        second.write_all(joined(6, "c").as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll(u64::MAX, true)), "2");
+        assert!(watcher.poll(u64::MAX, true).is_empty());
+        second.write_all(QUIT.as_bytes()).unwrap();
+        let later = Utc::now() + Duration::seconds(10);
+        assert_eq!(sources(&watcher.poll_at(u64::MAX, true, later)), "21");
+        assert!(watcher.caught_up());
+    }
+
+    #[test]
+    fn with_no_vrchat_running_every_log_is_finished() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = live(&dir.path().join("output_log_2025-01-06_00-00-01.txt"));
+        let mut second = live(&dir.path().join("output_log_2025-01-06_00-00-02.txt"));
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH);
+        first.write_all(joined(1, "a").as_bytes()).unwrap();
+        second.write_all(joined(1, "b").as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll(u64::MAX, true)), "1");
+        assert_eq!(sources(&watcher.poll_at(u64::MAX, false, Utc::now() + Duration::seconds(10))), "2");
+    }
+
+    #[test]
+    fn history_is_sent_file_by_file_before_the_log_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = SystemTime::now() - std::time::Duration::from_secs(3600);
+        // A session that quit and one that crashed, both long over.
+        for (name, text) in [("1", [joined(1, "a"), QUIT.into()].concat()), ("2", joined(2, "b"))] {
+            let mut file = live(&dir.path().join(format!("output_log_2025-01-07_00-00-0{name}.txt")));
+            file.write_all(text.as_bytes()).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        let mut third = live(&dir.path().join("output_log_2025-01-07_00-00-03.txt"));
+        let mut fourth = live(&dir.path().join("output_log_2025-01-07_00-00-04.txt"));
+        third.write_all(joined(3, "c").as_bytes()).unwrap();
+        fourth.write_all(joined(3, "d").as_bytes()).unwrap();
+
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH);
+        // A byte budget in the middle of the first file does not let the second one in early.
+        let mut entries = watcher.poll(joined(1, "a").len() as u64, true);
+        assert!(!watcher.caught_up());
+        entries.extend(watcher.poll(u64::MAX, true));
+        assert_eq!(sources(&entries), "1123");
+        assert!(watcher.caught_up());
+    }
+
+    #[test]
+    fn a_single_client_goes_from_one_session_to_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = live(&dir.path().join("output_log_2025-01-08_00-00-01.txt"));
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH);
+        first.write_all([joined(1, "a"), QUIT.into()].concat().as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll(u64::MAX, true)), "11");
+        drop(first);
+
+        let mut second = live(&dir.path().join("output_log_2025-01-08_00-00-02.txt"));
+        second.write_all(joined(1, "b").as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll_at(u64::MAX, true, Utc::now() + Duration::seconds(10))), "2");
+        second.write_all(joined(2, "c").as_bytes()).unwrap();
+        assert_eq!(sources(&watcher.poll(u64::MAX, true)), "2");
     }
 
     #[test]
@@ -258,9 +465,9 @@ mod tests {
         let line = "2021.06.23 12:02:56 Log        -  [Behaviour] OnPlayerJoined Bob (usr_bob)\n";
         append(&log, &line.repeat(10));
         let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH);
-        assert_eq!(watcher.poll(line.len() as u64 * 3).len(), 3);
+        assert_eq!(watcher.poll(line.len() as u64 * 3, true).len(), 3);
         assert!(!watcher.caught_up());
-        assert_eq!(watcher.poll(u64::MAX).len(), 7);
+        assert_eq!(watcher.poll(u64::MAX, true).len(), 7);
         assert!(watcher.caught_up());
     }
 }

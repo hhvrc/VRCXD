@@ -9,10 +9,14 @@
 //! - Malformed user info ("Name (usr_x" with no ")") is parsed leniently instead of throwing.
 //! - "User Authenticated: Name (usr_...)" becomes `user_authenticated`, so the server knows which
 //!   account plays on this PC.
+//!
+//! And where it differs from the Qt app too: the authentication line counts only at the start of
+//! a message, a sticker's spawner keeps a name with parentheses, and a time in the hour that
+//! repeats when clocks go back is read by the line before it.
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Duration, Local, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, Local, LocalResult, NaiveDateTime, TimeZone, Utc};
 use tracing::{info, warn};
 
 use crate::proto::log_entry::Entry;
@@ -49,16 +53,33 @@ fn text(f: fn(LogText) -> Entry, s: impl Into<String>) -> Parsed {
     Parsed::Entry(f(LogText { text: s.into() }))
 }
 
-/// VRChat writes local time, `yyyy.MM.dd HH:mm:ss`.
-fn line_time(line: &str) -> Option<DateTime<Utc>> {
+/// VRChat writes local time, `yyyy.MM.dd HH:mm:ss`. `previous` is the time of the file's line
+/// before this one, which tells the two passes of a repeated hour apart.
+fn line_time(line: &str, previous: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
     let stamp = line.get(..19)?;
     let naive = NaiveDateTime::parse_from_str(stamp, "%Y.%m.%d %H:%M:%S").ok()?;
-    let local = Local
-        .from_local_datetime(&naive)
-        .earliest()
+    match Local.from_local_datetime(&naive) {
         // A time in the hour skipped when clocks go forward: as Qt does, read it an hour later.
-        .or_else(|| Local.from_local_datetime(&(naive + Duration::hours(1))).earliest())?;
-    Some(local.with_timezone(&Utc))
+        LocalResult::None => {
+            Local.from_local_datetime(&(naive + Duration::hours(1))).earliest().map(|t| t.with_timezone(&Utc))
+        }
+        mapped => resolve_local(mapped.map(|t| t.with_timezone(&Utc)), previous),
+    }
+}
+
+/// Which instant a local time is. One in the hour that repeats when clocks go back has two: it is
+/// the first while the file has not gone past that yet, and the second once it has, so a file
+/// written through the change keeps both passes an hour apart. With no line before it to go by it
+/// is the second: read as the first, the lines of the second pass were stamped an hour early and
+/// fell under the server's resume point after a restart.
+fn resolve_local(mapped: LocalResult<DateTime<Utc>>, previous: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+    match mapped {
+        LocalResult::Single(time) => Some(time),
+        LocalResult::Ambiguous(first, second) => {
+            Some(if previous.is_some_and(|previous| previous <= first) { first } else { second })
+        }
+        LocalResult::None => None,
+    }
 }
 
 /// The text after the last `pattern`.
@@ -103,13 +124,21 @@ fn player(display_name: String, user_id: String) -> LogPlayer {
 }
 
 fn parse_user_authenticated(msg: &str) -> Parsed {
-    let Some(info) = after(msg, "User Authenticated: ") else { return NotMatched };
-    let (display_name, user_id) = parse_user_info(info);
-    if user_id.is_empty() {
+    // The line is VRChat's own only when the message starts with it. Found anywhere in a message,
+    // a name another player chose ("Switching Bob to avatar User Authenticated: x (usr_victim)")
+    // signed this PC in as somebody else, and the server gave that account this PC's visits.
+    let Some(info) = msg.strip_prefix("[Behaviour] ").unwrap_or(msg).strip_prefix("User Authenticated: ") else {
+        return NotMatched;
+    };
+    // The id is in the last parentheses, which end the line: a name may hold parentheses of its own.
+    let user = info.strip_suffix(')').and_then(|info| info.rsplit_once(" (")).filter(|(_, id)| {
+        id.starts_with("usr_") && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+    });
+    let Some((display_name, user_id)) = user else {
         warn!("no user id in authentication line: {msg}");
         return Consumed;
-    }
-    Parsed::Entry(Entry::UserAuthenticated(player(display_name, user_id)))
+    };
+    Parsed::Entry(Entry::UserAuthenticated(player(display_name.to_owned(), user_id.to_owned())))
 }
 
 fn parse_location(ctx: &mut LogContext, msg: &str) -> Parsed {
@@ -364,13 +393,22 @@ fn parse_audio_configuration_changed(ctx: &mut LogContext, msg: &str) -> Parsed 
     text(Entry::Event, event)
 }
 
-fn parse_application_quit(msg: &str) -> Parsed {
-    if msg.starts_with("VRCApplication: OnApplicationQuit at ")
+fn is_quit_message(msg: &str) -> bool {
+    msg.starts_with("VRCApplication: OnApplicationQuit at ")
         || msg.starts_with("VRCApplication: HandleApplicationQuit at ")
-    {
+}
+
+fn parse_application_quit(msg: &str) -> Parsed {
+    if is_quit_message(msg) {
         return Parsed::Entry(Entry::VrcQuit(LogNoData {}));
     }
     NotMatched
+}
+
+/// Whether the line is VRChat saying it quits, whenever it was written: the watcher takes a log
+/// that says so as finished, also when the server has the line already.
+pub fn is_quit_line(line: &str) -> bool {
+    line.as_bytes().get(31) == Some(&b'-') && line.get(OFFSET..).is_some_and(is_quit_message)
 }
 
 fn parse_openvr_init(msg: &str) -> Parsed {
@@ -460,15 +498,26 @@ fn parse_sticker_spawn(msg: &str) -> Parsed {
     if !msg.contains("inv_") || !msg.contains("spawned sticker") {
         return NotMatched;
     }
-    let info = &msg[i + tag.len()..];
     // The player lines' "Name (id)" shape, flipped: the user id first, the name in the parentheses.
-    let (user_id, display_name) = parse_user_info(info);
+    // The name is cut out by where it sits, between the first " (" and the ")" before
+    // " spawned sticker", because it may hold parentheses of its own. The original runs
+    // `ParseUserInfo` over the line, which splits such a name in the middle and strips the name,
+    // not the id, down to an id's characters.
+    let Some((user, sticker)) = msg[i + tag.len()..].rsplit_once(" spawned sticker") else { return NotMatched };
+    let (user_id, display_name) = match user.split_once(" (") {
+        Some((id, name)) => (id, name.strip_suffix(')').unwrap_or(name)),
+        None => (user, ""),
+    };
     if user_id.is_empty() && display_name.is_empty() {
         warn!("failed to parse user info from log line: {msg}");
         return Consumed;
     }
-    let inventory_id = info.find("inv_").map(|p| clean_id(&info[p..])).unwrap_or_default();
-    Parsed::Entry(Entry::StickerSpawn(LogStickerSpawn { user_id, display_name, inventory_id }))
+    let inventory_id = sticker.find("inv_").map(|p| clean_id(&sticker[p..])).unwrap_or_default();
+    Parsed::Entry(Entry::StickerSpawn(LogStickerSpawn {
+        user_id: clean_id(user_id),
+        display_name: display_name.to_owned(),
+        inventory_id,
+    }))
 }
 
 /// Parses one log line. Lines at or before `till` (the newest entry the server already has) or over
@@ -484,7 +533,7 @@ pub fn parse_line(
         // those "now", which during catch-up dates an old line in the present and moves the server's
         // resume point past everything not yet read. They take the time of the line before instead,
         // and are skipped with it.
-        let dt = match line_time(line) {
+        let dt = match line_time(line, ctx.last_line_time) {
             Some(dt) => {
                 ctx.last_line_time = Some(dt);
                 Some(dt)
@@ -501,7 +550,7 @@ pub fn parse_line(
     if bytes.len() <= 36 || bytes[31] != b'-' || !line.is_char_boundary(OFFSET) {
         return None;
     }
-    let Some(dt) = line_time(line) else {
+    let Some(dt) = line_time(line, ctx.last_line_time) else {
         warn!("failed to parse log date: {line}");
         return None;
     };
@@ -793,6 +842,10 @@ mod tests {
             one("2024.10.23 21:18:34 Log        -  VRCApplication: HandleApplicationQuit at 936.5161"),
             Some(Entry::VrcQuit(_))
         ));
+        assert!(is_quit_line("2024.10.23 21:18:34 Log        -  VRCApplication: HandleApplicationQuit at 936.5161"));
+        assert!(is_quit_line("2022.06.12 01:51:46 Log        -  VRCApplication: OnApplicationQuit at 1603.499"));
+        assert!(!is_quit_line("2022.06.12 01:51:46 Log        -  [Behaviour] VRCApplication: OnApplicationQuit at 1"));
+        assert!(!is_quit_line("VRCApplication: OnApplicationQuit at 1603.499"));
         assert!(matches!(one("2023.04.22 16:52:28 Log        -  Initializing VRSDK."), Some(Entry::OpenvrInit(_))));
         assert!(matches!(
             one("2024.07.26 01:48:56 Log        -  STEAMVR HMD Model: Index"),
@@ -875,7 +928,59 @@ mod tests {
             ),
             expected
         );
-        assert!(one("2025.01.01 00:00:00 Log        -  User Authenticated: Natsumi-sama").is_none());
+        // The id is the one in the last parentheses, whatever the name holds.
+        assert_eq!(
+            one("2025.01.01 00:00:00 Debug      -  User Authenticated: Eve (usr_victim) (usr_eve)"),
+            Some(Entry::UserAuthenticated(player("Eve (usr_victim)".into(), "usr_eve".into())))
+        );
+        for not_a_login in [
+            "User Authenticated: Natsumi-sama",
+            "User Authenticated: Natsumi-sama (usr_abc",
+            "User Authenticated: Natsumi-sama (usr_abc) and more",
+            "User Authenticated: Natsumi-sama (avtr_abc)",
+            "User Authenticated: Natsumi-sama (usr_a b)",
+        ] {
+            assert!(one(&format!("2025.01.01 00:00:00 Debug      -  {not_a_login}")).is_none(), "{not_a_login}");
+        }
+    }
+
+    #[test]
+    fn a_name_holding_the_authentication_text_is_not_a_login() {
+        // Anybody in the instance chooses these names, so the text inside another line says nothing
+        // about who plays on this PC.
+        assert_eq!(
+            one(
+                "2025.01.01 00:00:00 Log        -  [Behaviour] Switching Bob to avatar User Authenticated: x (usr_victim)"
+            ),
+            Some(Entry::AvatarChange(LogAvatarChange {
+                display_name: "Bob".into(),
+                avatar_name: "User Authenticated: x (usr_victim)".into()
+            }))
+        );
+        assert_eq!(
+            one(
+                "2025.01.01 00:00:00 Log        -  [Behaviour] OnPlayerJoined User Authenticated: x (usr_victim) (usr_eve)"
+            ),
+            Some(Entry::PlayerJoined(player("User Authenticated: x (usr_victim)".into(), "usr_eve".into())))
+        );
+        assert!(one("2025.01.01 00:00:00 Log        -  Loaded User Authenticated: x (usr_victim)").is_none());
+    }
+
+    #[test]
+    fn the_repeated_hour_is_told_apart_by_the_line_before() {
+        let first = Utc.with_ymd_and_hms(2025, 10, 26, 0, 30, 0).unwrap();
+        let second = first + Duration::hours(1);
+        let ambiguous = || LocalResult::Ambiguous(first, second);
+        // Coming from before the hour, it is the first pass, and stays so while time moves on.
+        assert_eq!(resolve_local(ambiguous(), Some(first - Duration::minutes(45))), Some(first));
+        assert_eq!(resolve_local(ambiguous(), Some(first)), Some(first));
+        // The clock went back: the file is past the first reading, so this is the second pass.
+        assert_eq!(resolve_local(ambiguous(), Some(first + Duration::minutes(29))), Some(second));
+        assert_eq!(resolve_local(ambiguous(), Some(second - Duration::seconds(1))), Some(second));
+        // Nothing to go by: the later reading, which no resume point taken in this hour is past.
+        assert_eq!(resolve_local(ambiguous(), None), Some(second));
+        assert_eq!(resolve_local(LocalResult::Single(first), Some(second)), Some(first));
+        assert_eq!(resolve_local(LocalResult::None, None), None);
     }
 
     #[test]
@@ -913,6 +1018,26 @@ mod tests {
     }
 
     #[test]
+    fn sticker_spawn_keeps_a_name_with_parentheses_and_spaces() {
+        let sticker = |name: &str| {
+            one(&format!(
+                "2025.01.01 00:00:00 Log        -  [StickersManager] User usr_x ({name}) spawned sticker inv_1"
+            ))
+        };
+        for name in ["Foo (Bar)", "Foo (Bar) spawned sticker inv_9", "Rize\u{2665} :)", ") ("] {
+            assert_eq!(
+                sticker(name),
+                Some(Entry::StickerSpawn(LogStickerSpawn {
+                    user_id: "usr_x".into(),
+                    display_name: name.into(),
+                    inventory_id: "inv_1".into(),
+                })),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn udon_exceptions_and_filters() {
         let mut ctx = LogContext::default();
         let cont = "VRC.Udon.VM.UdonVMException: outer ---> VRC.Udon.VM.UdonVMException: inner";
@@ -921,7 +1046,7 @@ mod tests {
         assert_eq!(e, Entry::UdonException(LogText { text: " ---> VRC.Udon.VM.UdonVMException: inner".into() }));
 
         let line = "2021.06.23 12:02:56 Log        -  [Behaviour] OnPlayerJoined Bob";
-        let dt_utc = line_time(line).unwrap();
+        let dt_utc = line_time(line, None).unwrap();
         assert_eq!(dt_utc, Local.with_ymd_and_hms(2021, 6, 23, 12, 2, 56).unwrap().with_timezone(&Utc));
         assert!(parse_line(&mut ctx, line, dt_utc, far_future()).is_none());
         assert!(parse_line(&mut ctx, line, dt_utc - Duration::seconds(1), far_future()).is_some());

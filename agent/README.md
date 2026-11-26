@@ -3,7 +3,9 @@
 A small headless program for the PC that runs VRChat. It has no window: the web client is its interface.
 
 - Ships VRChat's logs (`output_log_*.txt`) to the server over its websocket
-  (`server/Common/Protos/vrcx_live.proto`), resuming where the server's stored log ends.
+  (`server/Common/Protos/vrcx_live.proto`), resuming where the server's stored log ends. One
+  log is followed at a time: with two VRChat clients running, the second one's log is sent once
+  the first one's has ended.
 - Tells the server whether VRChat runs, so the web client can offer to start it.
 - Carries out what the web client asks of this PC: start VRChat, hand it an instance, end a hung
   copy, and write screenshot metadata (rename with the world id, the VRCX `Description` chunk,

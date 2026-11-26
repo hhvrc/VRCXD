@@ -40,6 +40,9 @@ const POLL_IDLE: Duration = Duration::from_secs(10);
 const BYTES_PER_POLL: u64 = 1 << 20;
 /// Unsent batches before reading pauses: the log files are the buffer while the server is away.
 const MAX_QUEUED_BATCHES: usize = 2;
+/// How long after a second of the log began its entries are sent: the second itself, in which
+/// VRChat may still write lines stamped with it, and half a second for a line to reach the file.
+const SECOND_COMPLETE_AFTER: chrono::Duration = chrono::Duration::milliseconds(1500);
 
 pub type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -82,6 +85,9 @@ struct Shipper {
     config: Config,
     watcher: Option<LogWatcher>,
     pending: VecDeque<Vec<LogEntry>>,
+    /// The entries of the newest second read, kept out of the batches while more lines of that
+    /// second may follow: the poll stopped at its byte budget, or the second is not over yet.
+    held: Vec<LogEntry>,
     status: Status,
     /// Whether the newest quit or join line read says VRChat quit on its own (the original's
     /// VrcClosedGracefully: set by the quit line, cleared by a join).
@@ -147,7 +153,14 @@ fn timestamp_now() -> prost_types::Timestamp {
 
 impl Shipper {
     fn new(config: Config) -> Self {
-        Self { config, watcher: None, pending: VecDeque::new(), status: Status::default(), closed_gracefully: false }
+        Self {
+            config,
+            watcher: None,
+            pending: VecDeque::new(),
+            held: Vec::new(),
+            status: Status::default(),
+            closed_gracefully: false,
+        }
     }
 
     /// One connection, until it drops; why it ended.
@@ -241,9 +254,11 @@ impl Shipper {
                     return format!("no answer from the server for {}s", SILENCE_TIMEOUT.as_secs());
                 }
                 () = sleep_until(next_poll), if can_poll => {
-                    let caught_up = self.poll();
                     let playing = channels.game.borrow().running;
-                    next_poll = Instant::now() + if !caught_up { Duration::ZERO } else if playing { POLL_WHILE_PLAYING } else { POLL_IDLE };
+                    let caught_up = self.poll(playing);
+                    let wait = if !caught_up { Duration::ZERO } else if playing { POLL_WHILE_PLAYING } else { POLL_IDLE };
+                    // What is held goes out as soon as its second is over, not a whole poll later.
+                    next_poll = Instant::now() + self.held_for(chrono::Utc::now()).map_or(wait, |held| held.min(wait));
                 }
                 changed = channels.game.changed() => {
                     if changed.is_err() { return "the game monitor stopped".into() }
@@ -251,7 +266,7 @@ impl Shipper {
                     info!("VRChat running: {}, SteamVR running: {}", game.running, game.steamvr_running);
                     // Read the session's last lines first, so whether it quit on its own is known.
                     if !game.running {
-                        self.poll();
+                        self.poll(false);
                     }
                     next_poll = Instant::now();
                     if let Err(e) = tx.send(encode(game_state(game, self.closed_gracefully))).await {
@@ -297,11 +312,17 @@ impl Shipper {
         self.watcher = Some(LogWatcher::new(dir, till));
     }
 
-    /// Reads new lines into batches; whether everything was read.
-    fn poll(&mut self) -> bool {
+    /// Reads new lines into batches; whether everything was read. `game_running` is whether any
+    /// VRChat runs on this PC.
+    fn poll(&mut self, game_running: bool) -> bool {
+        self.poll_at(BYTES_PER_POLL, game_running, chrono::Utc::now())
+    }
+
+    fn poll_at(&mut self, max_bytes: u64, game_running: bool, now: chrono::DateTime<chrono::Utc>) -> bool {
         let Some(watcher) = self.watcher.as_mut() else { return true };
-        let mut entries = watcher.poll(BYTES_PER_POLL);
-        for entry in &entries {
+        let read = watcher.poll(max_bytes, game_running);
+        let caught_up = watcher.caught_up();
+        for entry in &read {
             match entry.entry {
                 Some(Entry::VrcQuit(_)) => self.closed_gracefully = true,
                 Some(Entry::Location(_)) => self.closed_gracefully = false,
@@ -310,12 +331,55 @@ impl Shipper {
                 _ => {}
             }
         }
-        while !entries.is_empty() {
-            let rest = entries.split_off(entries.len().min(BATCH_SIZE));
-            self.pending.push_back(std::mem::replace(&mut entries, rest));
+        // The server answers a restarted agent with the time of the newest entry it stored, and
+        // the agent then skips every line up to and including that second. So a second is sent
+        // only when all of it has been read: not while the poll stopped short of the file's end
+        // (though a poll that read nothing new has nothing to wait for), and not while the clock
+        // says VRChat may still be writing lines stamped with it.
+        let more_coming = !caught_up && !read.is_empty();
+        let mut entries = std::mem::take(&mut self.held);
+        entries.extend(read);
+        if more_coming || second_completes_in(&entries, now).is_some() {
+            self.held = entries.split_off(last_second_start(&entries));
         }
-        watcher.caught_up()
+        self.pending.extend(batches(entries, BATCH_SIZE));
+        caught_up
     }
+
+    /// How long until what is held may be sent, when it is the clock it waits for.
+    fn held_for(&self, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+        second_completes_in(&self.held, now)
+    }
+}
+
+/// How long until the second of the last entry is over and its lines surely written; `None` once
+/// it is.
+fn second_completes_in(entries: &[LogEntry], now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+    let second = entries.last()?.created_at?.seconds;
+    let complete = chrono::DateTime::from_timestamp(second, 0)? + SECOND_COMPLETE_AFTER;
+    (complete - now).to_std().ok().filter(|left| !left.is_zero())
+}
+
+/// Where the run of entries sharing the last entry's time starts.
+fn last_second_start(entries: &[LogEntry]) -> usize {
+    let last = entries.last().map(|e| e.created_at);
+    entries.iter().rposition(|e| Some(e.created_at) != last).map_or(0, |i| i + 1)
+}
+
+/// Cuts the entries into batches of `size`, each running on past that until the time changes: a
+/// batch that ended inside a second and was the last one stored lost the rest of that second after
+/// a restart, as said in `poll_at`.
+fn batches(mut entries: Vec<LogEntry>, size: usize) -> Vec<Vec<LogEntry>> {
+    let mut out = Vec::new();
+    while !entries.is_empty() {
+        let mut end = entries.len().min(size.max(1));
+        while end < entries.len() && entries[end].created_at == entries[end - 1].created_at {
+            end += 1;
+        }
+        let rest = entries.split_off(end);
+        out.push(std::mem::replace(&mut entries, rest));
+    }
+    out
 }
 
 fn config_modified() -> Option<std::time::SystemTime> {
@@ -340,6 +404,91 @@ mod tests {
         assert_eq!(state(false, true, true).closed_gracefully, Some(true));
         assert_eq!(state(false, true, false).closed_gracefully, Some(false));
         assert!(state(false, true, false).steamvr_running);
+    }
+
+    fn entry_at(seconds: i64) -> LogEntry {
+        LogEntry { created_at: Some(prost_types::Timestamp { seconds, nanos: 0 }), ..Default::default() }
+    }
+
+    fn seconds(batch: &[LogEntry]) -> Vec<i64> {
+        batch.iter().map(|e| e.created_at.unwrap().seconds).collect()
+    }
+
+    #[test]
+    fn a_batch_never_ends_inside_a_second() {
+        let entries: Vec<LogEntry> = [1, 2, 2, 2, 3, 4, 4, 5].into_iter().map(entry_at).collect();
+        let cut: Vec<Vec<i64>> = batches(entries, 3).iter().map(|b| seconds(b)).collect();
+        // The first batch runs over its three entries to take the whole of second 2, and the
+        // second one to take the whole of second 4.
+        assert_eq!(cut, vec![vec![1, 2, 2, 2], vec![3, 4, 4], vec![5]]);
+        assert!(batches(Vec::new(), 3).is_empty());
+        // One second longer than a batch stays whole.
+        assert_eq!(batches(vec![entry_at(7); 10], 3).len(), 1);
+    }
+
+    #[test]
+    fn a_poll_cut_short_holds_its_last_second_for_the_next() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let line = |second: u32| format!("2021.06.23 12:02:{second:02} Log        -  [Behaviour] OnPlayerJoined Bob\n");
+        let text = [line(1), line(2), line(2), line(2), line(3)].concat();
+        std::fs::File::create(dir.path().join("output_log_2021-06-23_12-00-00.txt"))
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+
+        let mut shipper = Shipper::new(Config::default());
+        shipper.watcher = Some(LogWatcher::new(dir.path().into(), chrono::DateTime::UNIX_EPOCH));
+        // The byte budget ends the read after the second of the three lines of second 2.
+        let now = chrono::Utc::now();
+        assert!(!shipper.poll_at(line(1).len() as u64 * 3, true, now));
+        assert_eq!(shipper.pending.len(), 1, "second 1 is complete and goes out");
+        assert_eq!(shipper.held.len(), 2);
+
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, now));
+        assert!(shipper.held.is_empty());
+        let sent: Vec<usize> = shipper.pending.iter().map(Vec::len).collect();
+        assert_eq!(sent, vec![1, 4], "the three lines of second 2 travel together");
+    }
+
+    #[test]
+    fn the_second_being_written_is_held_until_it_is_over() {
+        use chrono::TimeZone;
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = std::fs::File::create(dir.path().join("output_log_2021-06-23_12-00-00.txt")).unwrap();
+        let line = |second: u32, name: &str| {
+            format!("2021.06.23 12:02:{second:02} Log        -  [Behaviour] OnPlayerJoined {name}\n")
+        };
+        // The instant the log's 12:02:02 begins, whatever this PC's time zone is.
+        let second_2 = chrono::Local.with_ymd_and_hms(2021, 6, 23, 12, 2, 2).unwrap().with_timezone(&chrono::Utc);
+        let at = |millis: i64| second_2 + chrono::Duration::milliseconds(millis);
+        let sent = |shipper: &Shipper| shipper.pending.iter().map(|b| seconds(b).len()).collect::<Vec<_>>();
+
+        let mut shipper = Shipper::new(Config::default());
+        shipper.watcher = Some(LogWatcher::new(dir.path().into(), chrono::DateTime::UNIX_EPOCH));
+        log.write_all([line(1, "a"), line(2, "b")].concat().as_bytes()).unwrap();
+        // Half a second into 12:02:02: second 1 is over, second 2 may get more lines.
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(500)));
+        assert_eq!(sent(&shipper), vec![1]);
+        assert_eq!(shipper.held.len(), 1);
+        assert_eq!(shipper.held_for(at(500)), Some(Duration::from_millis(1000)));
+
+        // VRChat writes another line stamped 12:02:02 after that poll: it joins the held one, and
+        // the two go out together once the second is over, so the server never stores half of it.
+        log.write_all(line(2, "c").as_bytes()).unwrap();
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(900)));
+        assert_eq!(sent(&shipper), vec![1]);
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(1500)));
+        assert_eq!(sent(&shipper), vec![1, 2]);
+        assert!(shipper.held.is_empty());
+        assert_eq!(shipper.held_for(at(1500)), None);
+
+        // A later line does not let the newest second out early, but everything before it goes.
+        log.write_all([line(3, "d"), line(3, "e"), line(4, "f")].concat().as_bytes()).unwrap();
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(2100)));
+        assert_eq!(sent(&shipper), vec![1, 2, 2]);
+        assert_eq!(seconds(&shipper.held).len(), 1);
     }
 
     #[test]

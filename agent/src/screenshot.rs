@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use tracing::{info, warn};
 
+use crate::config::Config;
 use crate::proto::ProcessScreenshot;
 
 /// The original's own loop: ten tries, a second apart, while VRChat still holds the file.
@@ -21,8 +22,36 @@ fn is_vrchat_screenshot(path: &Path) -> bool {
         && path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("VRChat_"))
 }
 
-pub async fn process(action: ProcessScreenshot) {
-    let path = PathBuf::from(&action.path);
+/// The `drive_c` of the Wine prefix VRChat runs in: the one the log folder is in, else VRChat's
+/// compatdata in any Steam library (where `registry.rs` finds the prefix's `user.reg`).
+fn drive_c(config: &Config) -> Option<PathBuf> {
+    let from_logs = config
+        .log_dir()
+        .and_then(|dir| dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "drive_c")).map(Path::to_owned));
+    let steam = crate::platform::steam_install_dir();
+    let libraries = steam.iter().flat_map(|s| crate::launcher::steam_libraries(s));
+    let from_steam = libraries.map(|l| l.join("compatdata").join(crate::game::VRCHAT_STEAM_APP_ID).join("pfx/drive_c"));
+    from_logs.into_iter().chain(from_steam).find(|p| p.is_dir())
+}
+
+/// Where a path VRChat logged is on this PC when VRChat runs under Proton. It logs the Windows path
+/// it sees (`C:\users\steamuser\Pictures\VRChat\...`): `C:` is the prefix's `drive_c` and `Z:` the
+/// Linux root, as Wine sets a prefix up. Anything else is taken as it is.
+fn proton_path(logged: &str, drive_c: Option<&Path>) -> PathBuf {
+    let rest = match logged.as_bytes() {
+        [_, b':', b'\\' | b'/', ..] => logged[3..].replace('\\', "/"),
+        _ => return logged.into(),
+    };
+    match (logged.as_bytes()[0].to_ascii_lowercase(), drive_c) {
+        (b'c', Some(drive_c)) => drive_c.join(rest),
+        (b'z', _) => Path::new("/").join(rest),
+        _ => logged.into(),
+    }
+}
+
+pub async fn process(action: ProcessScreenshot, config: &Config) {
+    let path =
+        if cfg!(windows) { PathBuf::from(&action.path) } else { proton_path(&action.path, drive_c(config).as_deref()) };
     if !is_vrchat_screenshot(&path) {
         warn!("screenshot action for an unexpected path, skipping: {}", action.path);
         return;
@@ -270,6 +299,30 @@ mod tests {
         assert!(is_vrchat_screenshot(&ours));
         assert!(!is_vrchat_screenshot(&other));
         assert!(!is_vrchat_screenshot(&dir.path().join("VRChat_missing.png")));
+    }
+
+    #[test]
+    fn a_windows_path_from_proton_is_found_in_the_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("pfx/drive_c/users/steamuser/AppData/LocalLow/VRChat/VRChat");
+        let pictures = dir.path().join("pfx/drive_c/users/steamuser/Pictures/VRChat/2025-01");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::create_dir_all(&pictures).unwrap();
+        std::fs::write(pictures.join("VRChat_a.png"), tiny_png()).unwrap();
+
+        let config = Config { vrchat_log_dir: logs.to_string_lossy().into(), ..Default::default() };
+        let drive_c = drive_c(&config).unwrap();
+        assert_eq!(drive_c, dir.path().join("pfx/drive_c"));
+        let found = proton_path(r"C:\users\steamuser\Pictures\VRChat\2025-01\VRChat_a.png", Some(&drive_c));
+        assert!(is_vrchat_screenshot(&found), "{}", found.display());
+        assert_eq!(found, pictures.join("VRChat_a.png"));
+
+        // Z: is the Linux root, and a path that is no drive path, or on a drive the prefix does not
+        // say where to find, stays as it was logged.
+        assert_eq!(proton_path(r"Z:\home\me\Pictures\VRChat_a.png", None), Path::new("/home/me/Pictures/VRChat_a.png"));
+        assert_eq!(proton_path("/home/me/VRChat_a.png", Some(&drive_c)), Path::new("/home/me/VRChat_a.png"));
+        assert_eq!(proton_path(r"D:\shots\VRChat_a.png", Some(&drive_c)), Path::new(r"D:\shots\VRChat_a.png"));
+        assert_eq!(proton_path(r"C:\shots\VRChat_a.png", None), Path::new(r"C:\shots\VRChat_a.png"));
     }
 
     #[test]
