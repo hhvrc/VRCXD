@@ -10,9 +10,12 @@
 	import { api, ApiError } from '#lib/api/client.js';
 	import type { AccountSettings } from '#lib/api/types.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
+	import StatusRulesEditor from '#lib/components/tools/status-rules-editor.svelte';
 
 	// The original's AutoChangeStatusDialog. The rules themselves run on the server, so they keep
 	// working while no client is open. Local favorite groups are not on the server yet.
+	// VRCXD adds status rules beside it (StatusRulesEditor): while they are on they decide the status
+	// and the original's Alone / Company settings are put aside, kept as they are.
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
@@ -37,6 +40,7 @@
 	let groups = $state<{ name: string; displayName: string }[]>([]);
 	let localGroups = $state<{ name: string }[]>([]);
 	let error = $state('');
+	let rulesActive = $state(false);
 
 	const path = ownPath;
 	const statusOf = (value: string) => STATUSES.find((s) => s.value === value);
@@ -112,13 +116,15 @@
 {/snippet}
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+	<Dialog.Content class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
 		<Dialog.Header>
 			<Dialog.Title>{m.view_settings_general_automation_auto_change_status()}</Dialog.Title>
 		</Dialog.Header>
 		{#if error}<p class="text-xs text-destructive">{error}</p>{/if}
+		<StatusRulesEditor {open} bind:active={rulesActive} />
 		{#if settings}
 			<div class="flex flex-col gap-4 text-sm">
+				{#if !rulesActive}
 				<div class="flex items-center justify-between gap-2" title={m.view_settings_general_automation_auto_state_change_switch_tooltip()}>
 					<span>{m.view_settings_general_automation_auto_change_status_switch()}</span>
 					<Switch checked={settings.autoStateChangeEnabled} aria-label={m.view_settings_general_automation_auto_change_status_switch()} onCheckedChange={(v) => save({ autoStateChangeEnabled: v })} />
@@ -165,6 +171,7 @@
 						<Input value={settings.autoStateChangeCompanyDesc} disabled={!enabled} maxlength={32} placeholder={m.view_settings_general_automation_status_description_placeholder()} onchange={(e) => save({ autoStateChangeCompanyDesc: e.currentTarget.value })} />
 					{/if}
 				</div>
+				{/if}
 
 				<Separator />
 
