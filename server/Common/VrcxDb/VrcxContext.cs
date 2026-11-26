@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using VRCX.Common.Features.Notifications.Webhooks;
 
@@ -226,14 +227,7 @@ public class VrcxContext : DbContext
             entity.Property(x => x.ProfileFetchedAt).HasColumnName("profile_fetched_at");
             entity.Property(x => x.Badges)
                 .HasColumnName("badges")
-                .HasColumnType("jsonb")
-                .HasConversion(
-                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
-                    v => JsonSerializer.Deserialize<List<VRCX.Vrchat.Models.Badge>>(v, JsonSerializerOptions.Web) ?? new List<VRCX.Vrchat.Models.Badge>(),
-                    new ValueComparer<List<VRCX.Vrchat.Models.Badge>>(
-                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
-                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
-                        v => JsonSerializer.Deserialize<List<VRCX.Vrchat.Models.Badge>>(JsonSerializer.Serialize(v, JsonSerializerOptions.Web), JsonSerializerOptions.Web)!));
+                .HasJsonbConversion(() => []);
 
             entity.HasIndex(x => x.DisplayName);
             entity.HasIndex(x => x.TrustLevel);
@@ -268,57 +262,22 @@ public class VrcxContext : DbContext
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_accounts_user_id");
             // A plain POCO list stored as jsonb through a converter.
             entity.Property(x => x.Cookies)
-                .HasColumnType("jsonb")
-                .HasConversion(
-                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
-                    v => JsonSerializer.Deserialize<List<StoredCookie>>(v, JsonSerializerOptions.Web) ?? new List<StoredCookie>(),
-                    new ValueComparer<List<StoredCookie>>(
-                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
-                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
-                        v => JsonSerializer.Deserialize<List<StoredCookie>>(JsonSerializer.Serialize(v, JsonSerializerOptions.Web), JsonSerializerOptions.Web)!));
+                .HasJsonbConversion(() => []);
             // The app settings record, the same way.
             entity.Property(x => x.Settings)
                 .HasColumnName("settings")
-                .HasColumnType("jsonb")
-                .HasConversion(
-                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
-                    v => JsonSerializer.Deserialize<AccountSettings>(v, JsonSerializerOptions.Web) ?? new AccountSettings(),
-                    new ValueComparer<AccountSettings>(
-                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
-                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
-                        v => v));
+                .HasJsonbConversion(() => new());
             // The status rules and what they hold, the same way.
             entity.Property(x => x.StatusAutomation)
                 .HasColumnName("status_automation")
-                .HasColumnType("jsonb")
-                .HasConversion(
-                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
-                    v => JsonSerializer.Deserialize<StatusAutomationSettings>(v, JsonSerializerOptions.Web) ?? new StatusAutomationSettings(),
-                    new ValueComparer<StatusAutomationSettings>(
-                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
-                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
-                        v => v));
+                .HasJsonbConversion(() => new());
             // Null for an account that has none of its own yet.
             entity.Property(x => x.NotificationSettings)
                 .HasColumnName("notification_settings")
-                .HasColumnType("jsonb")
-                .HasConversion(
-                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
-                    v => JsonSerializer.Deserialize<NotificationSettings>(v, JsonSerializerOptions.Web),
-                    new ValueComparer<NotificationSettings?>(
-                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
-                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
-                        v => v));
+                .HasJsonbConversion();
             entity.Property(x => x.StatusAutomationState)
                 .HasColumnName("status_automation_state")
-                .HasColumnType("jsonb")
-                .HasConversion(
-                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
-                    v => JsonSerializer.Deserialize<StatusAutomationState>(v, JsonSerializerOptions.Web) ?? new StatusAutomationState(),
-                    new ValueComparer<StatusAutomationState>(
-                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
-                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
-                        v => v));
+                .HasJsonbConversion(() => new());
         });
 
         modelBuilder.Entity<Friendship>(entity =>
@@ -1291,6 +1250,30 @@ internal sealed class NulStrippingStringConverter() : ValueConverter<string, str
 
 internal sealed class NulStrippingStringArrayConverter() : ValueConverter<string[], string[]>(
     v => v.Select(NulStripping.Strip).ToArray(), v => v);
+
+/// <summary>
+/// A value stored whole in a jsonb column through System.Text.Json. EF compares and snapshots it by
+/// its JSON, so a change made inside the value is seen and saved without the caller marking it.
+/// </summary>
+internal static class JsonbColumns
+{
+    /// <param name="whenNull">What a stored JSON null reads as; left out, it reads as null.</param>
+    public static PropertyBuilder<T> HasJsonbConversion<T>(this PropertyBuilder<T> property, Func<T>? whenNull = null)
+    {
+        return property.HasColumnType("jsonb").HasConversion(
+            v => Write(v),
+            v => Read(v, whenNull),
+            new ValueComparer<T>(
+                (a, b) => Write(a) == Write(b),
+                v => Write(v).GetHashCode(),
+                v => Read(Write(v), whenNull)));
+    }
+
+    private static string Write<T>(T value) => JsonSerializer.Serialize(value, JsonSerializerOptions.Web);
+
+    private static T Read<T>(string json, Func<T>? whenNull) =>
+        JsonSerializer.Deserialize<T>(json, JsonSerializerOptions.Web) ?? (whenNull is null ? default! : whenNull());
+}
 
 internal sealed class StringArrayComparer() : ValueComparer<string[]>(
     (a, b) => (a == null && b == null) || (a != null && b != null && a.SequenceEqual(b)),
