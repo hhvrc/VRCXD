@@ -34,8 +34,13 @@ jobs:
         with:
           global-json-file: server/global.json
       - run: dotnet tool restore
+      # Warnings fail this build, as they fail a Debug build (Directory.Build.props), without
+      # compiling the solution a second time in Debug. The warnings that stay warnings are listed
+      # in that file.
       - name: Build
-        run: dotnet build VRCXBackend.slnx -c Release
+        run: >-
+          dotnet build VRCXBackend.slnx -c Release
+          -p:TreatWarningsAsErrors=true
       - name: Model has no pending changes
         run: dotnet ef migrations has-pending-model-changes --project Common --startup-project MigrationHelper --context MigrationVrcxContext --no-build --configuration Release
       - name: Tests (TUnit, Postgres via Testcontainers)

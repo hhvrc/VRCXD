@@ -1,0 +1,97 @@
+name: Audit
+
+# Known vulnerabilities in what each part depends on, and for the agent its dependencies' licences
+# and sources too. An advisory is published against code that has not changed, so this runs every
+# week, and when a change touches what a part depends on. It is kept out of the build workflows on
+# purpose: a new advisory shows here, and does not fail work that has nothing to do with it.
+
+on:
+  schedule:
+    # Mondays at 06:17 UTC; off the hour, when scheduled runs are delayed least.
+    - cron: '17 6 * * 1'
+  push:
+    branches: [master, develop]
+    paths:
+      - 'agent/Cargo.toml'
+      - 'agent/Cargo.lock'
+      - 'agent/deny.toml'
+      - 'client/package.json'
+      - 'client/pnpm-lock.yaml'
+      - 'server/Directory.Packages.props'
+      - 'server/**/*.csproj'
+      - '.github/workflows/audit.yml'
+  pull_request:
+    paths:
+      - 'agent/Cargo.toml'
+      - 'agent/Cargo.lock'
+      - 'agent/deny.toml'
+      - 'client/package.json'
+      - 'client/pnpm-lock.yaml'
+      - 'server/Directory.Packages.props'
+      - 'server/**/*.csproj'
+      - '.github/workflows/audit.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # cargo-deny against agent/deny.toml: RustSec advisories, licences, banned crates and sources.
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+        with:
+          manifest-path: agent/Cargo.toml
+          command: check
+
+  # NuGet's advisories for every package the server resolves, direct or transitive.
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: server/global.json
+      - run: dotnet restore VRCXBackend.slnx
+      # `dotnet list package --vulnerable` exits 0 whatever it finds, so the findings are read
+      # from its JSON and any of them fails the job.
+      - name: No package has a known vulnerability
+        run: |
+          dotnet list VRCXBackend.slnx package --vulnerable --include-transitive --format json > "$RUNNER_TEMP/vulnerable.json"
+          jq -r '
+            .projects[]? | .path as $project | .frameworks[]?
+            | ((.topLevelPackages // []) + (.transitivePackages // []))[]
+            | select((.vulnerabilities // []) | length > 0)
+            | "\($project): \(.id) \(.resolvedVersion): \(.vulnerabilities | map("\(.severity) \(.advisoryurl)") | join(", "))"
+          ' "$RUNNER_TEMP/vulnerable.json" | sort -u > "$RUNNER_TEMP/findings.txt"
+          if [ -s "$RUNNER_TEMP/findings.txt" ]; then
+            echo "Vulnerable packages:"
+            cat "$RUNNER_TEMP/findings.txt"
+            exit 1
+          fi
+          echo "No vulnerable packages."
+
+  # The packages that ship in the client's bundle (`--prod`); the build tools never reach a
+  # browser. Moderate and up fails: cross-site scripting in a browser library is usually rated
+  # moderate, and that is the class that matters most for a static client.
+  client:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.15.1
+      - run: pnpm audit --prod --audit-level moderate
