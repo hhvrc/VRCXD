@@ -4,6 +4,7 @@ import type { TopicHandle } from '#lib/api/topics.svelte.js';
 import { notificationsTopic } from '#lib/live/topics/notifications.svelte.js';
 import { isNotificationExpired, notificationCategory } from '#lib/notifications/notification-meta.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+import { toastError } from '#lib/helpers/feedback.js';
 
 // The original notification store's unseen and last-24-hours lists, split into Friend, Group and
 // Other, behind the sidebar bell.
@@ -77,7 +78,7 @@ class NotificationCenter {
 	async markAllSeen() {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
-		await api.post(accountPath(account, '/notifications/see-all'), {}).catch(() => {});
+		await api.post(accountPath(account, '/notifications/see-all'), {}).catch(toastError);
 	}
 }
 

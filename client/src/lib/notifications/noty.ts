@@ -1,23 +1,36 @@
 import { m } from '#lib/paraglide/messages.js';
-import { parseLocation } from '#lib/instances/location.js';
 
-// The original's notification ("noty") rules: shared/constants/feedFilters.js (the filter options
-// and defaults), shared/utils/notificationMessage.js (the wording) and the conditions in the
-// notification store's playNoty.
+// The notification settings as the page edits them, and what an open page does with a
+// notification the server sends it. Which notifications are raised, on which channel and in what
+// words is decided on the server (its notification router, from the original's
+// shared/constants/feedFilters.js, notificationMessage.js and the notification store's playNoty);
+// nothing here decides that. What is left of the original in this file is its filter table, for
+// the settings dialog to draw, and its config keys, for the one-time import.
 
 export type FilterValue = 'Off' | 'On' | 'VIP' | 'Friends' | 'Everyone';
 export type FilterOption = { key: string; name: string; options: FilterValue[]; tooltip?: string; tooltipWarning?: boolean };
-export type SharedFeedFilters = { noty: Record<string, FilterValue>; wrist: Record<string, FilterValue> };
 
-export const SHARED_FEED_FILTERS_KEY = 'sharedFeedFilters';
-export const DESKTOP_TOAST_KEY = 'VRCX_desktopToast';
-export const AFK_DESKTOP_TOAST_KEY = 'VRCX_afkDesktopToast';
-export const QUEUE_READY_ALARM_KEY = 'VRCX_queueReadyAlarm';
-export const NOTIFICATION_TTS_KEY = 'VRCX_notificationTTS';
-export const NOTIFICATION_TTS_NICKNAME_KEY = 'VRCX_notificationTTSNickName';
-export const NOTIFICATION_TTS_VOICE_KEY = 'VRCX_notificationTTSVoice';
+export const FILTER_LABEL: Record<FilterValue, string> = {
+	get Off() { return m.dialog_shared_feed_filters_off(); },
+	get On() { return m.dialog_shared_feed_filters_on(); },
+	get VIP() { return m.dialog_shared_feed_filters_favorite(); },
+	get Friends() { return m.dialog_shared_feed_filters_friends(); },
+	get Everyone() { return m.dialog_shared_feed_filters_everyone(); }
+};
 
-export const FILTER_LABEL: Record<FilterValue, string> = { Off: 'Off', On: 'On', VIP: 'Favorites', Friends: 'Friends', Everyone: 'Everyone' };
+/** Where the server can send a notification; each has a scope per kind of event. */
+export type Channel = 'desktop' | 'xsOverlay' | 'ovrToolkit' | 'overlay' | 'tts' | 'browser' | 'webhook' | 'wrist';
+
+/** The channels the Notification Filters dialog offers; the wrist feed has its own dialog, as in the original. */
+export const NOTY_CHANNELS: { value: Channel; label: string }[] = [
+	{ value: 'desktop', get label() { return m.view_settings_notifications_channels_desktop(); } },
+	{ value: 'xsOverlay', get label() { return m.view_settings_notifications_channels_xsoverlay(); } },
+	{ value: 'ovrToolkit', get label() { return m.view_settings_notifications_channels_ovrtoolkit(); } },
+	{ value: 'overlay', get label() { return m.view_settings_notifications_channels_overlay(); } },
+	{ value: 'tts', get label() { return m.view_settings_notifications_channels_tts(); } },
+	{ value: 'browser', get label() { return m.view_settings_notifications_channels_browser(); } },
+	{ value: 'webhook', get label() { return m.view_settings_notifications_channels_webhook(); } }
+];
 
 const VFE: FilterValue[] = ['Off', 'VIP', 'Friends', 'Everyone'];
 const VF: FilterValue[] = ['Off', 'VIP', 'Friends'];
@@ -79,102 +92,6 @@ export const PHOTON_FILTER_OPTIONS: FilterOption[] = [
 
 export const WRIST_FILTER_OPTIONS: FilterOption[] = [{ key: 'Location', name: 'Self Location', options: ON }, ...NOTY_FILTER_OPTIONS];
 
-const COMMON = {
-	'group.announcement': 'On',
-	'group.event.created': 'On',
-	'group.event.starting': 'On',
-	'group.informative': 'On',
-	'group.invite': 'On',
-	'group.transfer': 'On',
-	'group.queueReady': 'On',
-	'instance.closed': 'On',
-	PortalSpawn: 'Everyone',
-	Event: 'On',
-	External: 'On',
-	BlockedOnPlayerJoined: 'Off',
-	BlockedOnPlayerLeft: 'Off',
-	MutedOnPlayerJoined: 'Off',
-	MutedOnPlayerLeft: 'Off',
-	ChatBoxMessage: 'Off',
-	friendRequest: 'On',
-	Friend: 'On',
-	Unfriend: 'On',
-	groupChange: 'On',
-	invite: 'Friends',
-	requestInvite: 'Friends',
-	inviteResponse: 'Friends',
-	requestInviteResponse: 'Friends',
-	boop: 'Friends'
-} as const satisfies Record<string, FilterValue>;
-
-export function defaultSharedFeedFilters(): SharedFeedFilters {
-	return {
-		noty: {
-			...COMMON,
-			Location: 'Off',
-			OnPlayerJoined: 'VIP',
-			OnPlayerLeft: 'VIP',
-			OnPlayerJoining: 'VIP',
-			Online: 'VIP',
-			Offline: 'VIP',
-			GPS: 'Off',
-			Status: 'Off',
-			DisplayName: 'VIP',
-			TrustLevel: 'VIP',
-			'group.joinRequest': 'Off',
-			VideoPlay: 'Off',
-			AvatarChange: 'Off',
-			Blocked: 'Off',
-			Unblocked: 'Off',
-			Muted: 'Off',
-			Unmuted: 'Off'
-		},
-		wrist: {
-			...COMMON,
-			Location: 'On',
-			OnPlayerJoined: 'Everyone',
-			OnPlayerLeft: 'Everyone',
-			OnPlayerJoining: 'Friends',
-			Online: 'Friends',
-			Offline: 'Friends',
-			GPS: 'Friends',
-			Status: 'Friends',
-			DisplayName: 'Friends',
-			TrustLevel: 'Friends',
-			'group.joinRequest': 'On',
-			VideoPlay: 'On',
-			AvatarChange: 'Everyone',
-			Blocked: 'On',
-			Unblocked: 'On',
-			Muted: 'On',
-			Unmuted: 'On'
-		}
-	};
-}
-
-/** Saved filters with the original's upgrades: missing keys take their default, and a boop of On becomes Friends. */
-export function normalizeSharedFeedFilters(saved: unknown): SharedFeedFilters {
-	const defaults = defaultSharedFeedFilters();
-	const value = (saved && typeof saved === 'object' ? saved : {}) as Partial<SharedFeedFilters>;
-	const noty = { ...defaults.noty, ...(value.noty ?? {}) };
-	const wrist = { ...defaults.wrist, ...(value.wrist ?? {}) };
-	if (noty.boop === 'On') noty.boop = 'Friends';
-	if (wrist.boop === 'On') wrist.boop = 'Friends';
-	return { noty, wrist };
-}
-
-/**
- * Whether a filter value lets a notification through. Off never does; On and Everyone always do;
- * VIP needs a favorite friend. Friends needs a friend, except in the original's notification and
- * friend log queues, which let Friends through for anyone.
- */
-export function filterPasses(value: FilterValue | undefined, noty: { isFriend: boolean; isFavorite: boolean }, source: 'notification' | 'other'): boolean {
-	if (!value || value === 'Off') return false;
-	if (value === 'On' || value === 'Everyone') return true;
-	if (value === 'Friends') return source === 'notification' || noty.isFriend;
-	return noty.isFavorite;
-}
-
 export type Condition = 'Never' | 'Desktop Mode' | 'Inside VR' | 'Outside VR' | 'Game Running' | 'Game Closed' | 'Always';
 export const DESKTOP_CONDITIONS: { value: Condition; label: string }[] = [
 	{ value: 'Never', get label() { return m.dialog_group_event_edit_ends_values_never(); } },
@@ -187,222 +104,128 @@ export const DESKTOP_CONDITIONS: { value: Condition; label: string }[] = [
 ];
 export const TTS_CONDITIONS = DESKTOP_CONDITIONS.filter((c) => c.value !== 'Desktop Mode' && c.value !== 'Outside VR');
 
-export type GameState = { gameRunning: boolean; steamVrRunning: boolean; noVr: boolean; hmdAfk: boolean };
+/** Do Not Disturb as the page turns it on: for an hour, for three, until turned off, or off. */
+export type DoNotDisturbDuration = 'off' | '1h' | '3h' | 'untilOff';
+export const DO_NOT_DISTURB_DURATIONS: { value: DoNotDisturbDuration; label: string }[] = [
+	{ value: 'off', get label() { return m.view_settings_notifications_do_not_disturb_off(); } },
+	{ value: '1h', get label() { return m.view_settings_notifications_do_not_disturb_one_hour(); } },
+	{ value: '3h', get label() { return m.view_settings_notifications_do_not_disturb_three_hours(); } },
+	{ value: 'untilOff', get label() { return m.view_settings_notifications_do_not_disturb_until_off(); } }
+];
 
-export function conditionMet(condition: string, game: GameState): boolean {
-	switch (condition) {
-		case 'Always':
-			return true;
-		case 'Inside VR':
-			return game.steamVrRunning;
-		case 'Outside VR':
-			return !game.steamVrRunning;
-		case 'Game Closed':
-			return !game.gameRunning;
-		case 'Game Running':
-			return game.gameRunning;
-		case 'Desktop Mode':
-			return game.noVr && game.gameRunning;
-		default:
-			return false;
-	}
-}
-
-/** The original's AFK rule: a desktop notification anyway while the headset is off in VR. */
-export const afkMet = (enabled: boolean, game: GameState) => enabled && game.hmdAfk && game.gameRunning && !game.noVr;
-
-export type Noty = {
-	type: string;
-	createdAt: string;
-	displayName?: string;
-	previousDisplayName?: string;
-	senderUsername?: string;
-	userId?: string;
-	location?: string;
-	worldName?: string;
-	groupName?: string;
-	status?: string;
-	statusDescription?: string;
-	trustLevel?: string;
-	title?: string;
-	message?: string;
-	details?: { worldId?: string; worldName?: string; inviteMessage?: string; requestMessage?: string; responseMessage?: string };
-	data?: string;
-	/** A chatbox message's text. */
-	text?: string;
-	notyName?: string;
-	imageUrl?: string;
-	isFriend: boolean;
-	isFavorite: boolean;
+/** The account's notification settings as the server keeps them (GET/PUT notification-settings). */
+export type NotificationSettings = {
+	channels: Record<Channel, Record<string, FilterValue>>;
+	desktopToast: string;
+	afkDesktopToast: boolean;
+	browserToast: string;
+	notificationTts: string;
+	notificationTtsNickName: boolean;
+	overlayToast: string;
+	xsNotifications: boolean;
+	ovrtHudNotifications: boolean;
+	ovrtWristNotifications: boolean;
+	overlayNotifications: boolean;
+	imageNotifications: boolean;
+	/** Milliseconds, as the original keeps it. */
+	notificationTimeout: number;
+	notificationOpacity: number;
+	notificationPosition: string;
+	overlayDark: boolean;
+	queueReadyAlarm: boolean;
+	hidePrivateFromFeed: boolean;
+	wrist: { background: boolean; hideDevices: boolean; minimal: boolean; cpuUsage: boolean; hideUptime: boolean; pcUptime: boolean; hour12: boolean };
+	dnd: { indefinite: boolean; until?: string | null; endOnGameStart: boolean; followStatus: boolean };
 };
 
-/** The original's displayLocation. */
-export function displayLocation(location: string | undefined, worldName: string | undefined, groupName = ''): string {
-	const L = parseLocation(location ?? '');
-	if (L.isOffline) return 'Offline';
-	if (L.isPrivate) return 'Private';
-	if (L.isTraveling) return 'Traveling';
-	const name = worldName ?? '';
-	if (L.worldId) {
-		if (groupName) return `${name} ${L.accessTypeName}(${groupName})`;
-		if (L.instanceId) return `${name} ${L.accessTypeName}`;
-	}
-	return name;
-}
+/** What the server answers: `stored` is false while the account has no settings of its own. */
+export type NotificationSettingsView = { stored: boolean; settings: NotificationSettings; doNotDisturb: boolean };
 
-/** The name a notification is about, as playNoty picks it. */
-export function notyName(noty: Noty): string {
-	if (noty.type === 'DisplayName' && noty.previousDisplayName) return noty.previousDisplayName;
-	return noty.displayName || noty.senderUsername || '';
-}
-
-/** The invite, request or response text playNoty adds (", <text>"), or the title and message. */
-export function notyMessage(noty: Noty): string {
-	let message = noty.title ? `${noty.title}, ${noty.message ?? ''}` : (noty.message ?? '');
-	for (const key of ['inviteMessage', 'requestMessage', 'responseMessage'] as const) {
-		if (noty.details?.[key] !== undefined) message = `, ${noty.details[key]}`;
-	}
-	return message;
-}
-
-const fill = (text: string, values: Record<string, string | undefined>) => text.replace(/\{(\w+)\}/g, (_, k: string) => values[k] ?? '');
-
-export type NotyUser = { iconUrl?: string | null; profilePicOverride?: string | null; currentAvatarThumbnailImageUrl?: string | null };
-
-/**
- * The original's notyGetImage: the notification's own image, else the user's icon, profile picture
- * or avatar thumbnail (none for a group); a failed lookup gives no image.
- */
-export async function notyImage(noty: { imageUrl?: string; userId?: string }, fetchUser: (userId: string) => Promise<NotyUser | null>): Promise<string> {
-	if (noty.imageUrl) return noty.imageUrl;
-	if (!noty.userId || noty.userId.startsWith('grp_')) return '';
-	const user = await fetchUser(noty.userId).catch(() => null);
-	return user?.iconUrl || user?.profilePicOverride || user?.currentAvatarThumbnailImageUrl || '';
-}
-
-/** The original's getNotificationMessage. */
-export function notificationMessage(noty: Noty, message: string, nameOverride?: string): { title: string; body: string } | null {
-	const name = nameOverride || noty.displayName || '';
-	const sender = nameOverride || noty.senderUsername || '';
-	const at = () => displayLocation(noty.location, noty.worldName, noty.groupName);
-	switch (noty.type) {
-		case 'OnPlayerJoined':
-			return { title: name, body: 'has joined' };
-		case 'OnPlayerLeft':
-			return { title: name, body: 'has left' };
-		case 'OnPlayerJoining':
-			return { title: name, body: 'is joining' };
-		case 'GPS':
-			return { title: name, body: fill('is in {location}', { location: at() }) };
-		case 'Online':
-			return noty.worldName ? { title: name, body: fill('has logged in to {location}', { location: at() }) } : { title: name, body: 'has logged in' };
-		case 'Offline':
-			return { title: name, body: 'has logged out' };
-		case 'Status':
-			return { title: name, body: fill('status is now {status} {description}', { status: noty.status, description: noty.statusDescription }) };
-		case 'invite':
-			return { title: sender, body: fill('has invited you to {location} {message}', { location: displayLocation(noty.details?.worldId, noty.details?.worldName), message }) };
-		case 'requestInvite':
-			return { title: sender, body: fill('has requested an invite {message}', { message }) };
-		case 'inviteResponse':
-			return { title: sender, body: fill('has responded to your invite {message}', { message }) };
-		case 'requestInviteResponse':
-			return { title: sender, body: fill('has responded to your invite request {message}', { message }) };
-		case 'friendRequest':
-			return { title: sender, body: 'has sent you a friend request' };
-		case 'Friend':
-			return { title: name, body: 'is now your friend' };
-		case 'Unfriend':
-			return { title: name, body: 'is no longer your friend' };
-		case 'TrustLevel':
-			return { title: name, body: fill('Trust level is now {trustLevel}', { trustLevel: noty.trustLevel }) };
-		case 'DisplayName':
-			return { title: nameOverride || noty.previousDisplayName || '', body: fill('changed their name to {displayName}', { displayName: noty.displayName }) };
-		case 'boop':
-		case 'groupChange':
-			return { title: sender, body: noty.message ?? '' };
-		case 'group.announcement':
-			return { title: noty.title || 'Group Announcement', body: noty.message ?? '' };
-		case 'group.event.created':
-			return { title: noty.title || 'Group Event Created', body: noty.message ?? '' };
-		case 'group.event.starting':
-			return { title: noty.title || 'Group Event Starting', body: noty.message ?? '' };
-		case 'group.informative':
-			return { title: noty.title || 'Group Informative', body: noty.message ?? '' };
-		case 'group.invite':
-			return { title: noty.title || 'Group Invite', body: noty.message ?? '' };
-		case 'group.joinRequest':
-			return { title: noty.title || 'Group Join Request', body: noty.message ?? '' };
-		case 'group.transfer':
-			return { title: noty.title || 'Group Transfer Request', body: noty.message ?? '' };
-		case 'group.queueReady':
-			return { title: noty.title || 'Instance Queue Ready', body: noty.message ?? '' };
-		case 'instance.closed':
-			return { title: noty.title || 'Instance Closed', body: noty.message ?? '' };
-		case 'Event':
-			return { get title() { return m.view_game_log_filters_Event(); }, body: noty.data ?? '' };
-		case 'External':
-			return { get title() { return m.view_game_log_filters_External(); }, body: noty.message ?? '' };
-		case 'VideoPlay':
-			return { title: 'Now playing', body: noty.notyName ?? '' };
-		case 'PortalSpawn':
-			return name ? { title: name, body: `has spawned a portal to ${displayLocation(noty.location, noty.worldName, noty.groupName)}` } : { title: '', body: 'User has spawned a portal' };
-		case 'AvatarChange':
-			return { title: name, body: `changed into avatar ${noty.data ?? ''}` };
-		case 'ChatBoxMessage':
-			return { title: name, body: `said: ${noty.text ?? ''}` };
-		case 'Blocked':
-			return { title: name, body: 'has blocked you' };
-		case 'Unblocked':
-			return { title: name, body: 'has unblocked you' };
-		case 'Muted':
-			return { title: name, body: 'has muted you' };
-		case 'Unmuted':
-			return { title: name, body: 'has unmuted you' };
-		case 'BlockedOnPlayerJoined':
-			return { title: name, body: 'Blocked user has joined' };
-		case 'BlockedOnPlayerLeft':
-			return { title: name, body: 'Blocked user has left' };
-		case 'MutedOnPlayerJoined':
-			return { title: name, body: 'Muted user has joined' };
-		case 'MutedOnPlayerLeft':
-			return { title: name, body: 'Muted user has left' };
-		default:
-			return null;
-	}
-}
-
-const BODY_ONLY = new Set(['boop', 'group.announcement', 'group.informative', 'group.invite', 'group.joinRequest', 'group.transfer', 'group.queueReady', 'instance.closed', 'Event', 'External']);
-const COLON = new Set(['groupChange', 'VideoPlay']);
-const CUSTOM: Record<string, (title: string) => string> = {
-	BlockedOnPlayerJoined: (t) => `Blocked user ${t} has joined`,
-	BlockedOnPlayerLeft: (t) => `Blocked user ${t} has left`,
-	MutedOnPlayerJoined: (t) => `Muted user ${t} has joined`,
-	MutedOnPlayerLeft: (t) => `Muted user ${t} has left`
-};
-
-/** The original's toNotificationText: one line for text-to-speech. */
-export function notificationText(title: string, body: string, type: string): string {
-	if (BODY_ONLY.has(type)) return body;
-	if (COLON.has(type)) return title ? `${title}: ${body}` : body;
-	const custom = CUSTOM[type];
-	if (custom) return custom(title);
-	return title ? `${title} ${body}` : body;
+/** Which of the choices Do Not Disturb is on right now. */
+export function doNotDisturbChoice(view: Pick<NotificationSettingsView, 'doNotDisturb' | 'settings'>): DoNotDisturbDuration | 'timed' {
+	if (!view.doNotDisturb) return 'off';
+	return view.settings.dnd.indefinite ? 'untilOff' : 'timed';
 }
 
 /**
- * playNoty's once-only and freshness rules: the same type and name plays once per creation time,
- * and nothing older than a minute plays. Returns whether to play, updating the seen map.
+ * What this browser kept before the settings lived on the server, for the one-time import: the
+ * original's sharedFeedFilters (a JSON string, or an object) and the single settings beside it,
+ * read through `read` (localStorage). The server checks every value, fills in
+ * what is missing and stores it only when the account has no settings yet.
  */
-export function shouldPlay(noty: Noty, seen: Map<string, string>, now = Date.now()): boolean {
-	const name = notyName(noty);
-	if (name) {
-		const id = `${noty.type},${name}`;
-		const last = seen.get(id);
-		if (last && last >= noty.createdAt) return false;
-		seen.set(id, noty.createdAt);
+export function browserNotificationSettings(read: <T>(key: string, fallback: T) => T, now: { dark: boolean; hour12: boolean }) {
+	let filters = read<unknown>('sharedFeedFilters', null);
+	if (typeof filters === 'string') {
+		try {
+			filters = JSON.parse(filters);
+		} catch {
+			// Not JSON: the server's defaults stand in.
+			filters = null;
+		}
 	}
-	const bias = new Date(now - 60_000).toJSON();
-	for (const [id, createdAt] of seen) if (createdAt < bias) seen.delete(id);
-	return noty.createdAt >= bias;
+	const column = (name: 'noty' | 'wrist'): Record<string, string> => {
+		const value = filters && typeof filters === 'object' ? (filters as Record<string, unknown>)[name] : null;
+		if (!value || typeof value !== 'object') return {};
+		return Object.fromEntries(Object.entries(value as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+	};
+	const text = (key: string, fallback: string) => {
+		const value = read<unknown>(key, fallback);
+		return typeof value === 'string' ? value : fallback;
+	};
+	const flag = (key: string, fallback: boolean) => {
+		const value = read<unknown>(key, fallback);
+		return typeof value === 'boolean' ? value : fallback;
+	};
+	return {
+		noty: column('noty'),
+		wrist: column('wrist'),
+		settings: {
+			desktopToast: text('VRCX_desktopToast', 'Never'),
+			afkDesktopToast: flag('VRCX_afkDesktopToast', false),
+			notificationTts: text('VRCX_notificationTTS', 'Never'),
+			notificationTtsNickName: flag('VRCX_notificationTTSNickName', false),
+			overlayToast: text('VRCX_overlayToast', 'Game Running'),
+			xsNotifications: flag('VRCX_xsNotifications', true),
+			ovrtHudNotifications: flag('VRCX_ovrtHudNotifications', true),
+			ovrtWristNotifications: flag('VRCX_ovrtWristNotifications', false),
+			overlayNotifications: flag('VRCX_overlayNotifications', true),
+			imageNotifications: flag('VRCX_imageNotifications', true),
+			notificationTimeout: Number(text('VRCX_notificationTimeout', '3000')) || 0,
+			notificationOpacity: Number(read<unknown>('VRCX_notificationOpacity', 100)) || 0,
+			notificationPosition: text('VRCX_notificationPosition', 'topCenter'),
+			overlayDark: now.dark,
+			queueReadyAlarm: flag('VRCX_queueReadyAlarm', false),
+			hidePrivateFromFeed: flag('VRCX_hidePrivateFromFeed', false),
+			wrist: {
+				background: flag('VRCX_vrBackgroundEnabled', false),
+				hideDevices: flag('VRCX_hideDevicesFromFeed', false),
+				minimal: flag('VRCX_minimalFeed', true),
+				cpuUsage: flag('VRCX_vrOverlayCpuUsage', false),
+				hideUptime: flag('VRCX_hideUptimeFromFeed', false),
+				pcUptime: flag('VRCX_pcUptimeOnFeed', false),
+				hour12: now.hour12
+			}
+		}
+	};
+}
+
+/** A notification the server tells this page to show (the BrowserNotification live event). */
+export type ShownNotification = { kind: string; title: string; body: string; imageUrl: string; toast: boolean; speech: string; chime: boolean };
+
+/**
+ * How the page carries out a notification the server sent: the browser's own notification when the
+ * user allowed them (it shows over other windows, as the original's desktop toast), else a toast
+ * inside the page; the line to speak; and the chime. It renders what it was sent and decides
+ * nothing about whether there should be a notification.
+ */
+export function presentation(n: ShownNotification, permission: 'default' | 'denied' | 'granted' | 'unsupported') {
+	return {
+		native: n.toast && permission === 'granted',
+		inPage: n.toast && permission !== 'granted',
+		title: n.title || 'VRCXD',
+		body: n.body,
+		icon: n.imageUrl || undefined,
+		speech: n.speech,
+		chime: n.chime
+	};
 }

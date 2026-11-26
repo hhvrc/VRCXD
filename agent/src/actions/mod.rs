@@ -1,5 +1,6 @@
-//! The `ClientAction`s the server relays from the web client, and which of them this agent does
-//! (`capabilities`, sent in the hello). Each family has its own module; an action this agent does
+//! The `ClientAction`s the server sends: what the web client asked for, and what the server decided
+//! itself (a notification to show, the wrist feed). Which of them this agent does is in its
+//! `capabilities`, sent in the hello. Each family has its own module; an action this agent does
 //! not do answers `UNSUPPORTED`.
 
 use tokio::sync::{broadcast, mpsc};
@@ -106,7 +107,7 @@ pub async fn blocking<F: FnOnce() -> Answer + Send + 'static>(f: F) -> Answer {
 async fn run(action: Action, ctx: &Context) -> Answer {
     match action {
         Action::ProcessScreenshot(shot) => {
-            screenshot::process(shot).await;
+            screenshot::process(shot, &ctx.config).await;
             Answer::ok()
         }
         Action::QuitVrchat(_) => {

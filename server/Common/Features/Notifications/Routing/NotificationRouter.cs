@@ -1,0 +1,706 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Errors;
+using VRCX.Common.Features.GameLog;
+using VRCX.Common.Features.Notifications.Webhooks;
+using VRCX.Common.Live;
+using VRCX.Common.Services;
+using VRCX.Common.Services.Images;
+using VRCX.Common.Services.Live;
+using VRCX.Common.Services.Presence;
+using VRCX.Common.VrcxDb;
+using VRCX.Vrchat;
+
+namespace VRCX.Common.Features.Notifications.Routing;
+
+/// <summary>Where one notification went, for tests and the Send Test Notification answer.</summary>
+public sealed record RoutedNotification(string AccountId, string Kind, IReadOnlyCollection<string> Channels);
+
+/// <summary>
+/// The notification router's IO: hears every committed event, has
+/// <see cref="NotificationDecider"/> decide for each account it concerns, and delivers. With this
+/// on the server the PC's toast, the overlays, the wrist feed and the webhook work with no page
+/// open; a page only renders what its own channel is sent.
+/// <para>
+/// It listens to <see cref="ILiveEventBus"/>, which publishers only write to after their commit,
+/// so what an event names can be read back. A friend setting off for another instance is no event
+/// (presence waits for the arrival before it records a move), so the commits that change someone's
+/// presence also say whose (<see cref="PresenceChanged"/>, from <c>CurrentInstanceWriter</c>, as
+/// the status rules hear of them). Nothing is polled: <see cref="RunAsync"/> waits for the next of either. Events are handled a batch at a time (whatever gathered while the last batch
+/// was handled), and everything a batch needs is read for the whole batch, so the SQL round trips
+/// do not grow with the number of players in a join burst. VRChat is never asked.
+/// </para>
+/// <para>
+/// Delivery: the PC's agent over its /1/ws connection (<c>ShowNotification</c>,
+/// <c>UpdateWristFeed</c>), the account's webhook through <see cref="NotificationWebhookQueue"/>,
+/// and open pages as a <c>BrowserNotification</c> event.
+/// </para>
+/// </summary>
+public sealed class NotificationRouter : IDisposable
+{
+    /// <summary>The original's sharedFeed maxEntries.</summary>
+    public const int WristMaxRows = 25;
+
+    /// <summary>
+    /// The most notifications of one batch and account that get a picture for the PC. A picture is a
+    /// download unless it is cached, and a burst of joins is not worth a download each.
+    /// </summary>
+    public const int MaxImagesPerBatch = 5;
+
+    private static readonly string[] GameLogKinds = ["event", "video", "portal", "avatar", "external"];
+
+    private readonly IDbContextFactory<VrcxContext> _dbFactory;
+    private readonly ILiveEventBus _bus;
+    private readonly DesktopClients _desktops;
+    private readonly AccountWebhooks _webhooks;
+    private readonly NotificationWebhookQueue _webhookQueue;
+    private readonly ImageCache _images;
+    private readonly IPresenceCache _presence;
+    private readonly TimeProvider _time;
+    private readonly ILogger<NotificationRouter> _logger;
+    private readonly LiveSubscription _events;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Dictionary<string, AccountState> _states = new(StringComparer.Ordinal);
+    /// <summary>Users whose presence a commit changed, waiting to be looked at. Bounded as the bus is: where nothing reads (a test host), the oldest go.</summary>
+    private readonly System.Threading.Channels.Channel<string> _presenceHints = System.Threading.Channels.Channel.CreateBounded<string>(
+        new System.Threading.Channels.BoundedChannelOptions(4096) { FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest });
+    /// <summary>Who is on the way and where to, as last seen, so one journey is announced once.</summary>
+    private readonly Dictionary<string, string> _travelling = new(StringComparer.Ordinal);
+
+    public NotificationRouter(
+        IDbContextFactory<VrcxContext> dbFactory, ILiveEventBus bus, DesktopClients desktops, AccountWebhooks webhooks, NotificationWebhookQueue webhookQueue,
+        ImageCache images, IPresenceCache presence, TimeProvider time, ILogger<NotificationRouter> logger)
+    {
+        (_dbFactory, _bus, _desktops, _webhooks, _webhookQueue, _images, _presence, _time, _logger) = (dbFactory, bus, desktops, webhooks, webhookQueue, images, presence, time, logger);
+        // From construction on, which is at startup: an event published before the loop runs waits here.
+        _events = bus.Subscribe();
+    }
+
+    public void Dispose() => _events.Dispose();
+
+    private sealed record WristEntry(DateTimeOffset At, string Name, string Text, bool Friend, bool Favorite, string? UserId);
+
+    /// <summary>What is remembered of an account between batches. Lost on a restart: the wrist feed then fills again from what happens.</summary>
+    private sealed class AccountState
+    {
+        public DateTimeOffset? EnteredAt;
+        public DateTimeOffset? LeavingAt;
+        /// <summary>playNoty's notyMap.</summary>
+        public readonly Dictionary<string, DateTimeOffset> Played = new(StringComparer.Ordinal);
+        public readonly List<WristEntry> Rows = [];
+        /// <summary>Friends on the way somewhere, pinned above the rows, by user id.</summary>
+        public readonly Dictionary<string, WristEntry> Travellers = new(StringComparer.Ordinal);
+        public bool WristDirty = true;
+        /// <summary>The newest game log row of each type that was looked at, so it is not shown twice.</summary>
+        public readonly Dictionary<string, string> LastGameLog = new(StringComparer.Ordinal);
+    }
+
+    private sealed record AccountInfo(string Id, NotificationSettings Settings, string[] FavoriteGroups, string DisplayName, string Status, bool FriendsLoaded);
+
+    private sealed record ClientRow(string ClientId, string? AccountId, DateTimeOffset? GameStartedAt, bool GameNoVr);
+
+    private sealed record UserRow(string Id, string DisplayName, string Status, string? StatusDescription, string TrustLevel, string? IconUrl, string? ProfilePicOverride, string? CurrentAvatarThumbnailImageUrl);
+
+    /// <summary>A commit changed these users' presence (in Redis by now). Costs nothing here; the next pass reads where they are.</summary>
+    public void PresenceChanged(IReadOnlyCollection<string> userIds)
+    {
+        foreach (var id in userIds) _presenceHints.Writer.TryWrite(id);
+    }
+
+    /// <summary>The loop of the hosted service: handles events as they come, until stopped.</summary>
+    public async Task RunAsync(CancellationToken ct)
+    {
+        while (true)
+        {
+            var next = await Task.WhenAny(_events.Reader.WaitToReadAsync(ct).AsTask(), _presenceHints.Reader.WaitToReadAsync(ct).AsTask()).ConfigureAwait(false);
+            if (!await next.ConfigureAwait(false)) return;
+            try
+            {
+                await RunPendingAsync(ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Routing notifications failed");
+            }
+        }
+    }
+
+    /// <summary>Handles every event that is waiting, as one batch. Returns what was delivered where.</summary>
+    public async Task<IReadOnlyList<RoutedNotification>> RunPendingAsync(CancellationToken ct)
+    {
+        var events = new List<ServerEvent>();
+        while (_events.Reader.TryRead(out var e)) events.Add(e);
+        var hinted = new HashSet<string>(StringComparer.Ordinal);
+        while (_presenceHints.Reader.TryRead(out var id)) hinted.Add(id);
+        if (events.Count == 0 && hinted.Count == 0) return [];
+        await _gate.WaitAsync(ct);
+        try
+        {
+            return await HandleAsync(events, hinted, null, ct) ?? [];
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>The original's Send Test Notification: one Event notification through the account's channels, past Do Not Disturb.</summary>
+    public async Task<Result<RoutedNotification>> TestAsync(string accountId, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var test = new NotificationEvent { Kind = "Event", CreatedAt = _time.GetUtcNow(), Data = "Test notification.", Forced = true };
+            var routed = await HandleAsync([], [], (accountId, test), ct);
+            if (routed is null) return AccountError.AccountNotFound;
+            return routed.FirstOrDefault() ?? new RoutedNotification(accountId, test.Kind, []);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    // An event as one account is to hear of it, before the decision. EnteredAt is set for a join:
+    // when the account had entered its instance as of that event, so a batch that spans two
+    // instances asks each join about its own.
+    private sealed record Candidate(string AccountId, NotificationEvent Event, DateTimeOffset? EnteredAt = null);
+
+    private async Task<List<RoutedNotification>?> HandleAsync(List<ServerEvent> events, HashSet<string> hinted, (string AccountId, NotificationEvent Event)? forced, CancellationToken ct)
+    {
+        // Who set off for another instance since the last pass: read from where presence is kept.
+        var travelling = new List<(string UserId, string Destination, DateTimeOffset At)>();
+        var arrived = new List<string>();
+        if (hinted.Count > 0)
+        {
+            var seen = await _presence.GetManyAsync(hinted, ct);
+            foreach (var id in hinted)
+            {
+                if (seen.GetValueOrDefault(id) is { Location: "traveling", TravelingToLocation: { Length: > 0 } destination } presence)
+                {
+                    if (_travelling.GetValueOrDefault(id) == destination) continue;
+                    _travelling[id] = destination;
+                    travelling.Add((id, destination, presence.TravelingSince ?? _time.GetUtcNow()));
+                }
+                else if (_travelling.Remove(id)) arrived.Add(id);
+            }
+            foreach (var state in _states.Values)
+                foreach (var id in arrived)
+                    if (state.Travellers.Remove(id)) state.WristDirty = true;
+        }
+
+        // Most events are none of the router's business (now playing positions, content changes):
+        // those cost nothing here.
+        var relevant = events.Where(e => e.EventCase is ServerEvent.EventOneofCase.Presence or ServerEvent.EventOneofCase.User or ServerEvent.EventOneofCase.Friendship
+            or ServerEvent.EventOneofCase.Notification or ServerEvent.EventOneofCase.Photon or ServerEvent.EventOneofCase.Desktop
+            || (e.EventCase == ServerEvent.EventOneofCase.Visit && e.Visit is { Source: "game_log", AccountId.Length: > 0 })
+            || (e.EventCase == ServerEvent.EventOneofCase.GameLog && e.GameLog.AccountId.Length > 0 && e.GameLog.Kinds.Any(GameLogKinds.Contains))).ToList();
+        if (relevant.Count == 0 && forced is null && travelling.Count == 0 && arrived.Count == 0) return [];
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var accounts = (await db.Accounts.AsNoTracking()
+                .Select(a => new { a.UserId, a.NotificationSettings, a.Settings, a.User.DisplayName, a.User.Status, a.LastFriendSyncAt })
+                .ToListAsync(ct))
+            .Select(a => new AccountInfo(a.UserId, NotificationSettingsStore.Normalize(a.NotificationSettings ?? NotificationKinds.Defaults()), a.Settings.FavoriteFriendGroups ?? [], a.DisplayName, a.Status, a.LastFriendSyncAt is not null))
+            .ToDictionary(a => a.Id, StringComparer.Ordinal);
+        if (forced is { } asked && !accounts.ContainsKey(asked.AccountId)) return null;
+        if (accounts.Count == 0) return [];
+        var accountIds = accounts.Keys.ToArray();
+        var now = _time.GetUtcNow();
+
+        // The PCs: which connected agent is whose, and what the game is doing there.
+        var connected = _desktops.ConnectedIds;
+        var clients = connected.Count == 0 ? [] : await db.GameLogClients.AsNoTracking()
+            .Where(c => connected.Contains(c.ClientId)).OrderByDescending(c => c.LastSeenAt)
+            .Select(c => new ClientRow(c.ClientId, c.AccountId, c.GameStartedAt, c.GameNoVr)).ToListAsync(ct);
+        (DesktopClient Desktop, ClientRow? Row)? DesktopOf(string accountId)
+        {
+            // As AccountDesktop.FindAsync: the PC the account played on, else one whose log has named no account yet.
+            var row = clients.FirstOrDefault(c => c.AccountId == accountId) ?? clients.FirstOrDefault(c => c.AccountId is null);
+            var clientId = row?.ClientId ?? connected.FirstOrDefault(id => clients.All(c => c.ClientId != id));
+            return clientId is not null && _desktops.Get(clientId) is { } desktop ? (desktop, row) : null;
+        }
+
+        if (relevant.Any(e => e.EventCase == ServerEvent.EventOneofCase.Desktop))
+        {
+            foreach (var account in accounts.Values.ToList())
+            {
+                State(account.Id).WristDirty = true;
+                if (await EndDoNotDisturbOnGameStartAsync(db, account, clients, now, ct) is { } ended) accounts[account.Id] = ended;
+            }
+        }
+
+        // Where each account's game is, and since when (the original's lastLocation).
+        var stays = (await db.InstanceVisits.AsNoTracking()
+                .Where(v => accountIds.Contains(v.UserId) && v.LeftAt == null && v.Source == VisitSource.GameLog)
+                .Select(v => new { v.UserId, v.InstanceLocation, v.JoinedAt }).ToListAsync(ct))
+            .GroupBy(v => v.UserId).ToDictionary(g => g.Key, g => g.MaxBy(v => v.JoinedAt)!, StringComparer.Ordinal);
+
+        // The game log rows the batch announced, newest of each type per account.
+        var gameLogRows = new List<(string AccountId, GameLogRowResponse Row)>();
+        foreach (var group in relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.GameLog).GroupBy(e => e.GameLog.AccountId))
+        {
+            if (!accounts.ContainsKey(group.Key)) continue;
+            var queries = new GameLogQueries(db, _presence);
+            foreach (var kind in group.SelectMany(e => e.GameLog.Kinds).Where(GameLogKinds.Contains).Distinct())
+            {
+                var type = kind switch { "event" => "Event", "video" => "VideoPlay", "portal" => "PortalSpawn", "avatar" => "AvatarChange", _ => "External" };
+                if ((await queries.ListAsync(group.Key, type, null, false, 1, ct)).FirstOrDefault() is not { } row) continue;
+                var state = State(group.Key);
+                if (state.LastGameLog.GetValueOrDefault(type) == row.Key) continue;
+                state.LastGameLog[type] = row.Key;
+                gameLogRows.Add((group.Key, row));
+            }
+        }
+
+        var photon = new List<(string AccountId, NotificationEvent Event)>();
+        foreach (var e in relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.Photon && e.Photon.NotysJson.Length > 0 && accounts.ContainsKey(e.Photon.AccountId)))
+            photon.AddRange(PhotonNotys(e).Select(n => (e.Photon.AccountId, n)));
+
+        var notificationIds = relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.Notification).Select(e => e.Notification.NotificationId).Distinct().ToArray();
+        var notifications = notificationIds.Length == 0 ? [] : (await db.Notifications.AsNoTracking()
+                .Where(n => notificationIds.Contains(n.Id))
+                .Select(n => new { n.Id, n.OwnerUserId, n.Details, n.ImageUrl, n.CreatedAt }).ToListAsync(ct))
+            .ToDictionary(n => (n.OwnerUserId, n.Id));
+
+        var userIds = relevant.SelectMany(e => e.EventCase switch
+            {
+                ServerEvent.EventOneofCase.Presence => [e.Presence.UserId],
+                ServerEvent.EventOneofCase.User => [e.User.UserId],
+                ServerEvent.EventOneofCase.Friendship => [e.Friendship.FriendUserId],
+                ServerEvent.EventOneofCase.Notification => [e.Notification.SenderUserId],
+                ServerEvent.EventOneofCase.Visit => [e.Visit.UserId],
+                _ => Array.Empty<string>(),
+            })
+            .Concat(travelling.Select(t => t.UserId))
+            .Concat(gameLogRows.Select(r => r.Row.UserId ?? ""))
+            .Concat(photon.Select(p => p.Event.UserId ?? ""))
+            .Where(id => id.Length > 0).Distinct().ToArray();
+
+        var friends = new HashSet<(string, string)>();
+        var favorites = new HashSet<(string, string)>();
+        var moderated = new List<(string Owner, string Target, string Type)>();
+        var users = new Dictionary<string, UserRow>(StringComparer.Ordinal);
+        var nicknames = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (userIds.Length > 0)
+        {
+            friends = (await db.Friendships.AsNoTracking()
+                .Where(f => f.EndedAt == null && accountIds.Contains(f.OwnerUserId) && userIds.Contains(f.FriendUserId))
+                .Select(f => new { f.OwnerUserId, f.FriendUserId }).ToListAsync(ct)).Select(f => (f.OwnerUserId, f.FriendUserId)).ToHashSet();
+            // One read per account, of which there are a handful; never one per user.
+            foreach (var account in accounts.Values)
+            {
+                if (!friends.Any(f => f.Item1 == account.Id)) continue;
+                foreach (var id in await FavoriteFriends.Ids(db, account.Id, account.FavoriteGroups).Where(id => userIds.Contains(id)).ToListAsync(ct))
+                    favorites.Add((account.Id, id));
+            }
+            if (relevant.Any(e => e.EventCase == ServerEvent.EventOneofCase.Visit))
+                moderated = (await db.PlayerModerations.AsNoTracking()
+                    .Where(m => accountIds.Contains(m.OwnerUserId) && userIds.Contains(m.TargetUserId) && (m.Type == "block" || m.Type == "mute"))
+                    .Select(m => new { m.OwnerUserId, m.TargetUserId, m.Type }).ToListAsync(ct)).Select(m => (m.OwnerUserId, m.TargetUserId, m.Type)).ToList();
+            users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
+                .Select(u => new UserRow(u.Id, u.DisplayName, u.Status, u.StatusDescription, u.TrustLevel, u.IconUrl, u.ProfilePicOverride, u.CurrentAvatarThumbnailImageUrl))
+                .ToDictionaryAsync(u => u.Id, StringComparer.Ordinal, ct);
+            if (accounts.Values.Any(a => a.Settings.NotificationTtsNickName))
+                nicknames = (await db.UserMemos.AsNoTracking().Where(m => userIds.Contains(m.UserId)).Select(m => new { m.UserId, m.Memo }).ToListAsync(ct))
+                    .Where(m => m.Memo.Length > 0).ToDictionary(m => m.UserId, m => m.Memo.Split('\n')[0], StringComparer.Ordinal);
+        }
+
+        var renamed = relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.User && e.User.Changed.Contains("display_name")).Select(e => e.User.UserId).Distinct().ToArray();
+        var previousNames = renamed.Length == 0 ? [] : (await db.UserDisplayNameChanges.AsNoTracking().Where(c => renamed.Contains(c.UserId))
+                .Select(c => new { c.UserId, c.ChangedAt, c.PreviousDisplayName, c.DisplayName }).ToListAsync(ct))
+            .GroupBy(c => c.UserId).ToDictionary(g => g.Key, g => g.MaxBy(c => c.ChangedAt)!, StringComparer.Ordinal);
+
+        var worldIds = relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.Presence)
+            .Select(e => e.Presence.Location)
+            .Concat(travelling.Select(t => t.Destination))
+            .Concat(relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.Visit).Select(e => e.Visit.InstanceLocation))
+            .Select(l => VrchatLocation.Parse(l).WorldId).Where(id => id.StartsWith("wrld_", StringComparison.Ordinal)).Distinct().ToArray();
+        var worlds = worldIds.Length == 0 ? [] : await db.Worlds.AsNoTracking().Where(w => worldIds.Contains(w.Id))
+            .Select(w => new { w.Id, w.Name }).ToDictionaryAsync(w => w.Id, w => w.Name, StringComparer.Ordinal, ct);
+        string? WorldName(string? location) => worlds.GetValueOrDefault(VrchatLocation.Parse(location).WorldId) is { Length: > 0 } name ? name : null;
+
+        // Who the game log has in each account's instance: a friend on the way there is "joining"
+        // unless they are in already, and the wrist's bottom bar counts them.
+        var here = stays.Values.Select(s => s.InstanceLocation).Distinct().ToArray();
+        var needPlayers = here.Length > 0 && (travelling.Count > 0
+            || accounts.Keys.Any(id => DesktopOf(id) is { Desktop: var d } && d.Can(Capability.Openvr)));
+        var players = !needPlayers ? [] : (await db.InstanceVisits.AsNoTracking()
+                .Where(v => here.Contains(v.InstanceLocation) && v.LeftAt == null && v.Source == VisitSource.GameLog)
+                .Select(v => new { v.InstanceLocation, v.UserId }).ToListAsync(ct))
+            .GroupBy(v => v.InstanceLocation).ToDictionary(g => g.Key, g => g.Select(v => v.UserId).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+
+        // The account's own leaves of this batch first: a leave logged with the account's own
+        // departure is held back whichever of the two the log lists first.
+        var ownLeaves = relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.Visit && !e.Visit.Joined && e.Visit.UserId == e.Visit.AccountId)
+            .Select(e => (e.Visit.AccountId, At: e.At.ToDateTimeOffset())).ToList();
+
+        var candidates = new List<Candidate>();
+        var chimes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in relevant)
+        {
+            var at = e.At?.ToDateTimeOffset() ?? now;
+            switch (e.EventCase)
+            {
+                case ServerEvent.EventOneofCase.Presence:
+                {
+                    var p = e.Presence;
+                    foreach (var account in accounts.Values.Where(a => friends.Contains((a.Id, p.UserId))))
+                    {
+                        var state = State(account.Id);
+                        // Arrived somewhere, or gone: no longer on the way.
+                        _travelling.Remove(p.UserId);
+                        if (state.Travellers.Remove(p.UserId)) state.WristDirty = true;
+                        // The bottom bar counts the friends online.
+                        if (p.Kind is "online" or "offline") state.WristDirty = true;
+                        var about = new NotificationEvent { Kind = "", CreatedAt = at, UserId = p.UserId, DisplayName = p.DisplayName };
+                        if (p.Kind == "online")
+                            candidates.Add(new(account.Id, about with { Kind = "Online", Location = p.Location, WorldName = p.Location.Length > 0 ? WorldName(p.Location) : null }));
+                        else if (p.Kind == "offline")
+                            candidates.Add(new(account.Id, about with { Kind = "Offline" }));
+                        else if (p.Kind == "location" && p.Location.Length > 0 && p.Location != "traveling")
+                            candidates.Add(new(account.Id, about with { Kind = "GPS", Location = p.Location, WorldName = WorldName(p.Location) ?? "" }));
+                    }
+                    break;
+                }
+                case ServerEvent.EventOneofCase.User:
+                {
+                    var u = e.User;
+                    if (!users.TryGetValue(u.UserId, out var user)) break;
+                    foreach (var account in accounts.Values.Where(a => friends.Contains((a.Id, u.UserId))))
+                    {
+                        var about = new NotificationEvent { Kind = "", CreatedAt = at, UserId = u.UserId, DisplayName = user.DisplayName };
+                        if (u.Changed.Contains("display_name") && previousNames.GetValueOrDefault(u.UserId) is { } change && change.PreviousDisplayName != change.DisplayName)
+                            candidates.Add(new(account.Id, about with { Kind = "DisplayName", DisplayName = change.DisplayName, PreviousDisplayName = change.PreviousDisplayName }));
+                        if (u.Changed.Contains("status"))
+                            candidates.Add(new(account.Id, about with { Kind = "Status", Status = user.Status, StatusDescription = user.StatusDescription ?? "" }));
+                        if (u.Changed.Contains("trust"))
+                            candidates.Add(new(account.Id, about with { Kind = "TrustLevel", TrustLevel = user.TrustLevel }));
+                    }
+                    break;
+                }
+                case ServerEvent.EventOneofCase.Friendship:
+                {
+                    var f = e.Friendship;
+                    // The friend list arriving for the first time is not a list of new friends.
+                    if (!accounts.ContainsKey(f.OwnerUserId) || f.Initial) break;
+                    candidates.Add(new(f.OwnerUserId, new NotificationEvent { Kind = f.IsFriend ? "Friend" : "Unfriend", CreatedAt = at, UserId = f.FriendUserId, DisplayName = f.DisplayName }));
+                    break;
+                }
+                case ServerEvent.EventOneofCase.Notification:
+                {
+                    var n = e.Notification;
+                    if (!accounts.TryGetValue(n.OwnerUserId, out var account)) break;
+                    // The original's queue ready alarm: whatever the filters and the busy status say. Do
+                    // Not Disturb as turned on here is no sound at all, so it silences this too.
+                    if (n.Type == "group.queueReady" && account.Settings.QueueReadyAlarm && !NotificationDecider.Explicit(account.Settings.Dnd, now)) chimes.Add(account.Id);
+                    var stored = notifications.GetValueOrDefault((n.OwnerUserId, n.NotificationId));
+                    string? Detail(string name) =>
+                        stored?.Details?.RootElement is { ValueKind: JsonValueKind.Object } details && details.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                    candidates.Add(new(account.Id, new NotificationEvent
+                    {
+                        Kind = n.Type,
+                        // VRChat's own time for it, so notifications a sync brings in late are not news.
+                        CreatedAt = stored?.CreatedAt ?? at,
+                        UserId = n.SenderUserId.Length > 0 ? n.SenderUserId : null,
+                        DisplayName = n.SenderDisplayName, SenderUsername = n.SenderDisplayName,
+                        Title = n.Title.Length > 0 ? n.Title : null, Message = n.Message,
+                        DetailsWorldId = Detail("worldId"), DetailsWorldName = Detail("worldName"),
+                        InviteMessage = Detail("inviteMessage"), RequestMessage = Detail("requestMessage"), ResponseMessage = Detail("responseMessage"),
+                        ImageUrl = Detail("imageUrl") ?? stored?.ImageUrl,
+                    }));
+                    break;
+                }
+                case ServerEvent.EventOneofCase.Visit:
+                {
+                    var v = e.Visit;
+                    if (!accounts.ContainsKey(v.AccountId)) break;
+                    var state = State(v.AccountId);
+                    state.WristDirty = true;
+                    if (v.UserId == v.AccountId)
+                    {
+                        if (v.Joined)
+                        {
+                            state.EnteredAt = at;
+                            // The original's Location entry: the wrist's Self Location row.
+                            candidates.Add(new(v.AccountId, new NotificationEvent { Kind = "Location", CreatedAt = at, Location = v.InstanceLocation, WorldName = WorldName(v.InstanceLocation) ?? "" }));
+                        }
+                        else state.LeavingAt = at;
+                        break;
+                    }
+                    if (v.Joined && state.Travellers.Remove(v.UserId)) state.WristDirty = true;
+                    var kind = v.Joined ? "OnPlayerJoined" : "OnPlayerLeft";
+                    var about = new NotificationEvent { Kind = kind, CreatedAt = at, UserId = v.UserId.Length > 0 ? v.UserId : null, DisplayName = v.DisplayName };
+                    candidates.Add(new(v.AccountId, about, state.EnteredAt));
+                    // The original's moderationAgainstCheck: someone the account blocked or muted came or went.
+                    foreach (var (_, _, type) in moderated.Where(m => m.Owner == v.AccountId && m.Target == v.UserId))
+                        candidates.Add(new(v.AccountId, about with { Kind = (type == "block" ? "Blocked" : "Muted") + kind }, state.EnteredAt));
+                    break;
+                }
+            }
+        }
+        foreach (var (userId, destination, since) in travelling)
+        {
+            foreach (var account in accounts.Values.Where(a => a.Id != userId && friends.Contains((a.Id, userId))))
+            {
+                // The original's onPlayerTraveling: a friend on the way to the instance the game is in
+                // is "joining"; on the way elsewhere they are only pinned on the wrist.
+                var stay = stays.GetValueOrDefault(account.Id);
+                var toHere = DesktopOf(account.Id) is { Desktop.GameRunning: true } && stay?.InstanceLocation == VrchatLocation.Parse(destination).InstanceLocation;
+                if (toHere && players.GetValueOrDefault(stay!.InstanceLocation)?.Contains(userId) == true) continue;
+                candidates.Add(new(account.Id, new NotificationEvent
+                {
+                    Kind = "OnPlayerJoining", CreatedAt = since, UserId = userId, DisplayName = users.GetValueOrDefault(userId)?.DisplayName ?? "",
+                    TravelingElsewhere = !toHere, Location = destination, WorldName = WorldName(destination),
+                }));
+            }
+        }
+        foreach (var (accountId, row) in gameLogRows)
+        {
+            var about = new NotificationEvent { Kind = row.Type, CreatedAt = row.CreatedAt, UserId = row.UserId, DisplayName = row.DisplayName };
+            candidates.Add(new(accountId, row.Type switch
+            {
+                "Event" => about with { Data = row.Data ?? "" },
+                "External" => about with { Message = row.Message ?? "" },
+                "PortalSpawn" => about with { Location = row.InstanceId, WorldName = row.WorldName },
+                "AvatarChange" => about with { Data = row.Data ?? "" },
+                _ => about with { VideoName = row.VideoName },
+            }));
+        }
+        candidates.AddRange(photon.Select(p => new Candidate(p.AccountId, p.Event)));
+        if (forced is { } test) candidates.Add(new(test.AccountId, test.Event));
+
+        var carrying = candidates.Count == 0 ? [] : await _webhooks.CarryingFeedNotificationsAsync(accountIds, ct);
+        var routed = new List<RoutedNotification>();
+        var toWebhook = new Dictionary<string, List<QueuedWebhookNotification>>(StringComparer.Ordinal);
+        var pictured = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var candidate in candidates)
+        {
+            var account = accounts[candidate.AccountId];
+            var e = candidate.Event;
+            var state = State(account.Id);
+            var found = DesktopOf(account.Id);
+            var desktop = found?.Desktop;
+            // The original forgets a once-only entry after a minute.
+            foreach (var key in state.Played.Where(p => p.Value < now - NotificationDecider.Freshness).Select(p => p.Key).ToList()) state.Played.Remove(key);
+            var leaving = ownLeaves.Where(l => l.AccountId == account.Id && l.At <= e.CreatedAt).Select(l => (DateTimeOffset?)l.At).DefaultIfEmpty(state.LeavingAt).Max();
+            var context = new NotificationContext
+            {
+                Now = now,
+                AccountId = account.Id,
+                AccountDisplayName = account.DisplayName,
+                AccountStatus = account.Status,
+                FriendsLoaded = account.FriendsLoaded,
+                IsFriend = e.UserId is not null && friends.Contains((account.Id, e.UserId)),
+                IsFavorite = e.UserId is not null && favorites.Contains((account.Id, e.UserId)),
+                EnteredAt = candidate.EnteredAt ?? state.EnteredAt ?? stays.GetValueOrDefault(account.Id)?.JoinedAt,
+                LeavingAt = leaving,
+                GameRunning = desktop?.GameRunning ?? false,
+                SteamVrRunning = desktop?.SteamVrRunning ?? false,
+                GameNoVr = found?.Row?.GameNoVr ?? false,
+                HmdAfk = desktop?.HmdAfk ?? false,
+                LastPlayedAt = NotificationDecider.DedupeKey(e) is { } dedupe && state.Played.TryGetValue(dedupe, out var last) ? last : null,
+                Nickname = account.Settings.NotificationTtsNickName && e.UserId is not null ? nicknames.GetValueOrDefault(e.UserId) : null,
+            };
+            var decision = NotificationDecider.Decide(e, account.Settings, context);
+            if (decision.Played is { } played) state.Played[played] = e.CreatedAt;
+            if (decision.Message is not { } message) continue;
+
+            var delivered = new List<string>();
+            if (decision.Goes(NotificationChannels.Wrist))
+            {
+                var entry = new WristEntry(e.CreatedAt, message.Title, message.Body, context.IsFriend, context.IsFavorite, e.UserId);
+                // A travelling friend is pinned above the feed until they arrive; everything else is a row.
+                if (e.Kind == "OnPlayerJoining" && e.UserId is not null) state.Travellers[e.UserId] = entry;
+                else
+                {
+                    state.Rows.Insert(0, entry);
+                    if (state.Rows.Count > WristMaxRows) state.Rows.RemoveRange(WristMaxRows, state.Rows.Count - WristMaxRows);
+                }
+                state.WristDirty = true;
+                delivered.Add(NotificationChannels.Wrist);
+            }
+
+            var who = e.UserId is null ? null : users.GetValueOrDefault(e.UserId);
+            var imageUrl = account.Settings.ImageNotifications ? ImageUrl(e, who?.IconUrl, who?.ProfilePicOverride, who?.CurrentAvatarThumbnailImageUrl) : "";
+
+            if (desktop is not null && desktop.Can(Capability.Notifications))
+            {
+                var onWindows = desktop.Os != "linux";
+                var show = new ShowNotification
+                {
+                    Title = message.Title, Body = message.Body, OverlayText = message.Text, ImageUrl = imageUrl,
+                    Desktop = decision.Goes(NotificationChannels.Desktop),
+                    // XSOverlay and OVR Toolkit are Windows programs.
+                    Xsoverlay = decision.Goes(NotificationChannels.XsOverlay) && onWindows,
+                    OvrtoolkitHud = decision.Goes(NotificationChannels.OvrToolkit) && account.Settings.OvrtHudNotifications && onWindows,
+                    OvrtoolkitWrist = decision.Goes(NotificationChannels.OvrToolkit) && account.Settings.OvrtWristNotifications && onWindows,
+                    SteamvrOverlay = decision.Goes(NotificationChannels.Overlay) && desktop.Can(Capability.Openvr),
+                    // Seconds and 0 to 1, as the original's displayXSNotification passes them.
+                    Timeout = Unsigned.Of(account.Settings.NotificationTimeout / 1000),
+                    Opacity = account.Settings.NotificationOpacity / 100.0,
+                    Position = account.Settings.NotificationPosition,
+                    Dark = account.Settings.OverlayDark,
+                };
+                if (show.Desktop || show.Xsoverlay || show.OvrtoolkitHud || show.OvrtoolkitWrist || show.SteamvrOverlay)
+                {
+                    // notySaveImage: a picture that cannot be had leaves the notification without one.
+                    if (imageUrl.Length > 0 && pictured.GetValueOrDefault(account.Id) < MaxImagesPerBatch)
+                    {
+                        pictured[account.Id] = pictured.GetValueOrDefault(account.Id) + 1;
+                        if (await _images.GetAsync(imageUrl, ct) is { } image)
+                            show.Image = Google.Protobuf.ByteString.CopyFrom(await File.ReadAllBytesAsync(image.Path, ct));
+                    }
+                    if (await _desktops.PostAsync(desktop.ClientId, new ClientAction { ShowNotification = show }, ct))
+                    {
+                        if (show.Desktop) delivered.Add(NotificationChannels.Desktop);
+                        if (show.Xsoverlay) delivered.Add(NotificationChannels.XsOverlay);
+                        if (show.OvrtoolkitHud || show.OvrtoolkitWrist) delivered.Add(NotificationChannels.OvrToolkit);
+                        if (show.SteamvrOverlay) delivered.Add(NotificationChannels.Overlay);
+                    }
+                }
+            }
+
+            var toast = decision.Goes(NotificationChannels.Browser);
+            var speak = decision.Goes(NotificationChannels.Tts);
+            if (toast || speak)
+            {
+                _bus.Publish(new ServerEvent
+                {
+                    BrowserNotification = new BrowserNotification
+                    {
+                        AccountId = account.Id, Kind = e.Kind, Title = message.Title, Body = message.Body, ImageUrl = imageUrl, Toast = toast, Speech = speak ? message.Speech : "",
+                    },
+                });
+                if (toast) delivered.Add(NotificationChannels.Browser);
+                if (speak) delivered.Add(NotificationChannels.Tts);
+            }
+
+            if (decision.Goes(NotificationChannels.Webhook) && carrying.Contains(account.Id))
+            {
+                if (!toWebhook.TryGetValue(account.Id, out var queued)) toWebhook[account.Id] = queued = [];
+                queued.Add(new QueuedWebhookNotification(e.Kind, message.Title, message.Body, message.Text, e.CreatedAt));
+                delivered.Add(NotificationChannels.Webhook);
+            }
+
+            if (delivered.Count > 0) routed.Add(new RoutedNotification(account.Id, e.Kind, delivered));
+        }
+
+        foreach (var accountId in chimes)
+            _bus.Publish(new ServerEvent { BrowserNotification = new BrowserNotification { AccountId = accountId, Kind = "group.queueReady", Chime = true } });
+        foreach (var (accountId, queued) in toWebhook) _webhookQueue.Enqueue(accountId, accounts[accountId].DisplayName, queued);
+
+        foreach (var account in accounts.Values)
+        {
+            var state = State(account.Id);
+            if (!state.WristDirty || DesktopOf(account.Id) is not { Desktop: var desktop, Row: var row } || !desktop.Can(Capability.Openvr)) continue;
+            state.WristDirty = false;
+            var stay = stays.GetValueOrDefault(account.Id);
+            var feed = await WristFeedAsync(db, account, state, desktop, row, stay?.InstanceLocation, stay?.JoinedAt, stay is null ? null : players.GetValueOrDefault(stay.InstanceLocation), ct);
+            await _desktops.PostAsync(desktop.ClientId, new ClientAction { UpdateWristFeed = feed }, ct);
+        }
+        return routed;
+    }
+
+    private AccountState State(string accountId)
+    {
+        if (!_states.TryGetValue(accountId, out var state)) _states[accountId] = state = new AccountState();
+        return state;
+    }
+
+    /// <summary>
+    /// The original's notyGetImage: the notification's own picture, else the user's icon, profile
+    /// picture or avatar thumbnail as the server has them stored; a group gets none. Empty for none.
+    /// </summary>
+    public static string ImageUrl(NotificationEvent e, string? iconUrl, string? profilePicOverride, string? avatarThumbnailUrl)
+    {
+        if (!string.IsNullOrEmpty(e.ImageUrl)) return e.ImageUrl;
+        if (string.IsNullOrEmpty(e.UserId) || e.UserId.StartsWith("grp_", StringComparison.Ordinal)) return "";
+        return new[] { iconUrl, profilePicOverride, avatarThumbnailUrl }.FirstOrDefault(url => !string.IsNullOrEmpty(url)) ?? "";
+    }
+
+    /// <summary>What the original notified about from the Photon stream without storing it (PhotonUpdated.notys_json).</summary>
+    private static IEnumerable<NotificationEvent> PhotonNotys(ServerEvent e)
+    {
+        JsonElement[] notys;
+        try
+        {
+            notys = JsonSerializer.Deserialize<JsonElement[]>(e.Photon.NotysJson) ?? [];
+        }
+        catch (JsonException)
+        {
+            yield break;
+        }
+        foreach (var noty in notys)
+        {
+            string? Text(string name) => noty.ValueKind == JsonValueKind.Object && noty.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            if (Text("type") is not { Length: > 0 } kind) continue;
+            var at = Text("created_at") is { } text && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed) ? parsed : e.At.ToDateTimeOffset();
+            yield return new NotificationEvent { Kind = kind, CreatedAt = at, UserId = Text("userId") is { Length: > 0 } id ? id : null, DisplayName = Text("displayName"), Text = Text("text") };
+        }
+    }
+
+    /// <summary>
+    /// Do Not Disturb with "end when the game starts": off once a PC of the account runs a game
+    /// session other than the one (if any) it was turned on in. Compared by the session's start as
+    /// stored, so an agent that only reconnects while the game keeps running ends nothing.
+    /// </summary>
+    private async Task<AccountInfo?> EndDoNotDisturbOnGameStartAsync(VrcxContext db, AccountInfo account, List<ClientRow> clients, DateTimeOffset now, CancellationToken ct)
+    {
+        var dnd = account.Settings.Dnd;
+        if (!dnd.EndOnGameStart || !NotificationDecider.Explicit(dnd, now)) return null;
+        if (!clients.Any(c => c.AccountId == account.Id && c.GameStartedAt is { } started && started != dnd.GameStartedAt)) return null;
+        var row = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == account.Id, ct);
+        if (row?.NotificationSettings is not { } stored) return null;
+        row.NotificationSettings = stored with { Dnd = stored.Dnd with { Indefinite = false, Until = null, GameStartedAt = null } };
+        await db.SaveChangesAsync(ct);
+        _logger.LogInformation("Do Not Disturb of {Account} ended: the game started", account.Id);
+        return account with { Settings = NotificationSettingsStore.Normalize(row.NotificationSettings) };
+    }
+
+    /// <summary>
+    /// The wrist overlay's feed (the original's wristFeedUpdate and the bottom bar of Vr.vue): the
+    /// travellers, then the rows, with the times in the PC's own zone, and the bottom bar's numbers.
+    /// The labels are the original's English ones: the server has no page language.
+    /// </summary>
+    private async Task<WristFeed> WristFeedAsync(
+        VrcxContext db, AccountInfo account, AccountState state, DesktopClient desktop, ClientRow? client, string? location, DateTimeOffset? joinedAt,
+        HashSet<string>? players, CancellationToken ct)
+    {
+        var settings = account.Settings.Wrist;
+        var shown = state.Travellers.Values.Reverse().Concat(state.Rows).Take(WristMaxRows).ToList();
+        // Read now, so a tag set since a row was added colours it (the original's addTag).
+        var tagged = shown.Select(r => r.UserId).OfType<string>().Distinct().ToArray();
+        var tagColours = tagged.Length == 0 ? [] : await db.CustomUserTags.AsNoTracking()
+            .Where(t => t.OwnerUserId == account.Id && tagged.Contains(t.UserId) && t.Colour != null)
+            .ToDictionaryAsync(t => t.UserId, t => t.Colour!, StringComparer.Ordinal, ct);
+        var friendIds = await db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == account.Id && f.EndedAt == null).Select(f => f.FriendUserId).Distinct().ToListAsync(ct);
+        var online = friendIds.Count == 0 ? 0 : (await _presence.GetManyAsync(friendIds, ct)).Values.Count(p => p.State == UserState.Online);
+        var others = players?.Where(id => id != account.Id).ToList() ?? [];
+        var friendsHere = others.Count(friendIds.Contains);
+        var feed = new WristFeed
+        {
+            Background = settings.Background,
+            HideDevices = settings.HideDevices,
+            // The player count with the friends among them in brackets.
+            Status = location is null || others.Count == 0 ? "" : friendsHere > 0 ? $"{others.Count} ({friendsHere})" : $"{others.Count}",
+            LocationSinceMs = location is not null && joinedAt is { } since ? Unsigned.Of(since.ToUnixTimeMilliseconds()) : 0,
+            OnlineSinceMs = !settings.HideUptime && client?.GameStartedAt is { } started ? Unsigned.Of(started.ToUnixTimeMilliseconds()) : 0,
+            PcUptime = settings.PcUptime,
+            CpuUsage = settings.CpuUsage,
+            Minimal = settings.Minimal,
+            OnlineFriends = Unsigned.Of(online),
+            TimerLabel = "Timer:", PlayersLabel = "Players:", CpuLabel = "CPU:", OnlineLabel = "Online:",
+            Hour12 = settings.Hour12,
+        };
+        var offset = TimeSpan.FromMinutes(desktop.UtcOffsetMinutes);
+        feed.Rows.AddRange(shown.Select(r => new WristRow
+        {
+            Time = r.At.ToOffset(offset).ToString(settings.Hour12 ? "hh:mm tt" : "HH:mm", CultureInfo.InvariantCulture),
+            Name = r.Name, Text = r.Text, Friend = r.Friend, Favorite = r.Favorite,
+            Colour = r.UserId is not null ? tagColours.GetValueOrDefault(r.UserId, "") : "",
+        }));
+        return feed;
+    }
+}

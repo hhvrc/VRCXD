@@ -1,83 +1,121 @@
 import { describe, expect, it } from 'vitest';
-import { conditionMet, afkMet, defaultSharedFeedFilters, displayLocation, filterPasses, normalizeSharedFeedFilters, notificationMessage, notificationText, notyMessage, shouldPlay, type Noty } from '../notifications/noty.js';
+import {
+	browserNotificationSettings,
+	DESKTOP_CONDITIONS,
+	DO_NOT_DISTURB_DURATIONS,
+	doNotDisturbChoice,
+	NOTY_CHANNELS,
+	NOTY_FILTER_OPTIONS,
+	PHOTON_FILTER_OPTIONS,
+	presentation,
+	TTS_CONDITIONS,
+	WRIST_FILTER_OPTIONS,
+	type NotificationSettings,
+	type ShownNotification
+} from '../notifications/noty.js';
 
-const base = (over: Partial<Noty>): Noty => ({ type: 'Online', createdAt: new Date().toJSON(), isFriend: true, isFavorite: false, ...over });
+// What is left of notifications in the page: the table the settings dialog draws, the one-time
+// import of what the browser kept, and carrying out what the server sends. Which notifications
+// are raised, where and in what words is the server's (NotificationDeciderTests,
+// NotificationMessageTests and NotificationRouterTests there).
 
-describe('noty filters', () => {
-	it('fills missing keys and moves an On boop to Friends', () => {
-		const f = normalizeSharedFeedFilters({ noty: { boop: 'On', GPS: 'Friends' } });
-		expect(f.noty.boop).toBe('Friends');
-		expect(f.noty.GPS).toBe('Friends');
-		expect(f.noty.Online).toBe('VIP');
-		expect(f.wrist.Location).toBe('On');
-		expect(defaultSharedFeedFilters().noty['group.joinRequest']).toBe('Off');
+const storage = (values: Record<string, unknown>) =>
+	<T,>(key: string, fallback: T): T => (key in values ? (values[key] as T) : fallback);
+
+describe('the filter table the dialog draws', () => {
+	it("has the original's kinds, each with the scopes its options allow", () => {
+		const scopes = (key: string) => [...WRIST_FILTER_OPTIONS, ...PHOTON_FILTER_OPTIONS].find((o) => o.key === key)?.options;
+		expect(NOTY_FILTER_OPTIONS).toHaveLength(35);
+		expect(PHOTON_FILTER_OPTIONS.map((o) => o.key)).toEqual(['PortalSpawn', 'ChatBoxMessage', 'Blocked', 'Unblocked', 'Muted', 'Unmuted']);
+		expect(scopes('OnPlayerJoined')).toEqual(['Off', 'VIP', 'Friends', 'Everyone']);
+		expect(scopes('GPS')).toEqual(['Off', 'VIP', 'Friends']);
+		expect(scopes('friendRequest')).toEqual(['Off', 'On']);
+		// Self Location is the wrist's own row.
+		expect(WRIST_FILTER_OPTIONS[0].key).toBe('Location');
+		expect(NOTY_FILTER_OPTIONS.some((o) => o.key === 'Location')).toBe(false);
 	});
 
-	it('passes values the way the original queues do', () => {
-		const stranger = { isFriend: false, isFavorite: false };
-		expect(filterPasses('Friends', stranger, 'notification')).toBe(true);
-		expect(filterPasses('Friends', stranger, 'other')).toBe(false);
-		expect(filterPasses('VIP', { isFriend: true, isFavorite: true }, 'other')).toBe(true);
-		expect(filterPasses('Everyone', stranger, 'other')).toBe(true);
-		expect(filterPasses('Off', stranger, 'notification')).toBe(false);
-	});
-});
-
-describe('noty conditions', () => {
-	const game = { gameRunning: true, steamVrRunning: false, noVr: true, hmdAfk: false };
-	it('reads each condition', () => {
-		expect(conditionMet('Desktop Mode', game)).toBe(true);
-		expect(conditionMet('Inside VR', game)).toBe(false);
-		expect(conditionMet('Game Closed', game)).toBe(false);
-		expect(conditionMet('Never', game)).toBe(false);
-		expect(afkMet(true, { ...game, noVr: false, hmdAfk: true })).toBe(true);
-	});
-});
-
-describe('noty wording', () => {
-	it('words presence and invites as the original', () => {
-		expect(notificationMessage(base({ displayName: 'Ann' }), '')).toEqual({ title: 'Ann', body: 'has logged in' });
-		expect(displayLocation('wrld_1:123~friends(usr_1)', 'Home')).toBe('Home friends');
-		const invite = base({ type: 'invite', senderUsername: 'Bo', details: { worldId: 'wrld_1:5', worldName: 'Hub', inviteMessage: 'come' } });
-		const msg = notyMessage(invite);
-		expect(msg).toBe(', come');
-		expect(notificationMessage(invite, msg)).toEqual({ title: 'Bo', body: 'has invited you to Hub public , come' });
-	});
-
-	it('words portal spawns and avatar changes from the game log', () => {
-		expect(notificationMessage(base({ type: 'PortalSpawn' }), '')).toEqual({ title: '', body: 'User has spawned a portal' });
-		expect(notificationMessage(base({ type: 'PortalSpawn', displayName: 'Ann', location: 'wrld_1:123~friends(usr_1)', worldName: 'Home' }), '')).toEqual({ title: 'Ann', body: 'has spawned a portal to Home friends' });
-		expect(notificationMessage(base({ type: 'AvatarChange', displayName: 'Ann', data: 'Fox' }), '')).toEqual({ title: 'Ann', body: 'changed into avatar Fox' });
-	});
-
-	it('resets to the defaults, Photon rows included', () => {
-		const d = defaultSharedFeedFilters();
-		expect([d.noty.ChatBoxMessage, d.noty.Blocked, d.noty.Muted, d.wrist.Blocked, d.wrist.Unmuted]).toEqual(['Off', 'Off', 'Off', 'On', 'On']);
-		expect(d.noty.PortalSpawn).toBe('Everyone');
-	});
-
-	it('words the Photon stream: chatbox messages and moderations against you', () => {
-		expect(notificationMessage(base({ type: 'ChatBoxMessage', displayName: 'Ann', text: 'hi' }), '')).toEqual({ title: 'Ann', body: 'said: hi' });
-		expect(notificationMessage(base({ type: 'Blocked', displayName: 'Ann' }), '')).toEqual({ title: 'Ann', body: 'has blocked you' });
-		expect(notificationMessage(base({ type: 'Unblocked', displayName: 'Ann' }), '')).toEqual({ title: 'Ann', body: 'has unblocked you' });
-		expect(notificationMessage(base({ type: 'Muted', displayName: 'Ann' }), '')).toEqual({ title: 'Ann', body: 'has muted you' });
-		expect(notificationMessage(base({ type: 'Unmuted', displayName: 'Ann' }), '')).toEqual({ title: 'Ann', body: 'has unmuted you' });
-	});
-
-	it('joins title and body per type', () => {
-		expect(notificationText('Event', 'Test notification.', 'Event')).toBe('Test notification.');
-		expect(notificationText('Now playing', 'Song', 'VideoPlay')).toBe('Now playing: Song');
-		expect(notificationText('Ann', 'has joined', 'OnPlayerJoined')).toBe('Ann has joined');
-		expect(notificationText('Ann', '', 'MutedOnPlayerLeft')).toBe('Muted user Ann has left');
+	it('offers a column per channel, the webhook among them, and the wrist in its own dialog', () => {
+		expect(NOTY_CHANNELS.map((c) => c.value)).toEqual(['desktop', 'xsOverlay', 'ovrToolkit', 'overlay', 'tts', 'browser', 'webhook']);
+		expect(NOTY_CHANNELS.find((c) => c.value === 'webhook')?.label).toBe('Webhook');
+		expect(DESKTOP_CONDITIONS.map((c) => c.value)).toEqual(['Never', 'Desktop Mode', 'Inside VR', 'Outside VR', 'Game Running', 'Game Closed', 'Always']);
+		expect(TTS_CONDITIONS.map((c) => c.value)).toEqual(['Never', 'Inside VR', 'Game Running', 'Game Closed', 'Always']);
 	});
 });
 
-describe('shouldPlay', () => {
-	it('plays a fresh one once and skips old ones', () => {
-		const seen = new Map<string, string>();
-		const noty = base({ displayName: 'Ann' });
-		expect(shouldPlay(noty, seen)).toBe(true);
-		expect(shouldPlay(noty, seen)).toBe(false);
-		expect(shouldPlay(base({ displayName: 'Cy', createdAt: new Date(Date.now() - 120_000).toJSON() }), seen)).toBe(false);
+describe('the one-time import of what the browser kept', () => {
+	it("sends the original's filters and settings as they were stored", () => {
+		const body = browserNotificationSettings(
+			storage({
+				// The original keeps the filters as a JSON string.
+				sharedFeedFilters: JSON.stringify({ noty: { Online: 'Friends', boop: 'On' }, wrist: { Location: 'Off', broken: 7 } }),
+				VRCX_desktopToast: 'Always',
+				VRCX_notificationTTS: 'Game Running',
+				VRCX_notificationTimeout: '5000',
+				VRCX_notificationOpacity: 80,
+				VRCX_xsNotifications: false,
+				VRCX_hidePrivateFromFeed: true,
+				VRCX_minimalFeed: false,
+				VRCX_hideUptimeFromFeed: true
+			}),
+			{ dark: false, hour12: true }
+		);
+		// As stored: the server applies the original's upgrades and checks every value.
+		expect(body.noty).toEqual({ Online: 'Friends', boop: 'On' });
+		expect(body.wrist).toEqual({ Location: 'Off' });
+		expect(body.settings).toMatchObject({
+			desktopToast: 'Always',
+			notificationTts: 'Game Running',
+			notificationTimeout: 5000,
+			notificationOpacity: 80,
+			xsNotifications: false,
+			ovrtHudNotifications: true,
+			hidePrivateFromFeed: true,
+			overlayDark: false
+		});
+		expect(body.settings.wrist).toEqual({ background: false, hideDevices: false, minimal: false, cpuUsage: false, hideUptime: true, pcUptime: false, hour12: true });
+	});
+
+	it("a browser that kept nothing sends the original's single defaults and no filters", () => {
+		const body = browserNotificationSettings(storage({}), { dark: true, hour12: false });
+		expect(body.noty).toEqual({});
+		expect(body.wrist).toEqual({});
+		expect(body.settings).toMatchObject({ desktopToast: 'Never', notificationTts: 'Never', overlayToast: 'Game Running', notificationTimeout: 3000, notificationOpacity: 100, notificationPosition: 'topCenter' });
+		expect(body.settings.wrist.minimal).toBe(true);
+	});
+
+	it('filters stored as an object are read too, and anything else is left out', () => {
+		expect(browserNotificationSettings(storage({ sharedFeedFilters: { noty: { GPS: 'VIP' } } }), { dark: true, hour12: false }).noty).toEqual({ GPS: 'VIP' });
+		expect(browserNotificationSettings(storage({ sharedFeedFilters: '{not json' }), { dark: true, hour12: false }).noty).toEqual({});
+		expect(browserNotificationSettings(storage({ sharedFeedFilters: 12, VRCX_desktopToast: 3 }), { dark: true, hour12: false }).settings.desktopToast).toBe('Never');
+	});
+});
+
+describe('carrying out what the server sends', () => {
+	const sent = (over: Partial<ShownNotification>): ShownNotification => ({ kind: 'Online', title: 'Ann', body: 'has logged in', imageUrl: '', toast: true, speech: '', chime: false, ...over });
+
+	it("shows a toast as the browser's own notification when allowed, else inside the page", () => {
+		expect(presentation(sent({}), 'granted')).toMatchObject({ native: true, inPage: false, title: 'Ann', body: 'has logged in' });
+		for (const permission of ['default', 'denied', 'unsupported'] as const) expect(presentation(sent({}), permission)).toMatchObject({ native: false, inPage: true });
+		expect(presentation(sent({ title: '' }), 'granted').title).toBe('VRCXD');
+		expect(presentation(sent({ imageUrl: 'https://api.vrchat.cloud/a.png' }), 'granted').icon).toBe('https://api.vrchat.cloud/a.png');
+	});
+
+	it('speaks and chimes only what it is sent, with no toast unless one is asked for', () => {
+		expect(presentation(sent({ toast: false, speech: 'Ann has logged in' }), 'granted')).toMatchObject({ native: false, inPage: false, speech: 'Ann has logged in', chime: false });
+		expect(presentation(sent({ toast: false, chime: true, kind: 'group.queueReady' }), 'default')).toMatchObject({ native: false, inPage: false, speech: '', chime: true });
+	});
+});
+
+describe('do not disturb', () => {
+	const view = (doNotDisturb: boolean, dnd: Partial<NotificationSettings['dnd']>) => ({ doNotDisturb, settings: { dnd: { indefinite: false, endOnGameStart: false, followStatus: true, ...dnd } } as NotificationSettings });
+
+	it('reads which choice is on from what the server answers', () => {
+		expect(doNotDisturbChoice(view(false, {}))).toBe('off');
+		// A time that has passed is off: the server says whether it is on.
+		expect(doNotDisturbChoice(view(false, { until: '2020-01-01T00:00:00Z' }))).toBe('off');
+		expect(doNotDisturbChoice(view(true, { until: '2099-01-01T00:00:00Z' }))).toBe('timed');
+		expect(doNotDisturbChoice(view(true, { indefinite: true }))).toBe('untilOff');
+		expect(DO_NOT_DISTURB_DURATIONS.map((d) => d.value)).toEqual(['off', '1h', '3h', 'untilOff']);
 	});
 });

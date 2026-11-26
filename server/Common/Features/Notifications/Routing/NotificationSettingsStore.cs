@@ -1,0 +1,191 @@
+using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Errors;
+using VRCX.Common.Problems;
+using VRCX.Common.VrcxDb;
+
+namespace VRCX.Common.Features.Notifications.Routing;
+
+/// <summary>
+/// An account's notification settings as the API shows them. <see cref="Stored"/> is false while
+/// the account has none of its own and <see cref="Settings"/> are the original's defaults: that is
+/// when a browser offers what it kept in localStorage (<see cref="NotificationSettingsStore.ImportAsync"/>).
+/// </summary>
+public sealed record NotificationSettingsView(bool Stored, NotificationSettings Settings, bool DoNotDisturb);
+
+/// <summary>
+/// What a browser kept before the settings lived here: the original's sharedFeedFilters (its noty
+/// and wrist columns) and the single settings beside them.
+/// </summary>
+public sealed record NotificationSettingsImport
+{
+    public Dictionary<string, string>? Noty { get; init; }
+    public Dictionary<string, string>? Wrist { get; init; }
+    /// <summary>The single settings; its channels and its Do Not Disturb are not read.</summary>
+    public NotificationSettings? Settings { get; init; }
+}
+
+/// <summary>Turning Do Not Disturb on or off: <c>off</c>, <c>1h</c>, <c>3h</c> or <c>untilOff</c>.</summary>
+public sealed record DoNotDisturbRequest(string Duration);
+
+/// <summary>
+/// The account's notification settings: read (the original's defaults for an account with none),
+/// validated and saved, imported once from a browser, and Do Not Disturb turned on and off.
+/// </summary>
+public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
+{
+    /// <summary>The Noty layouts the SteamVR overlay's notifications can stack at.</summary>
+    public static readonly string[] Positions =
+        ["top", "topLeft", "topCenter", "topRight", "center", "centerLeft", "centerRight", "bottom", "bottomLeft", "bottomCenter", "bottomRight"];
+
+    /// <summary>The longest an overlay notification may be asked to stay, in milliseconds.</summary>
+    public const int MaxTimeout = 600_000;
+
+    public async Task<Result<NotificationSettingsView>> GetAsync(string accountId, CancellationToken ct)
+    {
+        var account = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => new { a.NotificationSettings }).FirstOrDefaultAsync(ct);
+        if (account is null) return AccountError.AccountNotFound;
+        return View(account.NotificationSettings);
+    }
+
+    /// <summary>
+    /// Replaces the account's settings with <paramref name="body"/> when every value is one the
+    /// server accepts. A channel or kind left out takes its default. Whether Do Not Disturb is on
+    /// is not changed here (<see cref="SetDoNotDisturbAsync"/>); its two options are.
+    /// </summary>
+    public async Task<Result<NotificationSettingsView>> SaveAsync(string accountId, NotificationSettings body, CancellationToken ct)
+    {
+        var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, ct);
+        if (account is null) return AccountError.AccountNotFound;
+        if (Validate(body) is { } problem) return problem;
+        var before = account.NotificationSettings?.Dnd ?? new DoNotDisturbSettings();
+        account.NotificationSettings = Normalize(body) with
+        {
+            Dnd = before with { EndOnGameStart = body.Dnd.EndOnGameStart, FollowStatus = body.Dnd.FollowStatus },
+        };
+        await db.SaveChangesAsync(ct);
+        return View(account.NotificationSettings);
+    }
+
+    /// <summary>
+    /// Takes what a browser kept in localStorage, once: only an account with no settings of its own
+    /// gets them, in one statement, so two pages offering theirs at the same moment cannot both
+    /// win and a later offer never replaces what is stored. Values the server would not accept
+    /// (a browser can hold anything) fall back to their defaults instead of failing the import.
+    /// The original's noty column becomes every channel but the wrist.
+    /// </summary>
+    public async Task<Result<NotificationSettingsView>> ImportAsync(string accountId, NotificationSettingsImport body, CancellationToken ct)
+    {
+        var settings = FromBrowser(body);
+        var imported = await db.Accounts.Where(a => a.UserId == accountId && a.NotificationSettings == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.NotificationSettings, settings), ct);
+        if (imported == 0 && !await db.Accounts.AnyAsync(a => a.UserId == accountId, ct)) return AccountError.AccountNotFound;
+        return await GetAsync(accountId, ct);
+    }
+
+    public async Task<Result<NotificationSettingsView>> SetDoNotDisturbAsync(string accountId, DoNotDisturbRequest request, CancellationToken ct)
+    {
+        var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, ct);
+        if (account is null) return AccountError.AccountNotFound;
+        var settings = account.NotificationSettings ?? NotificationKinds.Defaults();
+        DoNotDisturbSettings? dnd = request.Duration switch
+        {
+            "off" => settings.Dnd with { Indefinite = false, Until = null, GameStartedAt = null },
+            "1h" => settings.Dnd with { Indefinite = false, Until = time.GetUtcNow().AddHours(1) },
+            "3h" => settings.Dnd with { Indefinite = false, Until = time.GetUtcNow().AddHours(3) },
+            "untilOff" => settings.Dnd with { Indefinite = true, Until = null },
+            _ => null,
+        };
+        if (dnd is null) return NotificationSettingsError.Invalid("duration must be off, 1h, 3h or untilOff");
+        // The game session it is turned on in, if one runs: "end when the game starts" means the next one.
+        if (request.Duration != "off")
+            dnd = dnd with { GameStartedAt = await db.GameLogClients.AsNoTracking().Where(c => c.AccountId == accountId && c.GameStartedAt != null).MaxAsync(c => c.GameStartedAt, ct) };
+        account.NotificationSettings = settings with { Dnd = dnd };
+        await db.SaveChangesAsync(ct);
+        return View(account.NotificationSettings);
+    }
+
+    private NotificationSettingsView View(NotificationSettings? stored)
+    {
+        var settings = Normalize(stored ?? NotificationKinds.Defaults());
+        return new NotificationSettingsView(stored is not null, settings, NotificationDecider.Explicit(settings.Dnd, time.GetUtcNow()));
+    }
+
+    /// <summary>Every channel with every kind it has: what is missing takes its default, so a kind added later needs no migration.</summary>
+    public static NotificationSettings Normalize(NotificationSettings settings) => settings with
+    {
+        Channels = NotificationChannels.All.ToDictionary(
+            channel => channel,
+            channel => NotificationKinds.For(channel).ToDictionary(
+                kind => kind.Key,
+                kind => settings.Channels?.GetValueOrDefault(channel)?.GetValueOrDefault(kind.Key) ?? NotificationKinds.Default(kind, channel),
+                StringComparer.Ordinal),
+            StringComparer.Ordinal),
+        Wrist = settings.Wrist ?? new WristOverlaySettings(),
+        Dnd = settings.Dnd ?? new DoNotDisturbSettings(),
+    };
+
+    /// <summary>Why the settings cannot be saved, or null.</summary>
+    public static VrcxProblem? Validate(NotificationSettings settings)
+    {
+        foreach (var (channel, column) in settings.Channels ?? [])
+        {
+            if (!NotificationChannels.All.Contains(channel)) return NotificationSettingsError.Invalid($"'{channel}' is not a channel");
+            foreach (var (key, scope) in column ?? [])
+            {
+                if (!NotificationKinds.ByKey.TryGetValue(key, out var kind) || (kind.WristOnly && channel != NotificationChannels.Wrist))
+                    return NotificationSettingsError.Invalid($"'{key}' is not a kind of the {channel} channel");
+                if (!kind.Scopes.Contains(scope))
+                    return NotificationSettingsError.Invalid($"'{scope}' is not a scope of {key}; it takes {string.Join(", ", kind.Scopes)}");
+            }
+        }
+        foreach (var (name, condition) in new[]
+                 {
+                     ("desktopToast", settings.DesktopToast), ("browserToast", settings.BrowserToast),
+                     ("notificationTts", settings.NotificationTts), ("overlayToast", settings.OverlayToast),
+                 })
+            if (!NotificationKinds.Conditions.Contains(condition)) return NotificationSettingsError.Invalid($"{name} must be one of {string.Join(", ", NotificationKinds.Conditions)}");
+        if (settings.NotificationTimeout is < 0 or > MaxTimeout) return NotificationSettingsError.Invalid($"notificationTimeout must be between 0 and {MaxTimeout} milliseconds");
+        if (settings.NotificationOpacity is < 0 or > 100) return NotificationSettingsError.Invalid("notificationOpacity must be between 0 and 100");
+        if (!Positions.Contains(settings.NotificationPosition)) return NotificationSettingsError.Invalid($"notificationPosition must be one of {string.Join(", ", Positions)}");
+        return null;
+    }
+
+    /// <summary>
+    /// A browser's stored settings as the server's. The upgrades are the original's
+    /// (legacy/src/stores/settings/notifications.js, initNotificationsSettings): a missing key takes
+    /// its default, and a boop of On becomes Friends.
+    /// </summary>
+    public static NotificationSettings FromBrowser(NotificationSettingsImport body)
+    {
+        var single = body.Settings ?? new NotificationSettings();
+        var defaults = new NotificationSettings();
+        var settings = single with
+        {
+            Channels = NotificationChannels.All.ToDictionary(
+                channel => channel,
+                channel => NotificationKinds.For(channel).ToDictionary(
+                    kind => kind.Key,
+                    kind =>
+                    {
+                        var saved = (channel == NotificationChannels.Wrist ? body.Wrist : body.Noty)?.GetValueOrDefault(kind.Key);
+                        if (kind.Key == "boop" && saved == NotificationScopes.On) saved = NotificationScopes.Friends;
+                        return saved is not null && kind.Scopes.Contains(saved) ? saved : NotificationKinds.Default(kind, channel);
+                    },
+                    StringComparer.Ordinal),
+                StringComparer.Ordinal),
+            DesktopToast = Known(single.DesktopToast, defaults.DesktopToast),
+            BrowserToast = Known(single.BrowserToast, defaults.BrowserToast),
+            NotificationTts = Known(single.NotificationTts, defaults.NotificationTts),
+            OverlayToast = Known(single.OverlayToast, defaults.OverlayToast),
+            NotificationTimeout = Math.Clamp(single.NotificationTimeout, 0, MaxTimeout),
+            NotificationOpacity = Math.Clamp(single.NotificationOpacity, 0, 100),
+            NotificationPosition = Positions.Contains(single.NotificationPosition) ? single.NotificationPosition : defaults.NotificationPosition,
+            Wrist = single.Wrist ?? new WristOverlaySettings(),
+            // A browser never had it.
+            Dnd = new DoNotDisturbSettings(),
+        };
+        return settings;
+
+        static string Known(string? condition, string fallback) => condition is not null && NotificationKinds.Conditions.Contains(condition) ? condition : fallback;
+    }
+}

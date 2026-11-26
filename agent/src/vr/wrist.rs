@@ -35,7 +35,7 @@ struct State {
 
 static FEED: Mutex<State> = Mutex::new(State { feed: None, changed: true });
 
-/// The browser's wristFeedUpdate.
+/// The server's wrist feed (the original's wristFeedUpdate): it decides the rows, with no page open.
 pub fn set_feed(feed: WristFeed) {
     if let Ok(mut state) = FEED.lock() {
         state.feed = Some(feed);

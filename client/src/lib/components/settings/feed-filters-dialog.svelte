@@ -6,16 +6,20 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { defaultSharedFeedFilters, FILTER_LABEL, NOTY_FILTER_OPTIONS, PHOTON_FILTER_OPTIONS, WRIST_FILTER_OPTIONS, type FilterOption, type FilterValue } from '#lib/notifications/noty.js';
+	import { FILTER_LABEL, NOTY_CHANNELS, NOTY_FILTER_OPTIONS, PHOTON_FILTER_OPTIONS, WRIST_FILTER_OPTIONS, type Channel, type FilterOption, type FilterValue } from '#lib/notifications/noty.js';
 	import { PhotonLobby } from '#lib/photon/photon.svelte.js';
 	import { notySettings } from '#lib/notifications/noty.svelte.js';
 
 	// The original's FeedFiltersDialog: one Off/On/Favorites/Friends/Everyone choice per kind of
-	// event, for desktop notifications (noty) or the wrist feed (wrist), saved as it changes.
+	// event, saved as it changes. The original has one column for everything that pops up (noty)
+	// and one for the wrist feed; here the server keeps a column per channel, so the notification
+	// dialog picks the channel it edits, the webhook among them.
 	let { mode = $bindable('') }: { mode?: '' | 'noty' | 'wrist' } = $props();
 
+	let notyChannel = $state<Channel>('desktop');
+	const channel = $derived<Channel>(mode === 'wrist' ? 'wrist' : notyChannel);
 	const options = $derived(mode === 'wrist' ? WRIST_FILTER_OPTIONS : NOTY_FILTER_OPTIONS);
-	const filters = $derived(mode === 'wrist' ? notySettings.filters.wrist : notySettings.filters.noty);
+	const filters = $derived(notySettings.settings.channels[channel] ?? {});
 	// The Photon rows only while the PC runs the Photon logger, as the original showed them.
 	const lobby = new PhotonLobby();
 	$effect(() => {
@@ -24,14 +28,11 @@
 
 	function set(key: string, value: string) {
 		if (!value || !mode) return;
-		notySettings.filters[mode][key] = value as FilterValue;
-		notySettings.saveFilters();
+		notySettings.setScope(channel, key, value as FilterValue);
 	}
 
 	function reset() {
-		if (!mode) return;
-		notySettings.filters[mode] = defaultSharedFeedFilters()[mode];
-		notySettings.saveFilters();
+		if (mode) notySettings.resetChannel(channel);
 	}
 </script>
 
@@ -59,10 +60,17 @@
 <Dialog.Root open={!!mode} onOpenChange={(open) => !open && (mode = '')}>
 	<Dialog.Content class="sm:max-w-140">
 		<Dialog.Header>
-			<Dialog.Title>{mode === 'wrist' ? 'Wrist Feed Filters' : 'Notification Filters'}</Dialog.Title>
+			<Dialog.Title>{mode === 'wrist' ? m.dialog_shared_feed_filters_wrist() : m.dialog_shared_feed_filters_notification()}</Dialog.Title>
 		</Dialog.Header>
+		{#if mode === 'noty'}
+			<ToggleGroup.Root type="single" variant="outline" size="sm" class="flex-wrap" aria-label={m.view_settings_notifications_channels_header()} value={notyChannel} onValueChange={(v) => v && (notyChannel = v as Channel)}>
+				{#each NOTY_CHANNELS as c (c.value)}
+					<ToggleGroup.Item value={c.value}>{c.label}</ToggleGroup.Item>
+				{/each}
+			</ToggleGroup.Root>
+		{/if}
 		<Tooltip.Provider>
-			<div class="h-[75vh] overflow-y-auto text-[15px]">
+			<div class="h-[70vh] overflow-y-auto text-[15px]">
 				{#each options as setting (setting.key)}
 					{@render row(setting)}
 				{/each}

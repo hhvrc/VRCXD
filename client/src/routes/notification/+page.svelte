@@ -24,7 +24,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api, ApiError, type PagedResult } from '#lib/api/client.js';
+	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { groupHref, imageSrc, userHref } from '#lib/api/links.js';
 	import type { Notification } from '#lib/api/types.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
@@ -37,6 +37,7 @@
 	import { NOTIFICATION_LABELS, boopView, canDecline, detailsOf, linkHref, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { mergeNotificationLog } from '#lib/notifications/notification-log.js';
+	import { loadNotificationLog } from '#lib/notifications/notifications-api.js';
 
 	// The original's Notifications table. Declining marks a row hidden, and deleting takes it off this
 	// page. Neither removes the row from the database.
@@ -119,14 +120,7 @@
 		loading = true;
 		try {
 			// Up to Table Max Entries (Settings > Interface), in the server's pages of at most 500.
-			const max = appearance.maxTableSize.value;
-			const all: Notification[] = [];
-			for (let pageNumber = 1; all.length < max; pageNumber++) {
-				const page = await api.get<PagedResult<Notification>>(accountPath(account, '/notifications'), { page: pageNumber, pageSize: 500, includeHidden: true });
-				all.push(...page.items);
-				if (pageNumber >= page.totalPages || page.items.length === 0) break;
-			}
-			restRows = all.slice(0, max);
+			restRows = await loadNotificationLog(account, appearance.maxTableSize.value);
 			loadError = '';
 		} catch (err) {
 			loadError = ApiError.from(err).message;

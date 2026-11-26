@@ -4,6 +4,8 @@ import type { Notification } from '../api/types.js';
 const post = vi.hoisted(() => vi.fn(async () => ({})));
 const get = vi.hoisted(() => vi.fn(async () => ({ items: [] })));
 vi.mock('#lib/api/client.js', () => ({ api: { get, post }, accountPath: (account: string, rest = '') => `/1/accounts/${account}${rest}` }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('#lib/helpers/feedback.js', () => ({ toastError }));
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => {
 	const vrchatAuth = { ownerUserId: 'usr_me' };
 	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
@@ -47,5 +49,13 @@ describe('notification center lists', () => {
 		await notificationCenter.markAllSeen();
 		expect(post).toHaveBeenCalledWith('/1/accounts/usr_me/notifications/see-all', {});
 		expect(get).not.toHaveBeenCalled();
+		expect(toastError).not.toHaveBeenCalled();
+	});
+
+	test('Mark all as read that the server refuses says so', async () => {
+		const refused = new Error('VRChat is unreachable');
+		post.mockRejectedValueOnce(refused);
+		await notificationCenter.markAllSeen();
+		expect(toastError).toHaveBeenCalledWith(refused);
 	});
 });
