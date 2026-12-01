@@ -225,6 +225,16 @@ class NotySettings {
 		alarm.stop();
 	}
 
+	/**
+	 * The slider moving: shown and heard at once in what is sounding, and not saved yet. The original
+	 * writes its local config on every step; here a save is a request to the server, so it waits for
+	 * the slider to be let go.
+	 */
+	hearNotificationAlarmVolume(value: number) {
+		if (this.view) this.view = { ...this.view, settings: { ...this.view.settings, notificationAlarmVolume: value } };
+		alarm.setVolume(value);
+	}
+
 	/** The original's setNotificationAlarmVolume: saved, and heard at once in what is sounding. */
 	setNotificationAlarmVolume(value: number) {
 		this.save({ notificationAlarmVolume: value });

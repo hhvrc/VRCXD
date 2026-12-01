@@ -555,7 +555,7 @@
 					</SettingsItem>
 					<SettingsItem label={m.view_settings_notifications_notifications_notification_alarm_volume()}>
 						<div class="w-75 max-w-full pt-1">
-							<Slider type="single" value={notySettings.notificationAlarmVolume} min={0} max={100} step={1} disabled={!notySettings.loaded} onValueChange={(v) => notySettings.setNotificationAlarmVolume(v)} />
+							<Slider type="single" value={notySettings.notificationAlarmVolume} min={0} max={100} step={1} disabled={!notySettings.loaded} onValueChange={(v) => notySettings.hearNotificationAlarmVolume(v)} onValueCommit={(v) => notySettings.setNotificationAlarmVolume(v)} />
 						</div>
 					</SettingsItem>
 					<SettingsItem label={m.view_settings_notifications_notifications_test_notification()}>
