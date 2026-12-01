@@ -33,7 +33,10 @@ export function buildRequestInit(endpoint, options) {
             const url = new URL(init.url);
             const { searchParams } = url;
             for (const key in params) {
-                searchParams.set(key, params[key]);
+                const value = params[key];
+                if (value !== undefined) {
+                    searchParams.set(key, Array.isArray(value) ? value.join(',') : value);
+                }
             }
             init.url = url.toString();
         }
@@ -120,7 +123,7 @@ export function request(endpoint, options) {
                 const tag = `[API ${init.method}]`;
                 if (!parsed.data) {
                     logWebRequest(tag, endpoint, `(${parsed.status}) no data`);
-                } else if (init.method === 'PUT' || init.method === 'POST') {
+                } else if (init.params) {
                     logWebRequest(tag, endpoint, `(${parsed.status})`, init.params, parsed.data);
                 } else {
                     logWebRequest(tag, endpoint, `(${parsed.status})`, parsed.data);

@@ -1,7 +1,10 @@
 import type {
     AddGroupGalleryImageRequest,
     BanGroupMemberRequest,
+    BlockGroup,
     CalendarEvent,
+    CancelGroupRequest,
+    CancelGroupTransfer,
     CreateCalendarEventRequest,
     CreateGroupGalleryRequest,
     CreateGroupInviteRequest,
@@ -9,25 +12,34 @@ import type {
     CreateGroupRequest,
     CreateGroupRoleRequest,
     DeleteGroup,
+    DeleteGroupInvite,
     FollowCalendarEventRequest,
     GetCalendarEvents,
     GetFeaturedCalendarEvents,
     GetFollowedCalendarEvents,
-    GetGroupCalendarEvents,
     GetGroup,
+    GetGroupAuditLogEntryTypes,
+    GetGroupAuditLogs,
     GetGroupBans,
+    GetGroupCalendarEvents,
     GetGroupGalleryImages,
     GetGroupGalleryImagesResponse,
     GetGroupInvites,
+    GetGroupMember,
     GetGroupMemberResponse,
     GetGroupMembers,
+    GetGroupPermissions,
     GetGroupPosts,
     GetGroupPostsResponse,
     GetGroupRequests,
+    GetGroupRoles,
     GetGroupRoleTemplatesResponse,
     GetGroupTransferability,
+    GetUserAllGroupPermissions,
     GetUserGroupInstancesForGroupResponse,
     GetUserGroupInstancesResponse,
+    GetUserGroups,
+    GetUserRepresentedGroup,
     Group,
     GroupAuditLogType,
     GroupGallery,
@@ -38,6 +50,9 @@ import type {
     GroupRole,
     GroupRoleIdList,
     GroupTransferable,
+    JoinGroup,
+    KickGroupMember,
+    LeaveGroup,
     LimitedGroup,
     LimitedUserGroups,
     PaginatedCalendarEventList,
@@ -46,8 +61,10 @@ import type {
     SearchGroupMembers,
     SearchGroupMembersResponse,
     SearchGroups,
+    SearchGroupsStrict,
     Success,
     TransferGroupRequest,
+    UnbanGroupMember,
     UpdateCalendarEventRequest,
     UpdateGroupGalleryRequest,
     UpdateGroupMemberRequest,
@@ -79,6 +96,13 @@ function refetchActiveGroupScope(groupId) {
             console.error('Failed to refresh scoped group queries:', err);
         });
 }
+
+type GroupLogsParams = GetGroupAuditLogs['path'] &
+    Omit<NonNullable<GetGroupAuditLogs['query']>, 'startDate' | 'endDate'> & {
+        startDate?: string;
+        endDate?: string;
+    };
+
 const groupReq = {
     setGroupRepresentation(groupId: string, params: UpdateGroupRepresentation['body']) {
         return request(`groups/${groupId}/representation`, {
@@ -95,7 +119,7 @@ const groupReq = {
         });
     },
 
-    cancelGroupRequest(params: { groupId: string }): Promise<{ json: unknown; params }> {
+    cancelGroupRequest(params: CancelGroupRequest['path']): Promise<{ json: unknown; params }> {
         return request(`groups/${params.groupId}/requests`, {
             method: 'DELETE'
         }).then((json) => {
@@ -136,7 +160,7 @@ const groupReq = {
             return args;
         });
     },
-    getRepresentedGroup(params: { userId: string }): Promise<{ json: Json<RepresentedGroup>; params }> {
+    getRepresentedGroup(params: GetUserRepresentedGroup['path']): Promise<{ json: Json<RepresentedGroup>; params }> {
         return request(`users/${params.userId}/groups/represented`, {
             method: 'GET'
         }).then((json) => {
@@ -147,7 +171,7 @@ const groupReq = {
             return args;
         });
     },
-    getGroups(params: { userId: string }): Promise<{ json: Json<LimitedUserGroups[]>; params }> {
+    getGroups(params: GetUserGroups['path']): Promise<{ json: Json<LimitedUserGroups[]>; params }> {
         return request(`users/${params.userId}/groups`, {
             method: 'GET'
         }).then((json) => {
@@ -194,6 +218,23 @@ const groupReq = {
         });
     },
 
+    cancelGroupTransfer(
+        params: CancelGroupTransfer['path']
+    ): Promise<{ json: Json<Success>; params: CancelGroupTransfer['path'] }> {
+        return request(`groups/${params.groupId}/transfer`, {
+            method: 'DELETE'
+        }).then((json) => {
+            const args = {
+                json,
+                params
+            };
+            // the API may omit transferTargetId after a cancel, and applyGroup merges, so clear it here
+            applyGroup({ id: params.groupId, transferTargetId: null });
+            refetchActiveGroupScope(params.groupId);
+            return args;
+        });
+    },
+
     deleteGroup(
         params: { groupId: string } & DeleteGroup['query']
     ): Promise<{ json: Json<Success>; params: { groupId: string } & DeleteGroup['query'] }> {
@@ -211,7 +252,7 @@ const groupReq = {
         });
     },
 
-    joinGroup(params: { groupId: string }): Promise<{ json: Json<GroupMember>; params }> {
+    joinGroup(params: JoinGroup['path']): Promise<{ json: Json<GroupMember>; params }> {
         return request(`groups/${params.groupId}/join`, {
             method: 'POST'
         }).then((json) => {
@@ -223,7 +264,7 @@ const groupReq = {
             return args;
         });
     },
-    leaveGroup(params: { groupId: string }): Promise<{ json: unknown; params }> {
+    leaveGroup(params: LeaveGroup['path']): Promise<{ json: unknown; params }> {
         return request(`groups/${params.groupId}/leave`, {
             method: 'POST'
         }).then((json) => {
@@ -235,7 +276,9 @@ const groupReq = {
             return args;
         });
     },
-    groupStrictsearch(params: { query: string }): Promise<{ json: any; params }> {
+    groupStrictsearch(
+        params: SearchGroupsStrict['query']
+    ): Promise<{ json: Json<LimitedGroup[]>; params: SearchGroupsStrict['query'] }> {
         return request(`groups/strictsearch`, {
             method: 'GET',
             params
@@ -298,9 +341,9 @@ const groupReq = {
             return args;
         });
     },
-    getGroupPermissions(params: {
-        userId: string;
-    }): Promise<{ json: Json<UserAllGroupPermissions>; params: { userId: string } }> {
+    getGroupPermissions(
+        params: GetUserAllGroupPermissions['path']
+    ): Promise<{ json: Json<UserAllGroupPermissions>; params: { userId: string } }> {
         return request(`users/${params.userId}/groups/permissions`, {
             method: 'GET'
         }).then((json) => {
@@ -356,10 +399,7 @@ const groupReq = {
             return args;
         });
     },
-    getGroupMember(params: {
-        groupId: string;
-        userId: string;
-    }): Promise<{ json: Json<GetGroupMemberResponse>; params; ref?: any }> {
+    getGroupMember(params: GetGroupMember['path']): Promise<{ json: Json<GetGroupMemberResponse>; params; ref?: any }> {
         return request(`groups/${params.groupId}/members/${params.userId}`, {
             method: 'GET'
         }).then((json) => {
@@ -413,7 +453,7 @@ const groupReq = {
         });
     },
 
-    blockGroup(params: { groupId: string }): Promise<{ json: Json<Success>; params }> {
+    blockGroup(params: BlockGroup['path']): Promise<{ json: Json<Success>; params }> {
         return request(`groups/${params.groupId}/block`, {
             method: 'POST'
         }).then((json) => {
@@ -464,7 +504,7 @@ const groupReq = {
             return args;
         });
     },
-    kickGroupMember(params: { groupId: string; userId: string }): Promise<{ json: Json<Success>; params }> {
+    kickGroupMember(params: KickGroupMember['path']): Promise<{ json: Json<Success>; params }> {
         return request(`groups/${params.groupId}/members/${params.userId}`, {
             method: 'DELETE'
         }).then((json) => {
@@ -493,10 +533,9 @@ const groupReq = {
             return args;
         });
     },
-    unbanGroupMember(params: {
-        groupId: string;
-        userId: string;
-    }): Promise<{ json: Json<GroupMember>; params: { groupId: string; userId: string } }> {
+    unbanGroupMember(
+        params: UnbanGroupMember['path']
+    ): Promise<{ json: Json<GroupMember>; params: { groupId: string; userId: string } }> {
         return request(`groups/${params.groupId}/bans/${params.userId}`, {
             method: 'DELETE'
         }).then((json) => {
@@ -508,7 +547,7 @@ const groupReq = {
             return args;
         });
     },
-    deleteSentGroupInvite(params: { groupId: string; userId: string }): Promise<{ json: Json<Success>; params }> {
+    deleteSentGroupInvite(params: DeleteGroupInvite['path']): Promise<{ json: Json<Success>; params }> {
         return request(`groups/${params.groupId}/invites/${params.userId}`, {
             method: 'DELETE'
         }).then((json) => {
@@ -602,7 +641,9 @@ const groupReq = {
             return args;
         });
     },
-    getGroupAuditLogTypes(params: { groupId: string }): Promise<{ json: Json<GroupAuditLogType[]>; params }> {
+    getGroupAuditLogTypes(
+        params: GetGroupAuditLogEntryTypes['path']
+    ): Promise<{ json: Json<GroupAuditLogType[]>; params }> {
         return request(`groups/${params.groupId}/auditLogTypes`, {
             method: 'GET'
         }).then((json) => {
@@ -613,10 +654,9 @@ const groupReq = {
             return args;
         });
     },
-    getGroupLogs(params: { groupId: string; n: number; offset: number; eventTypes?: string[] }): Promise<{
-        json: Json<PaginatedGroupAuditLogList>;
-        params: { groupId: string; n: number; offset: number; eventTypes?: string[] };
-    }> {
+    getGroupLogs(
+        params: GroupLogsParams
+    ): Promise<{ json: Json<PaginatedGroupAuditLogList>; params: GroupLogsParams }> {
         return request(`groups/${params.groupId}/auditLogs`, {
             method: 'GET',
             params
@@ -669,7 +709,7 @@ const groupReq = {
             return args;
         });
     },
-    getGroupRoles(params: { groupId: string }): Promise<{ json: Json<GroupRole[]>; params }> {
+    getGroupRoles(params: GetGroupRoles['path']): Promise<{ json: Json<GroupRole[]>; params }> {
         return request(`groups/${params.groupId}/roles`, {
             method: 'GET',
             params
@@ -751,7 +791,7 @@ const groupReq = {
         });
     },
 
-    getGroupPermissionList(params: { groupId: string }): Promise<{ json: Json<GroupPermission[]>; params }> {
+    getGroupPermissionList(params: GetGroupPermissions['path']): Promise<{ json: Json<GroupPermission[]>; params }> {
         return request(`groups/${params.groupId}/permissions`, {
             method: 'GET'
         }).then((json) => {

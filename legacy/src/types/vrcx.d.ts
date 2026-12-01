@@ -1,15 +1,4 @@
-import type {
-    CurrentUser,
-    Favorite,
-    Group,
-    Instance,
-    InstanceCategory,
-    InstanceVibe,
-    Notification,
-    UpdateInstanceRequest,
-    User,
-    World
-} from 'vrchat';
+import type { CurrentUser, Favorite, GetInfoPushContent, Group, Instance, Notification, User, World } from 'vrchat';
 
 // cursed line to convert Date and bigint to expected types
 export type Json<T> = T extends Date
@@ -97,23 +86,6 @@ export interface VrcxInstance extends Json<Instance> {
     $disabledContentSettings: string[];
 }
 
-export interface InstanceCount {
-    asOf: string;
-    events: number;
-    instances: number;
-}
-
-export interface InstanceOptions {
-    categories: Json<InstanceCategory>[];
-    vibes: Json<InstanceVibe>[];
-}
-
-export interface VrcxUpdateInstanceRequest {
-    location: string;
-    calendarEntryId?: UpdateInstanceRequest['calendarEntryId'];
-    displayName?: string | null;
-}
-
 export interface VrcxWorld extends Json<World> {
     $isLabs: boolean;
 }
@@ -125,6 +97,11 @@ export type VrcxNotification = Json<Notification> & {
 export interface VrcxFavorite extends Json<Favorite> {
     $groupKey: string;
 }
+
+export type InfoPushContentQuery = GetInfoPushContent['path'] &
+    GetInfoPushContent['query'] & {
+        languageCode?: string;
+    };
 
 export interface RequestOptions {
     method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
