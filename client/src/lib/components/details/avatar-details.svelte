@@ -24,7 +24,8 @@
 	import AvatarPerformance from '#lib/components/details/avatar-performance.svelte';
 	import ContentImageUpload from '#lib/components/details/content-image-upload.svelte';
 	import SetAvatarStylesDialog from '#lib/components/details/set-avatar-styles-dialog.svelte';
-	import SetAvatarTagsDialog from '#lib/components/details/set-avatar-tags-dialog.svelte';
+	import { goto } from '$app/navigation';
+	import { showSetAvatarTagsDialog } from '#lib/content/set-avatar-tags.svelte.js';
 	import Download from '@lucide/svelte/icons/download';
 	import CopyIdRow from '#lib/components/details/copy-id-row.svelte';
 	import InfoRow from '#lib/components/details/info-row.svelte';
@@ -85,7 +86,6 @@
 	let refreshing = $state(false);
 	let imageError = $state(false);
 	let activeTab = $state('info');
-	let tagsOpen = $state(false);
 	let stylesOpen = $state(false);
 	let imageUpload = $state<ContentImageUpload | undefined>();
 
@@ -291,7 +291,7 @@
 												run: (description) => actions.act(() => api.put(base, { description }), 'Avatar description changed')
 											})}><Pencil class="size-4" /> {m.dialog_avatar_actions_change_description()}</DropdownMenu.Item
 									>
-									<DropdownMenu.Item onSelect={() => (tagsOpen = true)}><Pencil class="size-4" /> {m.dialog_avatar_actions_change_content_tags()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => avatar && showSetAvatarTagsDialog(avatar, goto)}><Pencil class="size-4" /> {m.dialog_avatar_actions_change_content_tags()}</DropdownMenu.Item>
 									<DropdownMenu.Item onSelect={() => (stylesOpen = true)}><Pencil class="size-4" /> {m.dialog_avatar_actions_change_styles_author_tags()}</DropdownMenu.Item>
 									<DropdownMenu.Item onSelect={() => imageUpload?.pick()}><ImageIcon class="size-4" /> {m.dialog_avatar_actions_change_image()}</DropdownMenu.Item>
 									{#if avatar.unityPackageUrl}
@@ -400,12 +400,6 @@
 
 	<ActionDialogs bind:confirming={actions.confirming} bind:prompting={actions.prompting} busy={actions.busy} />
 	{#if isOwner}
-		<SetAvatarTagsDialog
-			bind:open={tagsOpen}
-			{owner}
-			avatar={{ id: avatar.id, name: avatar.name, thumbnailImageUrl: avatar.thumbnailImageUrl, releaseStatus: avatar.releaseStatus, tags: avatar.tags ?? [] }}
-			onsaved={refresh}
-		/>
 		<SetAvatarStylesDialog bind:open={stylesOpen} path={base} stylesPath={accountPath(owner, '/avatar-styles')} styles={avatar.styles} tags={avatar.tags ?? []} onsaved={refresh} />
 		<ContentImageUpload bind:this={imageUpload} path={base} imageUrl={avatar.imageUrl ?? ''} title={m.dialog_change_content_image_avatar()} onuploaded={refresh} />
 	{/if}

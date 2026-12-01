@@ -63,6 +63,9 @@ describe('the one-time import of what the browser kept', () => {
 		// As stored: the server applies the original's upgrades and checks every value.
 		expect(body.noty).toEqual({ Online: 'Friends', boop: 'On' });
 		expect(body.wrist).toEqual({ Location: 'Off' });
+		// Filters from before the original's alarm column: left out, for the server to make.
+		expect(body.alarm).toBeUndefined();
+		expect('alarm' in JSON.parse(JSON.stringify(body))).toBe(false);
 		expect(body.settings).toMatchObject({
 			desktopToast: 'Always',
 			notificationTts: 'Game Running',
@@ -82,6 +85,29 @@ describe('the one-time import of what the browser kept', () => {
 		expect(body.wrist).toEqual({});
 		expect(body.settings).toMatchObject({ desktopToast: 'Never', notificationTts: 'Never', overlayToast: 'Game Running', notificationTimeout: 3000, notificationOpacity: 100, notificationPosition: 'topCenter' });
 		expect(body.settings.wrist.minimal).toBe(true);
+		expect(body.alarm).toBeUndefined();
+		expect(body.settings).toMatchObject({ queueReadyAlarm: false, notificationAlarmVolume: 100 });
+	});
+
+	it("sends the old Queue Ready Alarm switch as it was stored, for the server to turn into the alarm's row", () => {
+		// The original's initSharedFeedFilters makes alarm['group.queueReady'] = 'On' of it; that
+		// upgrade is the server's, so the page only hands over what the browser kept.
+		const old = browserNotificationSettings(storage({ sharedFeedFilters: JSON.stringify({ noty: {}, wrist: {} }), VRCX_queueReadyAlarm: true }), { dark: true, hour12: false });
+		expect(old.alarm).toBeUndefined();
+		expect(old.settings.queueReadyAlarm).toBe(true);
+	});
+
+	it("sends the alarm column and volume of a browser that has the original's alarm filter", () => {
+		const body = browserNotificationSettings(
+			storage({ sharedFeedFilters: JSON.stringify({ noty: {}, wrist: {}, alarm: { 'group.queueReady': 'On', invite: 'VIP', broken: 3 } }), VRCX_notificationAlarmVolume: 35, VRCX_notificationAlarmSound: 'C:/Sounds/ding.mp3' }),
+			{ dark: true, hour12: false }
+		);
+		expect(body.alarm).toEqual({ 'group.queueReady': 'On', invite: 'VIP' });
+		expect(body.settings.notificationAlarmVolume).toBe(35);
+		// A path on the PC the original ran on is nothing a browser can read: it is not sent.
+		expect(JSON.stringify(body)).not.toContain('ding.mp3');
+		// An alarm column with nothing in it is still a column: the upgrade has been done.
+		expect(browserNotificationSettings(storage({ sharedFeedFilters: { alarm: {} } }), { dark: true, hour12: false }).alarm).toEqual({});
 	});
 
 	it('filters stored as an object are read too, and anything else is left out', () => {
@@ -92,7 +118,7 @@ describe('the one-time import of what the browser kept', () => {
 });
 
 describe('carrying out what the server sends', () => {
-	const sent = (over: Partial<ShownNotification>): ShownNotification => ({ kind: 'Online', title: 'Ann', body: 'has logged in', imageUrl: '', toast: true, speech: '', chime: false, ...over });
+	const sent = (over: Partial<ShownNotification>): ShownNotification => ({ kind: 'Online', title: 'Ann', body: 'has logged in', imageUrl: '', toast: true, speech: '', chime: false, alarmVolume: 0, alarmSound: '', ...over });
 
 	it("shows a toast as the browser's own notification when allowed, else inside the page", () => {
 		expect(presentation(sent({}), 'granted')).toMatchObject({ native: true, inPage: false, title: 'Ann', body: 'has logged in' });
@@ -101,9 +127,17 @@ describe('carrying out what the server sends', () => {
 		expect(presentation(sent({ imageUrl: 'https://api.vrchat.cloud/a.png' }), 'granted').icon).toBe('https://api.vrchat.cloud/a.png');
 	});
 
-	it('speaks and chimes only what it is sent, with no toast unless one is asked for', () => {
-		expect(presentation(sent({ toast: false, speech: 'Ann has logged in' }), 'granted')).toMatchObject({ native: false, inPage: false, speech: 'Ann has logged in', chime: false });
-		expect(presentation(sent({ toast: false, chime: true, kind: 'group.queueReady' }), 'default')).toMatchObject({ native: false, inPage: false, speech: '', chime: true });
+	it('speaks and sounds the alarm only when it is sent that, with no toast unless one is asked for', () => {
+		expect(presentation(sent({ toast: false, speech: 'Ann has logged in' }), 'granted')).toMatchObject({ native: false, inPage: false, speech: 'Ann has logged in', alarm: null });
+		expect(presentation(sent({ toast: false, chime: true, alarmVolume: 100, kind: 'group.queueReady' }), 'default')).toMatchObject({ native: false, inPage: false, speech: '', alarm: { volume: 100, custom: false } });
+	});
+
+	it("plays the alarm as loud as it was sent, with the account's own sound when it names one", () => {
+		expect(presentation(sent({ chime: true, alarmVolume: 35, alarmSound: 'ding.mp3' }), 'granted')).toMatchObject({ native: true, alarm: { volume: 35, custom: true } });
+		// Silent is a volume too: the page does not make it louder.
+		expect(presentation(sent({ chime: true, alarmVolume: 0 }), 'granted').alarm).toEqual({ volume: 0, custom: false });
+		// A volume or a sound with no alarm asked for sounds nothing.
+		expect(presentation(sent({ chime: false, alarmVolume: 80, alarmSound: 'ding.mp3' }), 'granted').alarm).toBeNull();
 	});
 });
 

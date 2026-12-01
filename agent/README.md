@@ -9,8 +9,11 @@ A small headless program for the PC that runs VRChat. It has no window: the web 
 - Tells the server whether VRChat runs, so the web client can offer to start it.
 - Carries out what the web client asks of this PC: start VRChat, hand it an instance, end a hung
   copy, and write screenshot metadata (rename with the world id, the VRCX `Description` chunk,
-  copy to the clipboard). A relaunch after a crash starts the game in the VRChat profile
-  (`--profile`) the crashed game was started with, read from that game's process.
+  copy to the clipboard). A relaunch after a crash starts the game with the arguments the crashed
+  game was started with, read from that game's process and kept on this PC, so it comes back in
+  the same VRChat profile (`--profile`) and mode. A launch.exe on a network share is not started.
+- Tells the server what the running or last VRChat was started with, for the web client's launch
+  options to show, and that a game started with `--no-vr` runs in desktop mode.
 - Runs the original VRCX's named pipe for other programs (the Photon logger, external notifiers,
   tagging tools), as `docs/desktop-ipc.md` describes, and relays what they send to the server.
 - Opens `vrcx://` links in the web client's `/launch` page.

@@ -23,10 +23,18 @@ public class NotificationDeciderTests
         return change?.Invoke(settings) ?? settings;
     }
 
+    /// <summary>The kind's scope in every column but the alarm's, which stays Off unless a test asks (<see cref="Alarm"/>).</summary>
     private static NotificationSettings With(string kind, string scope) => Open(channels =>
     {
         foreach (var (channel, column) in channels)
-            if (column.ContainsKey(kind)) column[kind] = scope;
+            if (channel != NotificationChannels.Alarm && column.ContainsKey(kind)) column[kind] = scope;
+    });
+
+    /// <summary>The kind's scope in the alarm column only: every other column Off, so nothing else is on the kind's way.</summary>
+    private static NotificationSettings Alarm(string kind, string scope) => Open(channels =>
+    {
+        foreach (var (channel, column) in channels)
+            if (column.ContainsKey(kind)) column[kind] = channel == NotificationChannels.Alarm ? scope : "Off";
     });
 
     private static NotificationContext Context(bool friend = false, bool favorite = false, string status = "active", Func<NotificationContext, NotificationContext>? change = null)
@@ -77,6 +85,13 @@ public class NotificationDeciderTests
         foreach (var channel in NotificationChannels.Silenced)
             await Assert.That(decision.Goes(channel)).IsEqualTo(toast).Because($"{channel} for {kindKey}={scope}, friend {friend}, favorite {favorite}");
         if (toast || wrist) await Assert.That(decision.Message).IsNotNull();
+        await Assert.That(decision.Goes(NotificationChannels.Alarm)).IsFalse();
+
+        // playFilteredNoty: the alarm column is read by the same queue's rule, on its own.
+        var alarm = NotificationDecider.Decide(Event(kindKey), Alarm(kindKey, scope), Context(friend, favorite));
+        await Assert.That(alarm.Goes(NotificationChannels.Alarm)).IsEqualTo(toast).Because($"alarm for {kindKey}={scope}, friend {friend}, favorite {favorite}");
+        await Assert.That(NotificationChannels.Silenced.Any(alarm.Goes)).IsFalse();
+        if (toast) await Assert.That(alarm.Message).IsNotNull();
     }
 
     [Test]
@@ -94,6 +109,11 @@ public class NotificationDeciderTests
         await Assert.That(defaults.Channels["wrist"]["group.joinRequest"]).IsEqualTo("On");
         await Assert.That(defaults.Channels["desktop"]["group.joinRequest"]).IsEqualTo("Off");
         await Assert.That(defaults.Channels["desktop"].ContainsKey("Location")).IsFalse();
+        // sharedFeedFiltersDefaults.alarm: the noty column's 41 kinds, every one Off.
+        await Assert.That(defaults.Channels["alarm"].Count).IsEqualTo(41);
+        await Assert.That(defaults.Channels["alarm"].Values.Distinct().ToArray()).IsEquivalentTo(new[] { "Off" });
+        await Assert.That(defaults.Channels["alarm"].ContainsKey("Location")).IsFalse();
+        await Assert.That((defaults.NotificationAlarmVolume, defaults.NotificationAlarmSound)).IsEqualTo((100, ""));
         foreach (var kind in NotificationKinds.All)
         {
             await Assert.That(kind.Scopes).Contains(kind.Toast);
@@ -126,7 +146,7 @@ public class NotificationDeciderTests
         await Assert.That(during.Channels.ToArray()).IsEquivalentTo(new[] { "wrist" });
 
         var after = NotificationDecider.Decide(Event("OnPlayerJoined", at: Now.AddHours(1)), settings, Context(change: c => c with { Now = Now.AddHours(1) }));
-        await Assert.That(after.Channels.Count).IsEqualTo(NotificationChannels.All.Length);
+        await Assert.That(after.Channels.Order().ToArray()).IsEquivalentTo(NotificationChannels.Silenced.Append("wrist").Order().ToArray());
     }
 
     [Test]
@@ -166,6 +186,82 @@ public class NotificationDeciderTests
     {
         var decision = NotificationDecider.Decide(Event("Online"), With("Online", "Friends"), Context(friend: true, change: c => c with { FriendsLoaded = false }));
         await Assert.That(decision.Channels.ToArray()).IsEquivalentTo(new[] { "wrist" });
+    }
+
+    [Test]
+    public async Task The_alarm_sounds_through_a_busy_status_but_not_through_do_not_disturb_turned_on_here()
+    {
+        // playNotyAlarm has no busy check, where playNoty has one.
+        var settings = Alarm("invite", "Friends");
+        var busy = NotificationDecider.Decide(Event("invite"), settings, Context(status: "busy"));
+        await Assert.That(busy.Channels.ToArray()).IsEquivalentTo(new[] { "alarm" });
+        await Assert.That(busy.Played).IsNull();
+
+        // VRCXD's own Do Not Disturb is no sound at all, for a time or until turned off.
+        var timed = NotificationDecider.Decide(Event("invite"), settings with { Dnd = new DoNotDisturbSettings { Until = Now.AddMinutes(1) } }, Context());
+        await Assert.That(timed.Channels).IsEmpty();
+        var untilOff = NotificationDecider.Decide(Event("invite"), settings with { Dnd = new DoNotDisturbSettings { Indefinite = true } }, Context());
+        await Assert.That(untilOff.Channels).IsEmpty();
+        var ended = NotificationDecider.Decide(Event("invite"), settings with { Dnd = new DoNotDisturbSettings { Until = Now } }, Context());
+        await Assert.That(ended.Goes("alarm")).IsTrue();
+    }
+
+    [Test]
+    public async Task The_alarm_waits_for_the_friends_and_skips_what_is_over_a_minute_old()
+    {
+        var settings = Alarm("Online", "Friends");
+        var early = NotificationDecider.Decide(Event("Online"), settings, Context(friend: true, change: c => c with { FriendsLoaded = false }));
+        await Assert.That(early.Channels).IsEmpty();
+
+        // playNotyAlarm: created_at before now - 60000 is skipped; exactly a minute old still sounds.
+        var stale = NotificationDecider.Decide(Event("Online", at: Now.AddSeconds(-61)), settings, Context(friend: true));
+        await Assert.That(stale.Channels).IsEmpty();
+        var fresh = NotificationDecider.Decide(Event("Online", at: Now.AddSeconds(-60)), settings, Context(friend: true));
+        await Assert.That(fresh.Goes("alarm")).IsTrue();
+    }
+
+    [Test]
+    public async Task The_alarm_sounds_at_most_once_in_two_seconds()
+    {
+        var settings = Alarm("OnPlayerJoined", "Everyone");
+        NotificationDecision At(double secondsSinceLast) =>
+            NotificationDecider.Decide(Event("OnPlayerJoined"), settings, Context(change: c => c with { LastAlarmAt = Now.AddSeconds(-secondsSinceLast) }));
+
+        await Assert.That(At(0).Goes("alarm")).IsFalse();
+        await Assert.That(At(1.999).Goes("alarm")).IsFalse();
+        await Assert.That(At(2).Goes("alarm")).IsTrue();
+        // It has no once-only map: the same kind and name sounds again once the two seconds are over.
+        var again = NotificationDecider.Decide(Event("OnPlayerJoined"), settings, Context(change: c => c with { LastAlarmAt = Now.AddSeconds(-3), LastPlayedAt = Now }));
+        await Assert.That(again.Goes("alarm")).IsTrue();
+    }
+
+    [Test]
+    public async Task The_alarm_follows_the_queues_own_drops_but_no_when_to_show_condition()
+    {
+        // queueGameLogNoty drops the joins of an instance just entered before playFilteredNoty is reached.
+        var joins = Alarm("OnPlayerJoined", "Everyone");
+        var arriving = NotificationDecider.Decide(Event("OnPlayerJoined"), joins, Context(change: c => c with { EnteredAt = Now.AddSeconds(-30) }));
+        await Assert.That(arriving.Channels).IsEmpty();
+        var own = NotificationDecider.Decide(Event("OnPlayerJoined", name: "Me", userId: null), joins, Context());
+        await Assert.That(own.Channels).IsEmpty();
+        // A friend on the way elsewhere is the wrist's alone.
+        var travelling = NotificationDecider.Decide(Event("OnPlayerJoining") with { TravelingElsewhere = true }, Alarm("OnPlayerJoining", "Friends"), Context(friend: true));
+        await Assert.That(travelling.Channels).IsEmpty();
+        var hidden = NotificationDecider.Decide(Event("GPS") with { Location = "private" }, Alarm("GPS", "Friends") with { HidePrivateFromFeed = true }, Context(friend: true));
+        await Assert.That(hidden.Channels).IsEmpty();
+
+        // Every When-to-show on Never and the game closed: the alarm asks for none of them.
+        var never = Alarm("Online", "Friends") with { DesktopToast = "Never", BrowserToast = "Never", NotificationTts = "Never", OverlayToast = "Never" };
+        var decision = NotificationDecider.Decide(Event("Online"), never, Context(friend: true, change: c => c with { GameRunning = false }));
+        await Assert.That(decision.Channels.ToArray()).IsEquivalentTo(new[] { "alarm" });
+    }
+
+    [Test]
+    public async Task A_test_notification_never_sounds_the_alarm()
+    {
+        // The original's testNotification calls playNoty itself, past playFilteredNoty.
+        var decision = NotificationDecider.Decide(new NotificationEvent { Kind = "Event", CreatedAt = Now, Data = "Test notification.", Forced = true }, Alarm("Event", "On"), Context());
+        await Assert.That(decision.Goes("alarm")).IsFalse();
     }
 
     [Test]
@@ -397,5 +493,78 @@ public class NotificationDeciderTests
         await Assert.That(imported.NotificationTimeout).IsEqualTo(0);
         await Assert.That(imported.Dnd.Indefinite).IsFalse();
         await Assert.That(NotificationSettingsStore.Validate(imported)).IsNull();
+        // Filters from before the alarm column, and no queue ready switch: every alarm row Off.
+        await Assert.That(imported.Channels["alarm"].Values.Distinct().ToArray()).IsEquivalentTo(new[] { "Off" });
+    }
+
+    [Test]
+    public async Task The_queue_ready_alarm_switch_becomes_the_alarm_row_of_a_browsers_import()
+    {
+        // initSharedFeedFilters: no alarm column yet and VRCX_queueReadyAlarm on.
+        var old = NotificationSettingsStore.FromBrowser(new NotificationSettingsImport { Noty = new() { ["Online"] = "Friends" }, Settings = new NotificationSettings { QueueReadyAlarm = true, NotificationAlarmVolume = 250, NotificationAlarmSound = @"C:\Sounds\ding.mp3" } });
+        await Assert.That(old.Channels["alarm"]["group.queueReady"]).IsEqualTo("On");
+        await Assert.That(old.Channels["alarm"].Count(row => row.Value != "Off")).IsEqualTo(1);
+        // The noty column is not the alarm's.
+        await Assert.That(old.Channels["alarm"]["Online"]).IsEqualTo("Off");
+        await Assert.That(old.QueueReadyAlarm).IsNull();
+        // A volume out of range is brought in, and a path on the PC the original ran on is not kept.
+        await Assert.That((old.NotificationAlarmVolume, old.NotificationAlarmSound)).IsEqualTo((100, ""));
+
+        // A browser that has the column already is past that upgrade: the switch is not read again.
+        var current = NotificationSettingsStore.FromBrowser(new NotificationSettingsImport
+        {
+            Alarm = new() { ["invite"] = "VIP", ["GPS"] = "Everyone", ["Location"] = "On" },
+            Settings = new NotificationSettings { QueueReadyAlarm = true, NotificationAlarmVolume = 40 },
+        });
+        await Assert.That(current.Channels["alarm"]["group.queueReady"]).IsEqualTo("Off");
+        await Assert.That(current.Channels["alarm"]["invite"]).IsEqualTo("VIP");
+        // Not an option of GPS, and Self Location is the wrist's own row.
+        await Assert.That(current.Channels["alarm"]["GPS"]).IsEqualTo("Off");
+        await Assert.That(current.Channels["alarm"].ContainsKey("Location")).IsFalse();
+        await Assert.That(current.Channels["desktop"]["invite"]).IsEqualTo("Friends");
+        await Assert.That(current.NotificationAlarmVolume).IsEqualTo(40);
+
+        var off = NotificationSettingsStore.FromBrowser(new NotificationSettingsImport { Settings = new NotificationSettings { QueueReadyAlarm = false } });
+        await Assert.That(off.Channels["alarm"]["group.queueReady"]).IsEqualTo("Off");
+    }
+
+    [Test]
+    public async Task Settings_stored_before_the_alarm_column_keep_their_queue_ready_alarm()
+    {
+        // As the jsonb column holds them: every channel of the time, the switch, and no alarm column.
+        var before = NotificationKinds.Defaults();
+        before.Channels.Remove("alarm");
+        var stored = System.Text.Json.JsonSerializer.Deserialize<NotificationSettings>(
+            System.Text.Json.JsonSerializer.Serialize(before, System.Text.Json.JsonSerializerOptions.Web).Replace("{\"channels\"", "{\"queueReadyAlarm\":true,\"channels\""), System.Text.Json.JsonSerializerOptions.Web)!;
+        await Assert.That(stored.QueueReadyAlarm == true).IsTrue();
+
+        var read = NotificationSettingsStore.Normalize(stored);
+
+        await Assert.That(read.Channels["alarm"]["group.queueReady"]).IsEqualTo("On");
+        await Assert.That(read.Channels["alarm"].Count(row => row.Value != "Off")).IsEqualTo(1);
+        await Assert.That(read.Channels["desktop"]["group.queueReady"]).IsEqualTo("On");
+        await Assert.That((read.NotificationAlarmVolume, read.NotificationAlarmSound)).IsEqualTo((100, ""));
+        // The switch is gone from what is written back.
+        await Assert.That(read.QueueReadyAlarm).IsNull();
+        await Assert.That(System.Text.Json.JsonSerializer.Serialize(read, System.Text.Json.JsonSerializerOptions.Web)).DoesNotContain("queueReadyAlarm");
+
+        // The switch off, or an alarm column already there: nothing is turned on.
+        var wasOff = NotificationSettingsStore.Normalize(stored with { QueueReadyAlarm = false });
+        await Assert.That(wasOff.Channels["alarm"]["group.queueReady"]).IsEqualTo("Off");
+        var turnedOffSince = NotificationSettingsStore.Normalize(NotificationKinds.Defaults() with { QueueReadyAlarm = true });
+        await Assert.That(turnedOffSince.Channels["alarm"]["group.queueReady"]).IsEqualTo("Off");
+    }
+
+    [Test]
+    public async Task The_alarm_volume_and_sound_name_are_checked()
+    {
+        await Assert.That(NotificationSettingsStore.Validate(NotificationKinds.Defaults() with { NotificationAlarmVolume = 0, NotificationAlarmSound = "ding.mp3" })).IsNull();
+        await Assert.That(NotificationSettingsStore.Validate(NotificationKinds.Defaults() with { NotificationAlarmVolume = 101 })!.Detail!).Contains("notificationAlarmVolume");
+        await Assert.That(NotificationSettingsStore.Validate(NotificationKinds.Defaults() with { NotificationAlarmVolume = -1 })!.Detail!).Contains("notificationAlarmVolume");
+        await Assert.That(NotificationSettingsStore.Validate(NotificationKinds.Defaults() with { NotificationAlarmSound = new string('a', 256) })!.Detail!).Contains("notificationAlarmSound");
+        // The alarm column takes the notification column's options, kind by kind.
+        var settings = NotificationKinds.Defaults();
+        settings.Channels["alarm"]["GPS"] = "Everyone";
+        await Assert.That(NotificationSettingsStore.Validate(settings)!.Detail!).Contains("not a scope of GPS");
     }
 }

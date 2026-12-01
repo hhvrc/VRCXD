@@ -61,6 +61,8 @@ export type Group = {
 	bannerUrl?: string;
 	bannerId?: string;
 	ownerId?: string;
+	/** Who the owner has asked to take the group over, while that is pending. */
+	transferTargetId?: string | null;
 	privacy?: string;
 	joinState?: string;
 	links?: string[];
@@ -144,6 +146,11 @@ export function hasGroupPermission(group: { myMember?: { permissions?: string[] 
 
 export function isSoleGroupOwner(group: Group | undefined, userId: string): boolean {
 	return group?.ownerId === userId && typeof group.memberCount === 'number' && group.memberCount <= 1;
+}
+
+/** Cancel Group Transfer is the owner's, and only while a transfer waits for its target's answer, as the original's menu. */
+export function canCancelGroupTransfer(group: Group | undefined, userId: string): boolean {
+	return !!group && !!userId && group.ownerId === userId && !!group.transferTargetId;
 }
 
 /**

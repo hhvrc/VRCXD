@@ -82,7 +82,9 @@ public sealed class CrashRelaunch(
         bus.Publish(LiveEvents.GameLog(accountId, location, ["event"]));
         await desktops.PostAsync(clientId, new ClientAction
         {
-            // AfterCrash: the agent starts it in the VRChat profile the crashed game had (upstream #645).
+            // AfterCrash: the agent starts it with the arguments the crashed game had, which it kept on the
+            // PC, so in the same VRChat profile (upstream #645). They stand in place of DesktopMode there, as
+            // the original's launchGame(..., previousArguments); none are sent from here.
             LaunchVrchat = new LaunchVrchat { LaunchUrl = $"vrchat://launch?ref=vrcx.app&id={location}", DesktopMode = noVr, AfterCrash = true },
         }, ct);
     }

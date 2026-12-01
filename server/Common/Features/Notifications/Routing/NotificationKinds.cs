@@ -20,10 +20,19 @@ public static class NotificationChannels
     public const string Browser = "browser";
     /// <summary>The account's webhook.</summary>
     public const string Webhook = "webhook";
+    /// <summary>
+    /// The notification alarm an open page plays (the original's sharedFeedFilters.alarm and
+    /// playNotyAlarm): a sound for the kinds picked, with gates of its own in place of playNoty's.
+    /// </summary>
+    public const string Alarm = "alarm";
 
-    public static readonly string[] All = [Desktop, XsOverlay, OvrToolkit, Overlay, Tts, Wrist, Browser, Webhook];
+    public static readonly string[] All = [Desktop, XsOverlay, OvrToolkit, Overlay, Tts, Wrist, Browser, Webhook, Alarm];
 
-    /// <summary>The channels Do Not Disturb silences: everything that toasts, speaks or posts. The wrist feed is a list, and keeps filling.</summary>
+    /// <summary>
+    /// The channels Do Not Disturb silences as playNoty's busy check does: everything that toasts,
+    /// speaks or posts. The wrist feed is a list, and keeps filling. The alarm is not among them:
+    /// it has playNotyAlarm's rules, which a busy status does not stop.
+    /// </summary>
     public static readonly string[] Silenced = [Desktop, XsOverlay, OvrToolkit, Overlay, Tts, Browser, Webhook];
 }
 
@@ -61,7 +70,8 @@ public sealed record NotificationKind(string Key, string[] Scopes, NotificationS
 /// (the kinds and the scopes each one's options allow, the Photon kinds included) and
 /// sharedFeedFiltersDefaults (the noty and wrist defaults). The original has two columns, noty for
 /// everything that pops up or speaks and wrist for the wrist feed; here every channel has a column
-/// of its own, and each takes the noty column's options and defaults except the wrist's.
+/// of its own, and each takes the noty column's options and defaults except the wrist's. The
+/// alarm column is the original's third: the noty column's options, and Off for every kind.
 /// </summary>
 public static class NotificationKinds
 {
@@ -129,7 +139,7 @@ public static class NotificationKinds
         channel == NotificationChannels.Wrist ? All : All.Where(k => !k.WristOnly);
 
     public static string Default(NotificationKind kind, string channel) =>
-        channel == NotificationChannels.Wrist ? kind.WristDefault : kind.Toast;
+        channel == NotificationChannels.Wrist ? kind.WristDefault : channel == NotificationChannels.Alarm ? NotificationScopes.Off : kind.Toast;
 
     /// <summary>One channel's column with the original's defaults.</summary>
     public static Dictionary<string, string> DefaultColumn(string channel) =>

@@ -1,25 +1,33 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import Flag from '@lucide/svelte/icons/flag';
+	import History from '@lucide/svelte/icons/history';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
+	import ModerationReportDialog, { type ReportTarget } from '#lib/components/dialogs/moderation-report-dialog.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { imageSrc } from '#lib/api/links.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
-	import { groupModeration, resolveRoleNames, userImage, userImageFull, type ModMember } from '#lib/groups/group-moderation.svelte.js';
+	import { groupModeration, memberDisplayName, resolveRoleNames, userImage, userImageFull, type ModMember } from '#lib/groups/group-moderation.svelte.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 
 	// The original's groupMemberModeration{Members,Bans,Invites,JoinRequests,Blocked}Columns: a
 	// select box, the avatar, the name, then what the table has: roles, note, joined, visibility or
-	// banned at.
+	// banned at. `menu` gives each row the original's GroupModerationRowMenu on a right-click, which
+	// the members, bans and join requests tables have: the user's Group History and Report User.
 	let {
 		rows,
 		persistKey,
 		kind,
-		loading = false
-	}: { rows: ModMember[]; persistKey: string; kind: 'members' | 'bans' | 'invites'; loading?: boolean } = $props();
+		loading = false,
+		menu = false
+	}: { rows: ModMember[]; persistKey: string; kind: 'members' | 'bans' | 'invites'; loading?: boolean; menu?: boolean } = $props();
+
+	let reporting = $state<ReportTarget | undefined>();
 
 	const roles = $derived(groupModeration.groupRef.roles ?? []);
 	const rolesText = (row: ModMember) => resolveRoleNames(row.roleIds, roles);
@@ -88,5 +96,19 @@
 	<span>{formatDateFilter(row.bannedAt, 'long')}</span>
 {/snippet}
 
+{#snippet rowMenu(row: ModMember)}
+	<ContextMenu.Content>
+		<ContextMenu.Item disabled={!groupModeration.can('group-audit-view')} onSelect={() => groupModeration.showHistory(row.userId, memberDisplayName(row))}>
+			<History class="size-4" />
+			{m.dialog_group_member_moderation_group_history()}
+		</ContextMenu.Item>
+		<ContextMenu.Item onSelect={() => (reporting = { type: 'user', contentId: row.userId, contentName: memberDisplayName(row) })}>
+			<Flag class="size-4" />
+			{m.dialog_user_actions_report_user()}
+		</ContextMenu.Item>
+	</ContextMenu.Content>
+{/snippet}
+
 <!-- The original's group moderation tables start at 15 rows until one has its own size. -->
-<DataTable {rows} {columns} {loading} {persistKey} pageSize={15} rowKey={(row) => row.userId} />
+<DataTable {rows} {columns} {loading} {persistKey} pageSize={15} rowKey={(row) => row.userId} rowMenu={menu ? rowMenu : undefined} />
+{#if menu}<ModerationReportDialog bind:target={reporting} />{/if}

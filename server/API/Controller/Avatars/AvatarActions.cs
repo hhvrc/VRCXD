@@ -101,28 +101,28 @@ public sealed partial class AccountAvatarsController
 
     /// <summary>Change an avatar this account made. Only the fields given are sent.</summary>
     /// <response code="204">Saved</response>
+    /// <response code="404">VRChat no longer has the avatar</response>
     /// <response code="409">No live session</response>
     /// <response code="502">VRChat refused</response>
     [HttpPut("{accountId}/avatars/{avatarId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> SaveAvatar([FromRoute] string accountId, [FromRoute] string avatarId, [FromBody] SaveAvatarBody body, CancellationToken cancellationToken) =>
-        RunAsync(accountId, async client =>
-        {
-            // The original's saveAvatar sends the id with the fields.
-            var changes = new Dictionary<string, object> { ["id"] = avatarId };
-            if (body.Name is not null) changes["name"] = body.Name;
-            if (body.Description is not null) changes["description"] = body.Description;
-            if (body.ReleaseStatus is "public" or "private") changes["releaseStatus"] = body.ReleaseStatus;
-            // SetAvatarStylesDialog sends style ids ("" clears one) and the tags; SetAvatarTagsDialog the tags.
-            if (body.PrimaryStyle is not null) changes["primaryStyle"] = body.PrimaryStyle;
-            if (body.SecondaryStyle is not null) changes["secondaryStyle"] = body.SecondaryStyle;
-            if (body.Tags is not null) changes["tags"] = body.Tags;
-            await client.SaveAvatarAsync(avatarId, changes, cancellationToken);
-            await _sync.RefreshAvatarAsync(accountId, avatarId, cancellationToken);
-        });
+    public async Task<IActionResult> SaveAvatar([FromRoute] string accountId, [FromRoute] string avatarId, [FromBody] SaveAvatarBody body, CancellationToken cancellationToken)
+    {
+        // The original's saveAvatar sends the id with the fields.
+        var changes = new Dictionary<string, object> { ["id"] = avatarId };
+        if (body.Name is not null) changes["name"] = body.Name;
+        if (body.Description is not null) changes["description"] = body.Description;
+        if (body.ReleaseStatus is "public" or "private") changes["releaseStatus"] = body.ReleaseStatus;
+        // SetAvatarStylesDialog sends style ids ("" clears one) and the tags; SetAvatarTagsDialog the tags.
+        if (body.PrimaryStyle is not null) changes["primaryStyle"] = body.PrimaryStyle;
+        if (body.SecondaryStyle is not null) changes["secondaryStyle"] = body.SecondaryStyle;
+        if (body.Tags is not null) changes["tags"] = body.Tags;
+        return await ownAvatars.SaveAsync(accountId, avatarId, changes, cancellationToken) is { } problem ? Problem(problem) : NoContent();
+    }
 
     /// <summary>Change the image of an avatar this account made: the original's uploadImageLegacy (file and signature uploads, then the avatar's imageUrl).</summary>
     /// <response code="200">The new image URL</response>

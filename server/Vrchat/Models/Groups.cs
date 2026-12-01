@@ -13,6 +13,8 @@ public sealed record Group
     public string? BannerUrl { get; init; }
     public string? BannerId { get; init; }
     public string? OwnerId { get; init; }
+    /// <summary>Who the owner has asked to take the group over, while that request is pending.</summary>
+    public string? TransferTargetId { get; init; }
     public string Privacy { get; init; } = "default";
     public string JoinState { get; init; } = "open";
     public string? Rules { get; init; }

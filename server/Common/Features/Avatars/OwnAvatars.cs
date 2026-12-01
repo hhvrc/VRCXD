@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Net;
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.Common.Errors;
@@ -64,9 +65,16 @@ public sealed class OwnAvatars(
                 try
                 {
                     var now = DateTimeOffset.UtcNow;
-                    foreach (var api in await client.GetOwnAvatarsAsync(cancellationToken))
+                    var fetched = await client.GetOwnAvatarsAsync(cancellationToken);
+                    foreach (var api in fetched)
                         await store.UpsertAvatarAsync(db, api, now, cancellationToken);
                     await db.SaveChangesAsync(cancellationToken);
+                    // As the original's SetAvatarTagsDialog after a successful fetch of every page:
+                    // an own avatar VRChat no longer lists was deleted elsewhere, and is dropped.
+                    var fetchedIds = fetched.Select(a => a.Id).ToList();
+                    await db.Avatars
+                        .Where(a => a.AuthorId == accountId && !a.IsStub && a.ReleaseStatus != "hidden" && !fetchedIds.Contains(a.Id))
+                        .ExecuteUpdateAsync(set => set.SetProperty(a => a.ReleaseStatus, "hidden"), cancellationToken);
                     fetchLog.FetchedAt[accountId] = now;
                 }
                 catch (VrchatApiException ex) when (ex is not VrchatUnauthorizedException)
@@ -142,6 +150,35 @@ public sealed class OwnAvatars(
             await db.SaveChangesAsync(cancellationToken);
             return avatar;
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Saves the given fields of one of the account's avatars (PUT avatars/{id} on VRChat) and stores
+    /// VRChat's answer, as the original's saveAvatar callers apply args.json: one request an avatar,
+    /// with no read after it, so SetAvatarTagsDialog's save over many avatars costs what it costs
+    /// the original. An avatar VRChat no longer has (404) is hidden here, as that dialog drops it
+    /// from the original's cache, and answered as not found so the dialog can skip it and go on.
+    /// </summary>
+    public async Task<VrcxProblem?> SaveAsync(string accountId, string avatarId, IReadOnlyDictionary<string, object> changes, CancellationToken cancellationToken)
+    {
+        var deleted = false;
+        var problem = await runner.RunAsync(accountId, async client =>
+        {
+            try
+            {
+                var api = await client.SaveAvatarAsync(avatarId, changes, cancellationToken);
+                await store.UpsertAvatarAsync(db, api, DateTimeOffset.UtcNow, cancellationToken);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (VrchatApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                deleted = true;
+            }
+        }, cancellationToken);
+        if (!deleted) return problem;
+        await db.Avatars.Where(a => a.Id == avatarId && a.AuthorId == accountId)
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.ReleaseStatus, "hidden"), cancellationToken);
+        return AvatarError.AvatarNotFound;
     }
 
     /// <summary>Asks VRChat to build the avatar's impostor.</summary>

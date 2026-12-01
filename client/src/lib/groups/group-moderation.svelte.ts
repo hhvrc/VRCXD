@@ -5,6 +5,8 @@ import { api } from '#lib/api/client.js';
 import { userDialog } from '#lib/people/user-dialog.svelte.js';
 import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
+import { formatDateFilter } from '#lib/helpers/format.js';
+import { MemberLoadAll } from '#lib/groups/member-load-all.svelte.js';
 
 // The original's group member moderation state (groupStore.groupMemberModeration with
 // useGroupModerationData, useGroupModerationSelection and useGroupBatchOperations). It lives outside
@@ -112,6 +114,60 @@ export function resolveRoleNames(roleIds: string[] | null | undefined, roles: Mo
 	return names.join(', ');
 }
 
+/** The original's AUDIT_LOG_MAX_DAYS: how far back the Logs tab's date range may reach. */
+export const AUDIT_LOG_MAX_DAYS = 182;
+
+/** A calendar day as the date picker gives it (a month counts from 1). */
+export type CalendarDay = { year: number; month: number; day: number };
+
+/**
+ * The original's applyDateFilter: the picked days as the moments sent to VRChat, from the local
+ * start of the first to the local end of the last. A side that is not picked is ''.
+ */
+export function auditLogDateRange(start: CalendarDay | undefined, end: CalendarDay | undefined): { startDate: string; endDate: string } {
+	return {
+		startDate: start ? new Date(start.year, start.month - 1, start.day, 0, 0, 0, 0).toISOString() : '',
+		endDate: end ? new Date(end.year, end.month - 1, end.day, 23, 59, 59, 999).toISOString() : ''
+	};
+}
+
+/** What Group History presets, as the original's handleShowHistory: the last AUDIT_LOG_MAX_DAYS days, through the end of today. */
+export function auditLogHistoryRange(now = new Date()): { startDate: string; endDate: string } {
+	return {
+		startDate: new Date(now.getFullYear(), now.getMonth(), now.getDate() - AUDIT_LOG_MAX_DAYS, 0, 0, 0, 0).toISOString(),
+		endDate: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).toISOString()
+	};
+}
+
+/** The earliest day the date range may start on: AUDIT_LOG_MAX_DAYS before today. */
+export function auditLogMinDay(now = new Date()): CalendarDay {
+	return calendarDayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - AUDIT_LOG_MAX_DAYS))!;
+}
+
+/** The local calendar day of a stored moment, which the calendar is loaded from when it opens. */
+export function calendarDayOf(moment: string | Date): CalendarDay | undefined {
+	if (!moment) return undefined;
+	const date = new Date(moment);
+	if (isNaN(date.getTime())) return undefined;
+	return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
+}
+
+/** The original's selectedRangeText, under the calendar: both days, an ellipsis for one not picked yet, or that none is. */
+export function auditLogRangeText(
+	start: CalendarDay | undefined,
+	end: CalendarDay | undefined,
+	format: (time: number) => string = (time) => formatDateFilter(time, 'date')
+): string {
+	if (!start && !end) return m.dialog_group_member_moderation_date_range_none();
+	const text = (day: CalendarDay | undefined) => (day ? format(new Date(day.year, day.month - 1, day.day).getTime()) : '\u2026');
+	return `${text(start)} \u2013 ${text(end)}`;
+}
+
+/** The name the row menu passes on: the member's user, as the original's GroupModerationRowMenu. */
+export function memberDisplayName(member: ModMember): string {
+	return member.user?.displayName ?? '';
+}
+
 /** The original's userImage: the icon, the thumbnail, then the avatar picture. */
 export function userImage(user: ModUser | null | undefined): string {
 	if (!user) return '';
@@ -168,6 +224,10 @@ class GroupModeration {
 	visible = $state(false);
 	activeTab = $state('members');
 	activeInviteTab = $state('sent');
+	/** Set by an explicit invite open (the Tools count, a notification): the lists load once the group is known. */
+	loadInvitesOnOpen = false;
+	/** The invite sub-tab to open on once the group's permissions are known. */
+	inviteTabOnOpen = '';
 
 	selected = new SvelteMap<string, ModMember>();
 	members = $state<ModMember[]>([]);
@@ -178,7 +238,13 @@ class GroupModeration {
 	logs = $state<AuditLog[]>([]);
 	bansSearch = $state('');
 	logsSearch = $state('');
+	// The Logs filters live here, as the original keeps them in tables.logs: they outlive the tab and
+	// reset() clears them when the tool turns to another group.
 	selectedAuditLogTypes = $state<string[]>([]);
+	logsStartDate = $state('');
+	logsEndDate = $state('');
+	logsTargetIds = $state<string[]>([]);
+	logsTargetDisplayName = $state('');
 
 	loading = $state(false);
 	memberFilter = $state<MemberFilter>(FILTER_EVERYONE);
@@ -192,6 +258,22 @@ class GroupModeration {
 	#params = { n: 100, offset: 0, groupId: '', sort: 'joinedAt:desc', roleId: '' as string | undefined };
 	#searchRequest = 0;
 	#searchTimer: ReturnType<typeof setTimeout> | undefined;
+	#openRequest = 0;
+	// Two counters, as the original's requestId and logsLoadId: reset() ends a running logs load
+	// through the first, and only a load moves the second, so a reset mid-load can't leave the
+	// loading flag stuck.
+	#logsRequest = 0;
+	#logsLoad = 0;
+
+	/** Load all members and its Pause; `loadAll.active` turns the refresh button into the pause. */
+	readonly loadAll = new MemberLoadAll({
+		isLoading: () => this.loading,
+		setLoading: (loading) => (this.loading = loading),
+		isDone: () => this.#done,
+		isOpen: () => this.visible,
+		restart: () => this.getGroupMembers(),
+		loadMore: () => this.loadMoreGroupMembers()
+	});
 
 	get permissions(): string[] {
 		return this.groupRef.myMember?.permissions ?? [];
@@ -220,21 +302,44 @@ class GroupModeration {
 		this.#loaded = [];
 		this.#done = false;
 		this.memberSearch = '';
+		this.loadAll.reset();
+		this.selectedAuditLogTypes = [];
+		this.logsStartDate = '';
+		this.logsEndDate = '';
+		this.logsTargetIds = [];
+		this.logsTargetDisplayName = '';
+		this.#logsRequest++;
+		// Another group may not let this account see invites; Members is the tab every group has.
+		if (this.activeTab === 'invites') this.activeTab = 'members';
 	}
 
-	/** Loads the group and, with the audit view permission, its log types. */
+	/**
+	 * Loads the group and, with the audit view permission, its log types. Only the latest call
+	 * applies what it fetched, even when the same group is opened twice, as the original's
+	 * moderationOpenRequestId.
+	 */
 	async loadGroup() {
 		const groupId = this.id;
+		const request = ++this.#openRequest;
 		this.groupRef = { id: groupId, name: '' };
 		this.auditLogTypes = [];
 		try {
 			const details = await api.get<{ group: ModGroup }>(`${this.#path('')}/details`);
-			if (groupId !== this.id) return;
+			if (request !== this.#openRequest || groupId !== this.id) return;
 			this.groupRef = details.group;
+			// The invite tab is chosen only now that the permissions are known: before, its trigger is
+			// disabled and the tab could not be selected.
+			if (this.inviteTabOnOpen && this.can('group-invites-manage')) {
+				this.activeTab = 'invites';
+				this.activeInviteTab = this.inviteTabOnOpen;
+			}
+			this.inviteTabOnOpen = '';
+			if (this.loadInvitesOnOpen && this.activeTab === 'invites') void this.getAllGroupInvitesAndJoinRequests(groupId);
+			this.loadInvitesOnOpen = false;
 			userDialog.setLabel(groupId, details.group.name || groupId);
 			if (this.can('group-audit-view')) {
 				const types = await api.get<string[]>(this.#path('/audit-log-types'));
-				if (groupId === this.id) this.auditLogTypes = types;
+				if (request === this.#openRequest && groupId === this.id) this.auditLogTypes = types;
 			}
 		} catch (err) {
 			toastError(err);
@@ -244,6 +349,8 @@ class GroupModeration {
 	// ── Members ──────────────────────────────────────────────────
 
 	async getGroupMembers() {
+		// Starting the list over (a sort, a filter, a refresh) ends a running load of every page.
+		this.loadAll.reset();
 		this.#loaded = [];
 		this.#done = false;
 		this.#params = {
@@ -283,19 +390,21 @@ class GroupModeration {
 		params.offset += params.n;
 	}
 
-	async loadAllGroupMembers() {
-		if (this.loading) return;
+	/**
+	 * Every page, a second apart. After a pause it goes on from the page it stopped at; `restart`
+	 * (after a kick, whose members are gone from every page) starts from the first.
+	 */
+	async loadAllGroupMembers(options: { restart?: boolean } = {}) {
 		try {
-			await this.getGroupMembers();
-			while (this.visible && !this.#done) {
-				this.loading = true;
-				await sleep(1000);
-				this.loading = false;
-				await this.loadMoreGroupMembers();
-			}
+			await this.loadAll.start(options);
 		} catch (err) {
 			toastError(err);
 		}
+	}
+
+	/** The Pause the refresh button becomes while every page loads. */
+	stopLoadAllGroupMembers() {
+		this.loadAll.stop();
 	}
 
 	async setSortOrder(sort: MemberSort) {
@@ -405,7 +514,14 @@ class GroupModeration {
 		]);
 	}
 
-	async getAllGroupLogs(groupId = this.id, eventTypes: string[] = []) {
+	/** Loads the logs the filters kept here match; a narrower range reads fewer of the up to 50 pages. */
+	async getAllGroupLogs(groupId = this.id) {
+		const request = ++this.#logsRequest;
+		const load = ++this.#logsLoad;
+		const eventTypes = this.selectedAuditLogTypes;
+		const startDate = this.logsStartDate;
+		const endDate = this.logsEndDate;
+		const targetIds = this.logsTargetIds;
 		this.logs = [];
 		const fetched: AuditLog[] = [];
 		let offset = 0;
@@ -415,8 +531,13 @@ class GroupModeration {
 				const page = await api.get<{ results: AuditLog[]; hasNext: boolean }>(ownPath(`/groups/${encodeURIComponent(groupId)}/audit-logs`), {
 					n: 100,
 					offset,
-					eventTypes: eventTypes.length ? eventTypes.join(',') : undefined
+					eventTypes: eventTypes.length ? eventTypes.join(',') : undefined,
+					startDate: startDate || undefined,
+					endDate: endDate || undefined,
+					targetIds: targetIds.length ? targetIds.join(',') : undefined
 				});
+				// A newer load (another filter, say) or a reset replaced this one.
+				if (request !== this.#logsRequest) return;
 				if (groupId !== this.id) return;
 				for (const entry of page.results) {
 					if (!fetched.some((e) => e.id === entry.id)) fetched.push(entry);
@@ -426,10 +547,42 @@ class GroupModeration {
 			}
 			this.logs = fetched;
 		} catch {
-			toast.error('Failed to get group logs');
+			if (request === this.#logsRequest) toast.error('Failed to get group logs');
 		} finally {
-			this.loading = false;
+			if (load === this.#logsLoad) this.loading = false;
 		}
+	}
+
+	/** The date range's Confirm: the picked days become the filter and the logs load again. */
+	setLogsDateRange(start: CalendarDay | undefined, end: CalendarDay | undefined) {
+		const range = auditLogDateRange(start, end);
+		this.logsStartDate = range.startDate;
+		this.logsEndDate = range.endDate;
+		return this.getAllGroupLogs();
+	}
+
+	clearLogsDateRange() {
+		return this.setLogsDateRange(undefined, undefined);
+	}
+
+	clearLogsTargetUser() {
+		this.logsTargetIds = [];
+		this.logsTargetDisplayName = '';
+		return this.getAllGroupLogs();
+	}
+
+	/**
+	 * The row menu's Group History, the original's handleShowHistory: the Logs tab, narrowed to what
+	 * was done to this user, over as far back as the audit log reaches.
+	 */
+	showHistory(userId: string, displayName: string) {
+		this.activeTab = 'logs';
+		this.logsTargetIds = [userId];
+		this.logsTargetDisplayName = displayName;
+		const range = auditLogHistoryRange();
+		this.logsStartDate = range.startDate;
+		this.logsEndDate = range.endDate;
+		return this.getAllGroupLogs();
 	}
 
 	// ── Selection ────────────────────────────────────────────────
@@ -528,7 +681,8 @@ class GroupModeration {
 			action: (user, groupId) => api.delete(this.#userPath(groupId, user.userId, '/members')),
 			successMessage: 'Kicked {count} group members',
 			errorMessage: 'Failed to kick group member',
-			onComplete: () => this.loadAllGroupMembers()
+			// A paused load would go on from an offset the kicked members no longer fill.
+			onComplete: () => this.loadAllGroupMembers({ restart: true })
 		});
 	}
 
@@ -617,14 +771,26 @@ export const groupModeration = new GroupModeration();
 /**
  * The original's showGroupMemberModerationDialog: opens the tool in the main pop-up, starting over
  * unless the pop-up already had this group's tool, and selects the user it was opened for.
+ * `inviteTab` ('sent', 'join' or 'blocked') opens it on that part of the Invites tab and loads the
+ * lists, which is how the Tools count and a join request notification come in.
  */
-export function showGroupMemberModeration(groupId: string, userId = '') {
+export function showGroupMemberModeration(groupId: string, userId = '', inviteTab = '') {
 	if (!groupId) return;
+	const M = groupModeration;
 	// The original keeps the selection across groups; a selection made for another group is dropped
 	// here so a bulk action can't reach users picked for a different group.
-	if (groupModeration.id !== groupId) groupModeration.clearSelection();
-	if (!userDialog.isOpen || groupModeration.id !== groupId) groupModeration.reset();
-	groupModeration.id = groupId;
-	groupModeration.openWithUserId = userId;
+	if (M.id !== groupId) M.clearSelection();
+	if (!userDialog.isOpen || M.id !== groupId) M.reset();
+	// The component's effect loads the group when it mounts or its group changes. A tool already
+	// showing this group gets neither, so the load is asked for here.
+	const showing = M.visible && M.id === groupId;
+	// The same group again: back to the invite sub-tab the user was on, as the original.
+	M.inviteTabOnOpen = inviteTab || (M.id === groupId && M.activeTab === 'invites' ? M.activeInviteTab : '');
+	M.id = groupId;
+	M.openWithUserId = userId;
+	// Only an explicit invite open loads the lists; coming back keeps the rows there were.
+	M.loadInvitesOnOpen = Boolean(inviteTab);
+	if (M.activeTab === 'invites') M.activeTab = 'members';
 	userDialog.openGroupModeration(groupId);
+	if (showing) void M.loadGroup();
 }

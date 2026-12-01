@@ -13,13 +13,15 @@ namespace VRCX.Common.Features.Notifications.Routing;
 public sealed record NotificationSettingsView(bool Stored, NotificationSettings Settings, bool DoNotDisturb);
 
 /// <summary>
-/// What a browser kept before the settings lived here: the original's sharedFeedFilters (its noty
-/// and wrist columns) and the single settings beside them.
+/// What a browser kept before the settings lived here: the original's sharedFeedFilters (its noty,
+/// wrist and alarm columns) and the single settings beside them.
 /// </summary>
 public sealed record NotificationSettingsImport
 {
     public Dictionary<string, string>? Noty { get; init; }
     public Dictionary<string, string>? Wrist { get; init; }
+    /// <summary>Null when the browser's filters are from before the alarm column: its queue ready switch then decides the one row.</summary>
+    public Dictionary<string, string>? Alarm { get; init; }
     /// <summary>The single settings; its channels and its Do Not Disturb are not read.</summary>
     public NotificationSettings? Settings { get; init; }
 }
@@ -71,7 +73,8 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
     /// gets them, in one statement, so two pages offering theirs at the same moment cannot both
     /// win and a later offer never replaces what is stored. Values the server would not accept
     /// (a browser can hold anything) fall back to their defaults instead of failing the import.
-    /// The original's noty column becomes every channel but the wrist.
+    /// The original's noty column becomes every channel but the wrist and the alarm, which have
+    /// their own.
     /// </summary>
     public async Task<Result<NotificationSettingsView>> ImportAsync(string accountId, NotificationSettingsImport body, CancellationToken ct)
     {
@@ -110,19 +113,38 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
         return new NotificationSettingsView(stored is not null, settings, NotificationDecider.Explicit(settings.Dnd, time.GetUtcNow()));
     }
 
-    /// <summary>Every channel with every kind it has: what is missing takes its default, so a kind added later needs no migration.</summary>
-    public static NotificationSettings Normalize(NotificationSettings settings) => settings with
+    /// <summary>
+    /// Every channel with every kind it has: what is missing takes its default, so a kind added
+    /// later needs no migration. Settings stored before the alarm column have none, and may have
+    /// the Queue Ready Alarm switch it replaced: that switch on becomes group.queueReady = On in the
+    /// new column, as the original's initSharedFeedFilters does, and the switch is not kept.
+    /// </summary>
+    public static NotificationSettings Normalize(NotificationSettings settings)
     {
-        Channels = NotificationChannels.All.ToDictionary(
-            channel => channel,
-            channel => NotificationKinds.For(channel).ToDictionary(
-                kind => kind.Key,
-                kind => settings.Channels?.GetValueOrDefault(channel)?.GetValueOrDefault(kind.Key) ?? NotificationKinds.Default(kind, channel),
+        var queueReadyAlarm = settings.QueueReadyAlarm == true && settings.Channels?.ContainsKey(NotificationChannels.Alarm) != true;
+        return settings with
+        {
+            Channels = NotificationChannels.All.ToDictionary(
+                channel => channel,
+                channel => NotificationKinds.For(channel).ToDictionary(
+                    kind => kind.Key,
+                    kind => queueReadyAlarm && channel == NotificationChannels.Alarm && kind.Key == QueueReadyKind
+                        ? NotificationScopes.On
+                        : settings.Channels?.GetValueOrDefault(channel)?.GetValueOrDefault(kind.Key) ?? NotificationKinds.Default(kind, channel),
+                    StringComparer.Ordinal),
                 StringComparer.Ordinal),
-            StringComparer.Ordinal),
-        Wrist = settings.Wrist ?? new WristOverlaySettings(),
-        Dnd = settings.Dnd ?? new DoNotDisturbSettings(),
-    };
+            NotificationAlarmSound = settings.NotificationAlarmSound ?? "",
+            QueueReadyAlarm = null,
+            Wrist = settings.Wrist ?? new WristOverlaySettings(),
+            Dnd = settings.Dnd ?? new DoNotDisturbSettings(),
+        };
+    }
+
+    /// <summary>The one kind the Queue Ready Alarm switch sounded for.</summary>
+    private const string QueueReadyKind = "group.queueReady";
+
+    /// <summary>The longest name of an alarm sound that is kept: a file name, not a path.</summary>
+    public const int MaxAlarmSoundName = 255;
 
     /// <summary>Why the settings cannot be saved, or null.</summary>
     public static VrcxProblem? Validate(NotificationSettings settings)
@@ -147,13 +169,16 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
         if (settings.NotificationTimeout is < 0 or > MaxTimeout) return NotificationSettingsError.Invalid($"notificationTimeout must be between 0 and {MaxTimeout} milliseconds");
         if (settings.NotificationOpacity is < 0 or > 100) return NotificationSettingsError.Invalid("notificationOpacity must be between 0 and 100");
         if (!Positions.Contains(settings.NotificationPosition)) return NotificationSettingsError.Invalid($"notificationPosition must be one of {string.Join(", ", Positions)}");
+        if (settings.NotificationAlarmVolume is < 0 or > 100) return NotificationSettingsError.Invalid("notificationAlarmVolume must be between 0 and 100");
+        if (settings.NotificationAlarmSound is { Length: > MaxAlarmSoundName }) return NotificationSettingsError.Invalid($"notificationAlarmSound must be a file name of at most {MaxAlarmSoundName} characters");
         return null;
     }
 
     /// <summary>
     /// A browser's stored settings as the server's. The upgrades are the original's
     /// (legacy/src/stores/settings/notifications.js, initNotificationsSettings): a missing key takes
-    /// its default, and a boop of On becomes Friends.
+    /// its default, a boop of On becomes Friends, and filters with no alarm column get one, with
+    /// group.queueReady On when VRCX_queueReadyAlarm was.
     /// </summary>
     public static NotificationSettings FromBrowser(NotificationSettingsImport body)
     {
@@ -167,7 +192,9 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
                     kind => kind.Key,
                     kind =>
                     {
-                        var saved = (channel == NotificationChannels.Wrist ? body.Wrist : body.Noty)?.GetValueOrDefault(kind.Key);
+                        var column = channel == NotificationChannels.Wrist ? body.Wrist : channel == NotificationChannels.Alarm ? body.Alarm : body.Noty;
+                        var saved = column?.GetValueOrDefault(kind.Key);
+                        if (channel == NotificationChannels.Alarm && body.Alarm is null && single.QueueReadyAlarm == true && kind.Key == QueueReadyKind) saved = NotificationScopes.On;
                         if (kind.Key == "boop" && saved == NotificationScopes.On) saved = NotificationScopes.Friends;
                         return saved is not null && kind.Scopes.Contains(saved) ? saved : NotificationKinds.Default(kind, channel);
                     },
@@ -180,6 +207,10 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
             NotificationTimeout = Math.Clamp(single.NotificationTimeout, 0, MaxTimeout),
             NotificationOpacity = Math.Clamp(single.NotificationOpacity, 0, 100),
             NotificationPosition = Positions.Contains(single.NotificationPosition) ? single.NotificationPosition : defaults.NotificationPosition,
+            NotificationAlarmVolume = Math.Clamp(single.NotificationAlarmVolume, 0, 100),
+            // The original's VRCX_notificationAlarmSound is a path on the PC it ran on, which no page can read.
+            NotificationAlarmSound = "",
+            QueueReadyAlarm = null,
             Wrist = single.Wrist ?? new WristOverlaySettings(),
             // A browser never had it.
             Dnd = new DoNotDisturbSettings(),

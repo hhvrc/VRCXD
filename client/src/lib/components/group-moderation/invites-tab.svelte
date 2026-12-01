@@ -48,7 +48,7 @@
 					<Button size="sm" variant="outline" disabled={actionDisabled} onclick={() => M.blockJoinRequests()}>{m.dialog_group_member_moderation_block_join_requests()}</Button>
 				</div>
 			</div>
-			<MemberTable rows={M.joinRequests} kind="invites" persistKey="group-moderation:join-requests" loading={M.loading} />
+			<MemberTable rows={M.joinRequests} kind="invites" persistKey="group-moderation:join-requests" loading={M.loading} menu />
 		</TabsPrimitive.Content>
 		<TabsPrimitive.Content value="blocked" class="flex min-h-0 flex-1 flex-col gap-2">
 			<div class="flex items-center justify-between gap-2">

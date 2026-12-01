@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Notification } from '../api/types.js';
-import { boopView, detailsOf, notificationCategory } from '../notifications/notification-meta.js';
+import { boopView, canOpenModeration, detailsOf, notificationCategory, notificationGroupId } from '../notifications/notification-meta.js';
 
 const row = (fields: Partial<Notification>): Notification => ({ id: 'not_1', version: 1, type: 'message', message: '', seen: false, hidden: false, createdAt: '', ...fields });
 
@@ -71,5 +71,30 @@ describe('boops', () => {
 
 	test('a custom emoji boop shows the emoji file', () => {
 		expect(boopView(row({ type: 'boop', title: 'Boop!', details: { emojiId: 'emj_123', emojiVersion: '5' } }))).toEqual({ text: 'Boop!', imageUrl: 'https://api.vrchat.cloud/api/1/file/emj_123/5' });
+	});
+});
+
+// A join request notification could only be answered from the group's own moderation tool, which
+// took several clicks to reach. It now has an Open moderation button.
+describe('upstream #1963 open moderation on a join request', () => {
+	test('the group is the sender when the sender is a group', () => {
+		expect(notificationGroupId(row({ type: 'group.joinRequest', senderUserId: 'grp_1', details: { groupId: 'grp_other' } }))).toBe('grp_1');
+	});
+
+	test('otherwise it is the group the details name, parsed when they are a string', () => {
+		expect(notificationGroupId(row({ type: 'group.joinRequest', senderUserId: 'usr_asking', details: { groupId: 'grp_2' } }))).toBe('grp_2');
+		expect(notificationGroupId(row({ type: 'group.joinRequest', details: '{"groupId":"grp_3"}' }))).toBe('grp_3');
+	});
+
+	test('a notification that names no group has none', () => {
+		expect(notificationGroupId(row({ type: 'group.joinRequest', senderUserId: 'usr_asking' }))).toBe('');
+		expect(notificationGroupId(row({ type: 'group.joinRequest', details: 'not json' }))).toBe('');
+	});
+
+	test('only a join request for a known group gets the button', () => {
+		expect(canOpenModeration(row({ type: 'group.joinRequest', senderUserId: 'grp_1' }))).toBe(true);
+		expect(canOpenModeration(row({ type: 'group.joinRequest', senderUserId: 'usr_asking' }))).toBe(false);
+		expect(canOpenModeration(row({ type: 'group.invite', senderUserId: 'grp_1' }))).toBe(false);
+		expect(canOpenModeration(row({ type: 'group.announcement', senderUserId: 'grp_1' }))).toBe(false);
 	});
 });

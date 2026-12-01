@@ -10,7 +10,7 @@ public sealed record NotificationSettings
 {
     /// <summary>
     /// For each channel (<c>desktop</c>, <c>xsOverlay</c>, <c>ovrToolkit</c>, <c>overlay</c>,
-    /// <c>tts</c>, <c>wrist</c>, <c>browser</c>, <c>webhook</c>) the scope of each event kind:
+    /// <c>tts</c>, <c>wrist</c>, <c>browser</c>, <c>webhook</c>, <c>alarm</c>) the scope of each event kind:
     /// Off, On, VIP, Friends or Everyone, as the original's filter table allows for that kind.
     /// </summary>
     public Dictionary<string, Dictionary<string, string>> Channels { get; init; } = [];
@@ -42,8 +42,21 @@ public sealed record NotificationSettings
     public string NotificationPosition { get; init; } = "topCenter";
     /// <summary>The SteamVR overlay's notifications in the dark theme.</summary>
     public bool OverlayDark { get; init; } = true;
-    /// <summary>A chime in the open page when a queued instance is ready, whatever the filters say.</summary>
-    public bool QueueReadyAlarm { get; init; }
+    /// <summary>How loud an open page plays the notification alarm, 0 to 100 (the original's notificationAlarmVolume).</summary>
+    public int NotificationAlarmVolume { get; init; } = 100;
+    /// <summary>
+    /// The name of the sound file chosen for the alarm, empty for the default chime. The original
+    /// keeps a path on the PC here and reads the file through its bridge; a page cannot, so the
+    /// file itself stays in the browser it was chosen in and only its name is the account's.
+    /// </summary>
+    public string NotificationAlarmSound { get; init; } = "";
+    /// <summary>
+    /// The switch the alarm column replaced, read only from settings stored (or kept by a browser)
+    /// before it: true becomes group.queueReady = On in the alarm column, as the original's
+    /// initSharedFeedFilters does with VRCX_queueReadyAlarm. Never stored again.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? QueueReadyAlarm { get; init; }
     /// <summary>Friends moving to a private instance are left out of every channel.</summary>
     public bool HidePrivateFromFeed { get; init; }
 
@@ -67,8 +80,8 @@ public sealed record WristOverlaySettings
 }
 
 /// <summary>
-/// Do Not Disturb, VRCXD's own. While it is on, nothing is toasted, spoken or posted; the wrist
-/// feed and the notification list still fill.
+/// Do Not Disturb, VRCXD's own. While it is on, nothing is toasted, spoken or posted and no alarm
+/// sounds; the wrist feed and the notification list still fill.
 /// </summary>
 public sealed record DoNotDisturbSettings
 {
@@ -85,7 +98,8 @@ public sealed record DoNotDisturbSettings
     public DateTimeOffset? GameStartedAt { get; init; }
     /// <summary>
     /// The account's own status of "do not disturb" (busy) counts as Do Not Disturb. On by default:
-    /// the original's playNoty plays nothing while the status is busy.
+    /// the original's playNoty plays nothing while the status is busy. The alarm does not follow
+    /// it: the original's playNotyAlarm sounds whatever the status is.
     /// </summary>
     public bool FollowStatus { get; init; } = true;
 }

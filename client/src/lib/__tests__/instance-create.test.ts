@@ -31,9 +31,10 @@ describe('createInstanceBody', () => {
         expect(createInstanceBody('wrld_a', choices({ accessType: 'group', ageGate: true }), { canAgeGate: true }).ageGate).toBe(true);
     });
 
-    test('any other instance asks for the age gate, which the server checks', () => {
-        expect(createInstanceBody('wrld_a', choices({ accessType: 'friends', ageGate: true })).ageGate).toBe(true);
-        expect(createInstanceBody('wrld_a', choices({ accessType: 'friends', ageGate: true }), { canAgeGate: false }).ageGate).toBe(false);
+    test('no other instance is age gated, whatever the creator may do', () => {
+        expect(createInstanceBody('wrld_a', choices({ accessType: 'friends', ageGate: true })).ageGate).toBe(false);
+        expect(createInstanceBody('wrld_a', choices({ accessType: 'friends', ageGate: true }), { canAgeGate: true }).ageGate).toBe(false);
+        expect(createInstanceBody('wrld_a', choices({ accessType: 'public', ageGate: true }), { canAgeGate: true }).ageGate).toBe(false);
     });
 });
 

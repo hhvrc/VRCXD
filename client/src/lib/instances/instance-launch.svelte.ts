@@ -96,6 +96,11 @@ export const desktop = $state({
 	steamVrRunning: false,
 	/** Nobody wears the headset (the agent's OpenVR, the original's isHmdAfk). */
 	hmdAfk: false,
+	/**
+	 * What the running VRChat on that PC, or else the one that ran there last, was started with, as the
+	 * agent read it from the game's process (the original's GetVRChatLaunchArguments); empty when not known.
+	 */
+	lastLaunchArguments: '',
 	/** What that PC's agent does (see AgentCapability); an older agent declares nothing. */
 	capabilities: [] as AgentCapability[],
 	os: null as string | null,
@@ -141,6 +146,7 @@ export async function refreshDesktop(): Promise<void> {
 			gameNoVr?: boolean;
 			steamVrRunning?: boolean;
 			hmdAfk?: boolean;
+			lastLaunchArguments?: string | null;
 			capabilities?: string[];
 			os?: string | null;
 			folders?: AgentFolders | null;
@@ -154,6 +160,7 @@ export async function refreshDesktop(): Promise<void> {
 		desktop.gameNoVr = status.gameNoVr ?? false;
 		desktop.steamVrRunning = status.steamVrRunning ?? false;
 		desktop.hmdAfk = status.hmdAfk ?? false;
+		desktop.lastLaunchArguments = status.lastLaunchArguments ?? '';
 		desktop.capabilities = (status.capabilities ?? []) as AgentCapability[];
 		desktop.os = status.os ?? null;
 		desktop.folders = status.folders ?? null;
@@ -162,6 +169,8 @@ export async function refreshDesktop(): Promise<void> {
 		desktop.gameRunning = false;
 		desktop.steamVrRunning = false;
 		desktop.hmdAfk = false;
+		// As the original's GetVRChatLaunchArguments().catch(() => ''): nothing is shown when it cannot be asked.
+		desktop.lastLaunchArguments = '';
 		desktop.capabilities = [];
 	}
 }

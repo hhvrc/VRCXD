@@ -515,4 +515,131 @@ public sealed class VrchatRequestBudgetTests
         await Assert.That((string?)app.Vrchat.Me!.Json["status"]).IsEqualTo("active");
         await Assert.That((string?)app.Vrchat.Me.Json["statusDescription"]).IsEqualTo("hello");
     }
+
+    // ---- group moderation ------------------------------------------------------
+
+    // The Group Moderation tool counts a group's pending join requests from one page of 100 (it
+    // shows "100+" beyond that) and the Logs tab narrows the audit log by date and user. Each is one
+    // request to VRChat per request here: nothing pages on or reads the group on the side.
+    [Test, Regressions.Pr(1963)]
+    public async Task Pr_1963_Group_moderation_reads_and_the_transfer_cancel_cost_one_request_each()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var full = string.Join(',', Enumerable.Range(0, 100).Select(i => $$"""{"id":"gmem_{{i}}","groupId":"grp_budget_mod","userId":"usr_budget_asking_{{i}}","membershipStatus":"requested"}"""));
+        app.Vrchat
+            .Json("groups/grp_budget_mod/requests", $"[{full}]")
+            .Json("groups/grp_budget_mod/auditLogs", """{"results":[],"hasNext":true}""");
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+
+        var requests = await app.GetJsonAsync(app.AccountPath("groups/grp_budget_mod/requests?n=100&offset=0&blocked=false"));
+        await app.GetJsonAsync(app.AccountPath("groups/grp_budget_mod/audit-logs?n=100&offset=0&startDate=2026-06-01T00:00:00.000Z&endDate=2026-11-30T23:59:59.999Z&targetIds=usr_budget_target"));
+        var cancelled = await app.Api.DeleteAsync(app.AccountPath("groups/grp_budget_mod/transfer"));
+
+        await Assert.That(requests.GetArrayLength()).IsEqualTo(100);
+        await Assert.That(cancelled.StatusCode).IsEqualTo(System.Net.HttpStatusCode.NoContent);
+        await Assert.That(app.Vrchat.CountOf("GET", "groups/grp_budget_mod/requests")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", "groups/grp_budget_mod/auditLogs")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("DELETE", "groups/grp_budget_mod/transfer")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(3);
+    }
+
+    // Opening the Group Moderation tool reads the account's groups and their permissions (the three
+    // reads of the instance options, where the original has the groups in its store), then one page
+    // of join requests for each group the account may manage invites in, and none for the others.
+    [Test, Regressions.Pr(1963)]
+    public async Task Pr_1963_Opening_the_group_moderation_tool_costs_the_groups_and_one_page_a_manageable_group()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        app.Vrchat
+            .Json($"users/{app.AccountId}/groups", """[{"id":"gmem_a","groupId":"grp_budget_invites","name":"Invites"},{"id":"gmem_b","groupId":"grp_budget_view","name":"View"}]""")
+            .Json($"users/{app.AccountId}/groups/permissions", """{"grp_budget_invites":["group-invites-manage"],"grp_budget_view":["group-members-viewall"]}""")
+            .Json("groups/grp_budget_invites/requests", "[]");
+        app.Vrchat.ClearRequests();
+
+        var options = await app.GetJsonAsync(app.AccountPath("instances/options"));
+        foreach (var group in options.GetProperty("groups").EnumerateArray())
+        {
+            if (!group.GetProperty("permissions").EnumerateArray().Any(p => p.GetString() is "*" or "group-invites-manage")) continue;
+            await app.GetJsonAsync(app.AccountPath($"groups/{group.GetProperty("id").GetString()}/requests?n=100&offset=0&blocked=false"));
+        }
+
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{app.AccountId}/groups")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{app.AccountId}/groups/permissions")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", "groups/grp_budget_invites/requests")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(4);
+    }
+
+    // ---- the avatar tags dialog's save over many avatars --------------------
+
+    // The original's SetAvatarTagsDialog: one PUT avatars/{id} for each avatar, whose answer it
+    // applies. No avatar is read back, and the list is not fetched again.
+    [Test]
+    public async Task Saving_tags_on_many_avatars_is_one_request_an_avatar()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe();
+        string[] ids = ["avtr_budget_a", "avtr_budget_b", "avtr_budget_c"];
+        foreach (var id in ids) app.Vrchat.Avatar(id, id, a => a.Author(me.Id, "Me"));
+        await app.LoginAsync();
+        (await app.Api.GetAsync(app.AccountPath("avatars"))).EnsureSuccessStatusCode();
+        app.Vrchat.ClearRequests();
+
+        foreach (var id in ids)
+            await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync(app.AccountPath($"avatars/{id}"), new { tags = new[] { "content_gore" } }), "save tags");
+        (await app.Api.GetAsync(app.AccountPath("avatars"))).EnsureSuccessStatusCode();
+
+        string[] calls;
+        lock (app.Vrchat.Calls) calls = app.Vrchat.Calls.ToArray();
+        await Assert.That(calls).IsEquivalentTo(ids.Select(id => $"PUT avatars/{id}"));
+    }
+
+    // ---- the Explore Instances page -----------------------------------------
+
+    // The original's useExploreInstances (upstream 0ab47294): opening the page is one infoPush for
+    // the shelves and one content page for the shelf it lands on; another tab is one page of that
+    // shelf; Load more is one page with the cursor. A card is drawn from what the page carries and
+    // the friends already known, so no instance, world, group or friend is asked about, however
+    // many instances a shelf lists and wherever the account's friends are.
+    [Test]
+    public async Task Exploring_instances_costs_the_shelf_list_and_one_request_a_page()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        static System.Text.Json.Nodes.JsonObject Instance(int index) => new()
+        {
+            ["id"] = $"wrld_budget_explore_{index}:{index}~group(grp_budget_explore)~groupAccessType(public)",
+            ["location"] = $"wrld_budget_explore_{index}:{index}~group(grp_budget_explore)~groupAccessType(public)",
+            ["world"] = new System.Text.Json.Nodes.JsonObject { ["name"] = $"World {index}" },
+            ["ownerId"] = "grp_budget_explore",
+            ["ownerName"] = "Explorers",
+            ["userCount"] = 10,
+            ["capacity"] = 40,
+        };
+        app.Vrchat.ContentShelf("ip_budget_popular", "Popular", pageSize: 3);
+        app.Vrchat.ContentShelf("ip_budget_events", "Events", kind: "calendarDiscover");
+        app.Vrchat.ShelfContent("ip_budget_popular", Enumerable.Range(0, 8).Select(Instance).ToArray());
+        app.Vrchat.ShelfContent("ip_budget_events", new System.Text.Json.Nodes.JsonObject { ["id"] = "cal_budget_1", ["ownerId"] = "grp_budget_explore", ["title"] = "Meetup" });
+        // Friends in the very instances the shelf lists: who is there is read from the friends the server already has.
+        for (var i = 0; i < 4; i++)
+            app.Vrchat.Friend($"usr_budget_explorer_{i}", $"Explorer {i}", u => u.OnlineAt("wrld_budget_explore_0:0~group(grp_budget_explore)~groupAccessType(public)"));
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+
+        await app.GetJsonAsync(app.AccountPath("explore/shelves"));
+        var first = await app.GetJsonAsync(app.AccountPath("explore/shelves/ip_budget_popular/content"));
+        await app.GetJsonAsync(app.AccountPath($"explore/shelves/ip_budget_popular/content?n=3&nextCursor={first.GetProperty("nextCursor").GetString()}"));
+        await app.GetJsonAsync(app.AccountPath("explore/shelves/ip_budget_events/content"));
+        await app.GetJsonAsync(app.AccountPath("friends"));
+
+        string[] calls = [.. app.Vrchat.Calls];
+        await Assert.That(calls).IsEquivalentTo(
+        [
+            "GET infoPush?require=content-shelf&include=user-all&discover=true",
+            "GET infoPush/ip_budget_popular/content?n=5&languageCode=en",
+            "GET infoPush/ip_budget_popular/content?n=3&languageCode=en&nextCursor=cursor_5",
+            "GET infoPush/ip_budget_events/content?n=5&languageCode=en",
+        ]);
+    }
 }

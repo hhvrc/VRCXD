@@ -43,6 +43,15 @@
 		return promise;
 	}
 
+	/**
+	 * The instance an info block shows: the one it was given, when a list already carried it (the
+	 * original's `instance` prop, as on an Explore Instances card), and only otherwise VRChat's
+	 * answer for the location. A given instance costs no request.
+	 */
+	export function liveInstanceOf(account: string, location: string, given?: LiveInstance | null): Promise<Live | null> {
+		return given ? Promise.resolve({ instance: given }) : fetchLiveInstance(account, location);
+	}
+
 	/** The original's instanceContentSettings: what an instance can turn off. */
 	const CONTENT_SETTINGS = ['emoji', 'stickers', 'pedestals', 'prints', 'drones', 'props'];
 
@@ -67,6 +76,7 @@
 	import type { CalendarEvent } from '#lib/nav/tools.js';
 	import InstanceAnnouncementDialog from '#lib/components/instance/instance-announcement-dialog.svelte';
 	import InstanceCalendarLinkDialog from '#lib/components/instance/instance-calendar-link-dialog.svelte';
+	import InstanceClosedWarning from '#lib/components/instance/instance-closed-warning.svelte';
 	import IdCard from '@lucide/svelte/icons/id-card';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Power from '@lucide/svelte/icons/power';
@@ -95,7 +105,16 @@
 	// languages, game version, queue, disabled content), then friends here, queue size, age gate,
 	// role restriction, calendar event, hype train and the minimum avatar performance.
 	// showRefresh: the original's Refresh Instance Info button, which the user and group pop-ups show (upstream issue 1394).
-	let { location, friendCount = 0, showRefresh = false, class: className = '' }: { location: string; friendCount?: number; showRefresh?: boolean; class?: string } = $props();
+	// given: the instance as a list already carries it (an Explore Instances shelf), the original's
+	// `instance` prop: it is shown as it is and VRChat is not asked about it.
+	// The info reads as plain text beside the instance, with the closed warning in it (upstream c81158dc).
+	let {
+		location,
+		friendCount = 0,
+		showRefresh = false,
+		given,
+		class: className = ''
+	}: { location: string; friendCount?: number; showRefresh?: boolean; given?: LiveInstance | null; class?: string } = $props();
 
 	let live = $state<Live | null>(null);
 	let confirming = $state<Confirming | undefined>();
@@ -108,7 +127,7 @@
 		const [who, where] = [account, location];
 		live = null;
 		if (!who || !isRealInstance(where)) return;
-		void fetchLiveInstance(who, where).then((result) => {
+		void liveInstanceOf(who, where, given).then((result) => {
 			if (location === where) apply(result);
 		});
 	});
@@ -236,8 +255,9 @@
 			allowEmpty: true,
 			run: async (value) => {
 				prompting = undefined;
-				const displayName = value.trim() || null;
-				if (displayName === (instance?.displayName ?? null)) return;
+				// An empty name clears it; the original sends the empty string, not null.
+				const displayName = value.trim();
+				if (displayName === (instance?.displayName ?? '')) return;
 				try {
 					await api.put(accountPath(account, '/instances/display-name'), { location, displayName });
 					toast.success(m.message_instance_renamed());
@@ -277,7 +297,7 @@
 	</span>
 {/if}
 {#if instance}
-	<div class="flex items-center gap-1.5 rounded-full border border-muted-foreground/10 px-2 py-0.5 text-sm text-muted-foreground {className}">
+	<div class="flex items-center gap-2.5 text-sm text-muted-foreground {className}">
 		<HoverCard.Root openDelay={150} closeDelay={100}>
 			<HoverCard.Trigger>
 				{#snippet child({ props })}
@@ -333,6 +353,8 @@
 			{#snippet lastJoinIcon()}<MapPin class="size-4" />{relative(lastJoinedAt)}{/snippet}
 			{@render tip('Last Join', lastJoinIcon)}
 		{/if}
+
+		<InstanceClosedWarning closedAt={instance.closedAt} />
 
 		{#if hasMetadata}
 			{#if instance.queueSize}

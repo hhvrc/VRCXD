@@ -61,6 +61,7 @@ public sealed partial class AccountDesktopController
             GameNoVr = times?.GameNoVr ?? false,
             SteamVrRunning = pc?.SteamVrRunning ?? false,
             HmdAfk = pc?.HmdAfk ?? false,
+            LastLaunchArguments = pc?.LaunchArguments ?? "",
             Capabilities = pc?.Capabilities ?? [],
             Os = pc?.Os,
             Folders = pc?.Folders is { } f ? new DesktopFolders(f.AppData, f.Photos, f.Screenshots, f.Cache, f.UgcPhotos, f.CrashDumps) : null,

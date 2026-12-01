@@ -4,6 +4,8 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Info from '@lucide/svelte/icons/info';
+	import Settings from '@lucide/svelte/icons/settings';
+	import LaunchOptionsDialog from '#lib/components/tools/launch-options-dialog.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -25,6 +27,8 @@
 	let currentLocation = $state<string | null>(null);
 	let launchAsDesktop = $state(loadLaunchAsDesktop());
 	let secondCopy = $state<boolean | undefined>();
+	// The original's showLaunchOptions, from the button at the left of the footer.
+	let launchOptionsOpen = $state(false);
 	let busy = $state(false);
 	let notice = $state('');
 	let error = $state('');
@@ -151,6 +155,7 @@
 		</div>
 		{#if error}<p class="text-xs text-destructive">{error}</p>{:else if notice}<p class="text-xs text-muted-foreground">{notice}</p>{/if}
 		<Dialog.Footer>
+			<Button class="mr-auto" size="icon" variant="outline" title={m.dialog_launch_launch_options()} aria-label={m.dialog_launch_launch_options()} onclick={() => (launchOptionsOpen = true)}><Settings class="size-4" /></Button>
 			<Button class="mr-1.5" variant="outline" disabled={!canSendInvite} onclick={showInvite}>{m.dialog_launch_invite()}</Button>
 			{#if canOpenInGame()}
 				<Button variant="outline" disabled={!secureOrShortName || busy} onclick={openHere}>{m.dialog_launch_open_ingame()}</Button>
@@ -177,6 +182,8 @@
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
+
+<LaunchOptionsDialog bind:open={launchOptionsOpen} />
 
 <Dialog.Root bind:open={() => secondCopy !== undefined, (open) => { if (!open) secondCopy = undefined; }}>
 	<Dialog.Content class="bg-background sm:max-w-md">

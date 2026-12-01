@@ -2,7 +2,12 @@
 	import { openItem } from '#lib/helpers/open-item.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
-	import LocationWorld from '#lib/components/instance/location-world.svelte';
+	import InstanceCategory from '#lib/components/instance/instance-category.svelte';
+	import InstanceCreator from '#lib/components/instance/instance-creator.svelte';
+	import InstanceGroup from '#lib/components/instance/instance-group.svelte';
+	import InstanceName from '#lib/components/instance/instance-name.svelte';
+	import InstanceUserList from '#lib/components/instance/instance-user-list.svelte';
+	import { isInstanceCreator } from '#lib/instances/instance-name.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { loadFileAnalysis, type FileAnalysis } from '#lib/content/file-analysis.js';
 	import CopyId from '#lib/components/common/copy-id.svelte';
@@ -62,8 +67,7 @@
 	import WorldAllowedDomainsDialog from '#lib/components/details/world-allowed-domains-dialog.svelte';
 	import WorldStoreTab from '#lib/components/details/world-store-tab.svelte';
 	import Download from '@lucide/svelte/icons/download';
-	import { parseLocation, resolveRegion } from '#lib/instances/location.js';
-	import { userNames } from '#lib/people/names.svelte.js';
+	import { parseLocation } from '#lib/instances/location.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import PersonRow from '#lib/components/details/person-row.svelte';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -485,32 +489,40 @@
 								<span class="ml-2 inline-flex items-center gap-1 leading-none"><LockKeyhole class="size-3" /> Private {world.privateOccupants ?? 0}</span>
 							</div>
 						</div>
-						{#each rooms as room (room.location)}
-							{@const L = parseLocation(room.location)}
-							{@const region = resolveRegion(L)}
-							{@const creatorId = instanceCreator(room.location, L.userId)}
-							<div style="margin: 6px 0">
-								<div class="flex flex-wrap items-center gap-2 overflow-hidden text-sm text-ellipsis whitespace-nowrap">
-									<LocationWorld class="w-fit max-w-full" location={room.location} shortName={room.shortName} worldDialogShortName={shortName} currentUserId={vrchatAuth.ownerUserId} bold={room.location === location} />
-									{#if room.occupants}<span class="text-muted-foreground">({room.occupants})</span>{/if}
-									<InstanceActions location={room.location} shortName={room.shortName} friendIds={new Set(friends.map((f) => f.userId))} />
-									<InstanceInfo location={room.location} friendCount={room.friends.length} />
-								</div>
-								{#if creatorId || room.friends.length}
-									<div class="flex flex-wrap items-start" style="margin: 8px 0">
-										{#if creatorId}
-											{@const creator = friends.find((f) => f.userId === creatorId)}
-											<PersonRow userId={creatorId} name={creator?.displayName ?? userNames.get(creatorId) ?? creatorId} image={creator?.thumbnailImageUrl} friend={creator} detail="Instance Creator" />
-										{/if}
-										{#each room.friends as friend (friend.userId)}
-											<PersonRow userId={friend.userId} name={friend.displayName} image={friend.thumbnailImageUrl} {friend} detail={friend.locationSince ? undefined : NONE} timed />
-										{/each}
+						<!-- The original's instance rows (upstream c81158dc): the name with its creator or group on the
+						     left, the info and then the buttons on the right, and the friends there in a grid under
+						     it. The info is drawn before the buttons whichever the markup's order (-order-1). -->
+						<div class="flex flex-col">
+							{#each rooms as room (room.location)}
+								{@const L = parseLocation(room.location)}
+								{@const creatorId = instanceCreator(room.location, L.userId)}
+								<div class="py-1 first:pt-0 last:pb-0">
+									<div class="flex items-center gap-2 text-sm">
+										<div class="-order-2 flex min-w-0 flex-1 items-center gap-2">
+											<InstanceCategory location={room.location} />
+											<InstanceName location={room.location} shortName={room.shortName} worldDialogShortName={shortName} currentUserId={vrchatAuth.ownerUserId} bold={room.location === location} />
+											{#if creatorId}
+												<InstanceCreator userId={creatorId} />
+											{:else if L.groupId}
+												<InstanceGroup groupId={L.groupId} />
+											{/if}
+											{#if room.occupants}<span class="shrink-0 text-muted-foreground">({room.occupants})</span>{/if}
+										</div>
+										<InstanceActions location={room.location} shortName={room.shortName} friendIds={new Set(friends.map((f) => f.userId))} />
+										<InstanceInfo class="-order-1 shrink-0 flex-row-reverse" location={room.location} friendCount={room.friends.length} />
 									</div>
-								{/if}
-							</div>
-						{:else}
-							<p class="text-xs text-muted-foreground">{NONE}</p>
-						{/each}
+									{#if room.friends.length}
+										<InstanceUserList class="mt-0.5">
+											{#each room.friends as friend (friend.userId)}
+												<PersonRow fill userId={friend.userId} name={friend.displayName} image={friend.thumbnailImageUrl} {friend} detail={friend.locationSince ? undefined : NONE} timed creator={isInstanceCreator(friend.userId, creatorId)} />
+											{/each}
+										</InstanceUserList>
+									{/if}
+								</div>
+							{:else}
+								<p class="text-xs text-muted-foreground">{NONE}</p>
+							{/each}
+						</div>
 					</div>
 					{#if world.description && world.name !== world.description}
 						<div class={CARD}>
@@ -523,7 +535,7 @@
 
 				{#if world.storeId}
 					<TabsPrimitive.Content value="store" class={TAB_CONTENT}>
-						<WorldStoreTab path={base} storeId={world.storeId} />
+						<WorldStoreTab path={base} storeId={world.storeId} accountPath={accountPath(owner)} buyerId={owner} />
 					</TabsPrimitive.Content>
 				{/if}
 

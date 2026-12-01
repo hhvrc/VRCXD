@@ -17,7 +17,7 @@ use tracing::{debug, info, warn};
 
 use crate::actions;
 use crate::config::{self, Config};
-use crate::game::GameStatus;
+use crate::game::{self, GameStatus, LaunchReport};
 use crate::log_watcher::LogWatcher;
 use crate::proto::log_entry::Entry;
 use crate::proto::{
@@ -94,12 +94,16 @@ struct Shipper {
     closed_gracefully: bool,
 }
 
-fn game_state(game: GameStatus, closed_gracefully: bool) -> client_message::Message {
+/// `launch` is what the game watcher read of the game's process (`game::launch_report`).
+fn game_state(game: GameStatus, closed_gracefully: bool, launch: LaunchReport) -> client_message::Message {
     client_message::Message::GameState(GameState {
         running: game.running,
         steamvr_running: game.steamvr_running,
         closed_gracefully: (!game.running && game.ran).then_some(closed_gracefully),
         hmd_afk: game.hmd_afk,
+        // Of the running game only: the one that ran last says nothing about the next.
+        no_vr: game.running && launch.no_vr,
+        launch_arguments: launch.arguments,
     })
 }
 
@@ -183,7 +187,8 @@ impl Shipper {
             utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60,
         };
         let game = *channels.game.borrow_and_update();
-        for message in [client_message::Message::Hello(hello), game_state(game, self.closed_gracefully)] {
+        let state = game_state(game, self.closed_gracefully, game::launch_report());
+        for message in [client_message::Message::Hello(hello), state] {
             if let Err(e) = tx.send(encode(message)).await {
                 return e.to_string();
             }
@@ -269,7 +274,8 @@ impl Shipper {
                         self.poll(false);
                     }
                     next_poll = Instant::now();
-                    if let Err(e) = tx.send(encode(game_state(game, self.closed_gracefully))).await {
+                    let state = game_state(game, self.closed_gracefully, game::launch_report());
+                    if let Err(e) = tx.send(encode(state)).await {
                         return e.to_string();
                     }
                 }
@@ -393,8 +399,9 @@ mod tests {
     #[test]
     fn whether_vrchat_quit_on_its_own_is_said_only_once_it_stopped() {
         let state = |running, ran, graceful| match game_state(
-            GameStatus { running, steamvr_running: true, ran, hmd_afk: false },
+            GameStatus { running, steamvr_running: true, ran, hmd_afk: false, pid: None },
             graceful,
+            LaunchReport::default(),
         ) {
             client_message::Message::GameState(s) => s,
             _ => unreachable!(),
@@ -404,6 +411,25 @@ mod tests {
         assert_eq!(state(false, true, true).closed_gracefully, Some(true));
         assert_eq!(state(false, true, false).closed_gracefully, Some(false));
         assert!(state(false, true, false).steamvr_running);
+    }
+
+    #[test]
+    fn the_state_says_what_the_game_was_started_with() {
+        let state = |running, no_vr| match game_state(
+            GameStatus { running, ran: true, ..GameStatus::default() },
+            false,
+            LaunchReport { arguments: "--fps=90 --no-vr".into(), no_vr },
+        ) {
+            client_message::Message::GameState(s) => s,
+            _ => unreachable!(),
+        };
+        // The original's AppendDesktopMode: a running game started with --no-vr is in desktop mode.
+        assert!(state(true, true).no_vr);
+        assert!(!state(true, false).no_vr);
+        assert!(!state(false, true).no_vr);
+        // Its GetVRChatLaunchArguments: still told after the game closed.
+        assert_eq!(state(true, true).launch_arguments, "--fps=90 --no-vr");
+        assert_eq!(state(false, false).launch_arguments, "--fps=90 --no-vr");
     }
 
     fn entry_at(seconds: i64) -> LogEntry {

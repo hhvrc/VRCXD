@@ -34,7 +34,7 @@ public sealed record RoutedNotification(string AccountId, string Kind, IReadOnly
 /// <para>
 /// Delivery: the PC's agent over its /1/ws connection (<c>ShowNotification</c>,
 /// <c>UpdateWristFeed</c>), the account's webhook through <see cref="NotificationWebhookQueue"/>,
-/// and open pages as a <c>BrowserNotification</c> event.
+/// and open pages as a <c>BrowserNotification</c> event (a toast, a line to speak, the alarm).
 /// </para>
 /// </summary>
 public sealed class NotificationRouter : IDisposable
@@ -88,6 +88,8 @@ public sealed class NotificationRouter : IDisposable
         public DateTimeOffset? LeavingAt;
         /// <summary>playNoty's notyMap.</summary>
         public readonly Dictionary<string, DateTimeOffset> Played = new(StringComparer.Ordinal);
+        /// <summary>playNotyAlarm's lastAlarmAt: when the account's alarm last sounded.</summary>
+        public DateTimeOffset? LastAlarmAt;
         public readonly List<WristEntry> Rows = [];
         /// <summary>Friends on the way somewhere, pinned above the rows, by user id.</summary>
         public readonly Dictionary<string, WristEntry> Travellers = new(StringComparer.Ordinal);
@@ -337,7 +339,6 @@ public sealed class NotificationRouter : IDisposable
             .Select(e => (e.Visit.AccountId, At: e.At.ToDateTimeOffset())).ToList();
 
         var candidates = new List<Candidate>();
-        var chimes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in relevant)
         {
             var at = e.At?.ToDateTimeOffset() ?? now;
@@ -392,9 +393,6 @@ public sealed class NotificationRouter : IDisposable
                 {
                     var n = e.Notification;
                     if (!accounts.TryGetValue(n.OwnerUserId, out var account)) break;
-                    // The original's queue ready alarm: whatever the filters and the busy status say. Do
-                    // Not Disturb as turned on here is no sound at all, so it silences this too.
-                    if (n.Type == "group.queueReady" && account.Settings.QueueReadyAlarm && !NotificationDecider.Explicit(account.Settings.Dnd, now)) chimes.Add(account.Id);
                     var stored = notifications.GetValueOrDefault((n.OwnerUserId, n.NotificationId));
                     string? Detail(string name) =>
                         stored?.Details?.RootElement is { ValueKind: JsonValueKind.Object } details && details.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -501,6 +499,7 @@ public sealed class NotificationRouter : IDisposable
                 GameNoVr = found?.Row?.GameNoVr ?? false,
                 HmdAfk = desktop?.HmdAfk ?? false,
                 LastPlayedAt = NotificationDecider.DedupeKey(e) is { } dedupe && state.Played.TryGetValue(dedupe, out var last) ? last : null,
+                LastAlarmAt = state.LastAlarmAt,
                 Nickname = account.Settings.NotificationTtsNickName && e.UserId is not null ? nicknames.GetValueOrDefault(e.UserId) : null,
             };
             var decision = NotificationDecider.Decide(e, account.Settings, context);
@@ -564,17 +563,27 @@ public sealed class NotificationRouter : IDisposable
 
             var toast = decision.Goes(NotificationChannels.Browser);
             var speak = decision.Goes(NotificationChannels.Tts);
-            if (toast || speak)
+            var alarm = decision.Goes(NotificationChannels.Alarm);
+            // playNotyAlarm's lastAlarmAt: remembered as decided, so the rest of a burst, in this
+            // batch or the next, stays quiet for two seconds whether or not a page is open to play it.
+            if (alarm) state.LastAlarmAt = now;
+            if (toast || speak || alarm)
             {
                 _bus.Publish(new ServerEvent
                 {
                     BrowserNotification = new BrowserNotification
                     {
                         AccountId = account.Id, Kind = e.Kind, Title = message.Title, Body = message.Body, ImageUrl = imageUrl, Toast = toast, Speech = speak ? message.Speech : "",
+                        // The page plays the alarm as loud as the account set it, with the sound it
+                        // keeps under that name or else the default chime.
+                        Chime = alarm,
+                        AlarmVolume = alarm ? Unsigned.Of(account.Settings.NotificationAlarmVolume) : 0,
+                        AlarmSound = alarm ? account.Settings.NotificationAlarmSound : "",
                     },
                 });
                 if (toast) delivered.Add(NotificationChannels.Browser);
                 if (speak) delivered.Add(NotificationChannels.Tts);
+                if (alarm) delivered.Add(NotificationChannels.Alarm);
             }
 
             if (decision.Goes(NotificationChannels.Webhook) && carrying.Contains(account.Id))
@@ -587,8 +596,6 @@ public sealed class NotificationRouter : IDisposable
             if (delivered.Count > 0) routed.Add(new RoutedNotification(account.Id, e.Kind, delivered));
         }
 
-        foreach (var accountId in chimes)
-            _bus.Publish(new ServerEvent { BrowserNotification = new BrowserNotification { AccountId = accountId, Kind = "group.queueReady", Chime = true } });
         foreach (var (accountId, queued) in toWebhook) _webhookQueue.Enqueue(accountId, accounts[accountId].DisplayName, queued);
 
         foreach (var account in accounts.Values)

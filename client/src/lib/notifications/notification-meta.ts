@@ -84,6 +84,20 @@ export function detailsOf(row: Notification): NotificationDetails {
 }
 
 /**
+ * The group a notification is about: its sender when that is a group, otherwise the group its
+ * details name. The original's groupId in NotificationItem and the Notifications columns.
+ */
+export function notificationGroupId(row: Notification): string {
+	const sender = typeof row.senderUserId === 'string' ? row.senderUserId : '';
+	return sender.startsWith('grp_') ? sender : detailsOf(row).groupId || '';
+}
+
+/** A join request for a group that is known gets Open moderation, which opens the tool on Invites > Join. */
+export function canOpenModeration(row: Notification): boolean {
+	return row.type === 'group.joinRequest' && !!notificationGroupId(row);
+}
+
+/**
  * The original's applyBoopLegacyHandling, applied when shown: a boop's text is its title, with a
  * default emoji's name after it, and its picture is the emoji file VRChat names in the details.
  */

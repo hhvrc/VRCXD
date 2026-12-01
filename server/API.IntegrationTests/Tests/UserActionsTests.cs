@@ -282,6 +282,9 @@ public sealed class UserActionsTests
         var market = await client.GetFromJsonAsync<JsonElement>($"{root}/marketplace?search=M");
         await Assert.That(market.GetProperty("hasNext").GetBoolean()).IsTrue();
         await Assert.That(Factory.Vrchat.Calls).Contains("GET avatars?n=50&offset=0&releaseStatus=public&order=ascending&marketplace=all&metadata=true&search=M");
+        // An empty search is left out, as the original's searchMarketplace sends none when the box is empty.
+        await client.GetFromJsonAsync<JsonElement>($"{root}/marketplace?search=");
+        await Assert.That(Factory.Vrchat.Calls).Contains("GET avatars?n=50&offset=0&releaseStatus=public&order=ascending&marketplace=all&metadata=true");
         var store = await client.GetFromJsonAsync<JsonElement>($"{root}/store");
         await Assert.That(store.GetProperty("shelves").GetArrayLength()).IsEqualTo(3);
         // The shelf's image ids pass through, so the store page can pick its banner and logo.

@@ -87,6 +87,12 @@ public sealed class DesktopStatusResponse
     public bool SteamVrRunning { get; init; }
     /// <summary>Nobody wears the headset (its proximity sensor), while the agent's OpenVR is active.</summary>
     public bool HmdAfk { get; init; }
+    /// <summary>
+    /// What the running VRChat on the connected PC, or else the one that ran there last, was started with,
+    /// as its agent read it from the game's process (the original's GetVRChatLaunchArguments). Empty when
+    /// not known. Shown in the launch options; never sent back to a PC.
+    /// </summary>
+    public string LastLaunchArguments { get; init; } = "";
     /// <summary>What the connected PC's agent does: launch, open_instance, folders, cache and so on.</summary>
     public IReadOnlyList<string> Capabilities { get; init; } = [];
     /// <summary>windows or linux.</summary>

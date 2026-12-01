@@ -62,23 +62,28 @@ pub fn split_command(command: &str) -> Vec<String> {
     args
 }
 
-/// launch.exe's arguments, in the original's order. `profile` is set for a relaunch after a crash:
-/// the VRChat profile the crashed game ran in (`Some(None)`: it had none, so profile 0), which
-/// replaces any `--profile` in the PC's launch arguments (upstream #645).
+/// launch.exe's arguments, in the original's order. `previous` is set for a relaunch after a
+/// crash: what the crashed game was started with (`relaunch_arguments`), which then stands in
+/// place of the PC's launch arguments and of the desktop mode asked for, as the original's
+/// `launchGame(..., previousArguments)` has it. So the game comes back in the VRChat profile it
+/// ran in (upstream #645) and in the mode it ran in. A crashed game that had no arguments at all
+/// is started with the PC's own, as the original does, but without their `--profile`: it ran in
+/// profile 0.
 pub fn game_arguments(
     url: &str,
     launch_arguments: &str,
     desktop_mode: bool,
-    profile: Option<Option<u32>>,
+    previous: Option<&[String]>,
 ) -> Vec<String> {
     let mut args = vec![url.to_owned()];
     let configured = split_command(launch_arguments);
-    match profile {
-        None => args.extend(configured),
-        Some(profile) => {
-            args.extend(configured.into_iter().filter(|a| !is_profile_argument(a)));
-            args.extend(profile.map(|p| format!("--profile={p}")));
+    match previous {
+        Some(previous) if !previous.is_empty() => {
+            args.extend(previous.iter().cloned());
+            return args;
         }
+        Some(_) => args.extend(configured.into_iter().filter(|a| !is_profile_argument(a))),
+        None => args.extend(configured),
     }
     if desktop_mode {
         args.push("--no-vr".into());
@@ -90,50 +95,116 @@ fn is_profile_argument(arg: &str) -> bool {
     arg == "--profile" || arg.starts_with("--profile=")
 }
 
-/// The VRChat profile in a game process's arguments (`--profile=N`, VRChat's default being 0).
-/// Only a number is taken, so nothing else of the command line is ever passed on.
-pub fn profile_in(args: &[String]) -> Option<u32> {
-    args.iter().rev().find_map(|a| a.strip_prefix("--profile=")).and_then(|n| n.parse().ok())
+/// What of a game process's arguments (its executable first) a relaunch uses again, as the
+/// original's `GetRelaunchArguments`: not the executable, the `vrchat://` link or the startup
+/// timestamp the launcher adds.
+pub fn relaunch_arguments(args: &[String]) -> Vec<String> {
+    args.iter()
+        .skip(1)
+        .filter(|a| !a.to_ascii_lowercase().contains("vrchat://") && !a.starts_with("--startup-begin-ts="))
+        .cloned()
+        .collect()
 }
 
-/// What the agent knows of the profiles the game ran in: read from the process when it is first
-/// seen, and handed on once it exits, so a second VRChat (`--allowMultiple`) seen afterwards does
-/// not replace the crashed one's. The game's command line, not its log: worlds can write into
-/// the log, only whoever starts the process sets its arguments (upstream PR #1953).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Profiles {
-    /// The running game's process and its profile (`None` when its arguments could not be read).
-    running: Option<(u32, Option<Option<u32>>)>,
-    /// The profile of the game that exited last; `None` when not known.
-    exited: Option<Option<u32>>,
+/// Whether these arguments start VRChat in desktop mode.
+pub fn has_no_vr(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--no-vr")
 }
 
-impl Profiles {
+/// The arguments as one line for the web client's launch options (the original's
+/// `GetVRChatLaunchArguments` string), one with a space in it quoted.
+pub fn arguments_line(args: &[String]) -> String {
+    let quoted = |a: &String| {
+        if a.is_empty() || a.contains(char::is_whitespace) { format!("\"{a}\"") } else { a.clone() }
+    };
+    args.iter().map(quoted).collect::<Vec<_>>().join(" ")
+}
+
+/// What the agent knows of what the game was started with (the original's `VrcLaunchArguments`):
+/// read from the process when it is first seen, and handed on once it exits, so a second VRChat
+/// (`--allowMultiple`) seen afterwards does not replace the crashed one's. The game's command
+/// line, not its log: worlds can write into the log, only whoever starts the process sets its
+/// arguments (upstream PR #1953). They stay on this PC for the relaunch: the server is told them
+/// for display and never sends any (`LaunchVrchat` in the proto).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct GameArguments {
+    /// The running game's process and `relaunch_arguments` of it (`None` when its arguments could
+    /// not be read).
+    running: Option<(u32, Option<Vec<String>>)>,
+    /// Those of the game that exited last; `None` when not known.
+    exited: Option<Vec<String>>,
+}
+
+impl GameArguments {
     /// The game process now watched (`None`: no game runs), and a way to read a process's arguments.
     pub fn observe(&mut self, pid: Option<u32>, arguments: impl FnOnce(u32) -> Option<Vec<String>>) {
-        if self.running.map(|(p, _)| p) == pid {
+        if self.running.as_ref().map(|(p, _)| *p) == pid {
             return;
         }
-        if let Some((_, profile)) = self.running.take() {
-            self.exited = profile;
+        if let Some((_, previous)) = self.running.take() {
+            self.exited = previous;
         }
-        self.running = pid.map(|pid| (pid, arguments(pid).map(|args| profile_in(&args))));
+        self.running = pid.map(|pid| (pid, arguments(pid).map(|args| relaunch_arguments(&args))));
     }
 
-    /// The profile a relaunch after a crash uses.
-    pub fn after_crash(&self) -> Option<Option<u32>> {
-        self.exited
+    /// What a relaunch after a crash starts the game with.
+    pub fn after_crash(&self) -> Option<Vec<String>> {
+        self.exited.clone()
+    }
+
+    /// What the running game, or else the one that ran last, was started with.
+    pub fn last(&self) -> Option<&[String]> {
+        match &self.running {
+            Some((_, args)) => args.as_deref(),
+            None => self.exited.as_deref(),
+        }
+    }
+
+    /// The running game was started with `--no-vr`. The original's `OnProcessStateChanged` adds a
+    /// desktop-mode log entry for it, for when VRCX starts after the log's "VR Disabled" line.
+    pub fn running_no_vr(&self) -> bool {
+        matches!(&self.running, Some((_, Some(args))) if has_no_vr(args))
     }
 }
 
-static PROFILES: std::sync::Mutex<Profiles> = std::sync::Mutex::new(Profiles { running: None, exited: None });
+static GAME_ARGUMENTS: std::sync::Mutex<GameArguments> =
+    std::sync::Mutex::new(GameArguments { running: None, exited: None });
 
-fn profiles() -> std::sync::MutexGuard<'static, Profiles> {
-    PROFILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+fn game_arguments_seen() -> std::sync::MutexGuard<'static, GameArguments> {
+    GAME_ARGUMENTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The launch.exe a custom path means (the folder or the exe itself), if it exists.
+/// What the server is told of how the game was started.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct LaunchReport {
+    /// `arguments_line` of the running or last game; empty when not known.
+    pub arguments: String,
+    /// The running game was started with `--no-vr`.
+    pub no_vr: bool,
+}
+
+pub fn launch_report() -> LaunchReport {
+    let seen = game_arguments_seen();
+    LaunchReport { arguments: seen.last().map(arguments_line).unwrap_or_default(), no_vr: seen.running_no_vr() }
+}
+
+/// Whether the path is on another machine (`\\host\share`), as the original's `IsNetworkPath`: the full
+/// path starts with two separators, and a path that cannot be made full counts as one.
+fn is_network_path(path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    let Ok(full) = std::path::absolute(path) else { return true };
+    let full = full.to_string_lossy();
+    full.starts_with(r"\\") || full.starts_with("//")
+}
+
+/// The launch.exe a custom path means (the folder or the exe itself), if it exists. Never one on
+/// a network share, which the original's `StartGameFromPath` refuses to start.
 pub fn launch_exe_from_path(path: &str) -> Option<PathBuf> {
+    if is_network_path(path) {
+        return None;
+    }
     let path = Path::new(path);
     let exe = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
         path.to_owned()
@@ -172,8 +243,8 @@ fn start_process(program: &Path, args: &[String]) -> bool {
     }
 }
 
-pub fn start(url: &str, config: &Config, desktop_mode: bool, profile: Option<Option<u32>>) -> StartResult {
-    let args = game_arguments(url, &config.launch_arguments, desktop_mode, profile);
+pub fn start(url: &str, config: &Config, desktop_mode: bool, previous: Option<&[String]>) -> StartResult {
+    let args = game_arguments(url, &config.launch_arguments, desktop_mode, previous);
     if !config.vrc_launch_path_override.trim().is_empty() {
         return match launch_exe_from_path(config.vrc_launch_path_override.trim()) {
             None => StartResult::InvalidOverride,
@@ -265,8 +336,9 @@ pub async fn launch(launch: &LaunchVrchat, config: &Config) -> Answer {
         return Answer::status(ActionStatus::GameRunning, "");
     }
     let (url, config, desktop) = (launch.launch_url.clone(), config.clone(), launch.desktop_mode);
-    let profile = if launch.after_crash { profiles().after_crash() } else { None };
-    match tokio::task::spawn_blocking(move || start(&url, &config, desktop, profile)).await {
+    // The original's runRestartCrashedGameFlow: the crashed game's own arguments, read on this PC.
+    let previous = if launch.after_crash { game_arguments_seen().after_crash() } else { None };
+    match tokio::task::spawn_blocking(move || start(&url, &config, desktop, previous.as_deref())).await {
         Ok(StartResult::Started) => Answer::ok(),
         Ok(StartResult::NotFound) => {
             Answer::failed("VRChat was not found; set its folder with `vrcxd-agent setup --vrchat-path <folder>`")
@@ -287,6 +359,9 @@ pub struct GameStatus {
     pub ran: bool,
     /// Nobody wears the headset, while OpenVR is on (set by the vr module).
     pub hmd_afk: bool,
+    /// The game process watched, so another VRChat taking its place is a change the server hears
+    /// of: what it was started with goes out with the state.
+    pub pid: Option<u32>,
 }
 
 #[cfg(windows)]
@@ -300,8 +375,15 @@ pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
     loop {
         let (game, steamvr) = tokio::task::spawn_blocking(|| {
             let game = platform::processes_named(GAME_PROCESS);
-            // Before the state goes out: a crash relaunch follows it.
-            profiles().observe(game.first().copied(), platform::process_arguments);
+            // Before the state goes out: it carries the arguments, and a crash relaunch follows it.
+            let mut seen = game_arguments_seen();
+            seen.observe(game.first().copied(), platform::process_arguments);
+            // As the original's AppendDesktopMode: `--no-vr` is desktop mode even when the log's
+            // "VR Disabled" line was written before the agent started and is never read by it.
+            if seen.running_no_vr() {
+                crate::vr::set_game_no_vr(true);
+            }
+            drop(seen);
             (game, !platform::processes_named(STEAMVR_PROCESS).is_empty())
         })
         .await
@@ -312,6 +394,7 @@ pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
                 steamvr_running: steamvr,
                 ran: status.ran || !game.is_empty(),
                 hmd_afk: status.hmd_afk && steamvr,
+                pid: game.first().copied(),
             };
             std::mem::replace(status, next) != next
         });
@@ -352,51 +435,112 @@ mod tests {
         assert_eq!(game_arguments(url, "--fps=144 \"--a b\"", true, None), vec![url, "--fps=144", "--a b", "--no-vr"]);
     }
 
+    fn owned(args: &[&str]) -> Vec<String> {
+        args.iter().map(|s| (*s).to_owned()).collect()
+    }
+
     #[test]
     fn upstream_645_a_relaunch_after_a_crash_keeps_the_crashed_games_profile() {
         let url = "vrchat://launch?ref=vrcx.app&id=a";
         // The crashed game ran in profile 2; the PC's own arguments name profile 1.
+        let previous = owned(&["--fps=90", "--profile=2"]);
         assert_eq!(
-            game_arguments(url, "--fps=144 --profile=1", true, Some(Some(2))),
-            vec![url, "--fps=144", "--profile=2", "--no-vr"]
+            game_arguments(url, "--fps=144 --profile=1", false, Some(&previous)),
+            vec![url, "--fps=90", "--profile=2"]
         );
         // It ran with none (profile 0): none is added, and the PC's is left out.
-        assert_eq!(game_arguments(url, "--profile=1 --fps=144", false, Some(None)), vec![url, "--fps=144"]);
+        assert_eq!(game_arguments(url, "--profile=1 --fps=144", false, Some(&[])), vec![url, "--fps=144"]);
         // Not known: the PC's arguments as they are.
         assert_eq!(game_arguments(url, "--profile=1", false, None), vec![url, "--profile=1"]);
     }
 
     #[test]
-    fn upstream_645_the_profile_is_only_a_number_from_the_process_arguments() {
-        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        assert_eq!(profile_in(&args(&["VRChat.exe", "vrchat://launch?id=x", "--profile=3", "--no-vr"])), Some(3));
-        assert_eq!(profile_in(&args(&["VRChat.exe", "--no-vr"])), None);
-        assert_eq!(profile_in(&args(&["VRChat.exe", "--profile=1 --evil"])), None);
-        assert_eq!(profile_in(&args(&["VRChat.exe", "--profile=-1"])), None);
+    fn a_relaunch_after_a_crash_uses_the_crashed_games_arguments_and_mode() {
+        let url = "vrchat://launch?ref=vrcx.app&id=a";
+        // The original's launchGame(..., previousArguments): they stand in place of the PC's
+        // arguments and of the desktop mode asked for, both ways.
+        let desktop = owned(&["--no-vr", "--osc=9000:127.0.0.1:9001"]);
+        assert_eq!(
+            game_arguments(url, "--fps=144", false, Some(&desktop)),
+            vec![url, "--no-vr", "--osc=9000:127.0.0.1:9001"]
+        );
+        let vr = owned(&["--fps=90"]);
+        assert_eq!(game_arguments(url, "--fps=144", true, Some(&vr)), vec![url, "--fps=90"]);
+        // None to use again: the PC's arguments and the mode asked for, as any launch.
+        assert_eq!(game_arguments(url, "--fps=144", true, Some(&[])), vec![url, "--fps=144", "--no-vr"]);
     }
 
     #[test]
-    fn upstream_645_the_crashed_games_profile_is_kept_until_another_game_exits() {
-        let read = |profile: &'static str| move |_| Some(vec!["VRChat.exe".to_owned(), profile.to_owned()]);
-        let mut profiles = Profiles::default();
-        assert_eq!(profiles.after_crash(), None);
-        profiles.observe(Some(10), read("--profile=2"));
-        // Still running: nothing to relaunch with yet.
-        assert_eq!(profiles.after_crash(), None);
-        profiles.observe(Some(10), |_| panic!("read once per process"));
-        profiles.observe(None, |_| unreachable!());
-        assert_eq!(profiles.after_crash(), Some(Some(2)));
+    fn upstream_645_the_relaunch_arguments_leave_out_the_exe_the_link_and_the_timestamp() {
+        // The original's GetRelaunchArguments.
+        let args = owned(&[
+            r"C:\Games\VRChat\VRChat.exe",
+            "vrchat://launch?ref=vrcx.app&id=wrld_1:1",
+            "--profile=3",
+            "--startup-begin-ts=1764400000",
+            "--no-vr",
+            "VRChat://launch?id=wrld_2:2",
+        ]);
+        assert_eq!(relaunch_arguments(&args), vec!["--profile=3", "--no-vr"]);
+        assert!(has_no_vr(&relaunch_arguments(&args)));
+        assert!(relaunch_arguments(&owned(&["VRChat.exe"])).is_empty());
+        assert!(relaunch_arguments(&[]).is_empty());
+        assert!(!has_no_vr(&owned(&["--no-vr-please", "--fps=90"])));
+    }
+
+    #[test]
+    fn the_arguments_line_quotes_what_has_a_space() {
+        assert_eq!(
+            arguments_line(&owned(&["--fps=90", "--log file=a b", "--no-vr"])),
+            "--fps=90 \"--log file=a b\" --no-vr"
+        );
+        assert_eq!(arguments_line(&[]), "");
+    }
+
+    #[test]
+    fn upstream_645_the_crashed_games_arguments_are_kept_until_another_game_exits() {
+        let read = |argument: &'static str| move |_| Some(vec!["VRChat.exe".to_owned(), argument.to_owned()]);
+        let mut seen = GameArguments::default();
+        assert_eq!(seen.after_crash(), None);
+        assert_eq!(seen.last(), None);
+        seen.observe(Some(10), read("--profile=2"));
+        // Still running: nothing to relaunch with yet, but it is what the launch options show.
+        assert_eq!(seen.after_crash(), None);
+        assert_eq!(seen.last(), Some(&owned(&["--profile=2"])[..]));
+        seen.observe(Some(10), |_| panic!("read once per process"));
+        seen.observe(None, |_| unreachable!());
+        assert_eq!(seen.after_crash(), Some(owned(&["--profile=2"])));
+        assert_eq!(seen.last(), Some(&owned(&["--profile=2"])[..]));
 
         // A second VRChat starting does not replace it; its own exit does.
-        profiles.observe(Some(11), read("--fps=90"));
-        assert_eq!(profiles.after_crash(), Some(Some(2)));
-        profiles.observe(None, |_| unreachable!());
-        assert_eq!(profiles.after_crash(), Some(None));
+        seen.observe(Some(11), read("--fps=90"));
+        assert_eq!(seen.after_crash(), Some(owned(&["--profile=2"])));
+        assert_eq!(seen.last(), Some(&owned(&["--fps=90"])[..]));
+        seen.observe(None, |_| unreachable!());
+        assert_eq!(seen.after_crash(), Some(owned(&["--fps=90"])));
 
         // Arguments that could not be read: not known.
-        profiles.observe(Some(12), |_| None);
-        profiles.observe(None, |_| unreachable!());
-        assert_eq!(profiles.after_crash(), None);
+        seen.observe(Some(12), |_| None);
+        assert_eq!(seen.last(), None);
+        seen.observe(None, |_| unreachable!());
+        assert_eq!(seen.after_crash(), None);
+    }
+
+    #[test]
+    fn a_running_game_started_with_no_vr_is_in_desktop_mode() {
+        let read = |argument: &'static str| move |_| Some(vec!["VRChat.exe".to_owned(), argument.to_owned()]);
+        let mut seen = GameArguments::default();
+        assert!(!seen.running_no_vr());
+        seen.observe(Some(10), read("--no-vr"));
+        assert!(seen.running_no_vr());
+        // Only while it runs: the next game says for itself.
+        seen.observe(None, |_| unreachable!());
+        assert!(!seen.running_no_vr());
+        assert!(has_no_vr(seen.last().unwrap()));
+        seen.observe(Some(11), read("--fps=90"));
+        assert!(!seen.running_no_vr());
+        seen.observe(Some(12), |_| None);
+        assert!(!seen.running_no_vr());
     }
 
     #[test]
@@ -425,6 +569,24 @@ mod tests {
         assert_eq!(launch_exe_from_path(&folder), Some(expected.clone()));
         assert_eq!(launch_exe_from_path(&exe.to_string_lossy()), Some(expected));
         assert!(launch_exe_from_path(&other.to_string_lossy()).is_none());
+    }
+
+    #[test]
+    fn a_launch_exe_on_a_network_share_is_refused() {
+        // The original's IsNetworkPath, before the path is looked at.
+        assert!(is_network_path("//host/share/VRChat"));
+        assert!(is_network_path("//host/share/VRChat/launch.exe"));
+        assert!(launch_exe_from_path("//host/share/VRChat/launch.exe").is_none());
+        #[cfg(windows)]
+        {
+            assert!(is_network_path(r"\\host\share\launch.exe"));
+            assert!(is_network_path(r"\\?\UNC\host\share\launch.exe"));
+            assert!(launch_exe_from_path(r"\\host\share\launch.exe").is_none());
+        }
+        assert!(!is_network_path(""));
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!is_network_path(&dir.path().to_string_lossy()));
+        assert!(!is_network_path("VRChat/launch.exe"));
     }
 
     #[cfg(windows)]

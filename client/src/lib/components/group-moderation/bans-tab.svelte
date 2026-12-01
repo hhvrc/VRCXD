@@ -31,5 +31,5 @@
 			<ClearableInput bind:value={M.bansSearch} class="w-80" placeholder={m.view_favorite_worlds_search()} />
 		</div>
 	</div>
-	<MemberTable rows={shown} kind="bans" persistKey="group-moderation:bans" loading={M.loading} />
+	<MemberTable rows={shown} kind="bans" persistKey="group-moderation:bans" loading={M.loading} menu />
 </div>

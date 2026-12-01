@@ -5,12 +5,13 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { pickPath } from '#lib/agent/agent.js';
 	import { toastError } from '#lib/helpers/feedback.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan, desktop, refreshDesktop } from '#lib/instances/instance-launch.svelte.js';
 
 	// The original's LaunchOptionsDialog. How VRChat is started is the PC's own setting, which the
 	// server never sends (LaunchVrchat in vrcx_live.proto), so nothing here can type an argument or a
 	// path into it: the arguments are set on the PC with the agent's setup command, and the path
-	// override is chosen in a picker the agent shows on the PC.
+	// override is chosen in a picker the agent shows on the PC. What the game was last started with
+	// is only shown: the agent read it from the game's process and told the server.
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
 	let picking = $state(false);
@@ -18,7 +19,11 @@
 
 	let wasOpen = false;
 	$effect(() => {
-		if (open && !wasOpen) chosen = '';
+		if (open && !wasOpen) {
+			chosen = '';
+			// The original asks GetVRChatLaunchArguments each time the dialog opens.
+			refreshDesktop();
+		}
 		wasOpen = open;
 	});
 
@@ -56,6 +61,12 @@
 			<code class="rounded bg-muted px-2 py-1 text-xs select-all">vrcxd-agent setup --launch-arguments "--fps=144 --enable-sdk-log-levels"</code>
 			<span class="text-xs text-muted-foreground">A running agent picks the change up within 30 seconds.</span>
 		</div>
+		{#if desktop.lastLaunchArguments}
+			<div class="grid gap-2">
+				<div class="text-sm">{m.dialog_launch_options_last_launch_arguments()}</div>
+				<div class="font-mono text-xs break-all select-text">{desktop.lastLaunchArguments}</div>
+			</div>
+		{/if}
 		<div class="grid gap-2">
 			<div class="text-sm">{m.dialog_launch_options_path_override()}</div>
 			<div class="flex items-center gap-2">

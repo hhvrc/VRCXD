@@ -70,6 +70,8 @@ public sealed record NotificationContext
     public bool HmdAfk { get; init; }
     /// <summary>The created_at of the last notification played under this event's <see cref="NotificationDecider.DedupeKey"/>, if any within the last minute.</summary>
     public DateTimeOffset? LastPlayedAt { get; init; }
+    /// <summary>When the account's alarm last sounded (the original's lastAlarmAt), if it has.</summary>
+    public DateTimeOffset? LastAlarmAt { get; init; }
     /// <summary>The first line of the account's memo on the user, for speech.</summary>
     public string? Nickname { get; init; }
 }
@@ -98,7 +100,7 @@ public sealed record NotificationDecision(IReadOnlySet<string> Channels, Notific
 /// <para>
 /// It is the original's four queues and what they lead to
 /// (legacy/src/stores/notification/index.js: queueFeedNoty, queueGameLogNoty,
-/// queueNotificationNoty, queueFriendLogNoty, then playNoty) and the wrist feed's addEntry,
+/// queueNotificationNoty, queueFriendLogNoty, then playFilteredNoty's playNoty and playNotyAlarm) and the wrist feed's addEntry,
 /// moderationAgainstCheck and rebuildOnPlayerJoining (legacy/src/stores/sharedFeed.js). The
 /// original has one scope per kind for everything that pops up; here each channel has its own, so
 /// a queue's rule is asked once per channel.
@@ -112,6 +114,8 @@ public static class NotificationDecider
     public static readonly TimeSpan JoinQuiet = TimeSpan.FromSeconds(30);
     /// <summary>queueGameLogNoty: leaves this soon after the account began leaving are its own departure.</summary>
     public static readonly TimeSpan LeaveQuiet = TimeSpan.FromSeconds(5);
+    /// <summary>playNotyAlarm: the alarm sounds at most once in this long.</summary>
+    public static readonly TimeSpan AlarmThrottle = TimeSpan.FromSeconds(2);
 
     /// <summary>Whether Do Not Disturb holds at <paramref name="now"/>: turned on (for a time or until turned off), or the account's status says so and the setting follows it.</summary>
     public static bool DoNotDisturb(DoNotDisturbSettings dnd, string accountStatus, DateTimeOffset now) =>
@@ -144,6 +148,10 @@ public static class NotificationDecider
             var wanted = NotificationChannels.Silenced.Where(c => ScopePasses(Scope(settings, c, kind), kind.Source, context)).ToList();
             if (wanted.Count > 0 && Plays(e, settings, context, out played))
                 channels.UnionWith(wanted.Where(c => ConditionMet(c, settings, context)));
+            // playFilteredNoty: the alarm column is asked the queue's same rule beside the noty
+            // column, and neither answer depends on the other.
+            if (ScopePasses(Scope(settings, NotificationChannels.Alarm, kind), kind.Source, context) && Alarms(e, settings, context))
+                channels.Add(NotificationChannels.Alarm);
         }
 
         if (channels.Count == 0) return new NotificationDecision(channels, null, played);
@@ -199,6 +207,21 @@ public static class NotificationDecider
         }
         // "don't play noty if it's over 1min old"
         return e.CreatedAt >= context.Now - Freshness;
+    }
+
+    /// <summary>
+    /// playNotyAlarm: only once the friends are known, for nothing over a minute old, and at most
+    /// once in two seconds. It has no busy check, where playNoty has one: the alarm sounds whatever
+    /// the account's status is, and has no once-only map and no When-to-show condition. Do Not
+    /// Disturb as turned on here is VRCXD's own and the original has no rule for it; it means no
+    /// sound at all, so it silences the alarm too. The Send Test Notification button goes
+    /// straight to playNoty in the original, past playFilteredNoty, so it never sounds the alarm.
+    /// </summary>
+    private static bool Alarms(NotificationEvent e, NotificationSettings settings, NotificationContext context)
+    {
+        if (e.Forced || Explicit(settings.Dnd, context.Now) || !context.FriendsLoaded) return false;
+        if (e.CreatedAt < context.Now - Freshness) return false;
+        return context.LastAlarmAt is not { } last || context.Now - last >= AlarmThrottle;
     }
 
     /// <summary>playNoty's notiConditions, for one of the When-to-show settings.</summary>

@@ -8,6 +8,7 @@
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import ShieldUser from '@lucide/svelte/icons/shield-user';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
@@ -34,7 +35,8 @@
 	import { readSetting, shiftKey, storeSetting } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { NOTIFICATION_LABELS, boopView, canDecline, detailsOf, linkHref, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
+	import { NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, linkHref, notificationGroupId, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
+	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { mergeNotificationLog } from '#lib/notifications/notification-log.js';
 	import { loadNotificationLog } from '#lib/notifications/notifications-api.js';
@@ -353,6 +355,7 @@
 				{/if}
 			</span>
 		{/if}
+		{#if canOpenModeration(row)}{@render iconButton(m.view_notification_actions_open_moderation(), () => showGroupMemberModeration(notificationGroupId(row), '', 'join'), ShieldUser)}{/if}
 		{#if row.type !== 'friendRequest' && row.type !== 'ignoredFriendRequest'}
 			{@render iconButton('Delete log', () => (shiftKey.held ? removeLog(row) : (confirming = { get title() { return m.confirm_title(); }, description: `Continue? ${row.type}`, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
 		{/if}

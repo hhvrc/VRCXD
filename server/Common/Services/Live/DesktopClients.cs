@@ -4,7 +4,8 @@ using VRCX.Common.Live;
 namespace VRCX.Common.Services.Live;
 
 /// <summary>A connected PC: what its agent does (<see cref="Capabilities"/>, named as in the proto without the
-/// prefix, lowercase), its OS and folders, and whether VRChat and SteamVR run on it.</summary>
+/// prefix, lowercase), its OS and folders, whether VRChat and SteamVR run on it, and what its VRChat was
+/// last started with (<see cref="LaunchArguments"/>, the original's GetVRChatLaunchArguments; empty when not known).</summary>
 public sealed record DesktopClient(
     string ClientId,
     string? ClientName,
@@ -14,7 +15,8 @@ public sealed record DesktopClient(
     string? Os = null,
     AgentFolders? Folders = null,
     int UtcOffsetMinutes = 0,
-    bool HmdAfk = false)
+    bool HmdAfk = false,
+    string LaunchArguments = "")
 {
     public bool Can(Capability capability) => (Capabilities ?? []).Contains(CapabilityName(capability));
 
@@ -42,6 +44,7 @@ public sealed class DesktopClients(ILiveEventBus bus)
         public bool GameRunning { get; set; }
         public bool SteamVrRunning { get; set; }
         public bool HmdAfk { get; set; }
+        public string LaunchArguments { get; set; } = "";
     }
 
     private sealed record Pending(string ClientId, TaskCompletionSource<ActionResult?> Answer);
@@ -74,12 +77,13 @@ public sealed class DesktopClients(ILiveEventBus bus)
         current.GameRunning = state.Running;
         current.SteamVrRunning = state.SteamvrRunning;
         current.HmdAfk = state.HmdAfk;
+        current.LaunchArguments = state.LaunchArguments;
         bus.Publish(LiveEvents.Desktop(clientId, connected: true, state.Running));
     }
 
     public DesktopClient? Get(string clientId) =>
         _connections.TryGetValue(clientId, out var c)
-            ? new DesktopClient(clientId, c.Name, c.GameRunning, c.SteamVrRunning, c.Capabilities, c.Os, c.Folders, c.UtcOffsetMinutes, c.HmdAfk)
+            ? new DesktopClient(clientId, c.Name, c.GameRunning, c.SteamVrRunning, c.Capabilities, c.Os, c.Folders, c.UtcOffsetMinutes, c.HmdAfk, c.LaunchArguments)
             : null;
 
     public void Complete(ActionResult result)

@@ -123,7 +123,7 @@ public sealed partial class AccountSearchController
     [MapToApiVersion("1")]
     public Task<IActionResult> SearchMarketplace([FromRoute] string accountId, [FromQuery] string? search, [FromQuery] int offset, CancellationToken cancellationToken) =>
         FetchAsync(accountId, async client => await client.GetJsonAsync("avatars",
-            [new("n", "50"), new("offset", offset.ToString()), new("releaseStatus", "public"), new("order", "ascending"), new("marketplace", "all"), new("metadata", "true"), new("search", search ?? "")], cancellationToken));
+            [new("n", "50"), new("offset", offset.ToString()), new("releaseStatus", "public"), new("order", "ascending"), new("marketplace", "all"), new("metadata", "true"), new("search", string.IsNullOrEmpty(search) ? null : search)], cancellationToken));
 
     /// <summary>VRChat's store shelves, the account's purchases and its credit balance.</summary>
     /// <response code="200">Shelves, purchases and balance</response>

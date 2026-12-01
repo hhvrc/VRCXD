@@ -61,6 +61,7 @@
 		nearestPageSize,
 		readTableState,
 		removeTableState,
+		RESET_ALL_KEYS,
 		restoredPageSize,
 		restoredSorting,
 		writeTableState,
@@ -215,7 +216,11 @@
 		sizing = {};
 		order = [];
 		visibility = defaultVisibility(columns);
-		removeTableState(persistKey, ['columnSizing', 'columnOrder', 'columnVisibility']);
+		sorting = filterSortingByColumns(initialSort ? [initialSort] : [], columns)[0];
+		pageNumber = 1;
+		pageSize = initialPageSize ?? tableSettings.pageSize;
+		locked = false;
+		removeTableState(persistKey, RESET_ALL_KEYS);
 	}
 
 	function startResize(event: PointerEvent, column: Column<T>) {

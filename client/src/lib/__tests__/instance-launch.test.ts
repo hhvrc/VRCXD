@@ -4,7 +4,8 @@ const get = vi.hoisted(() => vi.fn());
 vi.mock('../api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post: vi.fn() } }));
 
 import { disabledContent } from '../components/instance/instance-info.svelte';
-import { buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, gameLaunchLink } from '../instances/instance-launch.svelte.js';
+import { buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, desktop, gameLaunchLink, refreshDesktop } from '../instances/instance-launch.svelte.js';
+import { vrchatAuth } from '../api/vrchat-auth.svelte.js';
 
 beforeEach(() => {
 	get.mockReset();
@@ -140,6 +141,44 @@ describe('gameLaunchLink', () => {
 		get.mockResolvedValue({});
 		await gameLaunchLink('wrld_123:456', '');
 		expect(get).toHaveBeenCalled();
+	});
+});
+
+// The original's LaunchOptionsDialog asks GetVRChatLaunchArguments when it opens and shows the row
+// only when there is something; here the agent told the server, and the desktop status carries it.
+describe('refreshDesktop: the last VRChat launch arguments', () => {
+	const status = { connected: true, gameRunning: true };
+
+	beforeEach(() => {
+		vrchatAuth.ownerUserId = 'usr_me';
+		desktop.lastLaunchArguments = '';
+	});
+
+	test('what the agent read from the game is kept for the launch options', async () => {
+		get.mockResolvedValue({ ...status, lastLaunchArguments: '--fps=90 --profile=2 --no-vr' });
+		await refreshDesktop();
+		expect(get).toHaveBeenCalledWith('/1/accounts/usr_me/desktop');
+		expect(desktop.lastLaunchArguments).toBe('--fps=90 --profile=2 --no-vr');
+	});
+
+	test('empty when the server knows none, or is an older one that does not say', async () => {
+		desktop.lastLaunchArguments = '--fps=90';
+		get.mockResolvedValue({ ...status, lastLaunchArguments: '' });
+		await refreshDesktop();
+		expect(desktop.lastLaunchArguments).toBe('');
+
+		desktop.lastLaunchArguments = '--fps=90';
+		get.mockResolvedValue(status);
+		await refreshDesktop();
+		expect(desktop.lastLaunchArguments).toBe('');
+	});
+
+	test('empty when the status cannot be read, as the original falls back to nothing', async () => {
+		desktop.lastLaunchArguments = '--fps=90';
+		get.mockRejectedValue(new Error('offline'));
+		await refreshDesktop();
+		expect(desktop.lastLaunchArguments).toBe('');
+		expect(desktop.connected).toBe(false);
 	});
 });
 

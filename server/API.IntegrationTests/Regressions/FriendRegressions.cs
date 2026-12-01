@@ -58,6 +58,27 @@ public sealed class FriendRegressions
         await Assert.That((await FriendLogAsync(app)).Select(e => e.GetProperty("userId").GetString())).DoesNotContain("usr_dave");
     }
 
+    // A friend added while the app was open could not be found in Quick Search until a restart:
+    // their entry had an empty name. The index must hold them by name as soon as VRChat says so.
+    [Test, Pr(1962)]
+    public async Task Pr_1962_a_friend_added_mid_session_is_in_the_quick_search_index_by_name_without_a_new_login()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_qs_oldfriend", "Old Friend");
+        await app.LoginAsync();
+        var before = await app.GetJsonAsync(app.AccountPath("quick-search"));
+        await Assert.That(before.GetProperty("friends").EnumerateArray().Select(f => f.GetProperty("id").GetString()!)).IsEquivalentTo(["usr_qs_oldfriend"]);
+
+        var newFriend = app.Vrchat.User("usr_qs_newfriend", "New Friend");
+        await app.Pipeline.FriendAddAsync(newFriend);
+
+        var index = await app.GetJsonAsync(app.AccountPath("quick-search"));
+        var names = index.GetProperty("friends").EnumerateArray().ToDictionary(f => f.GetProperty("id").GetString()!, f => f.GetProperty("name").GetString());
+        await Assert.That(names.Keys).IsEquivalentTo(["usr_qs_oldfriend", "usr_qs_newfriend"]);
+        await Assert.That(names["usr_qs_newfriend"]).IsEqualTo("New Friend");
+        await Assert.That(names["usr_qs_oldfriend"]).IsEqualTo("Old Friend");
+    }
+
     // Friend requests did not appear in the Friend Log. The original logs the ones the account
     // sends (and withdraws) through VRCX; so does the server.
     [Test, Issue(1046)]

@@ -10,14 +10,19 @@
 	import PersonRow from '#lib/components/details/person-row.svelte';
 	import CopyIdRow from '#lib/components/details/copy-id-row.svelte';
 	import InfoRow from '#lib/components/details/info-row.svelte';
-	import LocationWorld from '#lib/components/instance/location-world.svelte';
+	import InstanceCategory from '#lib/components/instance/instance-category.svelte';
+	import InstanceCreator from '#lib/components/instance/instance-creator.svelte';
+	import InstanceGroup from '#lib/components/instance/instance-group.svelte';
+	import InstanceName from '#lib/components/instance/instance-name.svelte';
+	import InstanceUserList from '#lib/components/instance/instance-user-list.svelte';
+	import { isInstanceCreator } from '#lib/instances/instance-name.js';
 	import InstanceActions from '#lib/components/instance/instance-actions.svelte';
 	import InstanceInfo from '#lib/components/instance/instance-info.svelte';
 	import { instanceCreator } from '#lib/instances/instance-launch.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { cosmetics } from '#lib/settings/cosmetics.svelte.js';
-	import { userNames, worldNames } from '#lib/people/names.svelte.js';
+	import { worldNames } from '#lib/people/names.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { translation } from '#lib/settings/translation.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
@@ -77,6 +82,7 @@
 
 	const where = $derived(parseLocation(user?.location ?? ''));
 	const isRealLocation = $derived(where.isRealInstance);
+	const creatorId = $derived(instanceCreator(user?.location ?? '', where.userId));
 	const showInstance = $derived(user?.state === 'online' || isSelf);
 	// Online For / Offline For: from the friend list for a friend, else from the user's presence, ticking live.
 	const onlineFor = $derived(userOnlineFor(user?.state, friend?.onlineFor ?? user?.stateSince));
@@ -110,8 +116,16 @@
 {#if showInstance}
 	<div class="mb-2.5 flex flex-col gap-2.5">
 		<div class={PANEL}>
+			<!-- The original's header (upstream c81158dc): the instance's info and then its buttons, at the
+			     right of the section title. The info is drawn first whichever the markup's order (-order-1). -->
 			<div class="mb-2 flex items-center justify-between border-b border-muted-foreground/20 pb-1">
 				{@render sectionTitle(m.dialog_user_info_current_instance())}
+				{#if isRealLocation && instance}
+					<span class="flex items-center gap-2">
+						<InstanceActions location={user?.location ?? ''} />
+						<InstanceInfo class="-order-1 flex-row-reverse" location={user?.location ?? ''} showRefresh friendCount={new Set(instance.present.map((p) => p.userId).filter((id) => sidebarData.friends.some((f) => f.userId === id))).size} />
+					</span>
+				{/if}
 			</div>
 			{#if !user.location || where.isOffline}
 				<span class="text-sm text-muted-foreground">{m.dialog_user_status_offline()}</span>
@@ -124,10 +138,14 @@
 					<div class="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
 						<button type="button" class="block cursor-pointer truncate text-left text-foreground" title={instance?.worldName} onclick={() => user?.location && userDialog.openWorld(user.location)}>{instance?.worldName ?? worldNames.get(user.location?.split(':')[0]) ?? user.location}</button>
 						{#if instance}
-							<div class="flex min-w-0 flex-wrap items-start gap-1.5">
-								<LocationWorld class="w-fit max-w-full text-sm" location={user?.location ?? ''} currentUserId={vrchatAuth.ownerUserId} displayName={instance.name} />
-								<InstanceActions location={user?.location ?? ''} />
-								<InstanceInfo location={user?.location ?? ''} showRefresh friendCount={new Set(instance.present.map((p) => p.userId).filter((id) => sidebarData.friends.some((f) => f.userId === id))).size} />
+							<div class="flex min-w-0 items-center gap-2">
+								<InstanceCategory location={user?.location ?? ''} />
+								<InstanceName class="text-sm" location={user?.location ?? ''} currentUserId={vrchatAuth.ownerUserId} displayName={instance.name} />
+								{#if creatorId}
+									<InstanceCreator userId={creatorId} />
+								{:else if where.groupId}
+									<InstanceGroup groupId={where.groupId} />
+								{/if}
 							</div>
 						{/if}
 					</div>
@@ -135,20 +153,13 @@
 						<img src={imageSrc(worldThumbnail)} alt="" style="width: 80px; height: 60px; border-radius: var(--radius-xl)" loading="lazy" />
 					{/if}
 				</div>
-				{@const creatorId = instanceCreator(user?.location ?? '', where.userId)}
-				{#if creatorId}
-					{@const creator = sidebarData.friends.find((f) => f.userId === creatorId)}
-					<div class="flex flex-wrap items-start">
-						<PersonRow userId={creatorId} name={creator?.displayName ?? userNames.get(creatorId) ?? creatorId} image={creator?.thumbnailImageUrl} friend={creator} detail={m.dialog_user_info_instance_creator()} />
-					</div>
-				{/if}
 				{#if instance?.present.length}
-					<div class="flex flex-wrap items-start" style="flex: 1; max-height: 150px; overflow: auto">
+					<InstanceUserList class="mt-1.5 max-h-37.5 overflow-auto">
 						{#each instance.present as person, index (`${person.userId}:${index}`)}
 							{@const known = sidebarData.friends.find((f) => f.userId === person.userId)}
-							<PersonRow userId={person.userId} name={person.displayName} image={known?.thumbnailImageUrl} friend={known} since={person.joinedAt} />
+							<PersonRow fill userId={person.userId} name={person.displayName} image={known?.thumbnailImageUrl} friend={known} since={person.joinedAt} creator={isInstanceCreator(person.userId, creatorId)} />
 						{/each}
-					</div>
+					</InstanceUserList>
 				{/if}
 			{/if}
 		</div>

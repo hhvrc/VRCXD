@@ -152,6 +152,28 @@ public sealed class GroupDialogTests
         await Assert.That(app.Vrchat.Bodies[$"POST groups/{Group}/transfer"]).IsEqualTo("""{"transferTargetId":"usr_target"}""");
     }
 
+    // An owner who had asked someone to take the group over could not take that back from VRCX. The
+    // group says who the pending transfer is for, and cancelling it is one DELETE.
+    [Test, Regressions.Pr(1963)]
+    public async Task Pr_1963_A_pending_transfer_shows_on_the_group_and_can_be_cancelled()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Group(Group, "Dialog", g => g.Set("ownerId", "usr_me").Set("transferTargetId", "usr_target"));
+        app.Vrchat.Json("GET", $"users/usr_me/instances/groups/{Group}", """{"instances":[]}""");
+
+        var before = await app.GetJsonAsync(app.AccountPath($"groups/{Group}/details"));
+        await Assert.That(before.GetProperty("group").GetProperty("transferTargetId").GetString()).IsEqualTo("usr_target");
+
+        var response = await app.Api.DeleteAsync(app.AccountPath($"groups/{Group}/transfer"));
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        var call = app.Vrchat.AssertCalled("DELETE", $"groups/{Group}/transfer");
+        await Assert.That(call.Body ?? "").IsEqualTo("");
+        await Assert.That(app.Vrchat.CountOf("DELETE", $"groups/{Group}/transfer")).IsEqualTo(1);
+        var after = await app.GetJsonAsync(app.AccountPath($"groups/{Group}/details"));
+        await Assert.That(after.GetProperty("group").TryGetProperty("transferTargetId", out var target) && target.ValueKind == System.Text.Json.JsonValueKind.String).IsFalse();
+    }
+
     [Test]
     public async Task Roles_send_only_the_fields_the_role_lets_you_change()
     {

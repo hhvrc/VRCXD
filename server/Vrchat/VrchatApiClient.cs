@@ -343,15 +343,20 @@ public sealed class VrchatApiClient : IDisposable
     public Task<World?> GetWorldAsync(string worldId, CancellationToken ct = default) =>
         GetOrNullAsync<World>($"worlds/{Escape(worldId)}", ct);
 
-    /// <summary>GET avatars?user=me - every avatar the account uploaded, newest update first, all release statuses.</summary>
+    /// <summary>
+    /// GET avatars?user=me - every avatar the account uploaded, newest update first, all release statuses.
+    /// Pages until an empty one, as the original's processBulk with N: -1 does: VRChat can answer a short
+    /// page that is not the last, and the caller takes an avatar missing from the answer for a deleted one.
+    /// </summary>
     public async Task<IReadOnlyList<Avatar>> GetOwnAvatarsAsync(CancellationToken ct = default)
     {
         var all = new Dictionary<string, Avatar>();
-        for (var offset = 0; ; offset += 50)
+        for (var offset = 0; ;)
         {
             var page = await GetRequiredAsync<List<Avatar>>($"avatars?user=me&releaseStatus=all&sort=updated&order=descending&n=50&offset={offset}", ct);
+            if (page.Count == 0) break;
             foreach (var a in page) all[a.Id] = a;
-            if (page.Count < 50) break;
+            offset += page.Count;
         }
         return all.Values.ToList();
     }
@@ -581,9 +586,18 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<IReadOnlyList<string>> GetGroupAuditLogTypesAsync(string groupId, CancellationToken ct = default) =>
         await GetRequiredAsync<List<string>>($"groups/{Escape(groupId)}/auditLogTypes", ct);
 
-    /// <summary>GET groups/{id}/auditLogs. eventTypes is a comma separated list, as the original sends it.</summary>
-    public Task<GroupAuditLogPage> GetGroupAuditLogsAsync(string groupId, int n, int offset, string? eventTypes, CancellationToken ct = default) =>
-        GetRequiredAsync<GroupAuditLogPage>($"groups/{Escape(groupId)}/auditLogs" + QueryString([new("n", n.ToString(System.Globalization.CultureInfo.InvariantCulture)), new("offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture)), new("eventTypes", string.IsNullOrEmpty(eventTypes) ? null : eventTypes)]), ct);
+    /// <summary>
+    /// GET groups/{id}/auditLogs. eventTypes and targetIds are comma separated lists and the dates ISO
+    /// 8601 moments, as the original's getGroupLogs sends them; a filter left out is not sent.
+    /// </summary>
+    public Task<GroupAuditLogPage> GetGroupAuditLogsAsync(string groupId, int n, int offset, string? eventTypes, string? startDate = null, string? endDate = null, string? targetIds = null, CancellationToken ct = default) =>
+        GetRequiredAsync<GroupAuditLogPage>($"groups/{Escape(groupId)}/auditLogs" + QueryString([
+            new("n", n.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new("offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new("eventTypes", string.IsNullOrEmpty(eventTypes) ? null : eventTypes),
+            new("startDate", string.IsNullOrEmpty(startDate) ? null : startDate),
+            new("endDate", string.IsNullOrEmpty(endDate) ? null : endDate),
+            new("targetIds", string.IsNullOrEmpty(targetIds) ? null : targetIds)]), ct);
 
     /// <summary>
     /// GET worlds - a user's public worlds, or all of them for the account itself. The parameters are
@@ -720,9 +734,9 @@ public sealed class VrchatApiClient : IDisposable
     public Task<FavoriteLimits> GetFavoriteLimitsAsync(CancellationToken ct = default) =>
         GetRequiredAsync<FavoriteLimits>("auth/user/favoritelimits", ct);
 
-    /// <summary>POST favorites. The group goes as a plain string in tags, as the original sends it.</summary>
+    /// <summary>POST favorites. The group goes as the one entry of the tags array, as the original sends it.</summary>
     public Task<Favorite> AddFavoriteAsync(string type, string targetId, string group, CancellationToken ct = default) =>
-        SendJsonAsync<Favorite>(HttpMethod.Post, "favorites", new { type, favoriteId = targetId, tags = group }, ct);
+        SendJsonAsync<Favorite>(HttpMethod.Post, "favorites", new { type, favoriteId = targetId, tags = new[] { group } }, ct);
 
     public Task RemoveFavoriteAsync(string targetId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Delete, $"favorites/{Escape(targetId)}", null, ct);
@@ -897,20 +911,25 @@ public sealed class VrchatApiClient : IDisposable
     public Task<JsonElement> CloseInstanceAsync(string location, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Delete, $"instances/{LocationPath(location)}?hardClose=false", null, ct);
 
-    /// <summary>PUT instances/{location} with a display name (null clears it): the original's Rename Instance.</summary>
-    public Task<JsonElement> RenameInstanceAsync(string location, string? displayName, CancellationToken ct = default) =>
+    /// <summary>PUT instances/{location} with a display name (an empty one clears it): the original's Rename Instance.</summary>
+    public Task<JsonElement> RenameInstanceAsync(string location, string displayName, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Put, $"instances/{LocationPath(location)}", new Dictionary<string, object?> { ["displayName"] = displayName }, ct);
 
     /// <summary>PUT instances/{location} with a calendar event to link, or null to unlink (the original's InstanceCalendarLinkDialog).</summary>
     public Task<JsonElement> LinkInstanceCalendarEventAsync(string location, string? calendarEntryId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Put, $"instances/{LocationPath(location)}", new Dictionary<string, object?> { ["calendarEntryId"] = calendarEntryId }, ct);
 
-    /// <summary>POST instances/{location}/announce (the original's InstanceAnnouncementDialog).</summary>
-    public Task<JsonElement> AnnounceInInstanceAsync(string location, string title, string message, string? imageId, string? imageVersion, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Post, $"instances/{LocationPath(location)}/announce", new Dictionary<string, object?>
-        {
-            ["location"] = location, ["title"] = title, ["message"] = message, ["imageId"] = imageId, ["imageVersion"] = imageVersion,
-        }, ct);
+    /// <summary>
+    /// POST instances/{location}/announce (the original's InstanceAnnouncementDialog). The location is in the path
+    /// only, and the image and its version, a number, are left out when there is none, as the original sends it.
+    /// </summary>
+    public Task<JsonElement> AnnounceInInstanceAsync(string location, string title, string message, string? imageId, int? imageVersion, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?> { ["title"] = title, ["message"] = message };
+        if (!string.IsNullOrEmpty(imageId)) body["imageId"] = imageId;
+        if (imageVersion is > 0) body["imageVersion"] = imageVersion;
+        return SendJsonAsync<JsonElement>(HttpMethod.Post, $"instances/{LocationPath(location)}/announce", body, ct);
+    }
 
     /// <summary>GET instances/s/{shortName}: the instance a short name (a portal's, an invite link's) is for.</summary>
     public Task<Instance?> GetInstanceFromShortNameAsync(string shortName, CancellationToken ct = default) =>
@@ -974,6 +993,23 @@ public sealed class VrchatApiClient : IDisposable
 
     public Task<JsonElement> GetInfoPushAsync(CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>("infoPush?require=user-all&include=help-article&include=quick-menu-banner&include=loading-screen-banners", ct);
+
+    /// <summary>
+    /// GET infoPush as the original's Explore Instances page asks for it (its <c>loadShelves</c>):
+    /// VRChat's discover shelves. An item's shape varies by kind, so they are kept as VRChat sends them.
+    /// </summary>
+    public Task<JsonElement> GetDiscoverShelvesAsync(CancellationToken ct = default) =>
+        GetRequiredAsync<JsonElement>("infoPush?require=content-shelf&include=user-all&discover=true", ct);
+
+    /// <summary>
+    /// GET infoPush/{id}/content: one page of what a discover shelf holds (instances or calendar
+    /// events) and the cursor of the next page, kept as VRChat sends it. The original's
+    /// <c>getInfoPushContent</c>, which sends the cursor only when it has one.
+    /// </summary>
+    public Task<JsonElement> GetInfoPushContentAsync(string entryId, int n, string languageCode, string? nextCursor, CancellationToken ct = default) =>
+        GetRequiredAsync<JsonElement>(
+            $"infoPush/{Escape(entryId)}/content?n={n.ToString(System.Globalization.CultureInfo.InvariantCulture)}&languageCode={Escape(languageCode)}"
+            + (string.IsNullOrEmpty(nextCursor) ? "" : $"&nextCursor={Escape(nextCursor)}"), ct);
 
     public async Task<IReadOnlyList<GroupByStatus>> GetGroupsByStatusAsync(string userId, string status, CancellationToken ct = default) =>
         await GetRequiredAsync<List<GroupByStatus>>($"users/{Escape(userId)}/groups/{Escape(status)}", ct);
@@ -1073,6 +1109,10 @@ public sealed class VrchatApiClient : IDisposable
     /// <summary>POST groups/{groupId}/transfer: asks the target to take the group over.</summary>
     public Task<JsonElement> TransferGroupAsync(string groupId, string targetUserId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"groups/{Escape(groupId)}/transfer", new { transferTargetId = targetUserId }, ct);
+
+    /// <summary>DELETE groups/{groupId}/transfer: takes back a transfer the target has not answered yet.</summary>
+    public Task CancelGroupTransferAsync(string groupId, CancellationToken ct = default) =>
+        SendNoContentAsync(HttpMethod.Delete, $"groups/{Escape(groupId)}/transfer", ct);
 
     /// <summary>GET groups/{groupId}/permissions: every permission a role can hold.</summary>
     public Task<JsonElement> GetGroupPermissionListAsync(string groupId, CancellationToken ct = default) =>

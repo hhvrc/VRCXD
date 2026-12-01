@@ -8,6 +8,7 @@
 	import CalendarDialog from '#lib/components/tools/calendar-dialog.svelte';
 	import ExportDialogs from '#lib/components/tools/export-dialogs.svelte';
 	import GroupListsDialog from '#lib/components/tools/group-lists-dialog.svelte';
+	import GroupModerationDialog from '#lib/components/tools/group-moderation-dialog.svelte';
 	import InfoPushDialog from '#lib/components/tools/info-push-dialog.svelte';
 	import LaunchOptionsDialog from '#lib/components/tools/launch-options-dialog.svelte';
 	import InviteMessagesDialog from '#lib/components/tools/invite-messages-dialog.svelte';
@@ -15,6 +16,8 @@
 	import NoteExportDialog from '#lib/components/tools/note-export-dialog.svelte';
 	import PurchaseHistoryDialog from '#lib/components/tools/purchase-history-dialog.svelte';
 	import RegistryBackupDialog from '#lib/components/tools/registry-backup-dialog.svelte';
+	import SetAvatarTagsDialog from '#lib/components/tools/set-avatar-tags-dialog.svelte';
+	import { setAvatarTagsDialog } from '#lib/content/set-avatar-tags.svelte.js';
 	import VrchatConfigDialog from '#lib/components/tools/vrchat-config-dialog.svelte';
 	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
 	import { openFolder } from '#lib/agent/agent.js';
@@ -34,6 +37,7 @@
 	let collapsed = $state<Record<string, boolean>>({});
 	let exportTool = $state<'export-friend-list' | 'export-own-avatars' | 'discord-names' | null>(null);
 	let groupMode = $state<'blocked-groups' | 'group-invites' | null>(null);
+	let groupModerationOpen = $state(false);
 	let noteExportOpen = $state(false);
 	let inviteMessagesOpen = $state(false);
 	let reportsOpen = $state(false);
@@ -98,6 +102,9 @@
 			case 'group-invites':
 				groupMode = tool.key;
 				break;
+			case 'group-moderation':
+				groupModerationOpen = true;
+				break;
 			case 'export-notes':
 				noteExportOpen = true;
 				break;
@@ -106,6 +113,9 @@
 				break;
 			case 'moderation-reports':
 				reportsOpen = true;
+				break;
+			case 'set-avatar-tags':
+				setAvatarTagsDialog.show();
 				break;
 			case 'purchase-history':
 				purchasesOpen = true;
@@ -214,9 +224,11 @@
 
 <ExportDialogs bind:tool={exportTool} />
 <GroupListsDialog bind:mode={groupMode} />
+<GroupModerationDialog bind:open={groupModerationOpen} />
 <NoteExportDialog bind:open={noteExportOpen} />
 <InviteMessagesDialog bind:open={inviteMessagesOpen} />
 <ModerationReportsDialog bind:open={reportsOpen} />
+<SetAvatarTagsDialog open={setAvatarTagsDialog.open} avatarId={setAvatarTagsDialog.avatarId} tags={setAvatarTagsDialog.tags} onclose={() => setAvatarTagsDialog.close()} />
 <PurchaseHistoryDialog bind:open={purchasesOpen} />
 <CalendarDialog bind:open={calendarOpen} />
 <InfoPushDialog bind:open={infoPushOpen} />

@@ -135,9 +135,7 @@ public sealed partial class AccountInstancesController
                 // The caller checks the group's age-gated create permission.
                 if (body.AgeGate) request["ageGate"] = true;
             }
-            // Any other instance can be age gated by an 18+ verified creator.
-            else if (body.AgeGate && (await client.GetCurrentUserAsync(cancellationToken)).AgeVerificationStatus == "18+")
-                request["ageGate"] = true;
+            // No other instance is age gated: the original asks for it on a group's instance only.
             if (!string.IsNullOrEmpty(body.MinimumAvatarPerformance)) request["minimumAvatarPerformance"] = body.MinimumAvatarPerformance;
             if (!string.IsNullOrEmpty(body.DisplayName)) request["displayName"] = body.DisplayName;
             if (!string.IsNullOrEmpty(body.Description)) request["description"] = body.Description;
@@ -242,7 +240,7 @@ public sealed partial class AccountInstancesController
         if (string.IsNullOrEmpty(imageUrl) && VRCX.Vrchat.VrchatLocation.Parse(body.Location).GroupId is { } groupId)
             imageUrl = await instanceQueries.GroupBannerAsync(groupId, cancellationToken);
         var imageId = VrchatApiClient.ExtractFileId(imageUrl);
-        var imageVersion = imageId is null ? null : System.Text.RegularExpressions.Regex.Match(imageUrl!, @"/file_[0-9A-Za-z-]+/([0-9]+)") is { Success: true } m ? m.Groups[1].Value : null;
+        int? imageVersion = imageId is not null && System.Text.RegularExpressions.Regex.Match(imageUrl!, @"/file_[0-9A-Za-z-]+/([0-9]+)") is { Success: true } m && int.TryParse(m.Groups[1].Value, out var version) ? version : null;
         return await RunAsync(accountId, client => client.AnnounceInInstanceAsync(body.Location, "Instance Announcement", body.Message.Trim(), imageId, imageVersion, cancellationToken));
     }
 
@@ -270,7 +268,7 @@ public sealed partial class AccountInstancesController
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public Task<IActionResult> RenameInstance([FromRoute] string accountId, [FromBody] RenameInstanceBody body, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => client.RenameInstanceAsync(body.Location, string.IsNullOrWhiteSpace(body.DisplayName) ? null : body.DisplayName.Trim(), cancellationToken));
+        ReadLiveAsync(accountId, client => client.RenameInstanceAsync(body.Location, body.DisplayName?.Trim() ?? "", cancellationToken));
 
     /// <summary>Ask VRChat to invite this account to an instance.</summary>
     /// <response code="204">Sent</response>

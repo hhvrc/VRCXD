@@ -235,7 +235,7 @@ public sealed class LiveSocketHandler(
                     case ClientMessage.MessageOneofCase.GameState:
                         // Session times first: the desktop event makes pages read them.
                         await ingestLock.WaitAsync(ct);
-                        try { await gameLog.GameStateAsync(session, message.GameState.Running, DateTimeOffset.UtcNow, ct); }
+                        try { await gameLog.GameStateAsync(session, message.GameState.Running, DateTimeOffset.UtcNow, ct, message.GameState.NoVr); }
                         finally { ingestLock.Release(); }
                         if (desktopConnection is not null) desktops.SetGameState(session.ClientId, desktopConnection, message.GameState);
                         var wasRunning = session.GameRunning;

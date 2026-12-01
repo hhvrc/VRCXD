@@ -35,6 +35,54 @@ public sealed class AgentStatusTests
         await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("steamVrRunning").GetBoolean()).IsFalse();
     }
 
+    // The original's GetVRChatLaunchArguments, which its launch options show as "Last VRChat Launch
+    // Arguments": what the running or last game was started with, as the agent read it from the process.
+    [Test]
+    public async Task The_status_carries_what_VRChat_was_last_started_with()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("lastLaunchArguments").GetString()).IsEqualTo("");
+
+        await using var pc = await app.ConnectDesktopAsync("pc-args");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+        await pc.GameStateAsync(running: true);
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("lastLaunchArguments").GetString()).IsEqualTo("");
+
+        await pc.GameStateAsync(running: true, launchArguments: "--fps=90 --profile=2");
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("lastLaunchArguments").GetString()).IsEqualTo("--fps=90 --profile=2");
+
+        // Still what it was started with once it closed.
+        await pc.GameStateAsync(running: false, closedGracefully: true, launchArguments: "--fps=90 --profile=2");
+        var stopped = await app.GetJsonAsync(app.AccountPath("desktop"));
+        await Assert.That(stopped.GetProperty("gameRunning").GetBoolean()).IsFalse();
+        await Assert.That(stopped.GetProperty("lastLaunchArguments").GetString()).IsEqualTo("--fps=90 --profile=2");
+    }
+
+    // The original's OnProcessStateChanged: a running VRChat started with --no-vr is in desktop mode even
+    // when its log's "VR Disabled" line was never read (VRCX, here the agent, started after it).
+    [Test]
+    public async Task A_running_game_started_with_no_vr_is_in_desktop_mode_without_its_log_line()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-novr-args");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+
+        await pc.GameStateAsync(running: true, launchArguments: "--fps=90");
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("gameNoVr").GetBoolean()).IsFalse();
+
+        await pc.GameStateAsync(running: true, launchArguments: "--fps=90 --no-vr");
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("gameNoVr").GetBoolean()).IsTrue();
+
+        // A state without the argument says nothing about the mode: the log's lines still decide.
+        await pc.GameStateAsync(running: false, closedGracefully: true, launchArguments: "--fps=90 --no-vr");
+        await pc.GameStateAsync(running: true, launchArguments: "--fps=90");
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("gameNoVr").GetBoolean()).IsTrue();
+        await pc.SendLogAsync(GameLog.OpenVrInit());
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("gameNoVr").GetBoolean()).IsFalse();
+    }
+
     [Test]
     public async Task An_action_the_agent_did_not_declare_is_refused_before_it_is_sent()
     {
@@ -200,9 +248,10 @@ public sealed class CrashRelaunchTests
     }
 
     // A crash relaunch started VRChat in profile 0 whatever profile the crashed game ran in, so it
-    // could rejoin on another account. The relaunch is marked as one, and the agent starts it in the
-    // --profile it read from the crashed game's process (agent/src/game.rs); the server still sends
-    // no arguments. A launch from the web client is not marked (DesktopActionTests).
+    // could rejoin on another account. The relaunch is marked as one, and the agent starts it with the
+    // arguments it read from the crashed game's process, its --profile among them (agent/src/game.rs,
+    // the original's GetRelaunchArguments); the server still sends no arguments. A launch from the web
+    // client is not marked (DesktopActionTests).
     [Test, Regressions.Issue(645), Regressions.Pr(1953)]
     public async Task Issue_645_a_crash_relaunch_asks_the_agent_for_the_crashed_games_profile()
     {
@@ -223,6 +272,22 @@ public sealed class CrashRelaunchTests
         await using var _ = app;
         await pc.GameStateAsync(running: false, steamVrRunning: false, closedGracefully: false);
         await Assert.That((await pc.NextActionAsync()).LaunchVrchat.DesktopMode).IsTrue();
+    }
+
+    // Upstream 0fd1bd01: the agent started while a --no-vr game ran, so the log's desktop-mode line was
+    // never sent. The process's arguments say it, and the crash is relaunched as a desktop-mode one:
+    // after the short wait and with SteamVR closed.
+    [Test]
+    public async Task A_crash_of_a_game_started_with_no_vr_relaunches_in_desktop_mode_without_SteamVR()
+    {
+        var (app, pc) = await PlayingAsync("pc-crash-novr-args", relaunch: true);
+        await using var _ = app;
+        await pc.GameStateAsync(running: true, steamVrRunning: false, launchArguments: "--profile=2 --no-vr");
+        await pc.GameStateAsync(running: false, steamVrRunning: false, closedGracefully: false, launchArguments: "--profile=2 --no-vr");
+
+        var launch = (await pc.NextActionAsync()).LaunchVrchat;
+        await Assert.That(launch.DesktopMode).IsTrue();
+        await Assert.That(launch.AfterCrash).IsTrue();
     }
 
     [Test]

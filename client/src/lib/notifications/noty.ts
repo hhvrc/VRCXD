@@ -4,8 +4,9 @@ import { m } from '#lib/paraglide/messages.js';
 // notification the server sends it. Which notifications are raised, on which channel and in what
 // words is decided on the server (its notification router, from the original's
 // shared/constants/feedFilters.js, notificationMessage.js and the notification store's playNoty);
-// nothing here decides that. What is left of the original in this file is its filter table, for
-// the settings dialog to draw, and its config keys, for the one-time import.
+// nothing here decides that, the notification alarm included. What is left of the original in
+// this file is its filter table, for the settings dialog to draw, and its config keys, for the
+// one-time import.
 
 export type FilterValue = 'Off' | 'On' | 'VIP' | 'Friends' | 'Everyone';
 export type FilterOption = { key: string; name: string; options: FilterValue[]; tooltip?: string; tooltipWarning?: boolean };
@@ -18,8 +19,11 @@ export const FILTER_LABEL: Record<FilterValue, string> = {
 	get Everyone() { return m.dialog_shared_feed_filters_everyone(); }
 };
 
-/** Where the server can send a notification; each has a scope per kind of event. */
-export type Channel = 'desktop' | 'xsOverlay' | 'ovrToolkit' | 'overlay' | 'tts' | 'browser' | 'webhook' | 'wrist';
+/**
+ * Where the server can send a notification; each has a scope per kind of event. `alarm` is the
+ * original's third filter table (sharedFeedFilters.alarm): the kinds an open page sounds the alarm for.
+ */
+export type Channel = 'desktop' | 'xsOverlay' | 'ovrToolkit' | 'overlay' | 'tts' | 'browser' | 'webhook' | 'wrist' | 'alarm';
 
 /** The channels the Notification Filters dialog offers; the wrist feed has its own dialog, as in the original. */
 export const NOTY_CHANNELS: { value: Channel; label: string }[] = [
@@ -132,7 +136,10 @@ export type NotificationSettings = {
 	notificationOpacity: number;
 	notificationPosition: string;
 	overlayDark: boolean;
-	queueReadyAlarm: boolean;
+	/** 0 to 100. */
+	notificationAlarmVolume: number;
+	/** The name of the sound chosen for the alarm, empty for the default chime. The file itself is kept in the browser it was chosen in. */
+	notificationAlarmSound: string;
 	hidePrivateFromFeed: boolean;
 	wrist: { background: boolean; hideDevices: boolean; minimal: boolean; cpuUsage: boolean; hideUptime: boolean; pcUptime: boolean; hour12: boolean };
 	dnd: { indefinite: boolean; until?: string | null; endOnGameStart: boolean; followStatus: boolean };
@@ -163,11 +170,12 @@ export function browserNotificationSettings(read: <T>(key: string, fallback: T) 
 			filters = null;
 		}
 	}
-	const column = (name: 'noty' | 'wrist'): Record<string, string> => {
+	const stored = (name: 'noty' | 'wrist' | 'alarm'): Record<string, string> | undefined => {
 		const value = filters && typeof filters === 'object' ? (filters as Record<string, unknown>)[name] : null;
-		if (!value || typeof value !== 'object') return {};
+		if (!value || typeof value !== 'object') return undefined;
 		return Object.fromEntries(Object.entries(value as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
 	};
+	const column = (name: 'noty' | 'wrist') => stored(name) ?? {};
 	const text = (key: string, fallback: string) => {
 		const value = read<unknown>(key, fallback);
 		return typeof value === 'string' ? value : fallback;
@@ -179,6 +187,9 @@ export function browserNotificationSettings(read: <T>(key: string, fallback: T) 
 	return {
 		noty: column('noty'),
 		wrist: column('wrist'),
+		// Left out when the filters are from before the original had an alarm column: the server
+		// then turns VRCX_queueReadyAlarm into its one row, as the original's initSharedFeedFilters.
+		alarm: stored('alarm'),
 		settings: {
 			desktopToast: text('VRCX_desktopToast', 'Never'),
 			afkDesktopToast: flag('VRCX_afkDesktopToast', false),
@@ -195,6 +206,7 @@ export function browserNotificationSettings(read: <T>(key: string, fallback: T) 
 			notificationPosition: text('VRCX_notificationPosition', 'topCenter'),
 			overlayDark: now.dark,
 			queueReadyAlarm: flag('VRCX_queueReadyAlarm', false),
+			notificationAlarmVolume: Number(read<unknown>('VRCX_notificationAlarmVolume', 100)) || 0,
 			hidePrivateFromFeed: flag('VRCX_hidePrivateFromFeed', false),
 			wrist: {
 				background: flag('VRCX_vrBackgroundEnabled', false),
@@ -210,13 +222,14 @@ export function browserNotificationSettings(read: <T>(key: string, fallback: T) 
 }
 
 /** A notification the server tells this page to show (the BrowserNotification live event). */
-export type ShownNotification = { kind: string; title: string; body: string; imageUrl: string; toast: boolean; speech: string; chime: boolean };
+export type ShownNotification = { kind: string; title: string; body: string; imageUrl: string; toast: boolean; speech: string; chime: boolean; alarmVolume: number; alarmSound: string };
 
 /**
  * How the page carries out a notification the server sent: the browser's own notification when the
  * user allowed them (it shows over other windows, as the original's desktop toast), else a toast
- * inside the page; the line to speak; and the chime. It renders what it was sent and decides
- * nothing about whether there should be a notification.
+ * inside the page; the line to speak; and the alarm, as loud as it was sent and with the account's
+ * own sound when it names one. It renders what it was sent and decides nothing about whether
+ * there should be a notification.
  */
 export function presentation(n: ShownNotification, permission: 'default' | 'denied' | 'granted' | 'unsupported') {
 	return {
@@ -226,6 +239,6 @@ export function presentation(n: ShownNotification, permission: 'default' | 'deni
 		body: n.body,
 		icon: n.imageUrl || undefined,
 		speech: n.speech,
-		chime: n.chime
+		alarm: n.chime ? { volume: n.alarmVolume, custom: n.alarmSound !== '' } : null
 	};
 }

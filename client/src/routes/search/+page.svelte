@@ -85,6 +85,7 @@
 	let marketOffset = $state(kept.has('marketOffset') ? (kept.get('marketOffset') as never) : 0);
 	let marketQuery = $state(kept.has('marketQuery') ? (kept.get('marketQuery') as never) : '');
 	let marketHasNext = $state(kept.has('marketHasNext') ? (kept.get('marketHasNext') as never) : false);
+	let marketplaceAutoSearched = false;
 
 	const account = $derived(vrchatAuth.ownerUserId);
 	const path = (rest: string) => accountPath(account, `/search${rest}`);
@@ -241,6 +242,17 @@
 				break;
 		}
 	}
+
+	$effect(() => {
+		if (tab !== 'marketplace') {
+			marketplaceAutoSearched = false;
+		} else if (!marketplaceAutoSearched && !text && !market.length && !loading) {
+			marketplaceAutoSearched = true;
+			marketQuery = '';
+			marketOffset = 0;
+			loadMarket();
+		}
+	});
 
 	function clearAll() {
 		users = [];

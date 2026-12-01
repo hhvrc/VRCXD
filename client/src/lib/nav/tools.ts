@@ -46,6 +46,7 @@ export const tools: Tool[] = [
 	{ key: 'group-calendar', category: 'group', icon: 'ri-calendar-event-line', get title() { return m.view_tools_group_calendar(); }, get description() { return m.view_tools_group_calendar_description(); }, kind: 'dialog' },
 	{ key: 'blocked-groups', category: 'group', icon: 'ri-forbid-line', get title() { return m.view_tools_group_blocked_groups(); }, get description() { return m.view_tools_group_blocked_groups_description(); }, kind: 'dialog' },
 	{ key: 'group-invites', category: 'group', icon: 'ri-mail-line', get title() { return m.view_tools_group_group_invites(); }, get description() { return m.view_tools_group_group_invites_description(); }, kind: 'dialog' },
+	{ key: 'group-moderation', category: 'group', icon: 'ri-shield-user-line', get title() { return m.view_tools_group_group_moderation(); }, get description() { return m.view_tools_group_group_moderation_description(); }, kind: 'dialog' },
 	{ key: 'discord-names', category: 'user', icon: 'ri-discord-line', get title() { return m.view_tools_export_discord_names(); }, get description() { return m.view_tools_user_discord_names_description(); }, kind: 'dialog' },
 	{ key: 'export-notes', category: 'user', icon: 'ri-file-list-3-line', get title() { return m.view_tools_export_export_notes(); }, get description() { return m.view_tools_export_export_notes_description(); }, kind: 'dialog' },
 	{ key: 'export-friend-list', category: 'user', icon: 'ri-file-list-3-line', get title() { return m.view_tools_export_export_friend_list(); }, get description() { return m.view_tools_user_export_friend_list_description(); }, kind: 'dialog' },
@@ -54,6 +55,7 @@ export const tools: Tool[] = [
 	{ key: 'purchase-history', category: 'marketplace', icon: 'ri-shopping-bag-line', get title() { return m.view_tools_other_purchase_history(); }, get description() { return m.view_tools_other_purchase_history_description(); }, kind: 'dialog' },
 	{ key: 'edit-invite-message', category: 'other', icon: 'ri-quill-pen-line', get title() { return m.view_tools_other_edit_invite_message(); }, get description() { return m.view_tools_other_edit_invite_message_description(); }, kind: 'dialog' },
 	{ key: 'moderation-reports', category: 'other', icon: 'ri-flag-line', get title() { return m.view_tools_other_moderation_reports(); }, get description() { return m.view_tools_other_moderation_reports_description(); }, kind: 'dialog' },
+	{ key: 'set-avatar-tags', category: 'other', icon: 'ri-price-tag-3-line', get title() { return m.view_tools_other_set_avatar_tags(); }, get description() { return m.view_tools_other_set_avatar_tags_description(); }, kind: 'dialog' },
 	{ key: 'info-push', category: 'other', icon: 'ri-megaphone-line', get title() { return m.view_tools_other_info_push(); }, get description() { return m.view_tools_other_info_push_description(); }, kind: 'dialog' }
 ];
 
@@ -148,6 +150,8 @@ export type ProductPurchase = {
 export type CalendarEvent = {
 	id: string;
 	ownerId: string;
+	/** The owning group's icon, where VRChat sends it (a discover shelf's events). */
+	ownerIconUrl?: string | null;
 	title: string | null;
 	description: string | null;
 	imageUrl: string | null;

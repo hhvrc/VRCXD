@@ -23,6 +23,7 @@ export function defaultNavLayout(): NavEntry[] {
 		{ type: 'item', key: 'friends-locations' },
 		{ type: 'item', key: 'game-log' },
 		{ type: 'item', key: 'player-list' },
+		{ type: 'item', key: 'explore-instances' },
 		{ type: 'item', key: 'search' },
 		{ type: 'folder', id: 'default-folder-favorites', name: 'Favorites', icon: 'ri-star-line', items: ['favorite-friends', 'favorite-worlds', 'favorite-avatars'] },
 		{ type: 'folder', id: 'default-folder-social', name: 'Social', icon: 'ri-group-line', items: ['friend-log', 'friend-list', 'moderation'] },

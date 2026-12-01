@@ -66,7 +66,7 @@
 	import type { Friend } from '#lib/api/types.js';
 	import { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
 	import { formatDateFilter, getFaviconUrl, replaceBioSymbols, sanitizeEntity, timeAgo } from '#lib/helpers/format.js';
-	import { groupChanges, groupEdit, groupEventEdit, groupEvents, hasGroupPermission, isSoleGroupOwner, languageOptions, type Group, type GroupEvent, type GroupMember, type GroupPost } from '#lib/groups/group-dialog.svelte.js';
+	import { canCancelGroupTransfer, groupChanges, groupEdit, groupEventEdit, groupEvents, hasGroupPermission, isSoleGroupOwner, languageOptions, type Group, type GroupEvent, type GroupMember, type GroupPost } from '#lib/groups/group-dialog.svelte.js';
 	import { languageClass } from '#lib/people/user-display.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -233,6 +233,15 @@
 		};
 	}
 
+	/** The original's Cancel Group Transfer command: confirm, DELETE the transfer, say so. The reload shows the group without its target. */
+	function cancelTransfer() {
+		actions.confirming = {
+			get title() { return m.confirm_title(); },
+			get description() { return m.confirm_cancel_group_transfer(); },
+			run: () => actions.act(() => api.delete(`${base}/transfer`), m.message_group_transfer_cancelled())
+		};
+	}
+
 	function block() {
 		actions.confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_block_group(); }, destructive: true, run: () => actions.act(() => api.post(`${base}/block`)) };
 	}
@@ -376,6 +385,9 @@
 										{/if}
 										{#if isOwner}
 											<DropdownMenu.Item onSelect={() => (transferOpen = true)}><ArrowRightLeft class="size-4" /> {m.dialog_group_transfer_header()}</DropdownMenu.Item>
+										{/if}
+										{#if canCancelGroupTransfer(group, owner)}
+											<DropdownMenu.Item onSelect={cancelTransfer}><X class="size-4" /> {m.dialog_group_actions_cancel_transfer()}</DropdownMenu.Item>
 										{/if}
 									{/if}
 									{#if inGroup}

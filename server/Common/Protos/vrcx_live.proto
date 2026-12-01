@@ -138,6 +138,15 @@ message GameState {
     // The headset's proximity sensor says nobody wears it (the original's IsHmdAfk), while the
     // agent's OpenVR is active.
     bool hmd_afk = 4;
+    // The running VRChat was started with --no-vr, read from its process. Desktop mode, as the
+    // log's desktop-mode entry says it: the original's AppendDesktopMode, for when the agent
+    // started after the "VR Disabled" line. False says nothing about the mode.
+    bool no_vr = 5;
+    // What the running VRChat, or else the one that ran last, was started with, read from its
+    // process: its arguments without the executable, the vrchat:// link and --startup-begin-ts
+    // (the original's GetVRChatLaunchArguments). Empty when not known. For the launch options to
+    // show; the server never sends arguments to a PC (LaunchVrchat).
+    string launch_arguments = 6;
 }
 
 message ClientHello {
@@ -643,9 +652,11 @@ message LaunchVrchat {
     string launch_url = 1;
     bool desktop_mode = 2;
     bool allow_second_instance = 3;
-    // A relaunch after VRChat crashed on this PC. The agent starts it in the VRChat profile
-    // (--profile) the crashed game was started with, which it read from that game's process, so
-    // the relaunch does not open another account. Still only a flag: the server sends no arguments.
+    // A relaunch after VRChat crashed on this PC. The agent starts it with the arguments the
+    // crashed game was started with, which it read from that game's process and kept on the PC
+    // (the original's GetRelaunchArguments), in place of its launch arguments and of desktop_mode:
+    // so the relaunch comes back in the same VRChat profile (--profile) and does not open another
+    // account. Still only a flag: the server sends no arguments.
     bool after_crash = 4;
 }
 
@@ -986,8 +997,9 @@ message ServerEvent {
     }
 }
 
-// A notification the server decided the account's open pages show or speak: the browser and
-// text-to-speech channels of the notification router. The page renders it and decides nothing.
+// A notification the server decided the account's open pages show, speak or sound the alarm for:
+// the browser, text-to-speech and alarm channels of the notification router. The page renders it
+// and decides nothing.
 message BrowserNotification {
     string account_id = 1;
     // The original's entry type (OnPlayerJoined, invite, group.queueReady, ...).
@@ -1000,8 +1012,13 @@ message BrowserNotification {
     bool toast = 6;
     // Not empty: speak this line.
     string speech = 7;
-    // Play the chime of a queued instance being ready.
+    // Play the notification alarm (the original's playNotyAlarm, once the queue ready chime only).
     bool chime = 8;
+    // With chime: how loud, 0 to 100.
+    uint32 alarm_volume = 9;
+    // With chime: the name of the sound the account chose, which the page plays when its browser
+    // keeps a file for it. Empty, or no such file: the default chime.
+    string alarm_sound = 10;
 }
 
 // The PC's Photon lobby changed: pages showing it fetch it again. Notys carries what the original

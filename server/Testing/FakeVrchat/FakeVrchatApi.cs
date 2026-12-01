@@ -58,6 +58,8 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
     private readonly List<FakeFavoriteGroup> _favoriteGroups = [];
     private readonly List<JsonObject> _playerModerations = [];
     private readonly List<JsonObject> _userNotes = [];
+    private readonly List<JsonObject> _contentShelves = [];
+    private readonly Dictionary<string, List<JsonObject>> _shelfContent = new(StringComparer.Ordinal);
     private int _ids;
 
     public FakeVrchatApi(TimeProvider? time = null) => Time = time ?? TimeProvider.System;
@@ -164,6 +166,13 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
         return avatar;
     }
 
+    /// <summary>The avatar is deleted on VRChat: gone from the lists, and 404 by its id.</summary>
+    public FakeVrchatApi RemoveAvatar(string id)
+    {
+        lock (_gate) _avatars.Remove(id);
+        return this;
+    }
+
     public FakeGroup Group(string id, string name, Action<FakeGroup>? configure = null)
     {
         var group = new FakeGroup(id, name);
@@ -200,6 +209,40 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
         configure?.Invoke(instance);
         lock (_gate) _instances[parsed.InstanceLocation.Length > 0 ? parsed.InstanceLocation : location] = instance;
         return instance;
+    }
+
+    /// <summary>
+    /// A discover shelf: an infoPush item of type ContentShelf, as GET infoPush with discover=true
+    /// lists them and the original's Explore Instances reads them. kind is the content source's
+    /// ("instanceDiscover" for instances; anything else is a shelf of calendar events there).
+    /// </summary>
+    public JsonObject ContentShelf(string id, string title, string kind = "instanceDiscover", int priority = 0, int? pageSize = null, bool enabled = true, string? subtitle = null)
+    {
+        var source = new JsonObject { ["kind"] = kind };
+        if (pageSize is { } size) source["pagination"] = new JsonObject { ["pageSize"] = size };
+        var shelf = new JsonObject
+        {
+            ["id"] = id,
+            ["type"] = "ContentShelf",
+            ["isEnabled"] = enabled,
+            ["releaseStatus"] = "public",
+            ["priority"] = priority,
+            ["tags"] = new JsonArray("content-shelf", "user-all"),
+            ["data"] = new JsonObject { ["title"] = title, ["subtitle"] = subtitle, ["contentSource"] = source },
+        };
+        lock (_gate)
+        {
+            _contentShelves.Add(shelf);
+            _shelfContent.TryAdd(id, []);
+        }
+        return shelf;
+    }
+
+    /// <summary>What a shelf holds (infoPush/{id}/content), in order: instances or calendar events as VRChat sends them.</summary>
+    public FakeVrchatApi ShelfContent(string shelfId, params JsonObject[] results)
+    {
+        lock (_gate) _shelfContent[shelfId] = [.. results];
+        return this;
     }
 
     /// <summary>A version 1 notification to <see cref="Me"/> (auth/user/notifications). Pass it to the pipeline too when it should arrive live.</summary>
@@ -455,6 +498,19 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
     private static int IntQuery(FakeRequest r, string name, int fallback) =>
         int.TryParse(r.QueryValue(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
+    // infoPush/{id}/content pages by an opaque cursor, not an offset: a page is n results and the
+    // cursor of the next one, which is absent on the last page.
+    private static HttpResponseMessage CursorPage(IReadOnlyList<JsonObject> items, FakeRequest r)
+    {
+        const string prefix = "cursor_";
+        var n = IntQuery(r, "n", 5);
+        var cursor = r.QueryValue("nextCursor");
+        var offset = cursor is not null && cursor.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(cursor[prefix.Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var at) ? at : 0;
+        var page = new JsonObject { ["results"] = new JsonArray(items.Skip(offset).Take(n).Select(i => (JsonNode?)i.DeepClone()).ToArray()) };
+        if (offset + n < items.Count) page["nextCursor"] = prefix + (offset + n).ToString(CultureInfo.InvariantCulture);
+        return Ok(page);
+    }
+
     private static HttpResponseMessage Page(IEnumerable<JsonNode> items, FakeRequest r, int defaultSize)
     {
         var n = IntQuery(r, "n", defaultSize);
@@ -556,6 +612,10 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
             case ["avatars"] when r.QueryValue("user") == "me":
                 return Page(_avatars.Values.Where(a => (string?)a.Json["authorId"] == Me?.Id).Select(a => (JsonNode)a.Json), r, 50);
             // The worlds of one author, as the original's Worlds tab asks: by userId, with user=me for the account's own.
+            case ["infoPush"] when r.QueryValue("discover") == "true" && r.QueryValue("require") == "content-shelf":
+                return Ok(new JsonArray(_contentShelves.Select(shelf => shelf.DeepClone()).ToArray()));
+            case ["infoPush", var id, "content"] when _shelfContent.TryGetValue(id, out var content):
+                return CursorPage(content, r);
             case ["worlds"] when r.QueryValue("user") == "me" || (r.QueryValue("user") is null && r.QueryValue("userId") is not null):
                 {
                     var author = r.QueryValue("user") == "me" ? Me?.Id : r.QueryValue("userId");
@@ -620,6 +680,10 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
             case ("DELETE", ["favorites", var id]):
                 _favorites.RemoveAll(f => f.Id == id || f.TargetId == id);
                 return Ok(new JsonObject { ["success"] = new JsonObject { ["message"] = "OK", ["status_code"] = 200 } });
+            case ("DELETE", ["groups", var id, "transfer"]) when _groups.TryGetValue(id, out var transferred):
+                // As VRChat: the pending transfer is gone, and the group no longer names a target.
+                transferred.Json.Remove("transferTargetId");
+                return Ok(new JsonObject { ["success"] = new JsonObject { ["message"] = "Group transfer cancelled", ["status_code"] = 200 } });
             case ("PUT", ["users", var id]) when Me is not null && id == Me.Id && body is not null:
                 foreach (var (key, value) in body) Me.Json[key] = value?.DeepClone();
                 return Ok(CurrentUserJson());
@@ -636,6 +700,13 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
                 if (_avatars.TryGetValue(id, out var avatar))
                     Me.Set("currentAvatarImageUrl", (string?)avatar.Json["imageUrl"]).Set("currentAvatarThumbnailImageUrl", (string?)avatar.Json["thumbnailImageUrl"]);
                 return Ok(CurrentUserJson());
+            case ("PUT", ["avatars", var id]) when body is not null:
+                {
+                    // As VRChat: the avatar with the sent fields changed, or 404 for one it does not have.
+                    if (!_avatars.TryGetValue(id, out var saved)) return Error(HttpStatusCode.NotFound, $"Avatar {id} not found");
+                    foreach (var (key, value) in body) saved.Json[key] = value?.DeepClone();
+                    return Ok(saved.Json);
+                }
             case ("POST", ["auth", "user", "playermoderations"]) when body is not null && _users.TryGetValue((string?)body["moderated"] ?? "", out var target):
                 return Ok(PlayerModeration((string?)body["type"] ?? "block", target));
             case ("PUT", ["auth", "user", "unplayermoderate"]):

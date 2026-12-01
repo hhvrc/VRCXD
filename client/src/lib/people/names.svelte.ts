@@ -11,7 +11,9 @@ class NameCache {
 
 	constructor(
 		private readonly path: string,
-		private readonly field = 'name'
+		private readonly field = 'name',
+		/** Where its picture is, first one that is set: a world's thumbnail, a group's icon, a user's icon or avatar. */
+		private readonly imageFields: readonly string[] = ['thumbnailImageUrl']
 	) {}
 
 	get(id: string | null | undefined): string | undefined {
@@ -21,7 +23,7 @@ class NameCache {
 		return known;
 	}
 
-	/** The thumbnail that came with the name, for a heading that shows the world's picture beside it. */
+	/** The picture that came with the name: a heading's world thumbnail, and the group icon or creator's picture in an instance's row. */
 	image(id: string | null | undefined): string | undefined {
 		if (!id) return undefined;
 		const known = this.#images.get(id);
@@ -52,7 +54,8 @@ class NameCache {
 		try {
 			const found = await api.get<Record<string, string>>(url).catch(() => api.get<Record<string, string>>(url, { refresh: true, account: vrchatAuth.ownerUserId }));
 			if (found[this.field]) this.#names.set(id, found[this.field]);
-			if (found.thumbnailImageUrl) this.#images.set(id, found.thumbnailImageUrl);
+			const image = this.imageFields.map((field) => found[field]).find(Boolean);
+			if (image) this.#images.set(id, image);
 		} catch {
 			// Unknown to VRChat too. Whoever asked keeps showing the id.
 		}
@@ -60,5 +63,5 @@ class NameCache {
 }
 
 export const worldNames = new NameCache('worlds');
-export const groupNames = new NameCache('groups');
-export const userNames = new NameCache('users', 'displayName');
+export const groupNames = new NameCache('groups', 'name', ['iconUrl']);
+export const userNames = new NameCache('users', 'displayName', ['userIcon', 'currentAvatarThumbnailImageUrl']);

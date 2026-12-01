@@ -65,12 +65,12 @@ export type CreateInstanceBody = {
 };
 
 /**
- * What the server's create endpoint is sent. canAgeGate is the group's age-gated create permission for
- * a group instance; for any other instance the server checks the account is 18+ verified.
+ * What the server's create endpoint is sent. canAgeGate is the group's age-gated create permission;
+ * only a group instance can be age gated, as the original's createNewInstance.
  */
 export function createInstanceBody(worldId: string, choices: InstanceChoices, extra: { roleIds?: string[]; canAgeGate?: boolean } = {}): CreateInstanceBody {
 	const type = TYPE_FOR_ACCESS[choices.accessType] ?? 'public';
-	const canAgeGate = extra.canAgeGate ?? type !== 'group';
+	const canAgeGate = type === 'group' && !!extra.canAgeGate;
 	return {
 		worldId,
 		type,

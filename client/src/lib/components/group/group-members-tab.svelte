@@ -7,6 +7,7 @@
 	import Download from '@lucide/svelte/icons/download';
 	import Eye from '@lucide/svelte/icons/eye';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
+	import Pause from '@lucide/svelte/icons/pause';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCcw from '@lucide/svelte/icons/refresh-ccw';
 	import Tag from '@lucide/svelte/icons/tag';
@@ -20,6 +21,7 @@
 	import { imageSrc, userHref } from '#lib/api/links.js';
 	import { ROW, PERSON_NAME, TAB_PANE } from '#lib/details.js';
 	import { downloadJson, hasGroupPermission, mergeGroupMemberSearchResults, type Group, type GroupMember } from '#lib/groups/group-dialog.svelte.js';
+	import { MemberLoadAll } from '#lib/groups/member-load-all.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -66,8 +68,21 @@
 	const memberImage = (m: GroupMember) => m.user?.iconUrl || m.user?.thumbnailUrl || m.user?.currentAvatarThumbnailImageUrl || m.user?.currentAvatarImageUrl; // The original's userImage order.
 	const roleText = (ids: string[] = []) => ids.map((id) => roleNames.get(id)).filter((name) => !!name).join(', ');
 
+	// loadAllGroupMembers and its Pause: every page a second apart, the refresh button a pause
+	// while it runs, and the next press going on from the page it stopped at.
+	const loadAll = new MemberLoadAll({
+		isLoading: () => loading,
+		setLoading: (value) => (loading = value),
+		isDone: () => done,
+		isOpen: () => alive,
+		restart: () => reload(),
+		loadMore: () => loadMore()
+	});
+
 	/** getGroupDialogGroupMembers: start over, the account first when it is a member and no role is picked. */
 	export async function reload() {
+		// Starting over (a sort, a filter, a refresh) ends a running load of every page.
+		loadAll.reset();
 		members = [];
 		done = false;
 		offset = 0;
@@ -108,18 +123,6 @@
 			error = ApiError.from(err).message;
 		} finally {
 			loading = false;
-		}
-	}
-
-	/** loadAllGroupMembers: every page, a second apart. */
-	async function loadAll() {
-		if (loading) return;
-		await reload();
-		while (alive && !done) {
-			loading = true;
-			await wait(1000);
-			loading = false;
-			await loadMore();
 		}
 	}
 
@@ -183,6 +186,7 @@
 		reload();
 		return () => {
 			alive = false;
+			loadAll.reset();
 			clearTimeout(searchTimer);
 		};
 	});
@@ -220,8 +224,8 @@
 			<span class="text-base font-bold">{m.dialog_group_members_friends_only()}</span>
 		{/if}
 		<div class="mt-2 flex flex-wrap items-center gap-y-2">
-			<Button class="size-6 rounded-full" variant="ghost" size="icon-sm" aria-label="Load all members" onclick={loadAll}>
-				{#if loading}<Spinner />{:else}<RefreshCcw />{/if}
+			<Button class="size-6 rounded-full" variant="ghost" size="icon-sm" aria-label={loadAll.active ? 'Pause' : 'Load all members'} onclick={() => (loadAll.active ? loadAll.stop() : loadAll.start())}>
+				{#if loadAll.active}<Pause class="size-4" />{:else if loading}<Spinner />{:else}<RefreshCcw />{/if}
 			</Button>
 			<Button class="ml-1.5 size-6 rounded-full" variant="ghost" size="icon-sm" aria-label="Download members" onclick={() => downloadJson(`${group.id}_members`, members)}><Download class="size-4" /></Button>
 			<span class="mx-1.5 text-sm">{search.length ? results.length : members.length}/{group.memberCount ?? ''}</span>

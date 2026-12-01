@@ -57,8 +57,10 @@ public interface IGameLogIngestor
     /// <summary>
     /// Keeps the PC's game session times: a start when VRChat is seen running, and the finished session
     /// when it stops (at <paramref name="at"/>, or the last log line when it stopped unseen).
+    /// <paramref name="noVr"/>: the running VRChat's process was started with --no-vr, which marks the
+    /// PC's game as desktop mode as the log's desktop-mode entry does (the original's AppendDesktopMode).
     /// </summary>
-    Task GameStateAsync(GameLogSession session, bool running, DateTimeOffset at, CancellationToken ct);
+    Task GameStateAsync(GameLogSession session, bool running, DateTimeOffset at, CancellationToken ct, bool noVr = false);
 }
 
 /// <summary>
@@ -715,7 +717,7 @@ public sealed class GameLogIngestor(
         return new GameLogBatchResult(accepted, actions);
     }
 
-    public async Task GameStateAsync(GameLogSession session, bool running, DateTimeOffset at, CancellationToken ct)
+    public async Task GameStateAsync(GameLogSession session, bool running, DateTimeOffset at, CancellationToken ct, bool noVr = false)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var row = await db.GameLogClients.FindAsync([session.ClientId], ct);
@@ -724,6 +726,10 @@ public sealed class GameLogIngestor(
         {
             // A reconnect while it keeps running keeps the start it had.
             row.GameStartedAt ??= at;
+            // The original's OnProcessStateChanged appends a desktop-mode entry when the running game has
+            // --no-vr, for when it started after the log's "VR Disabled" line. Only ever sets it: a game
+            // without the argument may still be in desktop mode by its log, and openvr-init clears it.
+            if (noVr) row.GameNoVr = true;
         }
         else if (row.GameStartedAt is { } started)
         {

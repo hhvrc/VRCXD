@@ -79,10 +79,18 @@ public sealed class FakeDesktop : LiveSocket
         await PingAsync();
     }
 
-    /// <summary>Reports the game state as the agent does: SteamVR too, and on a stop whether VRChat quit on its own.</summary>
-    public async Task GameStateAsync(bool running, bool steamVrRunning = false, bool? closedGracefully = null)
+    /// <summary>
+    /// Reports the game state as the agent does: SteamVR too, on a stop whether VRChat quit on its own, and
+    /// what the game's process was started with (<paramref name="launchArguments"/>; --no-vr among them is
+    /// reported as the agent reports it).
+    /// </summary>
+    public async Task GameStateAsync(bool running, bool steamVrRunning = false, bool? closedGracefully = null, string launchArguments = "")
     {
-        var state = new GameState { Running = running, SteamvrRunning = steamVrRunning };
+        var state = new GameState
+        {
+            Running = running, SteamvrRunning = steamVrRunning, LaunchArguments = launchArguments,
+            NoVr = running && launchArguments.Split(' ').Contains("--no-vr"),
+        };
         if (closedGracefully is { } graceful) state.ClosedGracefully = graceful;
         await SendAsync(new ClientMessage { GameState = state });
         await PingAsync();

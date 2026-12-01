@@ -2,7 +2,9 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import CalendarEventDetails from '#lib/components/tools/calendar-event-details.svelte';
-	import { groupHref, vrchatUrl } from '#lib/api/links.js';
+	import { groupHref, imageSrc, vrchatUrl } from '#lib/api/links.js';
+	import { eventBanner } from '#lib/nav/calendar-event-banner.js';
+	import { cn } from '#lib/utils.js';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import Repeat from '@lucide/svelte/icons/repeat';
@@ -15,7 +17,8 @@
 	import type { CalendarEvent, CalendarGroup } from '#lib/nav/tools.js';
 
 	// The original's GroupCalendarEventCard and GroupCalendarEventDetails: banner, title, time and
-	// access, share and follow buttons, and the details on hover.
+	// access, share and follow buttons, and the details on hover. An event with no banner shows its
+	// group's icon when it came with one (upstream 0ab47294).
 
 	let {
 		event,
@@ -24,7 +27,8 @@
 		isFollowing = false,
 		onfollow,
 		onmessage,
-		onedit
+		onedit,
+		class: className = ''
 	}: {
 		event: CalendarEvent;
 		group?: CalendarGroup;
@@ -34,10 +38,12 @@
 		onmessage: (message: string) => void;
 		/** Shown only with group-calendar-manage in the event's group, as the original's canManageEvent. */
 		onedit?: (event: CalendarEvent) => void;
+		/** For a card that fills its grid column (Explore Instances' events) instead of the fixed width. */
+		class?: string;
 	} = $props();
 
 	let bannerError = $state(false);
-	const bannerUrl = $derived(event.imageUrl || group?.bannerUrl || '');
+	const banner = $derived(eventBanner(event, group, bannerError));
 	const capitalize = (text: string | null) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : '');
 	const time = $derived(
 		mode === 'timeline'
@@ -55,11 +61,17 @@
 	<HoverCard.Trigger>
 		{#snippet child({ props })}
 			<div {...props}>
-				<Card.Root class="group relative w-56 gap-0 overflow-hidden p-0 hover:bg-accent hover:shadow-sm">
-					{#if bannerUrl && !bannerError}
-						<ViewableImage src={bannerUrl} imageClass="h-24 w-full object-cover" onerror={() => (bannerError = true)} />
+				<Card.Root class={cn('group relative w-56 gap-0 overflow-hidden p-0 hover:bg-accent hover:shadow-sm', className)}>
+					{#if banner.kind === 'banner'}
+						<ViewableImage src={banner.url} imageClass="h-24 w-full object-cover" onerror={() => (bannerError = true)} />
 					{:else}
-						<div class="flex h-24 items-center justify-center bg-muted"><ImageIcon class="size-6 text-muted-foreground" /></div>
+						<div class="flex h-24 min-h-16 items-center justify-center bg-muted">
+							{#if banner.kind === 'owner-icon'}
+								<img src={imageSrc(banner.url)} alt="" loading="lazy" class="size-14 rounded-lg object-cover opacity-80" />
+							{:else}
+								<ImageIcon class="size-6 text-muted-foreground" />
+							{/if}
+						</div>
 					{/if}
 					<div class="flex flex-col gap-1 p-2 text-xs">
 						{#if mode === 'timeline'}<a class="block truncate text-muted-foreground hover:underline" href={groupHref(event.ownerId)}>{group?.name}</a>{/if}

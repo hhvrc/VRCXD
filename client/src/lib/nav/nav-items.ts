@@ -20,6 +20,7 @@ export const navTop: NavItem[] = [
 	{ key: 'friends-locations', icon: 'ri-user-location-line', label: 'Friends Map' },
 	{ key: 'game-log', icon: 'ri-history-line', get label() { return m.nav_tooltip_game_log(); } },
 	{ key: 'player-list', icon: 'ri-group-3-line', get label() { return m.nav_tooltip_player_list(); } },
+	{ key: 'explore-instances', icon: 'ri-planet-line', get label() { return m.nav_tooltip_explore_instances(); } },
 	{ key: 'search', icon: 'ri-search-line', get label() { return m.nav_tooltip_search(); } }
 ];
 

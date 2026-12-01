@@ -15,6 +15,7 @@
 	import GroupPostMeta from '#lib/components/group/group-post-meta.svelte';
 	import InstanceActions from '#lib/components/instance/instance-actions.svelte';
 	import InstanceInfo from '#lib/components/instance/instance-info.svelte';
+	import InstanceUserList from '#lib/components/instance/instance-user-list.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import CalendarEventCard from '#lib/components/tools/calendar-event-card.svelte';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
@@ -69,7 +70,7 @@
 </script>
 
 {#snippet eventCards(list: GroupEvent[], height: string)}
-	<div class="flex flex-wrap gap-4 overflow-x-hidden overflow-y-auto py-2.5 {height}">
+	<div class="flex flex-wrap gap-4 overflow-x-hidden overflow-y-auto py-2.5 pr-2.5 {height}">
 		{#each list as event (event.id)}
 			<CalendarEventCard {event} group={group ? { name: group.name, bannerUrl: group.bannerUrl } : undefined} mode="grid" isFollowing={!!event.userInterest?.isFollowing} onfollow={(e) => onfollow(e as GroupEvent)} onmessage={(item) => toast.success(item)} onedit={canManageCalendar ? () => groupEventEdit.showEdit(event, group) : undefined} />
 		{/each}
@@ -79,22 +80,25 @@
 {#if shownRooms.length}
 	<SectionCard title={m.dialog_group_info_instances()} class="{CARD} mb-2.5">
 		{#each shownRooms as room (room.location)}
-			<div class="mb-4 flex flex-col gap-2">
-				<div class="flex flex-wrap items-center gap-2 overflow-hidden whitespace-nowrap">
-					<Location location={room.location} hint={room.world?.name ?? ''} excludeGroupName class="rounded-full border px-2 py-0.5 text-sm text-muted-foreground" />
+			<!-- The original's row (upstream c81158dc): the location as plain text, with no pill around it,
+			     then the info, which now holds the closed warning, then the buttons. The info is drawn
+			     before the buttons whichever the markup's order (-order-1). -->
+			<div class="py-1 first:pt-0 last:pb-0">
+				<div class="flex items-center gap-2">
+					<Location location={room.location} hint={room.world?.name ?? ''} excludeGroupName excludeClosedWarning class="-order-2 min-w-0 flex-1 text-sm text-muted-foreground" />
 					<InstanceActions location={room.location} friendIds={new Set(friendsIn(room.location).map((f) => f.userId))} class="text-sm" />
-					<InstanceInfo location={room.location} friendCount={friendsIn(room.location).length} showRefresh />
-					{#if room.memberCount}<span class="text-sm text-muted-foreground">({room.memberCount})</span>{/if}
+					<InstanceInfo class="-order-1 shrink-0 flex-row-reverse" location={room.location} friendCount={friendsIn(room.location).length} showRefresh />
+					{#if room.memberCount}<span class="-order-1 shrink-0 text-sm text-muted-foreground">({room.memberCount})</span>{/if}
 				</div>
 				{#if friendsIn(room.location).length || (sidebarData.me && room.location === ownLocation)}
-					<div class="flex flex-wrap items-start overflow-auto" style="max-height: 150px">
+					<InstanceUserList class="mt-0.5 max-h-37.5 overflow-auto">
 						{#if sidebarData.me && room.location === ownLocation}
-							<PersonRow userId={sidebarData.me.id} name={sidebarData.me.displayName} image={sidebarData.me.imageUrl} />
+							<PersonRow fill userId={sidebarData.me.id} name={sidebarData.me.displayName} image={sidebarData.me.imageUrl} />
 						{/if}
 						{#each friendsIn(room.location) as friend (friend.userId)}
-							<PersonRow userId={friend.userId} name={friend.displayName} image={friend.thumbnailImageUrl} {friend} timed />
+							<PersonRow fill userId={friend.userId} name={friend.displayName} image={friend.thumbnailImageUrl} {friend} timed />
 						{/each}
-					</div>
+					</InstanceUserList>
 				{/if}
 			</div>
 		{/each}

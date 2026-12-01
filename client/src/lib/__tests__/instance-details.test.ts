@@ -22,6 +22,12 @@ describe('instanceLanguageList', () => {
         ]);
     });
 
+    test('leaves out mul, which names no language, from the spoken and the creator languages', () => {
+        const list = instanceLanguageList({ languages: ['mul', 'en'], languagesIso639: ['mul', 'eng'], languageRatio: { mul: 0.5, en: 0.5 }, creationLanguages: ['mul', 'eng'] }, nameOf);
+        expect(list.map((l) => l.code)).toEqual(['en']);
+        expect(list[0]).toMatchObject({ key: 'eng', percent: 50, isCreationLanguage: true });
+    });
+
     test('creator languages alone are listed when VRChat reports none spoken', () => {
         expect(instanceLanguageList({ creationLanguages: ['jpn'] }, nameOf)).toEqual([{ code: 'jpn', key: 'jpn', name: 'Japanese', percent: null, isCreationLanguage: true }]);
         expect(instanceLanguageList(undefined, nameOf)).toEqual([]);

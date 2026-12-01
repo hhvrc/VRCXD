@@ -162,7 +162,7 @@ public sealed class InstanceTests
     }
 
     [Test]
-    public async Task An_age_verified_account_can_age_gate_its_own_instance()
+    public async Task An_age_verified_account_cannot_age_gate_an_instance_that_is_not_a_groups()
     {
         FakeCreated();
         using var client = await LoginAsync();
@@ -171,8 +171,9 @@ public sealed class InstanceTests
         var response = await client.PostAsJsonAsync($"/1/accounts/{Account}/instances", new { worldId = World, type = "private", canRequestInvite = true, region = "us", queueEnabled = false, ageGate = true });
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        // The original's createNewInstance asks for the age gate on a group's instance only.
         var sent = await SentAsync("POST instances");
-        await Assert.That(sent.GetProperty("ageGate").GetBoolean()).IsTrue();
+        await Assert.That(sent.TryGetProperty("ageGate", out _)).IsFalse();
     }
 
     [Test]

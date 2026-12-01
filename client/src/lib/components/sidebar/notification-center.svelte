@@ -8,6 +8,7 @@
 	import Mail from '@lucide/svelte/icons/mail';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
 	import Send from '@lucide/svelte/icons/send';
+	import ShieldUser from '@lucide/svelte/icons/shield-user';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import Users from '@lucide/svelte/icons/users';
@@ -31,7 +32,8 @@
 	import { canInvite, desktop } from '#lib/instances/instance-launch.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
-	import { canDecline, detailsOf, fromNow, isNotificationExpired, linkHref, notificationLabel, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
+	import { canDecline, canOpenModeration, detailsOf, fromNow, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
+	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
@@ -96,6 +98,12 @@
 		if (n.senderUserId?.startsWith('grp_') || isGroupNotice(n)) return d.imageUrl || n.imageUrl || null;
 		const friend = sidebarData.friends.find((f) => f.userId === n.senderUserId);
 		return friend?.thumbnailImageUrl ?? null;
+	}
+
+	/** The original's Open moderation on a join request: the group's tool on Invites > Join. */
+	function openModeration(n: Notification) {
+		center.open = false;
+		showGroupMemberModeration(notificationGroupId(n), '', 'join');
 	}
 
 	function openSender(n: Notification) {
@@ -236,6 +244,7 @@
 								{/each}
 								{#if canDecline(n)}{@render action(m.view_notification_actions_decline(), () => (shiftKey.held ? act(() => api.post(path(n, '/hide'), {})) : decline(n)), X, true)}{/if}
 							{/if}
+							{#if canOpenModeration(n)}{@render action(m.view_notification_actions_open_moderation(), () => openModeration(n), ShieldUser)}{/if}
 							{#if n.type !== 'friendRequest' && n.type !== 'ignoredFriendRequest'}{@render action(m.view_notification_actions_delete_log(), () => removeLog(n), Trash2, true)}{/if}
 						</div>
 					</div>

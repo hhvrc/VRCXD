@@ -74,6 +74,7 @@ public sealed class ArchitectureTests
     [Arguments(typeof(VRCX.API.Controller.Avatars.AccountAvatarsController))]
     [Arguments(typeof(VRCX.API.Controller.Instances.AccountInstancesController))]
     [Arguments(typeof(VRCX.API.Controller.Search.AccountSearchController))]
+    [Arguments(typeof(VRCX.API.Controller.Explore.AccountExploreController))]
     [Arguments(typeof(VRCX.API.Controller.Tools.AccountToolsController))]
     [Arguments(typeof(VRCX.API.Controller.Profile.AccountProfileController))]
     [Arguments(typeof(VRCX.API.Controller.Users.AccountUsersController))]

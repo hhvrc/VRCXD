@@ -224,6 +224,9 @@ public sealed class QueryCountTests
 
         await Assert.That(routed.Count(r => r.Kind == "OnPlayerJoined" && r.Channels.Contains("desktop") && r.Channels.Contains("wrist") && r.Channels.Contains("webhook"))).IsEqualTo(players);
         await Assert.That(trips).IsLessThanOrEqualTo(MaxNotificationBatchTrips).Because(app.Sql.Describe());
+        // The alarm column is on for joins too: it is decided from the same reads, and the whole
+        // burst sounds it once (playNotyAlarm's two seconds).
+        await Assert.That(routed.Count(r => r.Channels.Contains("alarm"))).IsEqualTo(1);
         // And VRChat is not asked about any of them.
         await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(callsBefore);
     }

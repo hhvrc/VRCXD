@@ -19,6 +19,7 @@
 	import OpenSourceNoticeDialog from '#lib/components/settings/open-source-notice-dialog.svelte';
 	import VrchatConfigDialog from '#lib/components/tools/vrchat-config-dialog.svelte';
 	import FeedFiltersDialog from '#lib/components/settings/feed-filters-dialog.svelte';
+	import { ALARM_SOUND_ACCEPT } from '#lib/notifications/alarm-sound.js';
 	import NotificationPositionDialog from '#lib/components/settings/notification-position-dialog.svelte';
 	import { PHOTON_EVENT_TYPES } from '#lib/photon/photon.svelte.js';
 	import TranslationApiDialog from '#lib/components/settings/translation-api-dialog.svelte';
@@ -30,6 +31,7 @@
 	import Languages from '@lucide/svelte/icons/languages';
 	import { translation } from '#lib/settings/translation.svelte.js';
 	import Play from '@lucide/svelte/icons/play';
+	import Square from '@lucide/svelte/icons/square';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { DESKTOP_CONDITIONS, DO_NOT_DISTURB_DURATIONS, doNotDisturbChoice, TTS_CONDITIONS, type DoNotDisturbDuration } from '#lib/notifications/noty.js';
@@ -70,7 +72,25 @@
 	let ossOpen = $state(false);
 	let vrchatConfigOpen = $state(false);
 	// The Notifications tab: the filters dialog, the TTS test line, and whether the browser lets notifications show.
-	let feedFiltersMode = $state<'' | 'noty' | 'wrist'>('');
+	let feedFiltersMode = $state<'' | 'noty' | 'wrist' | 'alarm'>('');
+	let alarmSoundInput = $state<HTMLInputElement>();
+	// The original shows the path's file name, or "Default chime". The file is kept in the browser
+	// it was chosen in, so the name also says whether this is that browser.
+	const alarmSoundLabel = $derived.by(() => {
+		const name = notySettings.notificationAlarmSound;
+		if (!name) return m.view_settings_notifications_notifications_notification_alarm_sound_default();
+		return notySettings.alarmSoundKept !== null
+			? m.view_settings_notifications_notifications_notification_alarm_sound_kept({ name })
+			: m.view_settings_notifications_notifications_notification_alarm_sound_missing({ name });
+	});
+
+	function pickAlarmSound(event: Event & { currentTarget: HTMLInputElement }) {
+		const input = event.currentTarget;
+		const file = input.files?.[0];
+		// Emptied so choosing the same file again is a change too.
+		input.value = '';
+		if (file) void notySettings.chooseAlarmSound(file);
+	}
 	let translationOpen = $state(false);
 	// The Advanced tab's Database group: the original's table sizes, from the server, on Refresh.
 	const TABLE_SIZE_ROWS = [
@@ -514,8 +534,29 @@
 			<div class="flex flex-col gap-10 py-2">
 				<SettingsGroup title={m.view_settings_category_notifications()}>
 					{#snippet description()}<span class={sidebarData.me?.status === 'busy' && notySettings.settings.dnd.followStatus ? 'text-destructive' : ''}>{m.view_settings_notifications_notifications_busy_warning()}</span>{/snippet}
-					<SettingsItem label={m.dialog_shared_feed_filters_notification()}>
+					<SettingsItem label={m.dialog_shared_feed_filters_notification()} description={m.view_settings_notifications_notifications_notification_filter_description()}>
 						<Button size="sm" variant="outline" onclick={() => (feedFiltersMode = 'noty')}>{m.dialog_shared_feed_filters_notification()}</Button>
+					</SettingsItem>
+					<SettingsItem label={m.view_settings_notifications_notifications_notification_alarm()} description={m.view_settings_notifications_notifications_notification_alarm_description()}>
+						<Button size="sm" variant="outline" onclick={() => (feedFiltersMode = 'alarm')}>{m.view_settings_notifications_notifications_notification_alarm()}</Button>
+					</SettingsItem>
+					<SettingsItem label={m.view_settings_notifications_notifications_notification_alarm_sound()} description={alarmSoundLabel}>
+						<!-- The original opens the PC's file dialog through its bridge; a page has the browser's own picker, and keeps the file it gives in this browser. -->
+						<input bind:this={alarmSoundInput} type="file" class="hidden" accept={ALARM_SOUND_ACCEPT} onchange={pickAlarmSound} />
+						<Button size="sm" variant="outline" disabled={!notySettings.loaded} onclick={() => alarmSoundInput?.click()}>{m.view_settings_notifications_notifications_notification_alarm_sound_browse()}</Button>
+						{#if notySettings.notificationAlarmSound}
+							<Button size="sm" variant="outline" onclick={() => notySettings.clearAlarmSound()}>{m.view_settings_notifications_notifications_notification_alarm_sound_reset()}</Button>
+						{/if}
+						{#if notySettings.alarmPlaying}
+							<Button size="sm" variant="outline" onclick={() => notySettings.stopAlarm()}><Square />{m.view_settings_notifications_notifications_notification_alarm_sound_stop()}</Button>
+						{:else}
+							<Button size="sm" variant="outline" onclick={() => notySettings.previewAlarm()}><Play />{m.view_settings_notifications_notifications_notification_alarm_sound_preview()}</Button>
+						{/if}
+					</SettingsItem>
+					<SettingsItem label={m.view_settings_notifications_notifications_notification_alarm_volume()}>
+						<div class="w-75 max-w-full pt-1">
+							<Slider type="single" value={notySettings.notificationAlarmVolume} min={0} max={100} step={1} disabled={!notySettings.loaded} onValueChange={(v) => notySettings.setNotificationAlarmVolume(v)} />
+						</div>
 					</SettingsItem>
 					<SettingsItem label={m.view_settings_notifications_notifications_test_notification()}>
 						<Button size="sm" variant="outline" onclick={testNotification}><Play />{m.view_settings_notifications_notifications_test_notification()}</Button>
@@ -561,9 +602,6 @@
 					</SettingsItem>
 					<SettingsItem label={m.view_settings_notifications_notifications_desktop_notifications_desktop_notification_while_afk()} toggle>
 						<Switch checked={notySettings.afkDesktopToast} aria-label={m.view_settings_notifications_notifications_desktop_notifications_desktop_notification_while_afk()} onCheckedChange={(v) => notySettings.setAfkDesktopToast(v)} />
-					</SettingsItem>
-					<SettingsItem label={m.view_settings_notifications_notifications_desktop_notifications_queue_ready_alarm()} description={m.view_settings_notifications_notifications_desktop_notifications_queue_ready_alarm_description()} toggle>
-						<Switch checked={notySettings.queueReadyAlarm} aria-label={m.view_settings_notifications_notifications_desktop_notifications_queue_ready_alarm()} onCheckedChange={(v) => notySettings.setQueueReadyAlarm(v)} />
 					</SettingsItem>
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_notifications_notifications_text_to_speech_header()}>

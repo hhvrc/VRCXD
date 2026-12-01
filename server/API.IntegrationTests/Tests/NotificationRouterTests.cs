@@ -36,9 +36,10 @@ public sealed class NotificationRouterTests
         await VrcxScenario.EnsureSuccessAsync(response, "save notification settings");
     }
 
+    /// <summary>The kind's scope in the channels named, or in every channel but the alarm, which only sounds where a test asks for it.</summary>
     private static void Scope(JsonObject settings, string kind, string scope, params string[] channels)
     {
-        foreach (var channel in channels.Length > 0 ? channels : NotificationChannels.All)
+        foreach (var channel in channels.Length > 0 ? channels : NotificationChannels.All.Where(c => c != NotificationChannels.Alarm))
             if (settings["channels"]![channel]!.AsObject().ContainsKey(kind)) settings["channels"]![channel]![kind] = scope;
     }
 
@@ -566,23 +567,220 @@ public sealed class NotificationRouterTests
     }
 
     [Test]
-    public async Task A_queued_instance_being_ready_chimes_in_the_page_when_the_alarm_is_on()
+    public async Task The_alarm_sounds_in_an_open_page_for_the_kinds_its_filter_picks()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await LoginAsync(app);
+        // Every row of the alarm filter is Off until picked, as the original's defaults.
+        var alarm = (await SettingsAsync(app))["settings"]!["channels"]!["alarm"]!.AsObject();
+        await Assert.That(alarm.Select(row => row.Value!.GetValue<string>()).Distinct().ToArray()).IsEquivalentTo(new[] { "Off" });
+        await SaveAsync(app, s =>
+        {
+            // Nothing else is to show a queued instance being ready: the alarm column decides alone.
+            Scope(s, "group.queueReady", "Off");
+            Scope(s, "group.queueReady", "On", "alarm");
+            Scope(s, "invite", "Friends");
+            s["browserToast"] = "Always";
+            s["notificationAlarmVolume"] = 40;
+            s["notificationAlarmSound"] = "ding.mp3";
+        });
+        await using var live = await app.ConnectLiveAsync();
+        var callsBefore = app.Vrchat.Calls.Count;
+
+        await app.Pipeline.NotificationAsync(app.Vrchat.Notification("group.queueReady", alice, n => n.Message("Your instance is ready")));
+        var routed = await app.Jobs.NotificationsAsync();
+
+        var sounded = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "group.queueReady");
+        await Assert.That((sounded.Chime, sounded.Toast, sounded.Speech)).IsEqualTo((true, false, ""));
+        await Assert.That((sounded.AlarmVolume, sounded.AlarmSound)).IsEqualTo((40u, "ding.mp3"));
+        await Assert.That(routed.Single().Channels.ToArray()).IsEquivalentTo(new[] { "alarm" });
+
+        // A kind the alarm filter leaves Off is toasted without it.
+        await app.Pipeline.NotificationAsync(app.Vrchat.Notification("invite", alice, n => n.Message("come over")));
+        await app.Jobs.NotificationsAsync();
+        var toasted = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "invite");
+        await Assert.That((toasted.Toast, toasted.Chime, toasted.AlarmVolume, toasted.AlarmSound)).IsEqualTo((true, false, 0u, ""));
+        // The Send Test Notification button does not sound it either, and VRChat was asked nothing.
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "Event", "On", "alarm");
+            s["browserToast"] = "Always";
+        });
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(Path(app, "/test"), null), "test notification");
+        var test = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "Event");
+        await Assert.That((test.Toast, test.Chime)).IsEqualTo((true, false));
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(callsBefore);
+    }
+
+    [Test]
+    public async Task The_alarm_sounds_once_in_two_seconds_however_many_notifications_come()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        var bob = app.Vrchat.Friend("usr_bob", "Bob");
+        await LoginAsync(app);
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "invite", "Off");
+            Scope(s, "invite", "Friends", "alarm");
+        });
+        await using var live = await app.ConnectLiveAsync();
+        int Sounded() => live.All<BrowserNotification>().Count(n => n.Chime);
+
+        // Two in one batch: the second is within two seconds of the first.
+        await app.Pipeline.NotificationAsync(app.Vrchat.Notification("invite", alice, n => n.Message("one")));
+        await app.Pipeline.NotificationAsync(app.Vrchat.Notification("invite", bob, n => n.Message("two")));
+        var burst = await app.Jobs.NotificationsAsync();
+        await live.WaitForAsync<BrowserNotification>(n => n.Chime);
+        await live.PingAsync();
+        await Assert.That(burst.Count(r => r.Channels.Contains("alarm"))).IsEqualTo(1);
+        await Assert.That(Sounded()).IsEqualTo(1);
+
+        // A second later, in another batch: still quiet.
+        app.Time.Advance(TimeSpan.FromSeconds(1));
+        await app.Pipeline.NotificationAsync(app.Vrchat.Notification("invite", alice, n => n.Message("three")));
+        await Assert.That(await app.Jobs.NotificationsAsync()).IsEmpty();
+        await live.PingAsync();
+        await Assert.That(Sounded()).IsEqualTo(1);
+
+        // Two seconds after it sounded, it sounds again.
+        app.Time.Advance(TimeSpan.FromSeconds(1));
+        await app.Pipeline.NotificationAsync(app.Vrchat.Notification("invite", bob, n => n.Message("four")));
+        var later = await app.Jobs.NotificationsAsync();
+        await Assert.That(later.Single().Channels.ToArray()).IsEquivalentTo(new[] { "alarm" });
+        await live.WaitForAsync<BrowserNotification>(n => n.Chime && n.Title == "Bob");
+        await Assert.That(Sounded()).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task The_alarm_does_not_sound_for_what_is_over_a_minute_old()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "OnPlayerJoined", "Off");
+            Scope(s, "OnPlayerJoined", "Everyone", "alarm");
+        });
+        await using var pc = await ConnectPcAsync(app);
+        await using var live = await app.ConnectLiveAsync();
+        var then = app.Time.GetUtcNow().AddMinutes(-10);
+
+        // Lines from ten minutes ago, as an agent that was offline ships them.
+        await pc.SendLogAsync(GameLog.Location(Here, "The Lounge").At(then), GameLog.PlayerJoined("Old", "usr_old").At(then.AddMinutes(1)));
+        var late = await RouteAsync(app, pc);
+        await Assert.That(late.SelectMany(r => r.Channels)).DoesNotContain("alarm");
+        await live.AssertNoneAsync<BrowserNotification>();
+
+        // A join logged now is news.
+        await pc.SendLogAsync(GameLog.PlayerJoined("New", "usr_new"));
+        var fresh = await RouteAsync(app, pc);
+        await Assert.That(fresh.Single(r => r.Kind == "OnPlayerJoined").Channels.ToArray()).IsEquivalentTo(new[] { "alarm" });
+        await Assert.That((await live.WaitForAsync<BrowserNotification>()).Chime).IsTrue();
+    }
+
+    [Test]
+    public async Task The_alarm_sounds_through_a_busy_status_and_not_through_do_not_disturb()
     {
         await using var app = await VrcxScenario.StartAsync();
         var alice = app.Vrchat.Friend("usr_alice", "Alice");
         await LoginAsync(app);
         await SaveAsync(app, s =>
         {
-            s["queueReadyAlarm"] = true;
-            Scope(s, "group.queueReady", "Off");
+            Scope(s, "invite", "Friends");
+            Scope(s, "invite", "Friends", "alarm");
+            s["browserToast"] = "Always";
         });
+        await using (var db = app.CreateDbContext())
+        {
+            // The account's own status of Do Not Disturb, which the settings follow by default.
+            var me = db.Users.Single(u => u.Id == app.AccountId);
+            me.Status = "busy";
+            await db.SaveChangesAsync();
+        }
         await using var live = await app.ConnectLiveAsync();
+
+        await app.Pipeline.NotificationAsync(app.Vrchat.Notification("invite", alice, n => n.Message("one")));
+        var busy = await app.Jobs.NotificationsAsync();
+
+        // The original's playNoty shows nothing while busy; its playNotyAlarm sounds all the same.
+        var sounded = await live.WaitForAsync<BrowserNotification>();
+        await Assert.That((sounded.Chime, sounded.Toast, sounded.AlarmVolume)).IsEqualTo((true, false, 100u));
+        await Assert.That(busy.Single().Channels.Order().ToArray()).IsEquivalentTo(new[] { "alarm", "wrist" });
+
+        // Do Not Disturb turned on here is no sound at all.
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync(Path(app, "/do-not-disturb"), new { duration = "untilOff" }), "do not disturb");
+        app.Time.Advance(TimeSpan.FromSeconds(5));
+        await app.Pipeline.NotificationAsync(app.Vrchat.Notification("invite", alice, n => n.Message("two")));
+        var silenced = await app.Jobs.NotificationsAsync();
+        await Assert.That(silenced.Single().Channels.ToArray()).IsEquivalentTo(new[] { "wrist" });
+        await live.PingAsync();
+        await Assert.That(live.All<BrowserNotification>().Count()).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Settings_stored_with_the_queue_ready_alarm_switch_sound_the_alarm_for_a_queued_instance()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await LoginAsync(app);
+        await using (var db = app.CreateDbContext())
+        {
+            // As an account saved them before the alarm filter: the switch on, and no alarm column.
+            var before = NotificationKinds.Defaults() with { QueueReadyAlarm = true };
+            before.Channels.Remove("alarm");
+            foreach (var column in before.Channels.Values) column["group.queueReady"] = "Off";
+            db.Accounts.Single(a => a.UserId == app.AccountId).NotificationSettings = before;
+            await db.SaveChangesAsync();
+        }
+        await using var live = await app.ConnectLiveAsync();
+
+        var view = await SettingsAsync(app);
+        await Assert.That(view["stored"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(view["settings"]!["channels"]!["alarm"]!["group.queueReady"]!.GetValue<string>()).IsEqualTo("On");
+        await Assert.That(view["settings"]!["channels"]!["alarm"]!["invite"]!.GetValue<string>()).IsEqualTo("Off");
+        await Assert.That(view["settings"]!.AsObject().ContainsKey("queueReadyAlarm")).IsFalse();
+        await Assert.That(view["settings"]!["notificationAlarmVolume"]!.GetValue<int>()).IsEqualTo(100);
 
         await app.Pipeline.NotificationAsync(app.Vrchat.Notification("group.queueReady", alice, n => n.Message("Your instance is ready")));
         await app.Jobs.NotificationsAsync();
+        var sounded = await live.WaitForAsync<BrowserNotification>();
+        await Assert.That((sounded.Chime, sounded.Toast, sounded.Kind, sounded.AlarmSound)).IsEqualTo((true, false, "group.queueReady", ""));
 
-        // Whatever the filters say, as the original's queue ready alarm.
-        var chime = await live.WaitForAsync<BrowserNotification>();
-        await Assert.That((chime.Chime, chime.Toast, chime.Kind)).IsEqualTo((true, false, "group.queueReady"));
+        // Saved again, the row is kept as a row and can be turned off like any other.
+        await SaveAsync(app, s => Scope(s, "group.queueReady", "Off", "alarm"));
+        await Assert.That((await SettingsAsync(app))["settings"]!["channels"]!["alarm"]!["group.queueReady"]!.GetValue<string>()).IsEqualTo("Off");
+        await using (var db = app.CreateDbContext())
+            await Assert.That(db.Accounts.Single(a => a.UserId == app.AccountId).NotificationSettings!.QueueReadyAlarm).IsNull();
+    }
+
+    [Test]
+    public async Task A_browsers_queue_ready_alarm_is_imported_as_the_alarm_row_and_the_alarm_settings_are_checked()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+
+        // A browser from before the alarm filter: no alarm column, the switch on.
+        var imported = await app.Api.PostAsJsonAsync(Path(app, "/import"), new { noty = new Dictionary<string, string> { ["Online"] = "Friends" }, settings = new { queueReadyAlarm = true, notificationAlarmVolume = 30 } });
+        await VrcxScenario.EnsureSuccessAsync(imported, "import");
+        var settings = (await SettingsAsync(app))["settings"]!;
+        await Assert.That(settings["channels"]!["alarm"]!["group.queueReady"]!.GetValue<string>()).IsEqualTo("On");
+        await Assert.That(settings["channels"]!["alarm"]!["Online"]!.GetValue<string>()).IsEqualTo("Off");
+        await Assert.That((settings["notificationAlarmVolume"]!.GetValue<int>(), settings["notificationAlarmSound"]!.GetValue<string>())).IsEqualTo((30, ""));
+
+        async Task RefusedAsync(Action<JsonObject> change, string says)
+        {
+            var body = (await SettingsAsync(app))["settings"]!.AsObject();
+            change(body);
+            var response = await app.Api.PutAsync(Path(app), JsonContent.Create(body));
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+            await Assert.That((await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("detail").GetString()!).Contains(says);
+        }
+
+        await RefusedAsync(s => s["notificationAlarmVolume"] = 101, "notificationAlarmVolume");
+        await RefusedAsync(s => s["notificationAlarmSound"] = new string('a', 300), "notificationAlarmSound");
+        await RefusedAsync(s => s["channels"]!["alarm"]!["friendRequest"] = "Friends", "not a scope of friendRequest");
+        await RefusedAsync(s => s["channels"]!["alarm"]!["Location"] = "On", "not a kind of the alarm channel");
     }
 }

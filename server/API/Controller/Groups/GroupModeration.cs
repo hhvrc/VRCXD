@@ -181,7 +181,10 @@ public sealed partial class AccountGroupsController
     public Task<IActionResult> GetGroupAuditLogTypes([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => client.GetGroupAuditLogTypesAsync(groupId, cancellationToken));
 
-    /// <summary>A page of a group's audit log, optionally only some event types (comma separated).</summary>
+    /// <summary>
+    /// A page of a group's audit log, optionally only some event types and target users (both comma
+    /// separated) and only between two moments (ISO 8601).
+    /// </summary>
     /// <response code="200">The page, with whether there is a next one</response>
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/groups/{groupId}/audit-logs")]
@@ -189,6 +192,6 @@ public sealed partial class AccountGroupsController
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetGroupAuditLogs([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken, [FromQuery] string? eventTypes = null, [FromQuery] int offset = 0, [FromQuery] int n = 100) =>
-        ReadLiveAsync(accountId, client => client.GetGroupAuditLogsAsync(groupId, Math.Clamp(n, 1, 100), Math.Max(offset, 0), eventTypes, cancellationToken));
+    public Task<IActionResult> GetGroupAuditLogs([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken, [FromQuery] string? eventTypes = null, [FromQuery] string? startDate = null, [FromQuery] string? endDate = null, [FromQuery] string? targetIds = null, [FromQuery] int offset = 0, [FromQuery] int n = 100) =>
+        ReadLiveAsync(accountId, client => client.GetGroupAuditLogsAsync(groupId, Math.Clamp(n, 1, 100), Math.Max(offset, 0), eventTypes, startDate, endDate, targetIds, cancellationToken));
 }

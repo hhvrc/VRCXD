@@ -7,6 +7,8 @@ import { onLiveEvent } from '#lib/api/live.svelte.js';
 import { ownPath, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 import { hour12Setting } from '#lib/activity/charts.js';
 import { toastError } from '#lib/helpers/feedback.js';
+import { m } from '#lib/paraglide/messages.js';
+import { AlarmPlayer, browserAlarmAudio, browserAlarmChime, browserAlarmSoundStore } from '#lib/notifications/alarm-sound.js';
 import {
 	browserNotificationSettings,
 	presentation,
@@ -25,7 +27,8 @@ import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 // the overlays, the wrist feed and the webhook need no page at all. What is left here is
 //  - the settings the server decides with, read and saved over REST (the Settings page edits them),
 //  - the one-time import of the settings this browser kept before they lived on the server,
-//  - carrying out what the server sends this page: a toast, a line to speak, the queue-ready chime.
+//  - carrying out what the server sends this page: a toast, a line to speak, the alarm,
+//  - the alarm's sound: the file chosen for it is kept in this browser (alarm-sound.ts).
 // One tab carries them out: the first to take the "vrcx-noty" lock, so several open tabs do not
 // all speak.
 
@@ -33,7 +36,7 @@ const NOTIFICATION_TTS_VOICE_KEY = 'VRCX_notificationTTSVoice';
 
 /** Shown until the server's settings arrive: nothing is on, and the dialogs have no choice marked. */
 const EMPTY: NotificationSettings = {
-	channels: { desktop: {}, xsOverlay: {}, ovrToolkit: {}, overlay: {}, tts: {}, browser: {}, webhook: {}, wrist: {} },
+	channels: { desktop: {}, xsOverlay: {}, ovrToolkit: {}, overlay: {}, tts: {}, browser: {}, webhook: {}, wrist: {}, alarm: {} },
 	desktopToast: 'Never',
 	afkDesktopToast: false,
 	browserToast: 'Never',
@@ -49,7 +52,8 @@ const EMPTY: NotificationSettings = {
 	notificationOpacity: 100,
 	notificationPosition: 'topCenter',
 	overlayDark: true,
-	queueReadyAlarm: false,
+	notificationAlarmVolume: 100,
+	notificationAlarmSound: '',
 	hidePrivateFromFeed: false,
 	wrist: { background: false, hideDevices: false, minimal: true, cpuUsage: false, hideUptime: false, pcUptime: false, hour12: false },
 	dnd: { indefinite: false, until: null, endOnGameStart: false, followStatus: true }
@@ -65,6 +69,10 @@ class NotySettings {
 	/** The voice's index in speechSynthesis.getVoices(), stored as a string as the original does. It names a voice of this browser, so it stays here. */
 	ttsVoice = $state(Number(readSetting<unknown>(NOTIFICATION_TTS_VOICE_KEY, '0')) || 0);
 	voices = $state.raw<SpeechSynthesisVoice[]>([]);
+	/** The alarm is sounding (the original's isNotificationAlarmPlaying): Preview becomes Stop. */
+	alarmPlaying = $state(false);
+	/** The name of the alarm sound this browser keeps for the account, or null when it keeps none. */
+	alarmSoundKept = $state<string | null>(null);
 
 	private saving: Promise<unknown> = Promise.resolve();
 	private queued = 0;
@@ -76,7 +84,8 @@ class NotySettings {
 	get desktopToast() { return this.settings.desktopToast; }
 	get afkDesktopToast() { return this.settings.afkDesktopToast; }
 	get browserToast() { return this.settings.browserToast; }
-	get queueReadyAlarm() { return this.settings.queueReadyAlarm; }
+	get notificationAlarmVolume() { return this.settings.notificationAlarmVolume; }
+	get notificationAlarmSound() { return this.settings.notificationAlarmSound; }
 	get notificationTTS() { return this.settings.notificationTts; }
 	get notificationTTSNickName() { return this.settings.notificationTtsNickName; }
 	get overlayToast() { return this.settings.overlayToast; }
@@ -96,7 +105,12 @@ class NotySettings {
 	 */
 	async load() {
 		this.view = null;
-		if (!vrchatAuth.ownerUserId) return;
+		this.alarmSoundKept = null;
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
+		void alarm.kept(account).then((name) => {
+			if (vrchatAuth.ownerUserId === account) this.alarmSoundKept = name;
+		});
 		try {
 			let view = await api.get<NotificationSettingsView>(ownPath('/notification-settings'));
 			if (!view.stored) {
@@ -167,10 +181,54 @@ class NotySettings {
 		if (value !== 'Never') askPermission();
 	}
 
-	setQueueReadyAlarm(value: boolean) {
-		this.save({ queueReadyAlarm: value });
-		// Doubles as a preview, and the click lets the browser play sound from this tab later.
-		if (value) playQueueReadyChime();
+	/**
+	 * The original's browseNotificationAlarmSound, with the file the browser's own picker gave:
+	 * kept in this browser, and its name saved as the account's. A file that is not one of the
+	 * audio types, or over 50 MB, is refused and nothing changes.
+	 */
+	async chooseAlarmSound(file: File) {
+		const account = vrchatAuth.ownerUserId;
+		if (!account || !this.view) return;
+		try {
+			const kept = await alarm.choose(account, file);
+			if (!kept) {
+				toast.error(m.view_settings_notifications_notifications_notification_alarm_sound_invalid());
+				return;
+			}
+			this.alarmSoundKept = kept.name;
+			this.save({ notificationAlarmSound: kept.name });
+		} catch (err) {
+			// The browser would not keep it (no room, or storage is off for this site).
+			toastError(err);
+		}
+	}
+
+	/** The original's clearNotificationAlarmSound: the default chime again, here and for the account. */
+	async clearAlarmSound() {
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
+		this.alarmSoundKept = null;
+		this.save({ notificationAlarmSound: '' });
+		try {
+			await alarm.clear(account);
+		} catch (err) {
+			toastError(err);
+		}
+	}
+
+	/** The Preview button: the alarm as it would sound now. The click also lets the browser play sound from this tab later. */
+	previewAlarm() {
+		playAlarm(this.notificationAlarmVolume, this.notificationAlarmSound !== '');
+	}
+
+	stopAlarm() {
+		alarm.stop();
+	}
+
+	/** The original's setNotificationAlarmVolume: saved, and heard at once in what is sounding. */
+	setNotificationAlarmVolume(value: number) {
+		this.save({ notificationAlarmVolume: value });
+		alarm.setVolume(value);
 	}
 
 	setNotificationTTS(value: string) {
@@ -230,6 +288,13 @@ class NotySettings {
 
 export const notySettings = new NotySettings();
 
+const alarm = new AlarmPlayer({
+	store: browserAlarmSoundStore,
+	createAudio: browserAlarmAudio,
+	playChime: browserAlarmChime,
+	onPlaying: (playing) => (notySettings.alarmPlaying = playing)
+});
+
 type WristKey = 'hidePrivateFromFeed' | 'vrBackgroundEnabled' | 'hideDevicesFromFeed' | 'minimalFeed' | 'vrOverlayCpuUsage' | 'hideUptimeFromFeed' | 'pcUptimeOnFeed';
 const WRIST_FIELD = { vrBackgroundEnabled: 'background', hideDevicesFromFeed: 'hideDevices', minimalFeed: 'minimal', vrOverlayCpuUsage: 'cpuUsage', hideUptimeFromFeed: 'hideUptime', pcUptimeOnFeed: 'pcUptime' } as const;
 
@@ -250,37 +315,20 @@ export const wristFeedSettings = {
 	}
 };
 
-/** The original's playQueueReadyChime: a short two-tone chime when a queued instance is ready. */
-export function playQueueReadyChime() {
-	if (!browser || typeof AudioContext === 'undefined') return;
-	try {
-		const ctx = new AudioContext();
-		const gain = ctx.createGain();
-		gain.connect(ctx.destination);
-		[880, 1320].forEach((frequency, i) => {
-			const start = ctx.currentTime + i * 0.15;
-			const osc = ctx.createOscillator();
-			osc.frequency.value = frequency;
-			osc.connect(gain);
-			gain.gain.setValueAtTime(0.3, start);
-			gain.gain.exponentialRampToValueAtTime(0.001, start + 0.15);
-			osc.start(start);
-			osc.stop(start + 0.15);
-			if (i === 1) osc.onended = () => void ctx.close();
-		});
-	} catch (err) {
-		console.error('Failed to play the queue ready chime:', err);
-	}
+/** Carries out the sound: the file this browser keeps for the account when it has a sound of its own, else the default chime. */
+function playAlarm(volume: number, custom: boolean) {
+	if (!browser) return;
+	alarm.play(vrchatAuth.ownerUserId ?? '', volume, custom).catch((err) => console.error('Failed to play the notification alarm:', err));
 }
 
-/** Carries out one notification the server sent: the toast, the speech and the chime it asks for. */
+/** Carries out one notification the server sent: the toast, the speech and the alarm it asks for. */
 export function show(n: ShownNotification) {
 	const permission = typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
 	const p = presentation(n, permission);
 	if (p.native) new Notification(p.title, { body: p.body, icon: p.icon ? imageSrc(p.icon) : undefined, tag: `${n.kind},${n.title}` });
 	else if (p.inPage) toast(p.title, { description: p.body });
 	if (p.speech) notySettings.speak(p.speech);
-	if (p.chime) playQueueReadyChime();
+	if (p.alarm) playAlarm(p.alarm.volume, p.alarm.custom);
 }
 
 /** The original's Send Test Notification: the server sends one through the account's channels. */

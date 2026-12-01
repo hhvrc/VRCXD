@@ -13,11 +13,13 @@
 	// The original's FeedFiltersDialog: one Off/On/Favorites/Friends/Everyone choice per kind of
 	// event, saved as it changes. The original has one column for everything that pops up (noty)
 	// and one for the wrist feed; here the server keeps a column per channel, so the notification
-	// dialog picks the channel it edits, the webhook among them.
-	let { mode = $bindable('') }: { mode?: '' | 'noty' | 'wrist' } = $props();
+	// dialog picks the channel it edits, the webhook among them. The alarm mode is the original's
+	// third: the notification rows, in the alarm's own column, with its own title and reset.
+	let { mode = $bindable('') }: { mode?: '' | 'noty' | 'wrist' | 'alarm' } = $props();
 
 	let notyChannel = $state<Channel>('desktop');
-	const channel = $derived<Channel>(mode === 'wrist' ? 'wrist' : notyChannel);
+	const channel = $derived<Channel>(mode === 'wrist' ? 'wrist' : mode === 'alarm' ? 'alarm' : notyChannel);
+	const title = $derived(mode === 'wrist' ? m.dialog_shared_feed_filters_wrist() : mode === 'alarm' ? m.dialog_shared_feed_filters_alarm() : m.dialog_shared_feed_filters_notification());
 	const options = $derived(mode === 'wrist' ? WRIST_FILTER_OPTIONS : NOTY_FILTER_OPTIONS);
 	const filters = $derived(notySettings.settings.channels[channel] ?? {});
 	// The Photon rows only while the PC runs the Photon logger, as the original showed them.
@@ -60,7 +62,7 @@
 <Dialog.Root open={!!mode} onOpenChange={(open) => !open && (mode = '')}>
 	<Dialog.Content class="sm:max-w-140">
 		<Dialog.Header>
-			<Dialog.Title>{mode === 'wrist' ? m.dialog_shared_feed_filters_wrist() : m.dialog_shared_feed_filters_notification()}</Dialog.Title>
+			<Dialog.Title>{title}</Dialog.Title>
 		</Dialog.Header>
 		{#if mode === 'noty'}
 			<ToggleGroup.Root type="single" variant="outline" size="sm" class="flex-wrap" aria-label={m.view_settings_notifications_channels_header()} value={notyChannel} onValueChange={(v) => v && (notyChannel = v as Channel)}>

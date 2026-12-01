@@ -135,6 +135,36 @@ public sealed class GroupModerationTests
         await Assert.That(app.Vrchat.AssertCalled("GET", $"groups/{Group}/auditLogs").Query).IsEqualTo("?n=100&offset=0");
     }
 
+    // The Logs tab had no date range and no way to see one user's history: every load paged through
+    // the whole audit log. The range and the target users must reach VRChat as the original sends them.
+    [Test, Regressions.Pr(1963)]
+    public async Task Pr_1963_Logs_send_the_date_range_and_the_target_users()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json($"groups/{Group}/auditLogs", """{"results":[{"id":"gaud_1","targetId":"usr_target","eventType":"group.member.ban"}],"hasNext":false}""");
+        await app.LoginAsync();
+
+        var logs = await app.GetJsonAsync(app.AccountPath($"groups/{Group}/audit-logs?n=100&offset=0&eventTypes=group.member.ban&startDate=2026-06-01T00:00:00.000Z&endDate=2026-11-30T23:59:59.999Z&targetIds={Target}"));
+
+        await Assert.That(app.Vrchat.AssertCalled("GET", $"groups/{Group}/auditLogs").Query)
+            .IsEqualTo($"?n=100&offset=0&eventTypes=group.member.ban&startDate=2026-06-01T00%3A00%3A00.000Z&endDate=2026-11-30T23%3A59%3A59.999Z&targetIds={Target}");
+        await Assert.That(logs.GetProperty("results")[0].GetProperty("targetId").GetString()).IsEqualTo(Target);
+        await Assert.That(app.Vrchat.CountOf("GET", $"groups/{Group}/auditLogs")).IsEqualTo(1);
+    }
+
+    // A filter the Logs tab has not set must not be sent as an empty one, which VRChat would apply.
+    [Test, Regressions.Pr(1963)]
+    public async Task Pr_1963_Logs_leave_out_the_filters_that_are_not_set()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json($"groups/{Group}/auditLogs", """{"results":[],"hasNext":false}""");
+        await app.LoginAsync();
+
+        await app.GetJsonAsync(app.AccountPath($"groups/{Group}/audit-logs?n=100&offset=100&startDate=&endDate=&targetIds=usr_a,usr_b"));
+
+        await Assert.That(app.Vrchat.AssertCalled("GET", $"groups/{Group}/auditLogs").Query).IsEqualTo("?n=100&offset=100&targetIds=usr_a%2Cusr_b");
+    }
+
     [Test]
     public async Task Ban_unban_and_kick_send_what_the_original_sends()
     {

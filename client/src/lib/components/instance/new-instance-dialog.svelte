@@ -52,8 +52,8 @@
 	const group = $derived(options?.groups.find((g) => g.id === saved.groupId));
 	const can = (permission: string) => !!group && (group.permissions.includes('*') || group.permissions.includes(permission));
 	const isGroup = $derived(saved.accessType === 'group');
-	// Group instances need the group's permission; any other one an 18+ verified creator.
-	const canAgeGate = $derived(isGroup ? can('group-instance-age-gated-create') : !!options?.ageVerified);
+	// Only a group instance can be age gated, with the group's permission, as the original's canAgeGate.
+	const canAgeGate = $derived(isGroup && can('group-instance-age-gated-create'));
 	const languageList = $derived(Object.entries(languageNames).map(([value, label]) => ({ value, label })));
 	const vibeList = $derived(instanceCatalog.vibes.map((v) => ({ value: v.id, label: v.title })));
 	const categoryName = $derived(instanceCatalog.categories.find((c) => c.id === saved.categoryId)?.name);
@@ -265,37 +265,42 @@
 					<span class={LABEL}>{m.dialog_new_instance_description()}</span>
 					<CountedInput bind:value={saved.description} maxlength={256} rows={3} />
 				</div>
-				<div class={FORM_FIELD}>
-					<span class={LABEL}>{m.dialog_new_instance_category()}</span>
-					<Select.Root type="single" value={saved.categoryId || 'none'} onValueChange={(v) => { saved.categoryId = v === 'none' ? '' : v; changed(); }}>
-						<Select.Trigger size="sm" class="w-full"><span class="truncate">{categoryName || m.dialog_new_instance_none()}</span></Select.Trigger>
-						<Select.Content>
-							<Select.Item value="none">{m.dialog_new_instance_none()}</Select.Item>
-							{#each instanceCatalog.categories as category (category.id)}
-								<Select.Item value={category.id} label={category.name}>
-									{#if category.iconUrl && INSTANCE_CATEGORY_ICONS[category.iconUrl]}<i class={INSTANCE_CATEGORY_ICONS[category.iconUrl]}></i>{/if}
-									{category.name}
-								</Select.Item>
-							{/each}
-						</Select.Content>
-					</Select.Root>
+				<!-- Two fields to a row, as the original's dialog lays them out. -->
+				<div class="grid grid-cols-2 gap-4 [&>*]:min-w-0">
+					<div class={FORM_FIELD}>
+						<span class={LABEL}>{m.dialog_new_instance_category()}</span>
+						<Select.Root type="single" value={saved.categoryId || 'none'} onValueChange={(v) => { saved.categoryId = v === 'none' ? '' : v; changed(); }}>
+							<Select.Trigger size="sm" class="w-full"><span class="truncate">{categoryName || m.dialog_new_instance_none()}</span></Select.Trigger>
+							<Select.Content>
+								<Select.Item value="none">{m.dialog_new_instance_none()}</Select.Item>
+								{#each instanceCatalog.categories as category (category.id)}
+									<Select.Item value={category.id} label={category.name}>
+										{#if category.iconUrl && INSTANCE_CATEGORY_ICONS[category.iconUrl]}<i class={INSTANCE_CATEGORY_ICONS[category.iconUrl]}></i>{/if}
+										{category.name}
+									</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
+					<div class={FORM_FIELD}>
+						<span class={LABEL}>{m.dialog_new_instance_vibes()}</span>
+						<MultiSelect values={saved.vibeIds} options={vibeList} placeholder={m.dialog_new_instance_none()} class="h-8 w-full" onchange={(values) => { saved.vibeIds = values.slice(0, MAX_INSTANCE_TAGS); changed(); }} />
+					</div>
 				</div>
-				<div class={FORM_FIELD}>
-					<span class={LABEL}>{m.dialog_new_instance_vibes()}</span>
-					<MultiSelect values={saved.vibeIds} options={vibeList} placeholder={m.dialog_new_instance_none()} class="h-8 w-full" onchange={(values) => { saved.vibeIds = values.slice(0, MAX_INSTANCE_TAGS); changed(); }} />
-				</div>
-				<div class={FORM_FIELD}>
-					<span class={LABEL}>{m.dialog_new_instance_languages()}</span>
-					<MultiSelect values={saved.languages} options={languageList} placeholder={m.dialog_group_edit_no_language()} class="h-8 w-full" onchange={(values) => { saved.languages = values.slice(0, MAX_INSTANCE_TAGS); changed(); }} />
-				</div>
-				<div class={FORM_FIELD}>
-					<span class={LABEL}>{m.dialog_new_instance_minimum_avatar_performance()}</span>
-					<Select.Root type="single" value={saved.minimumAvatarPerformance || 'None'} onValueChange={(v) => { saved.minimumAvatarPerformance = v; changed(); }}>
-						<Select.Trigger size="sm" class="w-full"><span>{saved.minimumAvatarPerformance || 'None'}</span></Select.Trigger>
-						<Select.Content>
-							{#each PERFORMANCE as level (level)}<Select.Item value={level}>{level}</Select.Item>{/each}
-						</Select.Content>
-					</Select.Root>
+				<div class="grid grid-cols-2 gap-4 [&>*]:min-w-0">
+					<div class={FORM_FIELD}>
+						<span class={LABEL}>{m.dialog_new_instance_languages()}</span>
+						<MultiSelect values={saved.languages} options={languageList} placeholder={m.dialog_group_edit_no_language()} class="h-8 w-full" onchange={(values) => { saved.languages = values.slice(0, MAX_INSTANCE_TAGS); changed(); }} />
+					</div>
+					<div class={FORM_FIELD}>
+						<span class={LABEL}>{m.dialog_new_instance_minimum_avatar_performance()}</span>
+						<Select.Root type="single" value={saved.minimumAvatarPerformance || 'None'} onValueChange={(v) => { saved.minimumAvatarPerformance = v; changed(); }}>
+							<Select.Trigger size="sm" class="w-full"><span>{saved.minimumAvatarPerformance || 'None'}</span></Select.Trigger>
+							<Select.Content>
+								{#each PERFORMANCE as level (level)}<Select.Item value={level}>{level}</Select.Item>{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
 				</div>
 				{#if isGroup}
 					{@render groupPicker(groupOptions)}

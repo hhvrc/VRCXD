@@ -186,7 +186,9 @@ tab was open.
   as a `BrowserNotification` event (a toast, a line to speak); `webhook` goes to the account's
   webhook. The original has one column for everything that pops up and one for the wrist; every
   channel but the wrist takes the first one's options and defaults. Speech is decided here but
-  spoken by a page: the agent has no speech.
+  spoken by a page: the agent has no speech. `alarm` is the original's third column
+  (`sharedFeedFilters.alarm`), Off for every kind by default: an open page plays the notification
+  alarm (`BrowserNotification.chime`, with `alarm_volume` and `alarm_sound`).
 - **Decision** (`NotificationDecider`, no IO): the original's four queues and `playNoty`. A
   scope reads as its queue reads it (the notification and friend log queues let Friends through
   for anyone). Nothing plays that is more than a minute old, the same kind and name plays once
@@ -195,13 +197,17 @@ tab was open.
   has its When-to-show condition (`desktopToast`, `browserToast`, `notificationTts`,
   `overlayToast`: Never, Desktop Mode, Inside VR, Outside VR, Game Running, Game Closed, Always).
   The wrist feed has none of these rules: it is a list of 25 rows, with travelling friends pinned
-  on top.
+  on top. The alarm has the original's `playNotyAlarm` rules in place of `playNoty`'s: the queue's
+  own drops and scope, then only once the friends are known, nothing over a minute old, and at
+  most once in two seconds per account. It has no When-to-show condition and no once-only rule,
+  and the Send Test Notification button never sounds it.
 - **Do Not Disturb**: on for an hour, three, or until turned off
   (`POST .../notification-settings/do-not-disturb` with `{"duration": "1h" | "3h" | "untilOff" | "off"}`),
   optionally ending when the game next starts on the account's PC, and by default also while the
   account's own status is Do Not Disturb (busy), as the original plays nothing then. It silences
   `desktop`, `xsOverlay`, `ovrToolkit`, `overlay`, `tts`, `browser` and `webhook`. The wrist feed
-  and the notification list keep filling. The Send Test Notification button
+  and the notification list keep filling. The alarm sounds through a busy status, as the
+  original's does, but not while Do Not Disturb is turned on here. The Send Test Notification button
   (`POST .../notification-settings/test`) shows through it.
 - **Router** (`NotificationRouter`, run by `NotificationRouterService`): hears every event on
   `ILiveEventBus`, which is only written to after a commit, and the presence changes

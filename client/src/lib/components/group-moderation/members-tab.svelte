@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import Pause from '@lucide/svelte/icons/pause';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import ClearableInput from '#lib/components/group-moderation/clearable-input.svelte';
 	import MemberTable from '#lib/components/group-moderation/member-table.svelte';
@@ -9,15 +10,16 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { FILTER_OPTIONS, groupModeration as M, SORTING_OPTIONS } from '#lib/groups/group-moderation.svelte.js';
 
-	// The original's GroupModerationMembersTab.
+	// The original's GroupModerationMembersTab. While every page loads, the refresh button is a
+	// Pause; pressing it again goes on from the page it stopped at.
 	const canSearch = $derived(M.can('group-bans-manage'));
 	const sortFilterDisabled = $derived(M.loading || !!M.memberSearch.length || !canSearch);
 </script>
 
 <div class="flex h-full min-h-0 flex-col gap-2">
 	<div class="flex items-center gap-2">
-		<Button class="rounded-full" variant="outline" size="icon-sm" aria-label={m.dialog_note_export_refresh()} disabled={M.loading} onclick={() => M.loadAllGroupMembers()}>
-			{#if M.loading}<Spinner />{:else}<RefreshCw />{/if}
+		<Button class="rounded-full" variant="outline" size="icon-sm" aria-label={M.loadAll.active ? 'Pause' : m.dialog_note_export_refresh()} disabled={M.loading && !M.loadAll.active} onclick={() => (M.loadAll.active ? M.stopLoadAllGroupMembers() : M.loadAllGroupMembers())}>
+			{#if M.loadAll.active}<Pause />{:else if M.loading}<Spinner />{:else}<RefreshCw />{/if}
 		</Button>
 		<span class="shrink-0 text-sm tabular-nums">{M.members.length}/{M.groupRef.memberCount ?? ''}</span>
 		<ClearableInput bind:value={M.memberSearch} disabled={!canSearch} class="flex-1" placeholder={m.dialog_group_members_search()} oninput={() => M.search()} />
@@ -61,6 +63,6 @@
 		<Button size="sm" variant="outline" onclick={() => M.selectAll(M.members)}>{m.view_favorite_select_all()}</Button>
 	</div>
 	{#if M.members.length}
-		<MemberTable rows={M.members} kind="members" persistKey="group-moderation:members" loading={M.loading} />
+		<MemberTable rows={M.members} kind="members" persistKey="group-moderation:members" loading={M.loading} menu />
 	{/if}
 </div>

@@ -553,7 +553,7 @@
 									{:else if relationship?.outgoingRequest}
 										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_user_actions_cancel_friend_request(), () => friendAction('cancel'))}><XCircle class="size-4" /> {m.dialog_user_actions_cancel_friend_request()}</DropdownMenu.Item>
 									{:else}
-										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_user_actions_send_friend_request(), () => friendAction('send'))}><UserPlus class="size-4" /> {m.dialog_user_actions_send_friend_request()}{#if recentActions.isRecent(userId, 'Send Friend Request')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_user_actions_send_friend_request(), () => friendAction('send'))}><UserPlus class="size-4" /> {m.dialog_user_actions_send_friend_request()}</DropdownMenu.Item>
 									{/if}
 									<DropdownMenu.Item onSelect={editNoteAndMemo}><Pencil class="size-4" /> {m.dialog_user_actions_edit_note_memo()}</DropdownMenu.Item>
 									<DropdownMenu.Separator />

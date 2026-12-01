@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
 using VRCX.Testing;
 using static VRCX.API.IntegrationTests.Tests.WorldEditingTests;
 
@@ -55,6 +56,106 @@ public sealed class AvatarEditingTests
         await app.Api.PutAsJsonAsync(app.AccountPath("avatars/avtr_c"), new { tags = new[] { "content_gore", "content_spooky", "author_tag_x" } });
 
         await Assert.That(app.Vrchat.Bodies["PUT avatars/avtr_c"]).IsEqualTo("""{"id":"avtr_c","tags":["content_gore","content_spooky","author_tag_x"]}""");
+    }
+
+    private static async Task<string[]> OwnAvatarIdsAsync(VrcxScenario app, string query = "") =>
+        (await app.GetJsonAsync(app.AccountPath("avatars" + query))).EnumerateArray().Select(a => a.GetProperty("avatar").GetProperty("id").GetString()!).Order().ToArray();
+
+    // The original's SetAvatarTagsDialog saves many avatars in a row, one PUT each, and applies
+    // what VRChat answers. A read after every save would double what a bulk save costs.
+    [Test]
+    public async Task Saving_content_tags_is_one_request_and_stores_what_vrchat_answers()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Avatar("avtr_one", "One", a => a.Author("usr_me", "Me").Set("tags", new[] { "author_tag_x" }));
+        await Assert.That(await OwnAvatarIdsAsync(app)).IsEquivalentTo(["avtr_one"]);
+        app.Vrchat.ClearRequests();
+
+        var response = await app.Api.PutAsJsonAsync(app.AccountPath("avatars/avtr_one"), new { tags = new[] { "content_gore", "author_tag_x" } });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(app.Vrchat.CountOf("PUT", "avatars/avtr_one")).IsEqualTo(1);
+        app.Vrchat.AssertNotCalled("GET", "avatars/avtr_one");
+        var listed = (await app.GetJsonAsync(app.AccountPath("avatars")))[0].GetProperty("avatar");
+        await Assert.That(listed.GetProperty("tags").EnumerateArray().Select(t => t.GetString()!).ToArray()).IsEquivalentTo(["content_gore", "author_tag_x"]);
+        // The list is the stored one: reading it after the save did not go to VRChat again.
+        app.Vrchat.AssertNotCalled("GET", "avatars");
+    }
+
+    [Test]
+    public async Task Saving_an_avatar_vrchat_no_longer_has_answers_not_found_and_drops_it()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Avatar("avtr_kept", "Kept", a => a.Author("usr_me", "Me"));
+        app.Vrchat.Avatar("avtr_gone", "Gone", a => a.Author("usr_me", "Me"));
+        await Assert.That(await OwnAvatarIdsAsync(app)).IsEquivalentTo(["avtr_gone", "avtr_kept"]);
+        app.Vrchat.RemoveAvatar("avtr_gone");
+
+        var response = await app.Api.PutAsJsonAsync(app.AccountPath("avatars/avtr_gone"), new { tags = new[] { "content_gore" } });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("type").GetString()).IsEqualTo("Avatar.NotFound");
+        await Assert.That(await OwnAvatarIdsAsync(app)).IsEquivalentTo(["avtr_kept"]);
+    }
+
+    [Test]
+    public async Task Another_refusal_of_a_save_is_not_taken_for_a_deleted_avatar()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Avatar("avtr_busy", "Busy", a => a.Author("usr_me", "Me"));
+        await Assert.That(await OwnAvatarIdsAsync(app)).IsEquivalentTo(["avtr_busy"]);
+        app.Vrchat.Fail("PUT", "avatars/avtr_busy", HttpStatusCode.InternalServerError, "try again");
+
+        var response = await app.Api.PutAsJsonAsync(app.AccountPath("avatars/avtr_busy"), new { tags = new[] { "content_gore" } });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadGateway);
+        await Assert.That(await OwnAvatarIdsAsync(app)).IsEquivalentTo(["avtr_busy"]);
+    }
+
+    [Test]
+    public async Task A_successful_refetch_drops_own_avatars_vrchat_no_longer_lists()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Avatar("avtr_kept", "Kept", a => a.Author("usr_me", "Me"));
+        app.Vrchat.Avatar("avtr_gone", "Gone", a => a.Author("usr_me", "Me"));
+        app.Vrchat.Avatar("avtr_theirs", "Theirs");
+        await Assert.That(await OwnAvatarIdsAsync(app)).IsEquivalentTo(["avtr_gone", "avtr_kept"]);
+        (await app.Api.GetAsync("/1/avatars/avtr_theirs?refresh=true")).EnsureSuccessStatusCode();
+        app.Vrchat.RemoveAvatar("avtr_gone");
+
+        await Assert.That(await OwnAvatarIdsAsync(app, "?refresh=true")).IsEquivalentTo(["avtr_kept"]);
+        await using var db = app.CreateDbContext();
+        await Assert.That((await db.Avatars.SingleAsync(a => a.Id == "avtr_theirs")).ReleaseStatus).IsEqualTo("public");
+    }
+
+    // VRChat can answer a short page that is not the last. The original pages until an empty one
+    // (processBulk with N: -1), so an avatar on a later page is not taken for a deleted one.
+    [Test]
+    public async Task A_short_page_is_not_the_end_of_the_own_avatars()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Avatar("avtr_first", "First", a => a.Author("usr_me", "Me"));
+        app.Vrchat.Avatar("avtr_later", "Later", a => a.Author("usr_me", "Me"));
+        await Assert.That(await OwnAvatarIdsAsync(app)).IsEquivalentTo(["avtr_first", "avtr_later"]);
+        static string One(string id) => $$"""[{"id":"{{id}}","name":"{{id}}","authorId":"usr_me","authorName":"Me","releaseStatus":"private"}]""";
+        app.Vrchat.On("GET", "avatars", r => VRCX.Testing.FakeVrchat.FakeVrchatApi.Response(HttpStatusCode.OK, r.QueryValue("offset") switch { "0" => One("avtr_first"), "1" => One("avtr_later"), _ => "[]" }));
+
+        await Assert.That(await OwnAvatarIdsAsync(app, "?refresh=true")).IsEquivalentTo(["avtr_first", "avtr_later"]);
+        await Assert.That(app.Vrchat.Calls).Contains("GET avatars?user=me&releaseStatus=all&sort=updated&order=descending&n=50&offset=2");
+    }
+
+    // A fetch that fails proves nothing about what is gone, as the original's done(success).
+    [Test]
+    public async Task A_failed_refetch_drops_nothing()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Avatar("avtr_kept", "Kept", a => a.Author("usr_me", "Me"));
+        app.Vrchat.Avatar("avtr_gone", "Gone", a => a.Author("usr_me", "Me"));
+        await Assert.That(await OwnAvatarIdsAsync(app)).IsEquivalentTo(["avtr_gone", "avtr_kept"]);
+        app.Vrchat.RemoveAvatar("avtr_gone");
+        app.Vrchat.Fail("GET", "avatars", HttpStatusCode.InternalServerError);
+
+        await Assert.That(await OwnAvatarIdsAsync(app, "?refresh=true")).IsEquivalentTo(["avtr_gone", "avtr_kept"]);
     }
 
     [Test]

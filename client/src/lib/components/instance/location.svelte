@@ -1,23 +1,25 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import Lock from '@lucide/svelte/icons/lock';
-	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { closedInstances } from '#lib/instances/instance-launch.svelte.js';
-	import { formatDateFilter } from '#lib/helpers/format.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { groupHref, worldHref } from '#lib/api/links.js';
 	import { groupNames, worldNames } from '#lib/people/names.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import { locationText, parseLocation, regionName, resolveRegion } from '#lib/instances/location.js';
+	import { locationFullText } from '#lib/instances/instance-name.js';
 	import InstanceCategory from '#lib/components/instance/instance-category.svelte';
+	import InstanceClosedWarning from '#lib/components/instance/instance-closed-warning.svelte';
 	import { openShortName } from '#lib/nav/direct-access.svelte.js';
 
 	// The original's Location.vue: region flag, "World · Access" text, the group name in
 	// parentheses, a spinner while traveling, a lock for strict instances, and "Restricted" for
 	// age-gated ones. The instance id is a tooltip unless disabled. The text opens the world with this
-	// instance first, and the group name opens the group.
+	// instance first, and the group name opens the group. The text is titled with all of it (world,
+	// instance id while that is shown, group) for a row too narrow to say it (upstream c81158dc), and
+	// a row that shows the closed warning elsewhere leaves it out here (excludeClosedWarning).
 
 	let {
 		location,
@@ -25,6 +27,7 @@
 		hint = '',
 		grouphint = '',
 		excludeGroupName = false,
+		excludeClosedWarning = false,
 		disableTooltip = false,
 		link = true,
 		class: className = ''
@@ -34,6 +37,7 @@
 		hint?: string;
 		grouphint?: string;
 		excludeGroupName?: boolean;
+		excludeClosedWarning?: boolean;
 		disableTooltip?: boolean;
 		link?: boolean;
 		class?: string;
@@ -49,6 +53,7 @@
 	// Show Instance ID is on, so its tooltip goes.
 	const isAgeRestricted = $derived(L.isRealInstance && L.ageGate && !appearance.isAgeGatedInstancesVisible.value);
 	const showInstanceId = $derived(appearance.showInstanceIdInLocation.value);
+	const fullText = $derived(locationFullText(text, L.instanceName, showInstanceId, groupName));
 	const tooltipDisabled = $derived(disableTooltip || !L.instanceName || showInstanceId);
 	const href = $derived(link && L.worldId ? worldHref(instanceId) : undefined);
 	// The original's handleShowWorldDialog: no instance, only an 8-character short name as the hint.
@@ -86,7 +91,7 @@
 									{#if isTraveling}
 										<Spinner class="mr-1 shrink-0" />
 									{/if}
-									<span class="min-w-0 flex-1 truncate"><span>{text}</span>{#if showInstanceId && L.instanceName}<span class="ml-1">{`· #${L.instanceName}`}</span>{/if}</span>
+									<span class="min-w-0 flex-1 truncate" title={fullText}><span>{text}</span>{#if showInstanceId && L.instanceName}<span class="ml-1">{`· #${L.instanceName}`}</span>{/if}</span>
 								</svelte:element>
 							{/snippet}
 						</Tooltip.Trigger>
@@ -97,12 +102,7 @@
 						<a class="min-w-0 shrink-[9999] cursor-pointer truncate" href={link ? groupHref(L.groupId) : undefined}>({groupName})</a>
 					{/if}
 				</div>
-				{#if location && closedInstances.get(location)}
-					<Tooltip.Root delayDuration={300}>
-						<Tooltip.Trigger><TriangleAlert class="size-4 text-orange-500" /></Tooltip.Trigger>
-						<Tooltip.Content side="top">Instance closed at: {formatDateFilter(closedInstances.get(location), 'long')}</Tooltip.Content>
-					</Tooltip.Root>
-				{/if}
+				{#if location && !excludeClosedWarning}<InstanceClosedWarning class="my-auto" closedAt={closedInstances.get(location)} />{/if}
 				{#if L.strict}
 					<Lock class="size-4 text-muted-foreground" />
 				{/if}

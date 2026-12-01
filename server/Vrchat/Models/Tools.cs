@@ -91,6 +91,8 @@ public sealed class CalendarEvent
 {
     public string Id { get; set; } = "";
     public string OwnerId { get; set; } = "";
+    /// <summary>The owning group's icon, where VRChat sends it (a discover shelf's events): the original's card shows it when the event has no banner.</summary>
+    public string? OwnerIconUrl { get; set; }
     public string? Title { get; set; }
     public string? Description { get; set; }
     public string? ImageUrl { get; set; }

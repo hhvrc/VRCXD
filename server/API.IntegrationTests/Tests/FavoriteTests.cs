@@ -44,6 +44,9 @@ public sealed class FavoriteTests
 
         var added = await client.PostAsJsonAsync($"/1/accounts/{Account}/favorites", new { type = "world", targetId = world, group = "worlds1" });
         await Assert.That(added.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        // The group goes as the one entry of the tags array, as the original sends it.
+        var sent = JsonDocument.Parse(Factory.Vrchat.Requests.Last(r => r.Call == "POST favorites").Body!).RootElement;
+        await Assert.That(sent.GetProperty("tags")[0].GetString()).IsEqualTo("worlds1");
 
         var picker = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/picker?type=world&targetId={world}");
         var groups = picker.GetProperty("groups");

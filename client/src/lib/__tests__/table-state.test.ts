@@ -18,6 +18,7 @@ const {
 	nearestPageSize,
 	readTableState,
 	removeTableState,
+	RESET_ALL_KEYS,
 	restoredPageSize,
 	restoredSorting,
 	writeTableState
@@ -113,14 +114,13 @@ describe('table state persistence', () => {
 		expect(restoredPageSize({ pageSize: '50' as unknown as number }, 25)).toBe(25);
 	});
 
-	test('Reset clears sizes, order and visibility and keeps the rest', () => {
-		writeTableState('test-reset-all', { columnSizing: { name: 200 }, columnOrder: ['date', 'name'], columnVisibility: { name: false }, pageSize: 50 });
-		removeTableState('test-reset-all', ['columnSizing', 'columnOrder', 'columnVisibility']);
+	test('Reset all forgets the sizes, order and visibility, and the sorting, page size and order lock', () => {
+		writeTableState('test-reset-all', { columnSizing: { name: 200 }, columnOrder: ['date', 'name'], columnVisibility: { name: false }, sorting: [{ id: 'name', desc: true }], pageSize: 50, columnOrderLocked: true });
+		removeTableState('test-reset-all', RESET_ALL_KEYS);
 		const stored = saved('test-reset-all');
-		expect(stored.columnSizing).toBeUndefined();
-		expect(stored.columnOrder).toBeUndefined();
-		expect(stored.columnVisibility).toBeUndefined();
-		expect(stored.pageSize).toBe(50);
+		expect(Object.keys(stored)).toEqual(['updatedAt']);
+		expect(restoredPageSize(readTableState('test-reset-all'), 25)).toBe(25);
+		expect(restoredSorting(readTableState('test-reset-all'), [{ id: 'date', desc: false }])).toEqual([{ id: 'date', desc: false }]);
 	});
 
 	test('Reset leaves the default-hidden columns hidden', () => {
