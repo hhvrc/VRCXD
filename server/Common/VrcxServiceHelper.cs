@@ -80,7 +80,10 @@ public static class VrcxServiceHelper
         var configuration = ConfigurationOptions.Parse(options.Conn);
         // Start up and keep retrying while Redis is away: Postgres still has the truth.
         configuration.AbortOnConnectFail = false;
-        services.AddSingleton<IConnectionMultiplexer>(ConnectionMultiplexer.Connect(configuration));
+        // Built by the container, so the container closes it with the host. An instance handed in
+        // ready-made is never disposed: its sockets stay open and its event handlers keep every
+        // singleton of a stopped host alive, which is what a test run piled up host after host.
+        services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(configuration));
         services.AddSingleton<PresenceEventReader>();
         services.AddSingleton(sp =>
         {
