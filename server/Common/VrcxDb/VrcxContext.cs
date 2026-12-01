@@ -1257,6 +1257,7 @@ internal sealed class NulStrippingStringArrayConverter() : ValueConverter<string
 /// </summary>
 internal static class JsonbColumns
 {
+    /// <param name="property">The EF property to configure.</param>
     /// <param name="whenNull">What a stored JSON null reads as; left out, it reads as null.</param>
     public static PropertyBuilder<T> HasJsonbConversion<T>(this PropertyBuilder<T> property, Func<T>? whenNull = null)
     {
