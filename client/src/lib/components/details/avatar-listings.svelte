@@ -7,6 +7,8 @@
 	import { commaNumber, listingImageUrl } from '#lib/components/details/world-store-tab.svelte';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { credits } from '#lib/content/credits.svelte.js';
+	import { ensureOwnedPurchases, ownedPurchases, refreshOwnedPurchases } from '#lib/content/owned-purchases.svelte.js';
 	import { SECTION, PERSON_NAME, PERSON_SUBTEXT, CARD, PRICE, LISTING_IMAGE, LISTING_ROW } from '#lib/details.js';
 
 	// The original's avatar Listings card (AvatarDialog.vue): the avatar's published listings, with
@@ -16,8 +18,9 @@
 
 	let { accountPath, owner, listings, productId }: { accountPath: string; owner: string; listings: Listing[]; productId?: string | null } = $props();
 
-	let purchases = $state.raw<Purchase[]>([]);
-	let credits = $state<number | null>(null);
+	// The shared copy the original keeps in its user store, not read each time an avatar is opened.
+	const purchases = $derived(ownedPurchases(owner) as Purchase[]);
+	const balance = $derived(credits.get(owner) ?? null);
 	let confirming = $state<Confirming | undefined>();
 
 	const active = $derived(purchases.filter((p) => p.purchaseActive && p.buyerId === owner));
@@ -25,21 +28,11 @@
 	const ownedProductIds = $derived(new Set(active.flatMap((p) => (p.products ?? []).map((product) => product.id))));
 
 	const isListingOwned = (listing: Listing) => ownedListingIds.has(listing.listingId) || (!!productId && ownedProductIds.has(productId));
-	const canPurchaseListing = (listing: Listing) => credits !== null && credits >= (listing.priceTokens ?? 0);
-
-	async function getAllProductPurchases() {
-		try {
-			const owned = await api.get<{ purchases: Purchase[]; balance: number | null }>(`${accountPath}/purchases/owned`);
-			purchases = owned.purchases ?? [];
-			credits = owned.balance ?? null;
-		} catch (err) {
-			console.error('Failed to load purchases', err);
-		}
-	}
+	const canPurchaseListing = (listing: Listing) => balance !== null && balance >= (listing.priceTokens ?? 0);
 
 	$effect(() => {
-		void accountPath;
-		untrack(getAllProductPurchases);
+		const account = owner;
+		untrack(() => void ensureOwnedPurchases(account));
 	});
 
 	function purchaseListing(listing: Listing) {
@@ -54,7 +47,7 @@
 				} catch (err) {
 					console.error('Failed to purchase listing', err);
 				} finally {
-					getAllProductPurchases();
+					void refreshOwnedPurchases(owner);
 				}
 			}
 		};

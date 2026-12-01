@@ -18,7 +18,9 @@
 	import TabRefreshButton from '#lib/components/details/tab-refresh-button.svelte';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
-	import { listingCanBePurchased, listingIsOwned, type StorePurchase } from '#lib/content/store-purchase.js';
+	import { credits } from '#lib/content/credits.svelte.js';
+	import { ensureOwnedPurchases, ownedPurchases, refreshOwnedPurchases } from '#lib/content/owned-purchases.svelte.js';
+	import { listingCanBePurchased, listingIsOwned } from '#lib/content/store-purchase.js';
 	import { toast } from 'svelte-sonner';
 
 	// The original's WorldDialogStoreTab: the listings in the world's store.
@@ -27,8 +29,6 @@
 	type Listing = StoreListing;
 
 	let listings = $state<Listing[]>([]);
-	let purchases = $state<StorePurchase[]>([]);
-	let credits = $state<number | null>(null);
 	let loading = $state(false);
 	let confirming = $state<Confirming | undefined>();
 
@@ -47,16 +47,6 @@
 		}
 	}
 
-	async function loadPurchases() {
-		try {
-			const owned = await api.get<{ purchases: StorePurchase[]; balance: number | null }>(`${accountPath}/purchases/owned`);
-			purchases = owned.purchases ?? [];
-			credits = owned.balance ?? null;
-		} catch (err) {
-			console.error('Failed to load purchases', err);
-		}
-	}
-
 	function purchaseListing(listing: Listing) {
 		confirming = {
 			get title() { return m.confirm_title(); },
@@ -69,7 +59,7 @@
 				} catch (err) {
 					console.error('Failed to purchase listing', err);
 				} finally {
-					await loadPurchases();
+					await refreshOwnedPurchases(buyerId);
 				}
 			}
 		};
@@ -80,7 +70,9 @@
 		void path;
 		void storeId;
 		untrack(getWorldListings);
-		untrack(loadPurchases);
+		// The purchases are the shared copy the original keeps in its user store, not read per open.
+		const buyer = buyerId;
+		untrack(() => void ensureOwnedPurchases(buyer));
 	});
 </script>
 
@@ -93,8 +85,8 @@
 		{loading}
 		imageOf={listingImageUrl}
 		price={commaNumber}
-		isOwned={(listing) => listingIsOwned(listing, purchases, buyerId)}
-		canPurchase={(listing) => listingCanBePurchased(listing.priceTokens, credits)}
+		isOwned={(listing) => listingIsOwned(listing, ownedPurchases(buyerId), buyerId)}
+		canPurchase={(listing) => listingCanBePurchased(listing.priceTokens, credits.get(buyerId) ?? null)}
 		onpurchase={purchaseListing}>
 		{#snippet image(src)}
 			<ViewableImage {src} class="size-full" imageClass="size-full rounded-lg object-cover" />
