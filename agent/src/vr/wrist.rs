@@ -5,7 +5,8 @@ use std::sync::Mutex;
 
 use crate::proto::WristFeed;
 
-use super::{Device, ellipsis, escape};
+use super::Device;
+use super::svg::{FONTS, ellipsis, escape, name_colour};
 
 /// `.wrist { width: 512px; height: 510px }`, drawn on a square texture.
 pub const SIZE: u32 = 512;
@@ -24,9 +25,6 @@ const BG: &str = "#18181b";
 const BORDER: &str = "rgba(255,255,255,0.12)";
 const TEXT_SECONDARY: &str = "#a1a1aa";
 const TEXT_MUTED: &str = "#71717a";
-const TEXT_NAME: &str = "#d4d4d8";
-const TEXT_FRIEND: &str = "#fafafa";
-const TEXT_FAVORITE: &str = "#fbbf24";
 
 struct State {
     feed: Option<WristFeed>,
@@ -104,13 +102,6 @@ pub struct Live {
     pub devices: Vec<Device>,
 }
 
-/// A colour safe to put in an attribute: #rgb, #rrggbb or #rrggbbaa.
-pub fn is_colour(colour: &str) -> bool {
-    colour
-        .strip_prefix('#')
-        .is_some_and(|hex| matches!(hex.len(), 3 | 4 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit()))
-}
-
 /// The icon Vr.vue picks for a device row.
 pub fn icon(device: &Device) -> &'static [u8] {
     macro_rules! png {
@@ -176,7 +167,7 @@ fn timers(feed: &WristFeed, live: &Live) -> String {
 /// The wrist panel: the feed rows, the device row, what plays and the two-row bottom bar.
 pub fn svg(feed: &WristFeed, live: &Live) -> String {
     let mut out = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}" viewBox="0 0 {SIZE} {SIZE}"><g font-family="Segoe UI, Noto Sans, Noto Sans CJK JP, Microsoft YaHei, Segoe UI Emoji, Noto Color Emoji, sans-serif">"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}" viewBox="0 0 {SIZE} {SIZE}"><g font-family="{FONTS}">"#
     );
     if feed.background {
         out += &format!(
@@ -198,16 +189,7 @@ pub fn svg(feed: &WristFeed, live: &Live) -> String {
                 6.0 + i as f32 * ROW_HEIGHT
             );
         }
-        // A custom tag's colour wins, as the original's inline style did.
-        let name_color = if is_colour(&row.colour) {
-            row.colour.as_str()
-        } else if row.favorite {
-            TEXT_FAVORITE
-        } else if row.friend {
-            TEXT_FRIEND
-        } else {
-            TEXT_NAME
-        };
+        let name_color = name_colour(&row.colour, row.favorite, row.friend);
         let name = ellipsis(&row.name, ROW_CHARS);
         let text = ellipsis(&row.text, ROW_CHARS.saturating_sub(row.time.chars().count() + name.chars().count() + 2));
         out += &format!(
@@ -356,9 +338,8 @@ mod tests {
         };
         let svg = svg(&feed, &live);
         assert!(svg.contains("&lt;Friend0&gt;"));
-        assert!(svg.contains(TEXT_FAVORITE));
+        assert!(svg.contains("#fbbf24"), "the favorite");
         assert!(svg.contains("#ff00aa"), "the tag colour");
-        assert!(is_colour("#abc") && !is_colour("red\" onload=\"x") && !is_colour(""));
         assert!(!svg.contains("Friend30"), "only the rows that fit");
         assert!(svg.contains("55%") && svg.contains("13:37:00") && svg.contains("Players: 3 (1)"));
         assert!(svg.contains("Timer: 12m | 1h 2m | 1d 1h 1m"));
@@ -366,7 +347,7 @@ mod tests {
         assert!(svg.contains("Song") && svg.contains("02:50"));
         let minimal = super::svg(&WristFeed { minimal: true, ..feed.clone() }, &live);
         assert!(minimal.contains(">3 (1)<") && minimal.contains(">12m | 1h 2m | 1d 1h 1m<"));
-        let pixels = super::super::hmd::render(&svg, SIZE, SIZE).expect("renders");
+        let pixels = crate::vr::svg::render(&svg, SIZE, SIZE).expect("renders");
         assert_eq!(pixels[3], 0, "the rounded corner is clear");
         assert_eq!(pixels[((256 * SIZE + 256) * 4 + 3) as usize], 255, "the panel is opaque");
     }

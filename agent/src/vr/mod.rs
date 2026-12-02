@@ -5,6 +5,7 @@
 
 pub mod hmd;
 mod openvr;
+mod svg;
 mod system;
 pub mod wrist;
 
@@ -51,21 +52,6 @@ pub fn wanted(settings: &Settings, game: GameStatus, no_vr: bool) -> bool {
 /// AFK when the HMD's proximity sensor is not pressed.
 pub fn hmd_afk(pressed: u64) -> bool {
     pressed & (1u64 << openvr::BUTTON_PROXIMITY_SENSOR) == 0
-}
-
-/// Text made safe for the SVG the overlays are drawn from, in an element or an attribute.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-/// `text-overflow: ellipsis` on one line, by characters.
-fn ellipsis(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
 }
 
 fn set_afk(game: &watch::Sender<GameStatus>, afk: bool) {
@@ -224,7 +210,7 @@ impl HmdOverlay {
                 }) else {
                     return;
                 };
-                if let Some(mut rgba) = hmd::render(&hmd::frame_svg(&frame), hmd::SIZE, hmd::SIZE) {
+                if let Some(mut rgba) = svg::render(&hmd::frame_svg(&frame), hmd::SIZE, hmd::SIZE) {
                     overlay.set_raw(handle, &mut rgba, hmd::SIZE, hmd::SIZE);
                 }
             }
@@ -327,7 +313,7 @@ impl WristOverlay {
                 devices: devices(),
             };
             if changed || self.drawn.as_ref() != Some(&live) {
-                if let Some(mut rgba) = hmd::render(&wrist::svg(&feed, &live), wrist::SIZE, wrist::SIZE) {
+                if let Some(mut rgba) = svg::render(&wrist::svg(&feed, &live), wrist::SIZE, wrist::SIZE) {
                     overlay.set_raw(handle, &mut rgba, wrist::SIZE, wrist::SIZE);
                 }
                 self.drawn = Some(live);

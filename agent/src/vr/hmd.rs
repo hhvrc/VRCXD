@@ -1,10 +1,10 @@
 //! The HMD overlay's notifications (the original vr.html's Noty toasts: playNoty, its layouts and the
 //! relax and sunset themes), drawn as SVG and rasterised with resvg for `SetOverlayRaw`.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::{ellipsis, escape};
+use super::svg::{FONTS, ellipsis, escape, name_colour};
 use crate::proto::{HudEntry, HudFeed, HudTimeout, NowPlayingPie};
 
 /// The HMD half of the original's texture.
@@ -236,8 +236,6 @@ fn origin(position: &str, count: usize) -> (f32, f32) {
     (x, y)
 }
 
-const FONTS: &str =
-    "Segoe UI, Noto Sans, Noto Sans CJK JP, Microsoft YaHei, Segoe UI Emoji, Noto Color Emoji, sans-serif";
 /// The red timeout icon from Vr.vue's hud-timeout.
 const TIMEOUT_ICON: &str = "M68.6,96.5L87,78.1c1.6-1.6,1.6-4.1,0-5.7s-4.1-1.6-5.7,0L62.9,90.9L44.5,72.5l18.4-18.4c1.6-1.6,1.6-4.1,0-5.7c-1.6-1.6-4.1-1.6-5.7,0L38.9,66.8l-6.4-6.4L21.2,71.8C11,82,9.7,97.9,17.4,109.5L0,126.9l8.5,8.5L25.9,118c11.6,7.7,27.5,6.4,37.8-3.8L75,102.9C75,102.9,68.6,96.5,68.6,96.5z";
 /// Lines over the game stay readable with a dark outline behind them.
@@ -249,15 +247,7 @@ fn hud_svg(lines: &[HudLine]) -> String {
     for (i, line) in lines.iter().enumerate() {
         let e = &line.entry;
         let y = 34.0 + i as f32 * 40.0;
-        let name_color = if super::wrist::is_colour(&e.colour) {
-            e.colour.as_str()
-        } else if e.favorite {
-            "#fbbf24"
-        } else if e.friend {
-            "#fafafa"
-        } else {
-            "#d4d4d8"
-        };
+        let name_color = name_colour(&e.colour, e.favorite, e.friend);
         let text_color = if e.color == "yellow" { "yellow" } else { "#a1a1aa" };
         let marks = format!("{}{}", if e.master { "👑" } else { "" }, if e.moderator { "⚔️" } else { "" });
         let combo =
@@ -359,36 +349,10 @@ fn toasts_svg(toasts: &[Toast], style: &Style) -> String {
     out
 }
 
-fn options() -> &'static resvg::usvg::Options<'static> {
-    static OPTIONS: OnceLock<resvg::usvg::Options<'static>> = OnceLock::new();
-    OPTIONS.get_or_init(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        resvg::usvg::Options { fontdb: Arc::new(db), ..resvg::usvg::Options::default() }
-    })
-}
-
-/// The SVG as straight RGBA for `SetOverlayRaw`; None when it does not parse.
-pub fn render(svg: &str, width: u32, height: u32) -> Option<Vec<u8>> {
-    let tree = resvg::usvg::Tree::from_str(svg, options()).ok()?;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());
-    let mut rgba = pixmap.take();
-    // tiny-skia keeps premultiplied alpha.
-    for px in rgba.as_chunks_mut::<4>().0 {
-        let a = px[3] as u32;
-        if a != 0 && a != 255 {
-            for c in &mut px[..3] {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
-    }
-    Some(rgba)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vr::svg::render;
 
     fn toast(title: &str, body: &str) -> Toast {
         Toast {
