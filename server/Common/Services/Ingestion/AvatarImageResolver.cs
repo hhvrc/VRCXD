@@ -28,7 +28,7 @@ public sealed partial class AvatarImageResolver(IServiceProvider services, ILogg
 
     public async Task<AvatarImageInfo?> ResolveAsync(string imageUrl, CancellationToken ct)
     {
-        var fileId = VrchatApiClient.ExtractFileId(imageUrl);
+        var fileId = VrchatFileUrl.FileId(imageUrl);
         if (fileId is null) return null;
         if (_cache.TryGetValue(fileId, out var cached)) return cached.OwnerId.Length > 0 ? cached : null;
 

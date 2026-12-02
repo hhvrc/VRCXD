@@ -228,7 +228,7 @@ public sealed class OwnAvatars(
         if (account is null) return null;
         var info = await resolver.ResolveAsync(imageUrl, cancellationToken);
         var avatarId = userId == accountId ? account.CurrentAvatarId : null;
-        if (avatarId is null && VrchatApiClient.ExtractFileId(imageUrl) is { } fileId)
+        if (avatarId is null && VrchatFileUrl.FileId(imageUrl) is { } fileId)
         {
             avatarId = await db.Avatars.AsNoTracking()
                 .Where(a => a.ImageUrl!.Contains(fileId) || a.ThumbnailImageUrl!.Contains(fileId))

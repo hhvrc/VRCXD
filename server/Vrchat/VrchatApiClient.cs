@@ -499,14 +499,6 @@ public sealed class VrchatApiClient : IDisposable
             throw new VrchatApiException(response.StatusCode, "PUT", uri.GetLeftPart(UriPartial.Path), "image upload failed");
     }
 
-    /// <summary>The file_… id inside a VRChat image URL, or null.</summary>
-    public static string? ExtractFileId(string? url)
-    {
-        if (string.IsNullOrEmpty(url)) return null;
-        var match = System.Text.RegularExpressions.Regex.Match(url, "file_[0-9A-Za-z-]+");
-        return match.Success ? match.Value : null;
-    }
-
     // ---- groups -----------------------------------------------------------
 
     public Task<Group?> GetGroupAsync(string groupId, bool includeRoles = true, CancellationToken ct = default) =>

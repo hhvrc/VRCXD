@@ -17,7 +17,7 @@ public static class VrchatContentImage
     /// <summary>Uploads the PNG (already fitted to VRChat's limits) and sets it as the image of the "avatar" or "world". Answers with the new image URL.</summary>
     public static async Task<string> ChangeAsync(VrchatApiClient client, string kind, string entityId, string? currentImageUrl, byte[] png, CancellationToken ct)
     {
-        var fileId = VrchatApiClient.ExtractFileId(currentImageUrl)
+        var fileId = VrchatFileUrl.FileId(currentImageUrl)
             ?? throw new VrchatApiException(HttpStatusCode.BadRequest, "POST", "file", $"the {kind} has no image file to add a version to");
         var signature = RsyncSignature.Compute(png);
         var fileMd5 = Convert.ToBase64String(MD5.HashData(png));

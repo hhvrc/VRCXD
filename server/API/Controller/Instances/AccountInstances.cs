@@ -237,8 +237,8 @@ public sealed partial class AccountInstancesController
         var imageUrl = body.ImageUrl;
         if (string.IsNullOrEmpty(imageUrl) && VRCX.Vrchat.VrchatLocation.Parse(body.Location).GroupId is { } groupId)
             imageUrl = await instanceQueries.GroupBannerAsync(groupId, cancellationToken);
-        var imageId = VrchatApiClient.ExtractFileId(imageUrl);
-        int? imageVersion = imageId is not null && System.Text.RegularExpressions.Regex.Match(imageUrl!, @"/file_[0-9A-Za-z-]+/([0-9]+)") is { Success: true } m && int.TryParse(m.Groups[1].Value, out var version) ? version : null;
+        var imageId = VrchatFileUrl.FileId(imageUrl);
+        var imageVersion = imageId is null ? null : VrchatFileUrl.Version(imageUrl);
         return await RunAsync(accountId, client => client.AnnounceInInstanceAsync(body.Location, "Instance Announcement", body.Message.Trim(), imageId, imageVersion, cancellationToken));
     }
 

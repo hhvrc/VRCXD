@@ -1,6 +1,5 @@
 using System.Net.Mime;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Problems;
@@ -81,9 +80,7 @@ public sealed partial class AccountToolsController
             if (package.Variant is { Length: > 0 } and not "standard" and not "security") continue;
             if (package.UnitySortNumber is not { } sort || sort > maxSort) continue;
             if (seen.Contains(package.Platform)) continue;
-            var fileId = package.AssetUrl is { } url ? FileIdPattern().Match(url).Value : "";
-            var versionMatch = package.AssetUrl is { } u ? FileVersionPattern().Match(u) : Match.Empty;
-            if (fileId.Length == 0 || !versionMatch.Success || !int.TryParse(versionMatch.Groups[1].Value, out var version) || version == 0) continue;
+            if (VrchatFileUrl.FileId(package.AssetUrl) is not { } fileId || VrchatFileUrl.Version(package.AssetUrl) is not ({ } version and not 0)) continue;
             seen.Add(package.Platform);
             yield return (package.Platform, fileId, version, package.Variant is { Length: > 0 } and not "standard" ? package.Variant : "security");
         }
@@ -103,12 +100,6 @@ public sealed partial class AccountToolsController
         var digits = new string(number.Where(char.IsAsciiDigit).ToArray());
         return long.TryParse(digits, out var sort) ? sort : null;
     }
-
-    [GeneratedRegex("file_[0-9A-Za-z-]+")]
-    private static partial Regex FileIdPattern();
-
-    [GeneratedRegex(@"/file_[0-9A-Za-z-]+/([0-9]+)", RegexOptions.IgnoreCase)]
-    private static partial Regex FileVersionPattern();
 }
 
 /// <summary>VRChat config's sdkUnityVersion.</summary>
