@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use crate::proto::WristFeed;
 
-use super::Device;
+use super::{Device, ellipsis, escape};
 
 /// `.wrist { width: 512px; height: 510px }`, drawn on a square texture.
 pub const SIZE: u32 = 512;
@@ -109,19 +109,6 @@ pub fn is_colour(colour: &str) -> bool {
     colour
         .strip_prefix('#')
         .is_some_and(|hex| matches!(hex.len(), 3 | 4 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit()))
-}
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-fn ellipsis(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
 }
 
 /// The icon Vr.vue picks for a device row.

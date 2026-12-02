@@ -51,6 +51,21 @@ pub fn hmd_afk(pressed: u64) -> bool {
     pressed & (1u64 << openvr::BUTTON_PROXIMITY_SENSOR) == 0
 }
 
+/// Text made safe for the SVG the overlays are drawn from, in an element or an attribute.
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// `text-overflow: ellipsis` on one line, by characters.
+fn ellipsis(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
 fn set_afk(game: &watch::Sender<GameStatus>, afk: bool) {
     game.send_if_modified(|status| std::mem::replace(&mut status.hmd_afk, afk) != afk);
 }

@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use super::{ellipsis, escape};
 use crate::proto::{HudEntry, HudFeed, HudTimeout, NowPlayingPie};
 
 /// The HMD half of the original's texture.
@@ -203,20 +204,6 @@ pub fn clear() {
         q.pie = None;
         q.changed = true;
     }
-}
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-/// `text-overflow: ellipsis` on one line, by characters.
-fn ellipsis(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
 }
 
 fn mime(image: &[u8]) -> Option<&'static str> {
