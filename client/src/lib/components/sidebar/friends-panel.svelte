@@ -14,8 +14,7 @@
 	import { friendComparator } from '#lib/people/friend-sort.js';
 	import { canInvite, canInviteSelf } from '#lib/instances/instance-launch.svelte.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
-	import { PanelNotice } from '#lib/people/panel-notice.svelte.js';
-	import PanelNoticeBox from './panel-notice.svelte';
+	import { runSidebarAction } from '#lib/people/sidebar-actions.js';
 	import SelfInviteItems from './self-invite-items.svelte';
 	import SidebarSectionHeader from './sidebar-section-header.svelte';
 	import { isRealInstance } from '#lib/instances/location.js';
@@ -57,7 +56,6 @@
 	const instancesCollapsed = fold('VRCX_sidebarGroupByInstanceCollapsed', false);
 	let collapsedGroups = $state<string[]>([]);
 	const now = $derived(clock(1000).now);
-	const notice = new PanelNotice();
 	let boopFor = $state<Friend | undefined>();
 	let boopOpen = $state(false);
 
@@ -152,16 +150,14 @@
 		return list;
 	});
 
-	const act = (work: () => Promise<unknown>, done: string) => notice.act(work, done);
-
-	const saveMe = (changes: { status?: string; statusDescription?: string }) => act(() => sidebarData.saveMe(changes), m.side_panel_status_updated());
+	const saveMe = (changes: { status?: string; statusDescription?: string }) => runSidebarAction('status', () => sidebarData.saveMe(changes));
 	const presetText = (p: { status: string; statusDescription: string }) => p.statusDescription || statusMenuLabel(p.status);
 
 	function invite(friend: Friend) {
 		let location = sidebarData.currentLocation ?? '';
 		if (location === 'traveling') location = me?.travelingToLocation ?? '';
 		if (!location) return;
-		act(() => inviteToLocation(friend.userId, location), m.message_invite_sent());
+		runSidebarAction('invite', () => inviteToLocation(friend.userId, location));
 	}
 
 	// The original's BackToTop for this list.
@@ -251,7 +247,7 @@
 								</ContextMenu.Trigger>
 								<ContextMenu.Content>
 									{#if friend.state === 'online'}
-										<ContextMenu.Item onSelect={() => act(() => requestInvite(friend.userId), m.message_user_request_invite_sent())}>{m.dialog_user_actions_request_invite()}</ContextMenu.Item>
+										<ContextMenu.Item onSelect={() => runSidebarAction('requestInvite', () => requestInvite(friend.userId))}>{m.dialog_user_actions_request_invite()}</ContextMenu.Item>
 									{/if}
 									{#if desktop.gameRunning}
 										<ContextMenu.Item disabled={!sidebarData.currentLocation || !canInvite(sidebarData.currentLocation, account, sidebarData.currentLocation)} onSelect={() => invite(friend)}>{m.dialog_launch_invite()}</ContextMenu.Item>
@@ -265,7 +261,7 @@
 									>
 									{#if hasLocation}
 										<ContextMenu.Separator />
-										<SelfInviteItems location={where} disabled={!canInviteSelf(where, account, friendIds)} {notice} />
+										<SelfInviteItems location={where} disabled={!canInviteSelf(where, account, friendIds)} />
 									{/if}
 								</ContextMenu.Content>
 							</ContextMenu.Root>
@@ -275,12 +271,11 @@
 			{/each}
 		</div>
 	</div>
-	<PanelNoticeBox {notice} />
 </div>
 
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.displayName} onsend={(emoji) => act(() => sendBoop(target.userId, emoji), m.message_boop_sent())} />
+	<BoopDialog bind:open={boopOpen} name={target.displayName} onsend={(emoji) => runSidebarAction('boop', () => sendBoop(target.userId, emoji))} />
 {/if}
 
 <BackToTop target={scroller} />

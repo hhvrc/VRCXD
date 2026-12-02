@@ -9,8 +9,6 @@
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import { groupHref, iconSrc } from '#lib/api/links.js';
 	import { canInviteSelf } from '#lib/instances/instance-launch.svelte.js';
-	import { PanelNotice } from '#lib/people/panel-notice.svelte.js';
-	import PanelNoticeBox from './panel-notice.svelte';
 	import SelfInviteItems from './self-invite-items.svelte';
 	import SidebarSectionHeader from './sidebar-section-header.svelte';
 	import { sidebarData, type GroupInstance } from '#lib/people/sidebar-data.svelte.js';
@@ -20,7 +18,6 @@
 	// The original's GroupsSidebar: open instances grouped by group, each group folding.
 	const ageGatedVisible = $derived(appearance.isAgeGatedInstancesVisible.value);
 	let collapsed = $state<string[]>([]);
-	const notice = new PanelNotice();
 
 	const byGroup = $derived.by(() => {
 		const groups = new Map<string, GroupInstance[]>();
@@ -70,7 +67,7 @@
 								{/snippet}
 							</ContextMenu.Trigger>
 							<ContextMenu.Content>
-								<SelfInviteItems location={row.location} disabled={!canInviteSelf(row.location, vrchatAuth.ownerUserId)} {notice} />
+								<SelfInviteItems location={row.location} disabled={!canInviteSelf(row.location, vrchatAuth.ownerUserId)} />
 							</ContextMenu.Content>
 						</ContextMenu.Root>
 					{/each}
@@ -78,7 +75,6 @@
 			{/each}
 		</div>
 	</div>
-	<PanelNoticeBox {notice} />
 </div>
 
 <BackToTop target={scroller} />
