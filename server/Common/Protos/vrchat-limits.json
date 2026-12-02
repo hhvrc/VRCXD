@@ -1,0 +1,248 @@
+{
+  "$comment": "The limits of the fields the server takes and the web client offers: VRChat's own, as the original VRCX's inputs hold them, and the port's own where noted. kind is length (characters), count (items in a list) or range (a number). server names a request property (Namespace.Type.Property, its StringLength, MaxLength or Range) or a constant (Namespace.Type.Constant, the max). client names a module export (module, export) or a line of a component (file, near: a text on that line, or on a line at most six above it for an element written over several lines; read for maxlength, min/max, length >= or .slice(0, n)); bound says which end that site holds, max when left out. VrchatLimitsTableTests (server) and vrchat-limits.test.ts (client) hold both sides to this table, and each fails on a limit of its side the table does not list.",
+  "limits": [
+    {
+      "name": "group name", "kind": "length", "min": 3, "max": 64, "source": "VRChat; the original's GroupEditDialog",
+      "server": ["VRCX.API.Controller.Groups.CreateGroupBody.Name", "VRCX.API.Controller.Groups.UpdateGroupBody.Name"],
+      "client": [
+        { "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "bind:value={D.name}" },
+        { "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "D.name.trim().length >= 3", "bound": "min" }
+      ]
+    },
+    {
+      "name": "group short code", "kind": "length", "max": 6, "source": "VRChat; the original's GroupEditDialog",
+      "server": [],
+      "client": [{ "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "bind:value={D.shortCode}" }]
+    },
+    {
+      "name": "group description", "kind": "length", "max": 250, "source": "VRChat; the original's GroupEditDialog",
+      "server": ["VRCX.API.Controller.Groups.CreateGroupBody.Description", "VRCX.API.Controller.Groups.UpdateGroupBody.Description"],
+      "client": [{ "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "bind:value={D.description}" }]
+    },
+    {
+      "name": "group rules", "kind": "length", "max": 2048, "source": "VRChat; the original's GroupEditDialog",
+      "server": ["VRCX.API.Controller.Groups.UpdateGroupBody.Rules"],
+      "client": [{ "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "bind:value={D.rules}" }]
+    },
+    {
+      "name": "group links", "kind": "count", "max": 3, "source": "VRChat; the original's GroupEditDialog",
+      "server": ["VRCX.API.Controller.Groups.UpdateGroupBody.Links"],
+      "client": [{ "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "D.links.length >= 3" }]
+    },
+    {
+      "name": "group link", "kind": "length", "max": 1000, "source": "VRChat; the original's GroupEditDialog",
+      "server": [],
+      "client": [{ "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "bind:value={D.links[index]}" }]
+    },
+    {
+      "name": "group languages", "kind": "count", "max": 3, "source": "VRChat; the original's GroupEditDialog",
+      "server": ["VRCX.API.Controller.Groups.UpdateGroupBody.Languages"],
+      "client": [
+        { "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "languages: D.languages.slice(0, 3)" },
+        { "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "(D.languages = values.slice(0, 3))" }
+      ]
+    },
+    {
+      "name": "group event title", "kind": "length", "min": 1, "max": 64, "source": "VRChat; the original's GroupEventEditDialog",
+      "server": ["VRCX.API.Controller.Groups.GroupEventBody.Title"],
+      "client": [{ "file": "src/lib/components/group/group-event-edit-dialog.svelte", "near": "bind:value={D.title}" }]
+    },
+    {
+      "name": "group event description", "kind": "length", "min": 1, "max": 1024, "source": "VRChat; the original's GroupEventEditDialog",
+      "server": ["VRCX.API.Controller.Groups.GroupEventBody.Description"],
+      "client": [{ "file": "src/lib/components/group/group-event-edit-dialog.svelte", "near": "bind:value={D.description}" }]
+    },
+    {
+      "name": "group event tags", "kind": "count", "max": 5, "source": "VRChat",
+      "server": ["VRCX.API.Controller.Groups.GroupEventBody.Tags"],
+      "client": [{ "file": "src/lib/components/group/group-event-edit-dialog.svelte", "near": ".slice(0, 5);" }]
+    },
+    {
+      "name": "group event languages", "kind": "count", "max": 3, "source": "VRChat",
+      "server": ["VRCX.API.Controller.Groups.GroupEventBody.Languages"],
+      "client": [
+        { "file": "src/lib/components/group/group-event-edit-dialog.svelte", "near": "languages: D.languages.slice(0, 3)" },
+        { "file": "src/lib/components/group/group-event-edit-dialog.svelte", "near": "(D.languages = values.slice(0, 3))" }
+      ]
+    },
+    {
+      "name": "group event early join and close minutes", "kind": "range", "min": 0, "max": 60, "source": "VRChat",
+      "server": [
+        "VRCX.API.Controller.Groups.GroupEventBody.HostEarlyJoinMinutes",
+        "VRCX.API.Controller.Groups.GroupEventBody.GuestEarlyJoinMinutes",
+        "VRCX.API.Controller.Groups.GroupEventBody.CloseInstanceAfterEndMinutes"
+      ],
+      "client": [
+        { "file": "src/lib/components/group/group-event-edit-dialog.svelte", "near": "bind:value={D.hostEarlyJoinMinutes}" },
+        { "file": "src/lib/components/group/group-event-edit-dialog.svelte", "near": "bind:value={D.guestEarlyJoinMinutes}" },
+        { "file": "src/lib/components/group/group-event-edit-dialog.svelte", "near": "bind:value={D.closeInstanceAfterEndMinutes}" }
+      ]
+    },
+    {
+      "name": "group gallery name", "kind": "length", "min": 1, "max": 64, "source": "VRChat; the original's GroupGalleryForm",
+      "server": ["VRCX.API.Controller.Groups.GroupGalleryBody.Name"],
+      "client": [{ "file": "src/lib/components/group/group-photos-tab.svelte", "near": "bind:value={form.name}" }]
+    },
+    {
+      "name": "group gallery description", "kind": "length", "max": 512, "source": "VRChat; the original's GroupGalleryForm",
+      "server": ["VRCX.API.Controller.Groups.GroupGalleryBody.Description"],
+      "client": [{ "file": "src/lib/components/group/group-photos-tab.svelte", "near": "bind:value={form.description}" }]
+    },
+    {
+      "name": "group role name", "kind": "length", "max": 64, "source": "VRChat; the original's GroupRolesDialog",
+      "server": ["VRCX.API.Controller.Groups.GroupRoleBody.Name"],
+      "client": [{ "file": "src/lib/components/group/group-roles.svelte", "near": "bind:value={form.name}" }]
+    },
+    {
+      "name": "group role description", "kind": "length", "max": 512, "source": "VRChat; the original's GroupRolesDialog",
+      "server": ["VRCX.API.Controller.Groups.GroupRoleBody.Description"],
+      "client": [{ "file": "src/lib/components/group/group-roles.svelte", "near": "bind:value={form.description}" }]
+    },
+    {
+      "name": "status description", "kind": "length", "max": 32, "source": "VRChat; the original's EditProfileDialog and Auto Status inputs",
+      "server": ["VRCX.Common.Features.StatusAutomation.StatusAutomationStore.MaxDescriptionLength"],
+      "client": [
+        { "file": "src/lib/components/dialogs/edit-profile-dialog.svelte", "near": "bind:value={draft.statusDescription}" },
+        { "file": "src/lib/components/tools/auto-change-status-dialog.svelte", "near": "value={settings.autoStateChangeAloneDesc}" },
+        { "file": "src/lib/components/tools/auto-change-status-dialog.svelte", "near": "value={settings.autoStateChangeCompanyDesc}" },
+        { "module": "src/lib/settings/status-rules.ts", "export": "MAX_STATUS_DESCRIPTION" }
+      ]
+    },
+    {
+      "name": "pronouns", "kind": "length", "max": 32, "source": "VRChat; the original's EditProfileDialog",
+      "server": [],
+      "client": [{ "file": "src/lib/components/dialogs/edit-profile-dialog.svelte", "near": "bind:value={draft.pronouns}" }]
+    },
+    {
+      "name": "bio", "kind": "length", "max": 512, "source": "VRChat; the original's EditProfileDialog",
+      "server": ["VRCX.API.Controller.Profile.SaveProfileBody.Bio"],
+      "client": [{ "file": "src/lib/components/dialogs/edit-profile-dialog.svelte", "near": "bind:value={draft.bio}" }]
+    },
+    {
+      "name": "bio links", "kind": "count", "max": 3, "source": "VRChat; the original's EditProfileDialog",
+      "server": ["VRCX.API.Controller.Profile.SaveProfileBody.BioLinks"],
+      "client": [{ "file": "src/lib/components/dialogs/edit-profile-dialog.svelte", "near": "draft.bioLinks.length >= 3" }]
+    },
+    {
+      "name": "bio link", "kind": "length", "max": 1000, "source": "VRChat; the original's EditProfileDialog",
+      "server": [],
+      "client": [{ "file": "src/lib/components/dialogs/edit-profile-dialog.svelte", "near": "bind:value={draft.bioLinks[index]}" }]
+    },
+    {
+      "name": "profile theme name", "kind": "length", "max": 12, "source": "VRChat; the original's EditProfileDialog",
+      "server": ["VRCX.API.Controller.Profile.ProfileThemeBody.Name"],
+      "client": [{ "file": "src/lib/components/dialogs/edit-profile-dialog.svelte", "near": "bind:value={draft.themeName}" }]
+    },
+    {
+      "name": "invite message", "kind": "length", "max": 64, "source": "VRChat; the original's EditAndSendInviteDialog",
+      "server": ["VRCX.API.Controller.Tools.UpdateInviteMessageBody.Message"],
+      "client": [
+        { "file": "src/lib/components/invite/invite-message-dialog.svelte", "near": "<textarea bind:value={draft}" },
+        { "file": "src/lib/components/tools/invite-messages-dialog.svelte", "near": "<textarea bind:value={draft}" }
+      ]
+    },
+    {
+      "name": "user note", "kind": "length", "max": 256, "source": "VRChat; the original's EditNoteAndMemoDialog",
+      "server": ["VRCX.API.Controller.Tools.SaveUserNoteBody.Note"],
+      "client": [
+        { "file": "src/lib/components/details/user-details.svelte", "near": "<span class=\"text-sm\">{m.dialog_user_info_note()}</span>" },
+        { "file": "src/lib/components/tools/note-export-dialog.svelte", "near": "bind:value={row.edited}" }
+      ]
+    },
+    {
+      "name": "print note", "kind": "length", "max": 32, "source": "VRChat's prints",
+      "server": [],
+      "client": [{ "file": "src/routes/tools/gallery/+page.svelte", "near": "bind:value={printNote}" }]
+    },
+    {
+      "name": "instance display name", "kind": "length", "max": 128, "source": "VRChat; the original's NewInstanceDialog",
+      "server": [],
+      "client": [{ "file": "src/lib/components/instance/new-instance-dialog.svelte", "near": "bind:value={saved.displayName}" }]
+    },
+    {
+      "name": "instance description", "kind": "length", "max": 256, "source": "VRChat; the original's NewInstanceDialog",
+      "server": [],
+      "client": [{ "file": "src/lib/components/instance/new-instance-dialog.svelte", "near": "bind:value={saved.description}" }]
+    },
+    {
+      "name": "avatar name", "kind": "length", "min": 1, "max": 64, "source": "VRChat",
+      "server": ["VRCX.API.Controller.Avatars.UpdateAvatarRequest.Name"],
+      "client": []
+    },
+    {
+      "name": "avatar description", "kind": "length", "max": 256, "source": "VRChat",
+      "server": ["VRCX.API.Controller.Avatars.UpdateAvatarRequest.Description"],
+      "client": []
+    },
+    {
+      "name": "own avatar tag", "kind": "length", "min": 1, "max": 64, "source": "the port's",
+      "server": ["VRCX.Common.Features.Avatars.OwnAvatarTag.Tag"],
+      "client": []
+    },
+    {
+      "name": "own avatar tag colour", "kind": "length", "max": 32, "source": "the port's",
+      "server": ["VRCX.Common.Features.Avatars.OwnAvatarTag.Color"],
+      "client": []
+    },
+    {
+      "name": "memo", "kind": "length", "max": 16384, "source": "the port's",
+      "server": ["VRCX.API.Models.Requests.MemoRequest.Memo"],
+      "client": []
+    },
+    {
+      "name": "password reset email", "kind": "length", "min": 3, "max": 320, "source": "the longest email address",
+      "server": ["VRCX.API.Models.Requests.PasswordResetRequest.Email"],
+      "client": []
+    },
+    {
+      "name": "login username", "kind": "length", "min": 1, "max": 320, "source": "the port's (HardLimits)",
+      "server": ["VRCX.API.Models.Requests.LoginRequest.Username"],
+      "client": []
+    },
+    {
+      "name": "login password", "kind": "length", "min": 1, "max": 1024, "source": "the port's (HardLimits)",
+      "server": ["VRCX.API.Models.Requests.LoginRequest.Password"],
+      "client": []
+    },
+    {
+      "name": "custom endpoint", "kind": "length", "max": 512, "source": "the port's",
+      "server": ["VRCX.API.Models.Requests.LoginRequest.Endpoint", "VRCX.API.Models.Requests.LoginRequest.Websocket"],
+      "client": []
+    },
+    {
+      "name": "two-factor code", "kind": "length", "min": 1, "max": 32, "source": "the port's (HardLimits)",
+      "server": ["VRCX.API.Models.Requests.TwoFactorRequest.Code"],
+      "client": []
+    },
+    {
+      "name": "primary password", "kind": "length", "max": 32, "source": "the original's primary password prompt",
+      "server": ["VRCX.API.Models.Requests.LoginRequest.PrimaryPassword", "VRCX.API.Models.Requests.ReloginRequest.PrimaryPassword"],
+      "client": [{ "module": "src/lib/api/saved-logins.ts", "export": "PRIMARY_PASSWORD_MAX_LENGTH" }]
+    },
+    {
+      "name": "primary password to turn on or off", "kind": "length", "min": 1, "max": 32, "source": "the original's primary password prompt",
+      "server": ["VRCX.API.Models.Requests.PrimaryPasswordRequest.Password"],
+      "client": [{ "module": "src/lib/api/saved-logins.ts", "export": "PRIMARY_PASSWORD_MAX_LENGTH" }]
+    },
+    {
+      "name": "status rules in a list", "kind": "count", "max": 32, "source": "the port's",
+      "server": ["VRCX.Common.Features.StatusAutomation.StatusAutomationStore.MaxRules"],
+      "client": [{ "module": "src/lib/settings/status-rules.ts", "export": "MAX_RULES" }]
+    },
+    {
+      "name": "status rule name", "kind": "length", "max": 64, "source": "the port's",
+      "server": ["VRCX.Common.Features.StatusAutomation.StatusAutomationStore.MaxNameLength"],
+      "client": [{ "module": "src/lib/settings/status-rules.ts", "export": "MAX_RULE_NAME" }]
+    },
+    {
+      "name": "status rule player and friend counts", "kind": "range", "min": 0, "max": 1000, "source": "the port's",
+      "server": ["VRCX.Common.Features.StatusAutomation.StatusAutomationStore.MaxCount"],
+      "client": [{ "module": "src/lib/settings/status-rules.ts", "export": "MAX_COUNT" }]
+    },
+    {
+      "name": "status rule choices in a condition", "kind": "count", "max": 50, "source": "the port's",
+      "server": ["VRCX.Common.Features.StatusAutomation.StatusAutomationStore.MaxPicked"],
+      "client": []
+    }
+  ]
+}

@@ -4,6 +4,11 @@
     <ProjectReference Include="..\Testing\Testing.csproj" />
   </ItemGroup>
 
+  <!-- The table of field limits the client is held to as well; VrchatLimitsTableTests reads it. -->
+  <ItemGroup>
+    <None Include="..\Common\Protos\vrchat-limits.json" Link="vrchat-limits.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Props -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

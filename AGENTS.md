@@ -15,6 +15,7 @@ apply only there.
 | `server/Common/Protos/location-cases.json` | How a location tag reads, as the original's `parseLocation` reads it. `VrchatLocationTests` (server) and `location-cases.test.ts` (client) each run every case; a parser change adds its case here | |
 | `server/Common/Protos/notification-kinds.json` | The original's notification filter table: the kinds, their scopes, the channels and conditions. `NotificationKindsTableTests` (server) and `notification-kinds.test.ts` (client) hold `NotificationKinds` and the settings dialogs to it; a new kind is added here first | |
 | `server/Common/Protos/launch-url-cases.json` | Which `vrchat://launch` links may reach the game. `LaunchUrlTests` (server) and the agent's `game.rs` tests each run every case | |
+| `server/Common/Protos/vrchat-limits.json` | The limits of the fields the server takes and the client's inputs offer (lengths, counts, ranges, the status rules'). `VrchatLimitsTableTests` (server) and `vrchat-limits.test.ts` (client) hold the request bodies' attributes and the inputs to it, and each fails on a limit of its side the table does not list | |
 | `server/Testing/` | The integration test harness (`VrcxScenario` and the fakes) | `server/Testing/README.md` |
 | `server/LegacyImport/` | The command line import of an original VRCX database; the importer is `server/Common/Features/LegacyImport/` | `server/LegacyImport/README.md` |
 | `client/` | SvelteKit static web client, Svelte 5 runes, paraglide i18n | `client/README.md`, `client/AGENTS.md` |
