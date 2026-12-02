@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Features.Friends;
 using VRCX.Common.Features.Locations;
 using VRCX.Common.Services;
+using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
 
@@ -125,7 +126,7 @@ public sealed class PlayerListPlayer
 /// what happened there, and the instance it is in now. Read only; shared by the Accounts endpoints
 /// and the MCP tools.
 /// </summary>
-public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence)
+public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, DesktopClients desktops)
 {
     private static readonly string[] GameLogTypes = ["Location", "OnPlayerJoined", "OnPlayerLeft", "PortalSpawn", "VideoPlay", "Event", "External", "StringLoad", "ImageLoad"];
     private static readonly string[] SessionEventTypes = ["OnPlayerJoined", "OnPlayerLeft", "VideoPlay"];
@@ -193,7 +194,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence)
     public async Task<PlayerListResponse> PlayerListAsync(string accountId, CancellationToken cancellationToken)
     {
         // Where the account is, by the one rule GET me and the instance options follow too.
-        var current = await CurrentLocations.CurrentLocationAsync(db, presence, accountId, cancellationToken);
+        var current = await CurrentLocations.CurrentLocationAsync(db, presence, desktops, accountId, cancellationToken);
         if (current is null) return new PlayerListResponse { Players = [] };
         var location = current.Location;
         var stayCurrent = current.FromGameLog;

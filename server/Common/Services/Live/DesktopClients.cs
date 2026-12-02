@@ -54,6 +54,9 @@ public sealed class DesktopClients(ILiveEventBus bus)
 
     public IReadOnlyCollection<string> ConnectedIds => _connections.Keys.ToList();
 
+    /// <summary>The connected apps whose PC reports the game running.</summary>
+    public IReadOnlyList<string> GameRunningIds => _connections.Where(c => c.Value.GameRunning).Select(c => c.Key).ToList();
+
     public object Attach(ClientHello hello, Func<ClientAction, CancellationToken, Task> send)
     {
         var clientId = hello.ClientId;

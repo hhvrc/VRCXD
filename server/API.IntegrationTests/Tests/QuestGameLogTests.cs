@@ -52,10 +52,10 @@ public sealed class QuestGameLogTests
         await Assert.That(mine.Select(v => v.InstanceLocation)).IsEquivalentTo(new[] { First });
         await Assert.That(mine[0].LeftAt).IsNull();
 
-        // The log is left alone, but where the account is now follows CurrentLocations, as the Player
-        // List always has: VRChat reporting a move after the stay began wins over it (CurrentLocationTests).
+        // The original's runUpdateCurrentUserLocationFlow: while the game runs, its log is where the
+        // account is, also after VRChat reports a later move (CurrentLocationTests).
         var me = await app.GetJsonAsync(app.AccountPath("me"));
-        await Assert.That(me.GetProperty("currentLocation").GetString()).IsEqualTo(Second);
+        await Assert.That(me.GetProperty("currentLocation").GetString()).IsEqualTo(First);
     }
 
     // A visit opened from VRChat's location while no PC reported the game left the next game log

@@ -63,6 +63,19 @@ public sealed class CurrentInstanceWriter(
     }
 
     /// <summary>
+    /// A PC of the account said the game started or stopped, or went away. Nothing is written, but
+    /// while the game runs its log's stay is where the account is (CurrentLocations), so the
+    /// account's list may now show another instance, and the status rules ask whether it runs.
+    /// </summary>
+    public void GameStateChanged(string? accountId)
+    {
+        if (string.IsNullOrEmpty(accountId)) return;
+        AccountChanged(accountId);
+        // Changed only asks accounts with a live session; the game state is asked about for any.
+        statusRules.Request(accountId);
+    }
+
+    /// <summary>
     /// The presence of these users was put right in Redis from the log, outside any unit of work
     /// (RedisPresenceCache.ReconcileAsync, when Redis comes back): a row shows the player's
     /// platform, and the account's own presence is where it is when no game log says so.

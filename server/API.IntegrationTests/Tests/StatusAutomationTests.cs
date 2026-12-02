@@ -515,6 +515,34 @@ public sealed class StatusAutomationTests
         await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
     }
 
+    // The rules ask where the account is as the Player List has it (CurrentLocations): the game log's
+    // stay while the PC says the game runs, VRChat's later move when no PC says so.
+    [Test]
+    public async Task The_rules_see_the_game_logs_stay_while_the_game_runs_and_vrchats_later_move_when_no_pc_says_so()
+    {
+        await using var app = await StartAsync();
+        var pc = await app.ConnectDesktopAsync("pc-sa-running");
+        await pc.GameRunningAsync(true);
+        await pc.SendLogAsync(GameLog.Location(Public, "Club").At(app.Time.GetUtcNow()));
+        app.Time.Advance(TimeSpan.FromHours(2));
+        await app.Pipeline.UserLocationAsync(Invite);
+
+        async Task<string?> LocationAsync()
+        {
+            var response = await app.Api.PostAsync(app.AccountPath("status-automation/preview"), null);
+            await VrcxScenario.EnsureSuccessAsync(response, "preview");
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("context").GetProperty("location").GetString();
+        }
+        await Assert.That(await LocationAsync()).IsEqualTo(Public);
+
+        await pc.DisposeAsync();
+        await Assert.That(await VrcxScenario.EventuallyAsync(async () => await LocationAsync() == Invite, TimeSpan.FromSeconds(5))).IsTrue();
+
+        await using var back = await app.ConnectDesktopAsync("pc-sa-running");
+        await back.GameRunningAsync(true);
+        await Assert.That(await LocationAsync()).IsEqualTo(Public);
+    }
+
     [Test]
     public async Task Favorite_groups_of_friends_and_of_the_world_are_conditions_too()
     {

@@ -244,7 +244,7 @@ public sealed class NotificationRouter : IDisposable
         foreach (var group in relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.GameLog).GroupBy(e => e.GameLog.AccountId))
         {
             if (!accounts.ContainsKey(group.Key)) continue;
-            var queries = new GameLogQueries(db, _presence);
+            var queries = new GameLogQueries(db, _presence, _desktops);
             foreach (var kind in group.SelectMany(e => e.GameLog.Kinds).Where(GameLogKinds.Contains).Distinct())
             {
                 var type = kind switch { "event" => "Event", "video" => "VideoPlay", "portal" => "PortalSpawn", "avatar" => "AvatarChange", _ => "External" };

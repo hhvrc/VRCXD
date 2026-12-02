@@ -31,7 +31,7 @@ public sealed class LiveSocketHandler(
     VRCX.Common.Services.Live.Photon.PhotonService photon,
     IpcIngestor ipcIngestor,
     TopicHub topicHub,
-    VRCX.Common.Features.StatusAutomation.StatusAutomationRunner statusRules,
+    VRCX.Common.Features.GameLog.CurrentInstanceWriter currentInstance,
     ILogger<LiveSocketHandler> logger)
 {
     private const int MaxFrameBytes = 4 * 1024 * 1024;
@@ -242,8 +242,9 @@ public sealed class LiveSocketHandler(
                         // runCheckVRChatDebugLoggingFlow, a minute after the agent says how VRChat is and whenever it starts or stops.
                         if (wasRunning != message.GameState.Running) debugLogging.Schedule(session.ClientId, session.AccountId);
                         session.GameRunning = message.GameState.Running;
-                        // The game starting or stopping is something a status rule may ask about.
-                        if (wasRunning != message.GameState.Running) statusRules.Request(session.AccountId);
+                        // The game starting or stopping is something a status rule may ask about, and while it
+                        // runs its log says where the account is (CurrentLocations): the Player List reads again.
+                        if (wasRunning != message.GameState.Running) currentInstance.GameStateChanged(session.AccountId);
                         if (desktopConnection is not null) discordPresence.Changed(session.ClientId, session.AccountId, session.CurrentInstanceLocation);
                         quietClose?.Cancel();
                         stoppedAt = null;
@@ -308,8 +309,8 @@ public sealed class LiveSocketHandler(
             if (desktopConnection is not null)
             {
                 desktops.Detach(session.ClientId, desktopConnection);
-                // A PC that is gone no longer says the game runs.
-                statusRules.Request(session.AccountId);
+                // A PC that is gone no longer says the game runs: for the status rules, and for where the account is.
+                currentInstance.GameStateChanged(session.AccountId);
             }
             await closing.CancelAsync();
             quietClose?.Dispose();

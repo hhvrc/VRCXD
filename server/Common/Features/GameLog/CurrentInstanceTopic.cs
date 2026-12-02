@@ -2,6 +2,7 @@ using Google.Protobuf.WellKnownTypes;
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Live;
 using VRCX.Common.Live.Topics;
+using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
 
@@ -26,7 +27,7 @@ namespace VRCX.Common.Features.GameLog;
 /// and those who are upserted.
 /// </para>
 /// </summary>
-public sealed class CurrentInstanceTopic(IDbContextFactory<VrcxContext> dbFactory, IPresenceCache presence, ILogger<CurrentInstanceTopic> logger) : ILiveTopic
+public sealed class CurrentInstanceTopic(IDbContextFactory<VrcxContext> dbFactory, IPresenceCache presence, DesktopClients desktops, ILogger<CurrentInstanceTopic> logger) : ILiveTopic
 {
     public const string TopicName = "current_instance";
 
@@ -178,7 +179,7 @@ public sealed class CurrentInstanceTopic(IDbContextFactory<VrcxContext> dbFactor
     private async Task<CurrentInstanceSnapshot> ReadAsync(string accountId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return Snapshot(await new GameLogQueries(db, presence).PlayerListAsync(accountId, ct));
+        return Snapshot(await new GameLogQueries(db, presence, desktops).PlayerListAsync(accountId, ct));
     }
 
     private void Unsubscribe(Feed feed, ITopicSink sink)

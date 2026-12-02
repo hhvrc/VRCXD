@@ -207,6 +207,33 @@ public sealed class CurrentInstanceTopicTests
         await Assert.That(stopped.CurrentInstance.RemovedUserIds).IsEquivalentTo(new[] { app.AccountId!, "usr_ci_guest" });
     }
 
+    // While a PC says the game runs, its log's stay is the instance even after VRChat reports a later
+    // move (CurrentLocations). The PC going away, and coming back to say the game runs, change which
+    // one it is with nothing written, and each is a delta.
+    [Test]
+    public async Task The_pc_going_away_and_the_game_running_again_switch_between_its_stay_and_a_later_vrchat_move()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var pc = await app.ConnectDesktopAsync("pc-ci-running");
+        await pc.GameRunningAsync(true);
+        await pc.SendLogAsync(GameLog.Location(Here, "Club").At(app.Time.GetUtcNow()));
+        app.Time.Advance(TimeSpan.FromHours(2));
+        await app.Pipeline.UserLocationAsync(There);
+        await using var live = await app.ConnectLiveAsync();
+        var snapshot = await live.SubscribeSnapshotAsync(1, Topic, app.AccountId);
+        await Assert.That(snapshot.CurrentInstance.Instance.Location).IsEqualTo(Here);
+
+        await pc.DisposeAsync();
+        await live.DeltaAsync(1, d => d.CurrentInstance.Instance?.Location == There);
+        await AssertIsRestAsync(Applied(snapshot, live.Deltas(1)), await app.GetJsonAsync(app.AccountPath("player-list")));
+
+        await using var back = await app.ConnectDesktopAsync("pc-ci-running");
+        await back.GameRunningAsync(true);
+        await live.DeltaAsync(1, d => d.CurrentInstance.Instance?.Location == Here);
+        await AssertIsRestAsync(Applied(snapshot, live.Deltas(1)), await app.GetJsonAsync(app.AccountPath("player-list")));
+    }
+
     [Test]
     public async Task Without_a_pc_game_the_accounts_own_location_from_vrchat_is_the_instance()
     {
