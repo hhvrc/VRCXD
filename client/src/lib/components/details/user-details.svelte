@@ -71,6 +71,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { requestInvite, sendBoop, sendInvite as postInvite } from '#lib/people/invites-api.js';
 	import { acceptFriendRequest, cancelFriendRequest, declineFriendRequest, sendFriendRequest, unfriend } from '#lib/people/friends-api.js';
 	import { imageSrc, groupHref, vrchatUrl } from '#lib/api/links.js';
 	import { formatDateFilter, replaceBioSymbols, statusClass } from '#lib/helpers/format.js';
@@ -400,24 +401,11 @@
 
 	async function sendInvite(messageSlot?: number, photo?: Blob | null) {
 		const world = await api.get<Instance>(`/1/instances/${encodeURIComponent(ownLocation)}`).catch(() => undefined);
-		const worldName = world?.worldName ?? '';
-		if (photo) {
-			const form = new FormData();
-			form.append('image', photo, 'image.png');
-			form.append('location', ownLocation);
-			form.append('worldName', worldName);
-			if (messageSlot !== undefined) form.append('messageSlot', String(messageSlot));
-			await api.upload(`${userPath}/invites/${encodedId}/photo`, form);
-		} else await api.post(`${userPath}/invites/${encodedId}`, { location: ownLocation, worldName, messageSlot: messageSlot ?? null });
+		await postInvite(userId, ownLocation, world?.worldName ?? '', { messageSlot, photo });
 	}
 
 	async function sendRequestInvite(requestSlot: number, photo: Blob | null) {
-		if (photo) {
-			const form = new FormData();
-			form.append('image', photo, 'image.png');
-			form.append('requestSlot', String(requestSlot));
-			await api.upload(`${userPath}/invite-requests/${encodedId}/photo`, form);
-		} else await api.post(`${userPath}/invite-requests/${encodedId}`, { requestSlot });
+		await requestInvite(userId, { requestSlot, photo });
 	}
 
 	async function friendAction(action: 'send' | 'cancel' | 'unfriend' | 'accept' | 'decline') {
@@ -540,7 +528,7 @@
 								{:else}
 									<DropdownMenu.Separator />
 									{#if isFriend}
-										<DropdownMenu.Item onSelect={() => actions.act(() => api.post(`${userPath}/invite-requests/${encodedId}`), m.message_user_request_invite_sent())}><Send class="size-4" /> {m.dialog_user_actions_request_invite()}{#if recentActions.isRecent(userId, 'Request Invite')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => actions.act(() => requestInvite(userId), m.message_user_request_invite_sent())}><Send class="size-4" /> {m.dialog_user_actions_request_invite()}{#if recentActions.isRecent(userId, 'Request Invite')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
 										<DropdownMenu.Item onSelect={() => (requestMessageOpen = true)}><Send class="size-4" /> {m.dialog_user_actions_request_invite_with_message()}{#if recentActions.isRecent(userId, 'Request Invite Message', 'Request Invite Photo')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
 										{#if canInvite}
 											<DropdownMenu.Item onSelect={() => actions.act(() => sendInvite(), m.message_invite_sent())}><MessageSquare class="size-4" /> {m.dialog_user_actions_invite()}{#if recentActions.isRecent(userId, 'Invite')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
@@ -816,6 +804,6 @@
 	<ModerationReportDialog bind:target={reporting} />
 	<InviteGroupDialog bind:userId={invitingToGroup} userName={user?.displayName} />
 	<ModerateGroupDialog bind:userId={moderatingInGroup} userName={user?.displayName} />
-	<BoopDialog bind:open={boopOpen} name={user.displayName} onsend={(emoji) => actions.act(() => api.post(`${userPath}/users/${encodedId}/boop`, { emojiId: emoji || null }), 'Boop sent')} />
+	<BoopDialog bind:open={boopOpen} name={user.displayName} onsend={(emoji) => actions.act(() => sendBoop(userId, emoji), 'Boop sent')} />
 
 {/if}

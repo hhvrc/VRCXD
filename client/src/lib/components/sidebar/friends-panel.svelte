@@ -6,10 +6,11 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import BackToTop from '#lib/components/common/back-to-top.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import { requestInvite, sendBoop, sendInvite } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import type { Friend } from '#lib/api/types.js';
 	import { iconSrc } from '#lib/api/links.js';
 	import { friendComparator } from '#lib/people/friend-sort.js';
@@ -176,7 +177,7 @@
 		let location = sidebarData.currentLocation ?? '';
 		if (location === 'traveling') location = me?.travelingToLocation ?? '';
 		if (!location) return;
-		act(() => api.post(accountPath(account, `/invites/${encodeURIComponent(friend.userId)}`), { location, worldName: parseLocation(location).worldId }), m.message_invite_sent());
+		act(() => sendInvite(friend.userId, location, parseLocation(location).worldId), m.message_invite_sent());
 	}
 
 	// The original's BackToTop for this list.
@@ -269,7 +270,7 @@
 								</ContextMenu.Trigger>
 								<ContextMenu.Content>
 									{#if friend.state === 'online'}
-										<ContextMenu.Item onSelect={() => act(() => api.post(accountPath(account, `/invite-requests/${encodeURIComponent(friend.userId)}`), {}), m.message_user_request_invite_sent())}>{m.dialog_user_actions_request_invite()}</ContextMenu.Item>
+										<ContextMenu.Item onSelect={() => act(() => requestInvite(friend.userId), m.message_user_request_invite_sent())}>{m.dialog_user_actions_request_invite()}</ContextMenu.Item>
 									{/if}
 									{#if desktop.gameRunning}
 										<ContextMenu.Item disabled={!sidebarData.currentLocation || !canInvite(sidebarData.currentLocation, account, sidebarData.currentLocation)} onSelect={() => invite(friend)}>{m.dialog_launch_invite()}</ContextMenu.Item>
@@ -299,7 +300,7 @@
 
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.displayName} onsend={(emoji) => act(() => api.post(accountPath(account, `/users/${encodeURIComponent(target.userId)}/boop`), { emojiId: emoji || null }), 'Boop sent')} />
+	<BoopDialog bind:open={boopOpen} name={target.displayName} onsend={(emoji) => act(() => sendBoop(target.userId, emoji), 'Boop sent')} />
 {/if}
 
 <BackToTop target={scroller} />

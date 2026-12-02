@@ -4,6 +4,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
+	import { sendInvite } from '#lib/people/invites-api.js';
 	import InviteMessageDialog from '#lib/components/invite/invite-message-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
@@ -88,14 +89,7 @@
 		for (const userId of userIds) {
 			try {
 				if (userId === owner) await selfInvite(location);
-				else if (photo) {
-					const form = new FormData();
-					form.append('image', photo, 'image.png');
-					form.append('location', location);
-					form.append('worldName', worldName);
-					if (messageSlot !== undefined) form.append('messageSlot', String(messageSlot));
-					await api.upload(accountPath(owner, `/invites/${encodeURIComponent(userId)}/photo`), form);
-				} else await api.post(accountPath(owner, `/invites/${encodeURIComponent(userId)}`), { location, worldName, messageSlot: messageSlot ?? null });
+				else await sendInvite(userId, location, worldName, { messageSlot, photo });
 			} catch (err) {
 				failed++;
 				error = ApiError.from(err).message;

@@ -12,10 +12,11 @@
 	import { toast } from 'svelte-sonner';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
-	import { accountPath, api } from '#lib/api/client.js';
+	import { api } from '#lib/api/client.js';
 	import type { Instance } from '#lib/api/types.js';
 	import { canInvite, canInviteSelf, desktop, instanceDialogs, selfInvite } from '#lib/instances/instance-launch.svelte.js';
 	import { isRealInstance } from '#lib/instances/location.js';
+	import { requestInvite as sendRequestInvite, sendBoop, sendInvite } from '#lib/people/invites-api.js';
 	import { recentActions } from '#lib/api/recent-actions.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -50,13 +51,13 @@
 		}
 	}
 
-	const requestInvite = () => run(() => api.post(accountPath(account, `/invite-requests/${encodeURIComponent(userId)}`), {}), 'Request invite sent');
+	const requestInvite = () => run(() => sendRequestInvite(userId), m.message_user_request_invite_sent());
 
 	const invite = () =>
 		run(async () => {
 			const world = await api.get<Instance>(`/1/instances/${encodeURIComponent(myLocation)}`).catch(() => undefined);
-			await api.post(accountPath(account, `/invites/${encodeURIComponent(userId)}`), { location: myLocation, worldName: world?.worldName ?? '' });
-		}, 'Invite sent');
+			await sendInvite(userId, myLocation, world?.worldName ?? '');
+		}, m.message_invite_sent());
 </script>
 
 <ContextMenu.Root>
@@ -104,4 +105,4 @@
 	</ContextMenu.Content>
 </ContextMenu.Root>
 
-<BoopDialog bind:open={boopOpen} name={name || userId} onsend={(emoji) => run(() => api.post(accountPath(account, `/users/${encodeURIComponent(userId)}/boop`), { emojiId: emoji || null }), 'Boop sent')} />
+<BoopDialog bind:open={boopOpen} name={name || userId} onsend={(emoji) => run(() => sendBoop(userId, emoji), 'Boop sent')} />

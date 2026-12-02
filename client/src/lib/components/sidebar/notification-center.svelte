@@ -14,6 +14,7 @@
 	import Users from '@lucide/svelte/icons/users';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
+	import { sendBoop, sendInvite as postInvite } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import InviteResponseDialog from '#lib/components/invite/invite-response-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
@@ -149,7 +150,7 @@
 			run: () =>
 				act(async () => {
 					if (!location || !n.senderUserId) return;
-					await api.post(accountPath(account, `/invites/${encodeURIComponent(n.senderUserId)}`), { location, worldName: parseLocation(location).worldId });
+					await postInvite(n.senderUserId, location, parseLocation(location).worldId);
 					await api.post(path(n, '/hide'), {});
 				})
 		};
@@ -327,5 +328,5 @@
 <InviteResponseDialog bind:target={requestTarget} type="requestResponse" onsent={() => {}} />
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.senderDisplayName ?? ''} onsend={(emoji) => target.senderUserId && act(() => api.post(accountPath(account, `/users/${encodeURIComponent(target.senderUserId!)}/boop`), { emojiId: emoji || null }))} />
+	<BoopDialog bind:open={boopOpen} name={target.senderDisplayName ?? ''} onsend={(emoji) => target.senderUserId && act(() => sendBoop(target.senderUserId!, emoji))} />
 {/if}

@@ -12,6 +12,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
+	import { sendBoop, sendInvite } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import DateCell from '#lib/components/common/date-cell.svelte';
@@ -160,7 +161,7 @@
 				act(async () => {
 					const location = currentLocation;
 					if (!location || !row.senderUserId) return;
-					await api.post(accountPath(account, `/invites/${encodeURIComponent(row.senderUserId)}`), { location, worldName: worldNames.get(parseLocation(location).worldId) ?? '' });
+					await sendInvite(row.senderUserId, location, worldNames.get(parseLocation(location).worldId) ?? '');
 					await api.post(path(row, '/hide'), {});
 				})
 		};
@@ -404,6 +405,6 @@
 	onsend={(emojiId) => {
 		const sender = boop?.senderUserId;
 		boop = undefined;
-		if (sender) act(() => api.post(accountPath(account, `/users/${encodeURIComponent(sender)}/boop`), { emojiId: emojiId || null }));
+		if (sender) act(() => sendBoop(sender, emojiId));
 	}}
 />

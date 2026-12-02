@@ -3,6 +3,7 @@
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
 	import IconFrame from '#lib/components/cosmetics/icon-frame.svelte';
 	import UserContextMenu from '#lib/components/common/user-context-menu.svelte';
+	import { requestInvite, sendBoop, sendInvite } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import { instanceDialogs, canOpenInGame, createAndSelfInvite, canInvite, desktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
@@ -548,11 +549,14 @@
 	{#if type === 'friend' && f}
 		{@const L = f.location ?? ''}
 		{@const realLocation = L.startsWith('wrld_')}
-		{#if f.state === 'online'}<M.Item onclick={() => friendAction(() => api.post(accountPath(account, `/invite-requests/${encodeURIComponent(card.id)}`), {}), 'Request invite sent')}>{m.view_notification_filters_requestInvite()}</M.Item>{/if}
+		{#if f.state === 'online'}<M.Item onclick={() => friendAction(() => requestInvite(card.id), m.message_user_request_invite_sent())}>{m.view_notification_filters_requestInvite()}</M.Item>{/if}
 		{#if desktop.gameRunning}
 			<M.Item
 				disabled={!currentLocation || !canInvite(currentLocation, account, currentLocation)}
-				onclick={() => currentLocation && friendAction(() => api.post(accountPath(account, `/invites/${encodeURIComponent(card.id)}`), { location: currentLocation, worldName: parseLocation(currentLocation).worldId }), 'Invite sent')}
+				onclick={() => {
+					const location = currentLocation;
+					if (location) friendAction(() => sendInvite(card.id, location, parseLocation(location).worldId), m.message_invite_sent());
+				}}
 				>{m.view_notification_actions_invite()}</M.Item
 			>
 		{/if}
@@ -904,5 +908,5 @@
 <ActionDialogs bind:confirming />
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.name} onsend={(emoji) => friendAction(() => api.post(accountPath(account, `/users/${encodeURIComponent(target.id)}/boop`), { emojiId: emoji || null }), 'Boop sent')} />
+	<BoopDialog bind:open={boopOpen} name={target.name} onsend={(emoji) => friendAction(() => sendBoop(target.id, emoji), 'Boop sent')} />
 {/if}
