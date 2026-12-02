@@ -54,8 +54,7 @@ public sealed class FriendsController(FriendQueries queries, FriendActions actio
     /// <response code="502">VRChat refused</response>
     [HttpPost("{accountId}/friends/{userId}/load")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> LoadFriend([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
         Done(await actions.LoadAsync(accountId, userId, cancellationToken));
@@ -74,8 +73,7 @@ public sealed class FriendsController(FriendQueries queries, FriendActions actio
     /// <response code="204">Unfriended</response>
     [HttpDelete("{accountId}/friends/{userId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> Unfriend([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
         Done(await actions.UnfriendAsync(accountId, userId, cancellationToken));
@@ -86,8 +84,7 @@ public sealed class FriendsController(FriendQueries queries, FriendActions actio
     /// <response code="502">VRChat refused</response>
     [HttpPost("{accountId}/friend-requests/{userId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> SendFriendRequest([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
         Done(await actions.SendRequestAsync(accountId, userId, cancellationToken));
@@ -96,8 +93,7 @@ public sealed class FriendsController(FriendQueries queries, FriendActions actio
     /// <response code="204">Withdrawn</response>
     [HttpDelete("{accountId}/friend-requests/{userId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> CancelFriendRequest([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
         Done(await actions.CancelRequestAsync(accountId, userId, cancellationToken));

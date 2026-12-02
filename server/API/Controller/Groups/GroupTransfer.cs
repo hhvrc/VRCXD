@@ -3,6 +3,7 @@ using System.Net.Mime;
 using System.Text.Json;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 
 namespace VRCX.API.Controller.Groups;
@@ -22,8 +23,7 @@ public sealed partial class AccountGroupsController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/groups/{groupId}/transfer")]
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> CheckGroupTransfer([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery, Required] string transferTargetId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => client.GetGroupTransferabilityAsync(groupId, transferTargetId, cancellationToken));
@@ -34,8 +34,7 @@ public sealed partial class AccountGroupsController
     [HttpPost("{accountId}/groups/{groupId}/transfer")]
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> TransferGroup([FromRoute] string accountId, [FromRoute] string groupId, [FromBody] GroupTransferBody body, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => client.TransferGroupAsync(groupId, body.TransferTargetId, cancellationToken));
@@ -45,8 +44,7 @@ public sealed partial class AccountGroupsController
     /// <response code="409">No live session</response>
     [HttpDelete("{accountId}/groups/{groupId}/transfer")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> CancelGroupTransfer([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken) =>
         RunAsync(accountId, client => client.CancelGroupTransferAsync(groupId, cancellationToken));

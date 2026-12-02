@@ -45,8 +45,7 @@ public sealed class ModerationController(ModerationQueries queries, ModerationAc
     /// <response code="502">VRChat refused</response>
     [HttpPost("{accountId}/moderations/{userId}/{type:regex(" + ModerationTypes + ")}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> SendModeration([FromRoute] string accountId, [FromRoute] string userId, [FromRoute] string type, CancellationToken cancellationToken) =>
         Done(await actions.SendAsync(accountId, userId, type, cancellationToken));
@@ -57,8 +56,7 @@ public sealed class ModerationController(ModerationQueries queries, ModerationAc
     /// <response code="502">VRChat refused</response>
     [HttpDelete("{accountId}/moderations/{userId}/{type:regex(" + AllModerationTypes + ")}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> DeleteModeration([FromRoute] string accountId, [FromRoute] string userId, [FromRoute] string type, CancellationToken cancellationToken) =>
         Done(await actions.DeleteAsync(accountId, userId, type, cancellationToken));
@@ -69,8 +67,7 @@ public sealed class ModerationController(ModerationQueries queries, ModerationAc
     /// <response code="502">VRChat refused</response>
     [HttpDelete("{accountId}/moderations/{type:regex(" + AllModerationTypes + ")}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ClearModerations([FromRoute] string accountId, [FromRoute] string type, CancellationToken cancellationToken) =>
         Done(await actions.ClearAsync(accountId, type, cancellationToken));
@@ -81,8 +78,7 @@ public sealed class ModerationController(ModerationQueries queries, ModerationAc
     /// <response code="502">VRChat refused</response>
     [HttpPost("{accountId}/moderations/refresh")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> RefreshModerations([FromRoute] string accountId, CancellationToken cancellationToken) =>
         Done(await actions.RefreshAsync(accountId, cancellationToken));

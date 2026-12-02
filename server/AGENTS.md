@@ -38,7 +38,9 @@ is where its code lives.
   pop-up's visit counts.
 - An action on an account's stored data that answers 404 for an unknown account takes
   `[ExistingAccount]` (`API/Attributes/`), which answers `Account.NotFound` before the action
-  runs; the action does not check `AccountQueries.ExistsAsync` itself.
+  runs; the action does not check `AccountQueries.ExistsAsync` itself. An action that can answer
+  both 409 (no live session) and 502 (VRChat refused) documents them with `[ProducesVrchatProblems]`
+  rather than the two `ProducesResponseType` lines.
 - A feature method that can fail returns `Result<T>` (`Common/Result.cs`), a union of the value and
   the problem: write `return AccountError.NoLiveSession;` or `return avatar;`, and declare
   `Result<T?>` when finding nothing is an answer and not a failure. A controller answers with

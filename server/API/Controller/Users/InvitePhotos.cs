@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common.Services.Ingestion;
 
@@ -39,8 +40,7 @@ public sealed partial class AccountUsersController
     [HttpPost("{accountId}/invites/{userId}/photo")]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> SendInvitePhoto([FromRoute] string accountId, [FromRoute] string userId, [FromForm] InvitePhotoForm form, CancellationToken cancellationToken) =>
         RunAsync(accountId, async client =>
@@ -58,8 +58,7 @@ public sealed partial class AccountUsersController
     [HttpPost("{accountId}/invite-requests/{userId}/photo")]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> SendRequestInvitePhoto([FromRoute] string accountId, [FromRoute] string userId, [FromForm] RequestInvitePhotoForm form, CancellationToken cancellationToken) =>
         RunAsync(accountId, async client =>
@@ -77,8 +76,7 @@ public sealed partial class AccountUsersController
     [HttpPost("{accountId}/notifications/{notificationId}/invite-response/photo")]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> SendInviteResponsePhoto([FromRoute] string accountId, [FromRoute] string notificationId, [FromForm] InviteResponsePhotoForm form, [FromServices] VrchatStore store, CancellationToken cancellationToken) =>
         RunAsync(accountId, async client =>

@@ -2,6 +2,7 @@ using System.Net.Mime;
 using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.API.Models.Response;
 using VRCX.Common.Errors;
@@ -76,8 +77,7 @@ public sealed partial class AccountDesktopController
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status504GatewayTimeout, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public Task<IActionResult> LaunchGame([FromRoute] string accountId, [FromBody] LaunchGameBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
@@ -92,8 +92,7 @@ public sealed partial class AccountDesktopController
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status504GatewayTimeout, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public Task<IActionResult> OpenInGame([FromRoute] string accountId, [FromBody] OpenInGameBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>

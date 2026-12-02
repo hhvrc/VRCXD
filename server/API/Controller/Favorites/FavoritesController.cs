@@ -63,8 +63,7 @@ public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/favorites/picker")]
     [ProducesResponseType<FavoritePickerResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetFavoritePicker([FromRoute] string accountId, [FromQuery] FavoriteType type, [FromQuery] string? targetId, CancellationToken cancellationToken) =>
         Answer(await actions.PickerAsync(accountId, type, targetId, cancellationToken));
@@ -76,8 +75,7 @@ public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions
     [HttpPost("{accountId}/favorites")]
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> AddFavorite([FromRoute] string accountId, [FromBody] AddFavoriteBody body, CancellationToken cancellationToken) =>
         Done(await actions.AddAsync(accountId, body.Type, body.TargetId, body.Group, cancellationToken));
@@ -88,8 +86,7 @@ public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions
     /// <response code="502">VRChat refused</response>
     [HttpDelete("{accountId}/favorites/{targetId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> RemoveFavorite([FromRoute] string accountId, [FromRoute] string targetId, CancellationToken cancellationToken) =>
         Done(await actions.RemoveAsync(accountId, targetId, cancellationToken));
@@ -103,8 +100,7 @@ public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/favorites/world-occupants")]
     [ProducesResponseType<Dictionary<string, int>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetFavoriteWorldOccupants([FromRoute] string accountId, [FromQuery] string[]? ids, CancellationToken cancellationToken) =>
         Answer(await actions.WorldOccupantsAsync(accountId, ids, cancellationToken));
@@ -162,8 +158,7 @@ public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions
     /// <response code="502">VRChat refused</response>
     [HttpPost("{accountId}/favorites/refresh")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> RefreshFavorites([FromRoute] string accountId, CancellationToken cancellationToken) =>
         Done(await actions.RefreshAsync(accountId, cancellationToken));
@@ -175,8 +170,7 @@ public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions
     [HttpPut("{accountId}/favorites/groups/{type}/{name}")]
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> SaveFavoriteGroup([FromRoute] string accountId, [FromRoute] string type, [FromRoute] string name, [FromBody] SaveFavoriteGroupBody body, CancellationToken cancellationToken) =>
         Done(await actions.SaveGroupAsync(accountId, type, name, body.DisplayName, body.Visibility, cancellationToken));
@@ -187,8 +181,7 @@ public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions
     /// <response code="502">VRChat refused</response>
     [HttpDelete("{accountId}/favorites/groups/{type}/{name}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ClearFavoriteGroup([FromRoute] string accountId, [FromRoute] string type, [FromRoute] string name, CancellationToken cancellationToken) =>
         Done(await actions.ClearGroupAsync(accountId, type, name, cancellationToken));

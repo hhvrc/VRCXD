@@ -20,8 +20,7 @@ public sealed partial class AccountUsersController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/users/{userId}/mutuals")]
     [ProducesResponseType<LimitedUserSearch[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListUserMutuals([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => client.GetAllMutualFriendsAsync(userId, cancellationToken));
@@ -48,8 +47,7 @@ public sealed partial class AccountUsersController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/users/{userId}/public-profile")]
     [ProducesResponseType<PublicProfile>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> GetUserPublicProfile([FromRoute] string accountId, [FromRoute] string userId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, "public-profile", userId), VrchatReadCache.DialogTtl,
@@ -60,8 +58,7 @@ public sealed partial class AccountUsersController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/users/{userId}/mutual-counts")]
     [ProducesResponseType<MutualCounts>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> GetUserMutualCounts([FromRoute] string accountId, [FromRoute] string userId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, "mutual-counts", userId), VrchatReadCache.DialogTtl,
@@ -100,8 +97,7 @@ public sealed partial class AccountUsersController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/users/{userId}/groups")]
     [ProducesResponseType<LimitedUserGroup[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListUserGroups([FromRoute] string accountId, [FromRoute] string userId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, "user-groups", userId), VrchatReadCache.DialogTtl,
@@ -112,8 +108,7 @@ public sealed partial class AccountUsersController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/users/{userId}/worlds")]
     [ProducesResponseType<World[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListUserWorlds([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => client.GetWorldsByAuthorAsync(userId, isSelf: userId == accountId, cancellationToken));
@@ -123,8 +118,7 @@ public sealed partial class AccountUsersController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/users/{userId}/favorite-worlds")]
     [ProducesResponseType<UserFavoriteWorldsResponse[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListUserFavoriteWorlds([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client => (await client.GetUserFavoriteWorldsAsync(userId, cancellationToken))
@@ -146,8 +140,7 @@ public sealed partial class AccountUsersController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/avatars/licensed")]
     [ProducesResponseType<AvatarResponse[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListLicensedAvatars([FromRoute] string accountId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client =>

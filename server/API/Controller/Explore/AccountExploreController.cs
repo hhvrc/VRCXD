@@ -3,6 +3,7 @@ using System.Text.Json;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Authentication;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Problems;
@@ -34,8 +35,7 @@ public sealed class AccountExploreController(AccountSessionRunner runner) : Acco
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/explore/shelves")]
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListShelves([FromRoute] string accountId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => client.GetDiscoverShelvesAsync(cancellationToken));
@@ -50,8 +50,7 @@ public sealed class AccountExploreController(AccountSessionRunner runner) : Acco
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/explore/shelves/{shelfId}/content")]
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> GetShelfContent([FromRoute] string accountId, [FromRoute] string shelfId, [FromQuery] int? n, [FromQuery] string? nextCursor, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => client.GetInfoPushContentAsync(shelfId, n is > 0 ? n.Value : DefaultPageSize, LanguageCode, nextCursor, cancellationToken));

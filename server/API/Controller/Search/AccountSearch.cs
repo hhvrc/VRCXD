@@ -2,6 +2,7 @@ using System.Net.Mime;
 using System.Text.Json;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common.Errors;
 using VRCX.Common.Services.Ingestion;
@@ -203,8 +204,7 @@ public sealed partial class AccountSearchController
     /// <response code="502">VRChat refused</response>
     [HttpPost("{accountId}/search/store/purchase")]
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> PurchaseListing([FromRoute] string accountId, [FromBody] PurchaseListingBody body, CancellationToken cancellationToken) =>
         FetchAsync(accountId, async client => await client.PostQueryAsync("economy/purchase/listing",

@@ -107,8 +107,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/gallery/info")]
     [ProducesResponseType<GalleryInfo>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> GetGalleryInfo([FromRoute] string accountId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client =>
@@ -153,8 +152,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/cosmetics/{kind:regex(^(iconFrame|profileEffect|nameplateEffect)$)}")]
     [ProducesResponseType<IEnumerable<CosmeticResponse>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ListCosmetics([FromRoute] string accountId, [FromRoute] string kind, CancellationToken cancellationToken)
     {
@@ -192,8 +190,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/gallery/files/{tag:regex(^(gallery|icon|emoji|sticker)$)}")]
     [ProducesResponseType<IEnumerable<UserFile>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListGalleryFiles([FromRoute] string accountId, [FromRoute] string tag, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client => Enumerable.Reverse(await client.GetFilesAsync(tag, cancellationToken)).ToList());
@@ -204,8 +201,7 @@ public sealed partial class AccountToolsController
     [HttpPost("{accountId}/gallery/files")]
     [Consumes("multipart/form-data")]
     [ProducesResponseType<UserFile>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> UploadGalleryFile([FromRoute] string accountId, [FromForm] GalleryUploadForm form, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client =>
@@ -225,8 +221,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpDelete("{accountId}/gallery/files/{fileId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> DeleteGalleryFile([FromRoute] string accountId, [FromRoute] string fileId, CancellationToken cancellationToken) =>
         RunAsync(accountId, client => client.DeleteFileAsync(fileId, cancellationToken));
@@ -236,8 +231,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpPut("{accountId}/gallery/icon")]
     [ProducesResponseType<SetUserIconResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> SetUserIcon([FromRoute] string accountId, [FromBody] SetUserIconBody body, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client =>
@@ -252,8 +246,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/gallery/prints")]
     [ProducesResponseType<GalleryPrints>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListPrints([FromRoute] string accountId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client =>
@@ -269,8 +262,7 @@ public sealed partial class AccountToolsController
     [HttpPost("{accountId}/gallery/prints")]
     [Consumes("multipart/form-data")]
     [ProducesResponseType<VrchatPrint>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> UploadPrint([FromRoute] string accountId, [FromForm] PrintUploadForm form, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client =>
@@ -284,8 +276,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpDelete("{accountId}/gallery/prints/{printId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> DeletePrint([FromRoute] string accountId, [FromRoute] string printId, CancellationToken cancellationToken) =>
         RunAsync(accountId, client => client.DeletePrintAsync(printId, cancellationToken));
@@ -320,8 +311,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/inventory")]
     [ProducesResponseType<IEnumerable<InventoryItem>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListInventory([FromRoute] string accountId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => client.GetAllInventoryAsync(cancellationToken));
@@ -331,8 +321,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpPost("{accountId}/inventory/{inventoryId}/consume")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ConsumeInventoryBundle([FromRoute] string accountId, [FromRoute] string inventoryId, CancellationToken cancellationToken) =>
         RunAsync(accountId, client => client.ConsumeInventoryBundleAsync(inventoryId, cancellationToken));
@@ -342,8 +331,7 @@ public sealed partial class AccountToolsController
     /// <response code="409">No live session</response>
     [HttpPost("{accountId}/inventory/redeem")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
+    [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> RedeemReward([FromRoute] string accountId, [FromBody] RedeemRewardBody body, CancellationToken cancellationToken) =>
         RunAsync(accountId, client => client.RedeemRewardAsync(body.Code.Trim(), cancellationToken));
