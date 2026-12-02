@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import { copyOrSayFailed } from '#lib/helpers/feedback.js';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import CalendarEventDetails from '#lib/components/tools/calendar-event-details.svelte';
 	import { groupHref, imageSrc, vrchatUrl } from '#lib/api/links.js';
@@ -52,8 +53,9 @@
 	);
 
 	async function copyLink() {
-		await navigator.clipboard.writeText(`${vrchatUrl('group', event.ownerId)}/calendar/${event.id}`);
-		onmessage('Calendar event URL copied to clipboard');
+		// The page showing the card says that it was copied (onmessage); a refused clipboard is said by
+		// copyOrSayFailed alone. The original's copyEventLink says "copied" without waiting to see.
+		if (await copyOrSayFailed(`${vrchatUrl('group', event.ownerId)}/calendar/${event.id}`)) onmessage(m.dialog_group_calendar_event_card_copied_event_link());
 	}
 </script>
 

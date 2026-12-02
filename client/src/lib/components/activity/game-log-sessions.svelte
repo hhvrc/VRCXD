@@ -2,6 +2,7 @@
 	import { gameLogEventMatters } from '#lib/people/sidebar-events.js';
 	import { COUNT_BADGE } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { copyText } from '#lib/helpers/feedback.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { lookupUser } from '#lib/people/user-lookup.js';
@@ -307,7 +308,7 @@
 				<ContextMenu.Item onclick={() => openLink(event.videoUrl!)}><ExternalLink class="size-4" />{m.common_actions_open_link()}</ContextMenu.Item>
 				<ContextMenu.Separator />
 			{/if}
-			<ContextMenu.Item onclick={() => navigator.clipboard.writeText(event.videoUrl || event.videoName || '')}><Copy class="size-4" />{m.view_favorite_copy()}</ContextMenu.Item>
+			<ContextMenu.Item onclick={() => copyText(event.videoUrl || event.videoName || '')}><Copy class="size-4" />{m.view_favorite_copy()}</ContextMenu.Item>
 		</ContextMenu.Content>
 	</ContextMenu.Root>
 {/snippet}

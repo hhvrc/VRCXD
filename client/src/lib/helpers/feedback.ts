@@ -9,10 +9,24 @@ export function toastError(err: unknown): void {
 	toast.error(ApiError.from(err).message);
 }
 
+/**
+ * Copies for a caller that says "copied" in its own place, and tells whether it did. A clipboard
+ * that refuses, or that the browser does not offer (a page not served over https has none), is
+ * said here, so the caller reports the success only and the failure is never said twice.
+ */
+export async function copyOrSayFailed(text: string): Promise<boolean> {
+	try {
+		await navigator.clipboard.writeText(text);
+		return true;
+	} catch {
+		toast.error(m.message_copy_failed());
+		return false;
+	}
+}
+
 /** The original's copyToClipboard: copies and says so, or says it could not. */
-export function copyText(text: string, message = 'Copied successfully!'): Promise<boolean> {
-	return navigator.clipboard.writeText(text).then(
-		() => (toast.success(message), true),
-		() => (toast.error(m.message_copy_failed()), false)
-	);
+export async function copyText(text: string, message = 'Copied successfully!'): Promise<boolean> {
+	const copied = await copyOrSayFailed(text);
+	if (copied) toast.success(message);
+	return copied;
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { gameLogEventMatters } from '#lib/people/sidebar-events.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { copyText } from '#lib/helpers/feedback.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { lookupUser } from '#lib/people/user-lookup.js';
 	import { untrack } from 'svelte';
@@ -115,7 +116,8 @@
 
 	// The original's openExternalLink: asks before leaving.
 	const openLink = (url: string) => openExternalLink(url);
-	const copy = (text: string) => navigator.clipboard.writeText(text);
+	// The original's copyToClipboard, which says "Copied successfully!" or that it could not.
+	const copy = (text: string) => copyText(text);
 	const showPrevious = (location: string) => (infoLocation = location);
 
 	$effect(() => {
