@@ -407,4 +407,81 @@ mod tests {
         assert!(unsafe { Library::open(&path) }.is_some(), "{}", path.display());
         assert_eq!(tracking_result_name(200), "Running_OK");
     }
+
+    // A stand-in for openvr_api: which interface versions it offers, and what it was asked, per
+    // test thread.
+    thread_local! {
+        static OFFERED: std::cell::RefCell<Vec<&'static CStr>> = const { std::cell::RefCell::new(Vec::new()) };
+        static ASKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        static SHUT_DOWN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    static TABLE: [usize; 1] = [0];
+
+    unsafe extern "C" fn fake_init(error: *mut i32, _: i32, _: *const c_char) -> u32 {
+        unsafe { *error = 0 };
+        1
+    }
+    unsafe extern "C" fn fake_shutdown() {
+        SHUT_DOWN.with(|n| n.set(n.get() + 1));
+    }
+    unsafe extern "C" fn fake_get_interface(name: *const c_char, error: *mut i32) -> *mut c_void {
+        let name = unsafe { CStr::from_ptr(name) };
+        ASKED.with(|a| a.borrow_mut().push(name.to_string_lossy().into_owned()));
+        if OFFERED.with(|o| o.borrow().contains(&name)) {
+            unsafe { *error = 0 };
+            TABLE.as_ptr().cast_mut().cast()
+        } else {
+            unsafe { *error = 105 };
+            std::ptr::null_mut()
+        }
+    }
+
+    fn fake(offered: &[&'static CStr]) -> Library {
+        OFFERED.with(|o| *o.borrow_mut() = offered.to_vec());
+        ASKED.with(|a| a.borrow_mut().clear());
+        unsafe {
+            Library::from_symbols(
+                fake_init as *const c_void,
+                fake_shutdown as *const c_void,
+                fake_get_interface as *const c_void,
+            )
+        }
+        .unwrap()
+    }
+
+    #[test]
+    fn a_connection_resolves_the_newest_interfaces_once() {
+        let library = fake(&[c"FnTable:IVRSystem_022", c"FnTable:IVROverlay_027"]);
+        let system = library.connect().expect("connects");
+        assert_eq!(system.controller_state, 29);
+        let overlay = system.overlay().expect("the overlay table");
+        assert_eq!(overlay.at.alpha, OVERLAY_027.alpha);
+        // Asking for the overlay again does not go back to openvr_api.
+        assert!(system.overlay().is_some());
+        let asked = ASKED.with(|a| a.borrow().clone());
+        assert_eq!(
+            asked,
+            ["FnTable:IVRSystem_023", "FnTable:IVRSystem_022", "FnTable:IVROverlay_028", "FnTable:IVROverlay_027"]
+        );
+        drop(system);
+        assert_eq!(SHUT_DOWN.with(std::cell::Cell::get), 1);
+
+        let library = fake(&[c"FnTable:IVRSystem_023", c"FnTable:IVROverlay_028"]);
+        let system = library.connect().expect("connects");
+        assert_eq!(system.controller_state, 30);
+        assert_eq!(system.overlay().expect("the overlay table").at.alpha, OVERLAY_028.alpha);
+    }
+
+    #[test]
+    fn without_an_overlay_interface_the_system_still_connects_and_without_a_system_it_shuts_down() {
+        let library = fake(&[c"FnTable:IVRSystem_023"]);
+        let system = library.connect().expect("connects");
+        assert!(system.overlay().is_none());
+        drop(system);
+
+        SHUT_DOWN.with(|n| n.set(0));
+        let library = fake(&[c"FnTable:IVROverlay_028"]);
+        assert_eq!(library.connect().err(), Some(-1));
+        assert_eq!(SHUT_DOWN.with(std::cell::Cell::get), 1);
+    }
 }

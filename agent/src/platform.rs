@@ -595,6 +595,26 @@ mod tests {
         assert!(super::process_ids().contains(&me));
     }
 
+    /// The strings Windows takes and gives: NUL-terminated UTF-16 out (`wide`), and back
+    /// (`from_wide`) for a process's arguments and the Pictures folder.
+    #[cfg(windows)]
+    #[test]
+    fn windows_strings_go_out_and_come_back_as_utf16() {
+        assert_eq!(super::wide("ab"), vec![u16::from(b'a'), u16::from(b'b'), 0]);
+        assert_eq!(
+            super::wide(std::path::Path::new("Grüße")),
+            "Grüße".encode_utf16().chain(Some(0)).collect::<Vec<u16>>()
+        );
+
+        let args = super::process_arguments(std::process::id()).expect("this process's arguments");
+        let exe = std::env::current_exe().unwrap();
+        let first = std::path::Path::new(&args[0]).file_name().unwrap().to_owned();
+        assert_eq!(first, exe.file_name().unwrap());
+
+        let pictures = super::pictures_dir().expect("a Pictures folder");
+        assert!(pictures.is_absolute());
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn the_desktop_entry_hands_links_to_open_url() {

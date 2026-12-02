@@ -519,4 +519,56 @@ mod tests {
         assert!(socket_url("ftp://server").is_err());
         assert!(socket_url("not a url").is_err());
     }
+
+    /// One session against a local websocket: what it sends (the hello, the game state, a relayed
+    /// IPC packet, a batch after the server's resume) and the server's close as its reason.
+    #[tokio::test]
+    async fn a_session_sends_its_messages_and_ends_with_the_servers_close() {
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            async fn next(
+                ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+            ) -> client_message::Message {
+                match ws.next().await {
+                    Some(Ok(Message::Binary(bytes))) => ClientMessage::decode(bytes).unwrap().message.unwrap(),
+                    other => panic!("expected a message, got {other:?}"),
+                }
+            }
+            let hello = next(&mut ws).await;
+            let state = next(&mut ws).await;
+            let ipc = next(&mut ws).await;
+            let reply = ServerMessage {
+                message: Some(server_message::Message::GameLogResume(crate::proto::GameLogResume::default())),
+            };
+            ws.send(Message::Binary(reply.encode_to_vec().into())).await.unwrap();
+            let batch = next(&mut ws).await;
+            let close = CloseFrame { code: CloseCode::Normal, reason: "bye".into() };
+            ws.send(Message::Close(Some(close))).await.unwrap();
+            (hello, state, ipc, batch)
+        });
+
+        let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let (relay_tx, relay) = mpsc::channel(4);
+        let (ipc_out, _) = broadcast::channel(4);
+        let (_game_tx, game) = watch::channel(GameStatus::default());
+        let mut channels = Channels { relay, ipc_out, game };
+        let mut shipper = Shipper::new(Config::default());
+        shipper.pending.push_back(vec![entry_at(1)]);
+        relay_tx.send(ipc_packet::Packet::Noty(crate::proto::LogText { text: "hi".into() })).await.unwrap();
+
+        let reason = shipper.session(socket, &mut channels).await;
+
+        assert_eq!(reason, "closed: bye");
+        let (hello, state, ipc, batch) = server.await.unwrap();
+        assert!(matches!(hello, client_message::Message::Hello(h) if h.mute_events));
+        assert!(matches!(state, client_message::Message::GameState(_)));
+        assert!(matches!(ipc, client_message::Message::Ipc(p) if p.packet.is_some()));
+        assert!(matches!(batch, client_message::Message::GameLog(b) if b.entries.len() == 1));
+    }
 }
