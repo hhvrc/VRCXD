@@ -53,7 +53,6 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { toastError } from '#lib/helpers/feedback.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';

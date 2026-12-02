@@ -7,7 +7,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { avatarHref, groupHref, imageSrc, userHref } from '#lib/api/links.js';
+	import { avatarHref, groupHref, imageSrc } from '#lib/api/links.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { formatDateFilter, statusClass } from '#lib/helpers/format.js';
 	import { m } from '#lib/paraglide/messages.js';
