@@ -1,10 +1,15 @@
 import { accountPath, api, type PagedResult } from '#lib/api/client.js';
 import type { Notification } from '#lib/api/types.js';
+import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
+import { inviteToLocation } from '#lib/people/invites-api.js';
+import type { NotificationResponse } from './notification-meta.js';
 
 // The notifications list as REST serves it, in one place so pages and components do not ask for
 // it themselves (architecture.test.ts). The account's newest notifications are not read here:
 // they come from the notifications topic through notificationCenter. What is left for REST is
-// the log behind them, which the topic does not carry.
+// the log behind them, which the topic does not carry, and the actions on one notification that
+// the notification center and the Notifications page share. What an action changes comes back
+// as the topic's delta.
 
 /** The server's page size limit for the list. */
 const PAGE_SIZE = 500;
@@ -18,4 +23,32 @@ export async function loadNotificationLog(account: string, max: number): Promise
 		if (pageNumber >= page.totalPages || page.items.length === 0) break;
 	}
 	return all.slice(0, max);
+}
+
+const notificationPath = (n: Notification, action = '') => ownPath(`/notifications/${encodeURIComponent(n.id)}${action}`);
+
+/** Accept a friend request. */
+export const acceptNotification = (n: Notification): Promise<unknown> => api.post(notificationPath(n, '/accept'), {});
+
+/** Decline: the notification is hidden, as the original's hideNotification. */
+export const hideNotification = (n: Notification): Promise<unknown> => api.post(notificationPath(n, '/hide'), {});
+
+/** Take the notification out of the log; the database keeps it. */
+export const deleteNotification = (n: Notification): Promise<unknown> => api.delete(notificationPath(n));
+
+/** Answer with one of the responses VRChat lists on the notification. */
+export const respondToNotification = (n: Notification, response: NotificationResponse): Promise<unknown> =>
+	api.post(notificationPath(n, '/respond'), { responseType: response.type, responseData: response.data });
+
+/** Ask the server to read the account's notifications from VRChat again. */
+export const refreshNotifications = (): Promise<unknown> => api.post(ownPath('/notifications/refresh'), {});
+
+/**
+ * The original's Invite on an invite request: invite the sender to where you are, then hide the
+ * request. Nothing is sent without a location or a sender.
+ */
+export async function inviteAndHide(n: Notification, location: string | null | undefined): Promise<void> {
+	if (!location || !n.senderUserId) return;
+	await inviteToLocation(n.senderUserId, location);
+	await hideNotification(n);
 }

@@ -226,7 +226,6 @@ const stillSwallowed: Record<string, number> = {
 	'lib/people/names.svelte.ts': 1,
 	'lib/people/sidebar-data.svelte.ts': 4,
 	'lib/people/user-lookup.ts': 1,
-	'routes/notification/+page.svelte': 1,
 	'routes/player-list/+page.svelte': 1
 };
 

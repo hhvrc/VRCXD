@@ -63,14 +63,14 @@ export const NOTIFICATION_LABELS: Record<string, string> = {
 
 export const notificationLabel = (type: string) => NOTIFICATION_LABELS[type] ?? type;
 
-const FRIEND_TYPES = new Set(['friendRequest', 'ignoredFriendRequest', 'invite', 'requestInvite', 'inviteResponse', 'requestInviteResponse', 'boop']);
+export const FRIEND_NOTIFICATION_TYPES: ReadonlySet<string> = new Set(['friendRequest', 'ignoredFriendRequest', 'invite', 'requestInvite', 'inviteResponse', 'requestInviteResponse', 'boop']);
 const GROUP_PREFIXES = ['group.', 'moderation.'];
 const GROUP_EXACT = new Set(['groupChange', 'event.announcement']);
 
 /** The original's getNotificationCategory. */
 export function notificationCategory(type: string | undefined): 'friend' | 'group' | 'other' {
 	if (!type) return 'other';
-	if (FRIEND_TYPES.has(type)) return 'friend';
+	if (FRIEND_NOTIFICATION_TYPES.has(type)) return 'friend';
 	if (GROUP_EXACT.has(type) || GROUP_PREFIXES.some((p) => type.startsWith(p))) return 'group';
 	return 'other';
 }
@@ -121,6 +121,25 @@ export function linkHref(link: string | null | undefined): string | undefined {
 	return undefined;
 }
 
+export type NotificationResponse = NonNullable<Notification['responses']>[number];
+
+/**
+ * What answering with a response does, as the original's NotificationItem: a link response opens
+ * what it names in place (the original's openNotificationLink shows the dialog, here the page is
+ * opened in the app), or a web address in a new tab; a boop's reply opens the boop dialog; any
+ * other response is sent to VRChat.
+ */
+export type RespondAction = { kind: 'navigate'; href: string } | { kind: 'external'; link: string } | { kind: 'boop' } | { kind: 'respond' };
+
+export function respondAction(row: Notification, response: NotificationResponse): RespondAction {
+	if (response.type === 'link') {
+		const href = linkHref(response.data);
+		return href ? { kind: 'navigate', href } : { kind: 'external', link: response.data };
+	}
+	if (response.icon === 'reply' && row.type === 'boop') return { kind: 'boop' };
+	return { kind: 'respond' };
+}
+
 export function openLink(link: string | null | undefined) {
 	if (!link) return;
 	if (linkHref(link)) return;
@@ -144,7 +163,7 @@ export function canDecline(row: Notification): boolean {
 
 const RESPONSE_ICONS: Record<string, typeof Check> = { check: Check, cancel: X, ban: Ban, 'bell-slash': BellOff };
 
-export function responseIcon(row: Notification, response: NonNullable<Notification['responses']>[number]) {
+export function responseIcon(row: Notification, response: NotificationResponse) {
 	if (response.type === 'link') return LinkIcon;
 	if (response.icon === 'reply') return row.type === 'boop' ? MessageCircle : Reply;
 	return RESPONSE_ICONS[response.icon ?? ''] ?? Tag;

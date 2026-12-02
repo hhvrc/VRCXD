@@ -12,7 +12,8 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
-	import { inviteToLocation, sendBoop } from '#lib/people/invites-api.js';
+	import { sendBoop } from '#lib/people/invites-api.js';
+	import { goto } from '$app/navigation';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import DateCell from '#lib/components/common/date-cell.svelte';
@@ -24,7 +25,7 @@
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { groupHref, imageSrc, userHref } from '#lib/api/links.js';
 	import type { Notification } from '#lib/api/types.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
@@ -33,11 +34,12 @@
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, linkHref, notificationGroupId, notificationLabel, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
+	import { NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { mergeNotificationLog } from '#lib/notifications/notification-log.js';
-	import { loadNotificationLog } from '#lib/notifications/notifications-api.js';
+	import { acceptNotification, deleteNotification, hideNotification, inviteAndHide, loadNotificationLog, refreshNotifications, respondToNotification } from '#lib/notifications/notifications-api.js';
+	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 
 	// The original's Notifications table. Declining marks a row hidden, and deleting takes it off this
 	// page. Neither removes the row from the database.
@@ -87,10 +89,10 @@
 	let inviteTarget = $state<string | undefined>();
 	let requestTarget = $state<string | undefined>();
 	let boop = $state<Notification | undefined>();
-	let currentLocation = $state<string | null>(null);
 	const now = $derived(clock(60000).now);
 
 	const account = $derived(vrchatAuth.ownerUserId);
+	const currentLocation = $derived(sidebarData.currentLocation);
 	const canSendInvite = $derived(!!currentLocation && desktop.gameRunning && canInvite(currentLocation, account, currentLocation));
 
 	const shown = $derived.by(() => {
@@ -139,61 +141,34 @@
 		await load();
 	}
 
-	const path = (row: Notification, action = '') => accountPath(account, `/notifications/${encodeURIComponent(row.id)}${action}`);
-
 	async function refresh() {
 		refreshing = true;
-		await act(() => api.post(accountPath(account, '/notifications/refresh'), {}));
+		await act(refreshNotifications);
 		refreshing = false;
 	}
 
-	function accept(row: Notification) {
-		confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => act(() => api.post(path(row, '/accept'), {})) };
-	}
-
-	function acceptRequestInvite(row: Notification) {
-		confirming = {
-			get description() { return m.confirm_send_invite(); },
-			run: () =>
-				act(async () => {
-					const location = currentLocation;
-					if (!location || !row.senderUserId) return;
-					await inviteToLocation(row.senderUserId, location);
-					await api.post(path(row, '/hide'), {});
-				})
-		};
-	}
-
-	const hide = (row: Notification) => act(() => api.post(path(row, '/hide'), {}));
+	const accept = (row: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => act(() => acceptNotification(row)) });
+	const acceptRequestInvite = (row: Notification) => (confirming = { get description() { return m.confirm_send_invite(); }, run: () => act(() => inviteAndHide(row, currentLocation)) });
+	const hide = (row: Notification) => act(() => hideNotification(row));
 	const removeLog = (row: Notification) => {
 		// Gone from the table at once; from the topic's rows it goes with the server's delta.
 		restRows = restRows.filter((r) => r.id !== row.id);
-		return act(() => api.delete(path(row)));
+		return act(() => deleteNotification(row));
 	};
 
-	function respond(row: Notification, response: NonNullable<Notification['responses']>[number]) {
-		if (response.type === 'link') {
-			const href = linkHref(response.data);
-			if (href) window.location.href = href;
-			else openLink(response.data);
-			return;
-		}
-		if (response.icon === 'reply' && row.type === 'boop') {
-			boop = row;
-			return;
-		}
-		act(() => api.post(path(row, '/respond'), { responseType: response.type, responseData: response.data }));
+	function respond(row: Notification, response: NotificationResponse) {
+		const action = respondAction(row, response);
+		if (action.kind === 'navigate') goto(action.href);
+		else if (action.kind === 'external') openLink(action.link);
+		else if (action.kind === 'boop') boop = row;
+		else act(() => respondToNotification(row, response));
 	}
 
 	$effect(() => {
 		if (!account) return;
 		untrack(() => {
-			load().then(() => api.post(accountPath(account, '/notifications/see-all'), {}).catch(() => {}));
+			load().then(() => notificationCenter.markAllSeen());
 		});
-		api.get<{ currentLocation?: string | null }>(accountPath(account, '/instances/options')).then(
-			(data) => (currentLocation = data.currentLocation ?? null),
-			() => (currentLocation = null)
-		);
 	});
 
 	const columns: Column<Notification>[] = [

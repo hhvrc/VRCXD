@@ -14,7 +14,7 @@
 	import Users from '@lucide/svelte/icons/users';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
-	import { inviteToLocation, sendBoop } from '#lib/people/invites-api.js';
+	import { sendBoop } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import InviteResponseDialog from '#lib/components/invite/invite-response-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
@@ -26,13 +26,14 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { groupHref, iconSrc } from '#lib/api/links.js';
 	import type { Notification } from '#lib/api/types.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { canInvite, desktop } from '#lib/instances/instance-launch.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
-	import { canDecline, canOpenModeration, detailsOf, fromNow, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
+	import { FRIEND_NOTIFICATION_TYPES, canDecline, canOpenModeration, detailsOf, fromNow, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
+	import { acceptNotification, deleteNotification, hideNotification, inviteAndHide, respondToNotification } from '#lib/notifications/notifications-api.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
@@ -51,7 +52,6 @@
 		boop: MessageCircle,
 		message: Mail
 	};
-	const FRIEND_TYPES = ['invite', 'requestInvite', 'inviteResponse', 'requestInviteResponse', 'friendRequest', 'ignoredFriendRequest', 'boop'];
 
 	let tab = $state<Category>('friend');
 	let confirming = $state<Confirming | undefined>();
@@ -138,38 +138,21 @@
 		// What the action changed comes back as the topic's delta.
 	}
 
-	const path = (n: Notification, action = '') => accountPath(account, `/notifications/${encodeURIComponent(n.id)}${action}`);
-	const accept = (n: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => act(() => api.post(path(n, '/accept'), {})) });
-	const decline = (n: Notification) => (confirming = { get description() { return m.confirm_decline_type({ type: n.type }); }, run: () => act(() => api.post(path(n, '/hide'), {})) });
-	const removeLog = (n: Notification) => (confirming = { get description() { return m.confirm_delete_type({ type: n.type }); }, run: () => act(() => api.delete(path(n))) });
+	const accept = (n: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => act(() => acceptNotification(n)) });
+	const decline = (n: Notification) => (confirming = { get description() { return m.confirm_decline_type({ type: n.type }); }, run: () => act(() => hideNotification(n)) });
+	const removeLog = (n: Notification) => (confirming = { get description() { return m.confirm_delete_type({ type: n.type }); }, run: () => act(() => deleteNotification(n)) });
+	const sendInvite = (n: Notification) => (confirming = { get description() { return m.confirm_send_invite(); }, run: () => act(() => inviteAndHide(n, location)) });
 
-	function sendInvite(n: Notification) {
-		confirming = {
-			get description() { return m.confirm_send_invite(); },
-			run: () =>
-				act(async () => {
-					if (!location || !n.senderUserId) return;
-					await inviteToLocation(n.senderUserId, location);
-					await api.post(path(n, '/hide'), {});
-				})
-		};
-	}
-
-	function respond(n: Notification, response: NonNullable<Notification['responses']>[number]) {
-		if (response.type === 'link') {
-			const href = linkHref(response.data);
-			if (href) {
-				center.open = false;
-				goto(href);
-			} else openLink(response.data);
-			return;
-		}
-		if (response.icon === 'reply' && n.type === 'boop') {
+	function respond(n: Notification, response: NotificationResponse) {
+		const action = respondAction(n, response);
+		if (action.kind === 'navigate') {
+			center.open = false;
+			goto(action.href);
+		} else if (action.kind === 'external') openLink(action.link);
+		else if (action.kind === 'boop') {
 			boopFor = n;
 			boopOpen = true;
-			return;
-		}
-		act(() => api.post(path(n, '/respond'), { responseType: response.type, responseData: response.data }));
+		} else act(() => respondToNotification(n, response));
 	}
 
 	function viewMore() {
@@ -241,7 +224,7 @@
 								{#each n.responses ?? [] as response (`${response.text}:${response.type}`)}
 									{@render action(response.text, () => respond(n, response), responseIcon(n, response))}
 								{/each}
-								{#if canDecline(n)}{@render action(m.view_notification_actions_decline(), () => (shiftKey.held ? act(() => api.post(path(n, '/hide'), {})) : decline(n)), X, true)}{/if}
+								{#if canDecline(n)}{@render action(m.view_notification_actions_decline(), () => (shiftKey.held ? act(() => hideNotification(n)) : decline(n)), X, true)}{/if}
 							{/if}
 							{#if canOpenModeration(n)}{@render action(m.view_notification_actions_open_moderation(), () => openModeration(n), ShieldUser)}{/if}
 							{#if n.type !== 'friendRequest' && n.type !== 'ignoredFriendRequest'}{@render action(m.view_notification_actions_delete_log(), () => removeLog(n), Trash2, true)}{/if}
@@ -261,7 +244,7 @@
 			{#if isGroupNotice(n)}
 				{#if n.title}<p class="mb-1 text-sm font-medium">{n.title}</p>{/if}
 				{#if n.message}<p class="text-xs leading-relaxed wrap-break-word whitespace-pre-line text-muted-foreground">{n.message}</p>{/if}
-			{:else if FRIEND_TYPES.includes(n.type)}
+			{:else if FRIEND_NOTIFICATION_TYPES.has(n.type)}
 				{#if d.worldId}<div class="mb-1 text-xs"><Location location={d.worldId} hint={d.worldName ?? ''} /></div>{/if}
 				{#if message(n)}<p class="text-xs leading-relaxed wrap-break-word text-muted-foreground">{n.message || d.inviteMessage || d.requestMessage || d.responseMessage}</p>{/if}
 			{:else}
