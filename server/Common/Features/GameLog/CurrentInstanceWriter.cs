@@ -1,6 +1,4 @@
-using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using VRCX.Common.Services.Live;
 using VRCX.Common.VrcxDb;
 
@@ -91,9 +89,8 @@ public sealed class CurrentInstanceWriter(
         nameof(User.BioLinks), nameof(User.LastPlatform), nameof(User.AgeVerificationStatus),
     ];
 
-    private readonly ConditionalWeakTable<DbContext, CurrentInstanceChanges> _pending = new();
-
-    private void Collect(VrcxContext db)
+    /// <summary>What one unit of work changes that the Player List shows, read before its save, as the announcement of it; null when nothing.</summary>
+    private Action? Collect(VrcxContext db)
     {
         var changes = new CurrentInstanceChanges();
         foreach (var entry in db.ChangeTracker.Entries())
@@ -136,20 +133,7 @@ public sealed class CurrentInstanceWriter(
         // A player's platform, and where the account itself is when no game log says so.
         changes.Users.UnionWith(db.Presence.ChangedUserIds);
         changes.PresenceLocations.UnionWith(db.Presence.ChangedInstanceLocations);
-        if (changes.IsEmpty) _pending.Remove(db);
-        else _pending.AddOrUpdate(db, changes);
-    }
-
-    /// <summary>What the save that just ran has to announce, as a step to run once it is committed; null when nothing.</summary>
-    private Func<CancellationToken, ValueTask>? Take(DbContext context)
-    {
-        if (!_pending.TryGetValue(context, out var changes)) return null;
-        _pending.Remove(context);
-        return _ =>
-        {
-            Announce(changes);
-            return ValueTask.CompletedTask;
-        };
+        return changes.IsEmpty ? null : () => Announce(changes);
     }
 
     /// <summary>
@@ -158,43 +142,8 @@ public sealed class CurrentInstanceWriter(
     /// an explicit transaction that is when the transaction commits, not the save (<see cref="AfterCommit"/>).
     /// Resolved lazily: the writer needs the context factory this hook is part of.
     /// </summary>
-    public sealed class CommitHook(Lazy<CurrentInstanceWriter> writer, AfterCommit afterCommit) : SaveChangesInterceptor
+    public sealed class CommitHook(Lazy<CurrentInstanceWriter> writer, AfterCommit afterCommit) : CommitAnnouncer(afterCommit)
     {
-        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            if (eventData.Context is VrcxContext db) writer.Value.Collect(db);
-            return ValueTask.FromResult(result);
-        }
-
-        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
-        {
-            if (eventData.Context is VrcxContext db) writer.Value.Collect(db);
-            return result;
-        }
-
-        public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
-        {
-            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
-                await afterCommit.RunAsync(context, announce, cancellationToken);
-            return result;
-        }
-
-        public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
-        {
-            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
-                afterCommit.RunAsync(context, announce, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-            return result;
-        }
-
-        public override void SaveChangesFailed(DbContextErrorEventData eventData)
-        {
-            if (eventData.Context is { } context) writer.Value._pending.Remove(context);
-        }
-
-        public override Task SaveChangesFailedAsync(DbContextErrorEventData eventData, CancellationToken cancellationToken = default)
-        {
-            SaveChangesFailed(eventData);
-            return Task.CompletedTask;
-        }
+        protected override Action? Collect(VrcxContext db) => writer.Value.Collect(db);
     }
 }

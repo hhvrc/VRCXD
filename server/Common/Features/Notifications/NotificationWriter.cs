@@ -1,6 +1,4 @@
-using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using VRCX.Common.Services.Live;
 using VRCX.Common.VrcxDb;
 
@@ -44,14 +42,10 @@ public sealed class NotificationWriter(NotificationsTopic topic)
     /// </summary>
     public void HistoryImported() => topic.AllChanged();
 
-    /// <summary>What one unit of work changed that a notification row shows, read before its save.</summary>
-    private sealed record Pending(List<(string AccountId, string Id)> Notifications, List<string> RenamedUsers);
-
-    private readonly ConditionalWeakTable<DbContext, Pending> _pending = new();
-
-    private void Collect(VrcxContext db)
+    /// <summary>What one unit of work changes that a notification row shows, read before its save, as the announcement of it; null when nothing.</summary>
+    private Action? Collect(VrcxContext db)
     {
-        List<(string, string)> changed = [];
+        List<(string AccountId, string Id)> changed = [];
         foreach (var entry in db.ChangeTracker.Entries<Notification>())
             if (entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
                 changed.Add((entry.Entity.OwnerUserId, entry.Entity.Id));
@@ -59,21 +53,12 @@ public sealed class NotificationWriter(NotificationsTopic topic)
         foreach (var entry in db.ChangeTracker.Entries<User>())
             if (entry.State == EntityState.Modified && entry.Property(nameof(User.DisplayName)).IsModified)
                 renamed.Add(entry.Entity.Id);
-        if (changed.Count == 0 && renamed.Count == 0) _pending.Remove(db);
-        else _pending.AddOrUpdate(db, new Pending(changed, renamed));
-    }
-
-    /// <summary>What the save that just ran has to announce, as a step to run once it is committed; null when nothing.</summary>
-    private Func<CancellationToken, ValueTask>? Take(DbContext context)
-    {
-        if (!_pending.TryGetValue(context, out var pending)) return null;
-        _pending.Remove(context);
-        return _ =>
+        if (changed.Count == 0 && renamed.Count == 0) return null;
+        return () =>
         {
-            foreach (var account in pending.Notifications.GroupBy(c => c.AccountId))
+            foreach (var account in changed.GroupBy(c => c.AccountId))
                 topic.Changed(account.Key, account.Select(c => c.Id).Distinct().ToList());
-            topic.SendersChanged(pending.RenamedUsers);
-            return ValueTask.CompletedTask;
+            topic.SendersChanged(renamed);
         };
     }
 
@@ -82,43 +67,8 @@ public sealed class NotificationWriter(NotificationsTopic topic)
     /// announces them once it committed (inside an explicit transaction, once that commits:
     /// <see cref="AfterCommit"/>). Resolved lazily: the writer needs the context factory this hook is part of.
     /// </summary>
-    public sealed class CommitHook(Lazy<NotificationWriter> writer, AfterCommit afterCommit) : SaveChangesInterceptor
+    public sealed class CommitHook(Lazy<NotificationWriter> writer, AfterCommit afterCommit) : CommitAnnouncer(afterCommit)
     {
-        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            if (eventData.Context is VrcxContext db) writer.Value.Collect(db);
-            return ValueTask.FromResult(result);
-        }
-
-        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
-        {
-            if (eventData.Context is VrcxContext db) writer.Value.Collect(db);
-            return result;
-        }
-
-        public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
-        {
-            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
-                await afterCommit.RunAsync(context, announce, cancellationToken);
-            return result;
-        }
-
-        public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
-        {
-            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
-                afterCommit.RunAsync(context, announce, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-            return result;
-        }
-
-        public override void SaveChangesFailed(DbContextErrorEventData eventData)
-        {
-            if (eventData.Context is { } context) writer.Value._pending.Remove(context);
-        }
-
-        public override Task SaveChangesFailedAsync(DbContextErrorEventData eventData, CancellationToken cancellationToken = default)
-        {
-            SaveChangesFailed(eventData);
-            return Task.CompletedTask;
-        }
+        protected override Action? Collect(VrcxContext db) => writer.Value.Collect(db);
     }
 }

@@ -1,6 +1,4 @@
-using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Live;
 using VRCX.Common.VrcxDb;
@@ -107,15 +105,11 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
         nameof(User.IconFrame), nameof(User.ProfileEffect),
     ];
 
-    /// <summary>What one unit of work changed about friends, read before its save.</summary>
-    private sealed record Pending(HashSet<string> Users, List<(string AccountId, string UserId)> Friendships);
-
-    private readonly ConditionalWeakTable<DbContext, Pending> _pending = new();
-
-    private void Collect(VrcxContext db)
+    /// <summary>What one unit of work changes about friends, read before its save, as the announcement of it; null when nothing.</summary>
+    private Action? Collect(VrcxContext db)
     {
         HashSet<string> users = [with(StringComparer.Ordinal)];
-        var friendships = new List<(string, string)>();
+        var friendships = new List<(string AccountId, string UserId)>();
         foreach (var entry in db.ChangeTracker.Entries())
         {
             switch (entry.Entity)
@@ -133,21 +127,12 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
             }
         }
         users.UnionWith(db.Presence.ChangedUserIds);
-        if (users.Count == 0 && friendships.Count == 0) _pending.Remove(db);
-        else _pending.AddOrUpdate(db, new Pending(users, friendships));
-    }
-
-    /// <summary>What the save that just ran has to announce, as a step to run once it is committed; null when nothing.</summary>
-    private Func<CancellationToken, ValueTask>? Take(DbContext context)
-    {
-        if (!_pending.TryGetValue(context, out var pending)) return null;
-        _pending.Remove(context);
-        return _ =>
+        if (users.Count == 0 && friendships.Count == 0) return null;
+        return () =>
         {
-            topic.UsersChanged(pending.Users);
-            foreach (var group in pending.Friendships.GroupBy(f => f.AccountId))
+            topic.UsersChanged(users);
+            foreach (var group in friendships.GroupBy(f => f.AccountId))
                 topic.FriendshipsChanged(group.Key, group.Select(f => f.UserId).Distinct().ToList());
-            return ValueTask.CompletedTask;
         };
     }
 
@@ -157,43 +142,8 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
     /// an explicit transaction that is when the transaction commits, not the save (<see cref="AfterCommit"/>).
     /// Resolved lazily: the writer needs the context factory this hook is part of.
     /// </summary>
-    public sealed class CommitHook(Lazy<FriendWriter> writer, AfterCommit afterCommit) : SaveChangesInterceptor
+    public sealed class CommitHook(Lazy<FriendWriter> writer, AfterCommit afterCommit) : CommitAnnouncer(afterCommit)
     {
-        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            if (eventData.Context is VrcxContext db) writer.Value.Collect(db);
-            return ValueTask.FromResult(result);
-        }
-
-        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
-        {
-            if (eventData.Context is VrcxContext db) writer.Value.Collect(db);
-            return result;
-        }
-
-        public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
-        {
-            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
-                await afterCommit.RunAsync(context, announce, cancellationToken);
-            return result;
-        }
-
-        public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
-        {
-            if (eventData.Context is { } context && writer.Value.Take(context) is { } announce)
-                afterCommit.RunAsync(context, announce, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-            return result;
-        }
-
-        public override void SaveChangesFailed(DbContextErrorEventData eventData)
-        {
-            if (eventData.Context is { } context) writer.Value._pending.Remove(context);
-        }
-
-        public override Task SaveChangesFailedAsync(DbContextErrorEventData eventData, CancellationToken cancellationToken = default)
-        {
-            SaveChangesFailed(eventData);
-            return Task.CompletedTask;
-        }
+        protected override Action? Collect(VrcxContext db) => writer.Value.Collect(db);
     }
 }
