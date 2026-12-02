@@ -1,0 +1,161 @@
+import type { Favorites } from '#lib/api/types.js';
+
+// The cards of the original's FavoritesFriend, FavoritesWorld and FavoritesAvatar pages, without
+// the page: what a VRChat favorite, a local one and an avatar history entry show as, the sort and
+// the search over them, which group opens first, and the card grid's sizing
+// (useFavoritesCardScaling).
+
+export type FavoriteKind = 'friend' | 'world' | 'avatar';
+
+export type Favorite = Favorites['favorites'][number] & {
+	createdAt?: string | null;
+	authorId?: string | null;
+	authorName?: string | null;
+	releaseStatus?: string | null;
+	tags?: string[] | null;
+	status?: string | null;
+	statusDescription?: string | null;
+	state?: string | null;
+	location?: string | null;
+	travelingToLocation?: string | null;
+	missing?: boolean;
+};
+export type Slot = { type: string; name: string; displayName: string; capacity: number; count: number; visibility: string };
+export type LocalGroup = { name: string; count: number };
+export type LocalFavorite = { groupName: string; targetId: string; targetName: string; thumbnailImageUrl?: string | null; authorName?: string | null; authorId?: string | null; releaseStatus?: string | null; tags?: string[] | null };
+export type HistoryEntry = { id: string; name: string; authorId?: string | null; authorName?: string | null; thumbnailImageUrl?: string | null; lastUsedAt: string; isCurrent: boolean };
+export type Card = { id: string; name: string; image?: string | null; favorite?: Favorite; local?: boolean; history?: HistoryEntry };
+export type Selection = { kind: 'remote' | 'local' | 'history'; key: string };
+
+/** The sidebar's view of a friend, as much of it as a local friend favorite shows. */
+export type FriendSummary = {
+	userId: string;
+	displayName?: string | null;
+	thumbnailImageUrl?: string | null;
+	status?: string | null;
+	statusDescription?: string | null;
+	state?: string | null;
+	location?: string | null;
+	travelingToLocation?: string | null;
+};
+
+export type CardSort = { sortPlayers: boolean; sortByDate: boolean; occupants: Record<string, number> };
+
+/** The world Players sort: most players first, worlds with no count last (upstream issue 674). */
+export function byPlayers(occupants: Record<string, number>) {
+	return (a: Card, b: Card) => (occupants[b.id] ?? -1) - (occupants[a.id] ?? -1);
+}
+
+/** Players when asked for, else newest favorite first when sorting by date, else by name. */
+export function compareCards(sort: CardSort) {
+	const players = byPlayers(sort.occupants);
+	return (a: Card, b: Card): number => {
+		if (sort.sortPlayers) return players(a, b);
+		if (sort.sortByDate) return (b.favorite?.createdAt ?? '').localeCompare(a.favorite?.createdAt ?? '');
+		return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+	};
+}
+
+export const toCard = (f: Favorite): Card => ({ id: f.targetId, name: f.targetName, image: f.thumbnailImageUrl, favorite: f });
+
+/**
+ * A local favorite as a card. Like the original, it shows what is known of the world, avatar or
+ * friend: the stored author and release status, or the friend's live status from the sidebar. Only
+ * one the server never stored (its name is the id) counts as unavailable.
+ */
+export function localCard(f: LocalFavorite, type: FavoriteKind, favorites: Favorite[], friends: FriendSummary[]): Card {
+	const remote = favorites.find((x) => x.targetId === f.targetId);
+	if (remote) return { id: f.targetId, name: f.targetName, image: f.thumbnailImageUrl, local: true, favorite: remote };
+	const friend = type === 'friend' ? friends.find((x) => x.userId === f.targetId) : undefined;
+	const favorite: Favorite = {
+		id: `local:${f.targetId}`,
+		type,
+		targetId: f.targetId,
+		targetName: f.targetName,
+		thumbnailImageUrl: f.thumbnailImageUrl ?? friend?.thumbnailImageUrl ?? undefined,
+		authorId: f.authorId,
+		authorName: f.authorName,
+		releaseStatus: f.releaseStatus,
+		tags: f.tags,
+		status: friend?.status,
+		statusDescription: friend?.statusDescription,
+		state: friend?.state,
+		location: friend?.location,
+		travelingToLocation: friend?.travelingToLocation,
+		missing: f.targetName === f.targetId
+	};
+	return { id: f.targetId, name: friend?.displayName ?? f.targetName, image: favorite.thumbnailImageUrl, local: true, favorite };
+}
+
+/** Local Avatar History as cards, each with its VRChat favorite when there is one. */
+export function historyCards(history: HistoryEntry[], favorites: Favorite[]): Card[] {
+	return history.map((h): Card => ({ id: h.id, name: h.name, image: h.thumbnailImageUrl, history: h, favorite: favorites.find((x) => x.targetId === h.id) ?? ({ targetId: h.id, targetName: h.name, authorName: h.authorName } as Favorite) }));
+}
+
+/**
+ * The search over the local groups and VRChat's alike, by name or author, or for worlds by author
+ * tag (upstream issue 735). Each target once, the local one first.
+ */
+export function searchCards(
+	term: string,
+	mode: 'name' | 'tag',
+	type: FavoriteKind,
+	lists: { localFavorites: LocalFavorite[]; favorites: Favorite[]; friends: FriendSummary[] },
+	compare: (a: Card, b: Card) => number
+): Card[] {
+	const needle = term.trim().toLowerCase();
+	const matches = (name: string, authorName?: string | null, tags?: string[] | null) =>
+		type === 'world' && mode === 'tag'
+			? (tags ?? []).some((tag) => tag.startsWith('author_tag_') && tag.substring(11).toLowerCase().includes(needle))
+			: name.toLowerCase().includes(needle) || (authorName ?? '').toLowerCase().includes(needle);
+	const seen = new Set<string>();
+	const found: Card[] = [];
+	for (const f of lists.localFavorites) {
+		if (seen.has(f.targetId) || !matches(f.targetName, f.authorName, f.tags)) continue;
+		seen.add(f.targetId);
+		found.push(localCard(f, type, lists.favorites, lists.friends));
+	}
+	for (const f of lists.favorites) {
+		if (seen.has(f.targetId) || !matches(f.targetName, f.authorName, f.tags)) continue;
+		seen.add(f.targetId);
+		found.push(toCard(f));
+	}
+	return found.sort(compare);
+}
+
+/** Whether the chosen group is still there after a load. */
+export function selectionExists(selected: Selection | null, type: FavoriteKind, slots: Slot[], localGroups: LocalGroup[]): boolean {
+	if (!selected) return false;
+	if (selected.kind === 'history') return type === 'avatar';
+	if (selected.kind === 'remote') return slots.some((s) => s.name === selected.key);
+	return localGroups.some((g) => g.name === selected.key);
+}
+
+/**
+ * The group that opens first, as the original's selectDefaultGroup: the first VRChat group with
+ * anything in it (or the first), then the first local group, then Local History.
+ */
+export function defaultSelection(type: FavoriteKind, slots: Slot[], localGroups: LocalGroup[], historyCount: number): Selection | null {
+	const first = slots.find((g) => g.count > 0) ?? slots[0];
+	if (first) return { kind: 'remote', key: first.name };
+	if (localGroups[0]) return { kind: 'local', key: localGroups[0].name };
+	if (type === 'avatar' && historyCount) return { kind: 'history', key: 'local-history' };
+	return null;
+}
+
+/**
+ * The original's useFavoritesCardScaling: as many columns of the scaled card width as fit, stretched
+ * to fill the row only once there are enough cards to fill it; padding and gaps follow the scale.
+ */
+export function gridStyle(gridWidth: number, scale: number, spacing: number, count: number): string {
+	const minWidth = 260 * scale;
+	const gap = Math.max(4, (12 + (scale - 1) * 8) * spacing);
+	const maxColumns = gridWidth > 0 ? Math.max(1, Math.floor((gridWidth + gap) / (minWidth + gap)) || 1) : 1;
+	const columns = Math.max(1, Math.min(count || 1, maxColumns));
+	const track = count >= maxColumns ? 'minmax(0, 1fr)' : `${Math.round(minWidth)}px`;
+	return `grid-template-columns: repeat(${columns}, ${track}); gap: ${Math.round(gap)}px;`;
+}
+
+export function cardPadding(scale: number, spacing: number): string {
+	return `padding: ${Math.round(Math.max(4, 8 * scale * spacing))}px ${Math.round(Math.max(4, 10 * scale * spacing))}px; gap: ${Math.round(Math.max(4, 10 * scale * spacing))}px;`;
+}

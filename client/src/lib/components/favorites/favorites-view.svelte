@@ -41,33 +41,34 @@
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { avatarHref, imageSrc, worldHref } from '#lib/api/links.js';
 	import type { Favorites } from '#lib/api/types.js';
+	import {
+		byPlayers,
+		cardPadding as cardPaddingStyle,
+		compareCards,
+		defaultSelection,
+		gridStyle as cardGridStyle,
+		historyCards,
+		localCard,
+		searchCards,
+		selectionExists,
+		toCard,
+		type Card,
+		type Favorite,
+		type FavoriteKind,
+		type HistoryEntry,
+		type LocalFavorite,
+		type LocalGroup,
+		type Selection,
+		type Slot
+	} from '#lib/people/favorite-cards.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's FavoritesFriend, FavoritesWorld and FavoritesAvatar pages: VRChat's groups and
 	// the local ones on the left, the chosen group's cards on the right.
-	type Kind = 'friend' | 'world' | 'avatar';
-	type Favorite = Favorites['favorites'][number] & {
-		createdAt?: string | null;
-		authorId?: string | null;
-		authorName?: string | null;
-		releaseStatus?: string | null;
-		tags?: string[] | null;
-		status?: string | null;
-		statusDescription?: string | null;
-		state?: string | null;
-		location?: string | null;
-		travelingToLocation?: string | null;
-		missing?: boolean;
-	};
-	type Slot = { type: string; name: string; displayName: string; capacity: number; count: number; visibility: string };
-	type LocalGroup = { name: string; count: number };
-	type LocalFavorite = { groupName: string; targetId: string; targetName: string; thumbnailImageUrl?: string | null; authorName?: string | null; authorId?: string | null; releaseStatus?: string | null; tags?: string[] | null };
-	type HistoryEntry = { id: string; name: string; authorId?: string | null; authorName?: string | null; thumbnailImageUrl?: string | null; lastUsedAt: string; isCurrent: boolean };
-	type Card = { id: string; name: string; image?: string | null; favorite?: Favorite; local?: boolean; history?: HistoryEntry };
-
-	let { type }: { type: Kind } = $props();
+	// The cards, their sort and search and the grid's sizing are favorite-cards.ts.
+	let { type }: { type: FavoriteKind } = $props();
 
 	const KEY = { friend: 'Friend', world: 'World', avatar: 'Avatar' }[untrack(() => type)];
 	const TYPE_ENUM = { friend: 'Friend', world: 'World', avatar: 'Avatar' } as const;
@@ -80,7 +81,7 @@
 	let localFavorites = $state.raw<LocalFavorite[]>([]);
 	let loading = $state(false);
 	let notice = $state('');
-	let selected = $state<{ kind: 'remote' | 'local' | 'history'; key: string } | null>(null);
+	let selected = $state<Selection | null>(null);
 	let history = $state.raw<HistoryEntry[]>([]);
 	let checking = $state<{ current: number; total: number } | null>(null);
 	let search = $state('');
@@ -90,7 +91,6 @@
 	// The original's world Players sort: not stored, and the counts are VRChat's current ones (upstream issue 674).
 	let sortPlayers = $state(false);
 	let occupants = $state<Record<string, number>>({});
-	const byPlayers = (a: Card, b: Card) => (occupants[b.id] ?? -1) - (occupants[a.id] ?? -1);
 
 	async function loadOccupants() {
 		const ids = [...new Set(localFavorites.map((f) => f.targetId))];
@@ -135,94 +135,24 @@
 	const activeSlot = $derived(selected?.kind === 'remote' ? slots.find((s) => s.name === selected!.key) : undefined);
 	const activeLocal = $derived(selected?.kind === 'local' ? selected.key : undefined);
 	const historySelected = $derived(type === 'avatar' && selected?.kind === 'history');
-	const historyCards = $derived(
-		historySelected
-			? history.map((h): Card => ({ id: h.id, name: h.name, image: h.thumbnailImageUrl, history: h, favorite: favorites.find((x) => x.targetId === h.id) ?? ({ targetId: h.id, targetName: h.name, authorName: h.authorName } as Favorite) }))
-			: []
-	);
+	const avatarHistoryCards = $derived(historySelected ? historyCards(history, favorites) : []);
 
-	function compare(a: Card, b: Card): number {
-		if (sortPlayers) return byPlayers(a, b);
-		if (sortByDate) return (b.favorite?.createdAt ?? '').localeCompare(a.favorite?.createdAt ?? '');
-		return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
-	}
-
-	const toCard = (f: Favorite): Card => ({ id: f.targetId, name: f.targetName, image: f.thumbnailImageUrl, favorite: f });
-	/**
-	 * A local favorite as a card. Like the original, it shows what is known of the world, avatar or
-	 * friend: the stored author and release status, or the friend's live status from the sidebar. Only
-	 * one the server never stored (its name is the id) counts as unavailable.
-	 */
-	function localCard(f: LocalFavorite): Card {
-		const remote = favorites.find((x) => x.targetId === f.targetId);
-		if (remote) return { id: f.targetId, name: f.targetName, image: f.thumbnailImageUrl, local: true, favorite: remote };
-		const friend = type === 'friend' ? sidebarData.friends.find((x) => x.userId === f.targetId) : undefined;
-		const favorite: Favorite = {
-			id: `local:${f.targetId}`,
-			type,
-			targetId: f.targetId,
-			targetName: f.targetName,
-			thumbnailImageUrl: f.thumbnailImageUrl ?? friend?.thumbnailImageUrl ?? undefined,
-			authorId: f.authorId,
-			authorName: f.authorName,
-			releaseStatus: f.releaseStatus,
-			tags: f.tags,
-			status: friend?.status,
-			statusDescription: friend?.statusDescription,
-			state: friend?.state,
-			location: friend?.location,
-			travelingToLocation: friend?.travelingToLocation,
-			missing: f.targetName === f.targetId
-		};
-		return { id: f.targetId, name: friend?.displayName ?? f.targetName, image: favorite.thumbnailImageUrl, local: true, favorite };
-	}
+	const compare = $derived(compareCards({ sortPlayers, sortByDate, occupants }));
 	const groupCards = $derived(activeSlot ? favorites.filter((f) => f.groupName === activeSlot.name).map(toCard).sort(compare) : []);
 	const localCards = $derived(
 		activeLocal !== undefined
 			? localFavorites
 					.filter((f) => f.groupName === activeLocal)
-					.map(localCard)
-					.sort((a, b) => (sortPlayers ? byPlayers(a, b) : 0))
+					.map((f) => localCard(f, type, favorites, sidebarData.friends))
+					.sort((a, b) => (sortPlayers ? byPlayers(occupants)(a, b) : 0))
 			: []
 	);
-	const searchCards = $derived.by(() => {
-		if (!searching) return [];
-		const term = search.trim().toLowerCase();
-		// The original searches the local groups and VRChat's alike, by name or author, or for worlds by
-		// author tag (upstream issue 735).
-		const matches = (name: string, authorName?: string | null, tags?: string[] | null) =>
-			type === 'world' && searchMode === 'tag'
-				? (tags ?? []).some((tag) => tag.startsWith('author_tag_') && tag.substring(11).toLowerCase().includes(term))
-				: name.toLowerCase().includes(term) || (authorName ?? '').toLowerCase().includes(term);
-		const seen = new Set<string>();
-		const found: Card[] = [];
-		for (const f of localFavorites) {
-			if (seen.has(f.targetId) || !matches(f.targetName, f.authorName, f.tags)) continue;
-			seen.add(f.targetId);
-			found.push(localCard(f));
-		}
-		for (const f of favorites) {
-			if (seen.has(f.targetId) || !matches(f.targetName, f.authorName, f.tags)) continue;
-			seen.add(f.targetId);
-			found.push(toCard(f));
-		}
-		return found.sort(compare);
-	});
-	const cards = $derived(searching ? searchCards : activeSlot ? groupCards : historySelected ? historyCards : localCards);
+	const foundCards = $derived(searching ? searchCards(search, searchMode, type, { localFavorites, favorites, friends: sidebarData.friends }, compare) : []);
+	const cards = $derived(searching ? foundCards : activeSlot ? groupCards : historySelected ? avatarHistoryCards : localCards);
 	const allChosen = $derived(cards.length > 0 && cards.every((c) => chosen.includes(c.id)));
-	// The original's useFavoritesCardScaling: as many columns of the scaled card width as fit, stretched
-	// to fill the row only once there are enough cards to fill it; padding and gaps follow the scale.
 	let gridWidth = $state(0);
-	const gridStyle = $derived.by(() => {
-		const minWidth = 260 * scale;
-		const gap = Math.max(4, (12 + (scale - 1) * 8) * spacing);
-		const maxColumns = gridWidth > 0 ? Math.max(1, Math.floor((gridWidth + gap) / (minWidth + gap)) || 1) : 1;
-		const count = cards.length;
-		const columns = Math.max(1, Math.min(count || 1, maxColumns));
-		const track = count >= maxColumns ? 'minmax(0, 1fr)' : `${Math.round(minWidth)}px`;
-		return `grid-template-columns: repeat(${columns}, ${track}); gap: ${Math.round(gap)}px;`;
-	});
-	const cardPadding = $derived(`padding: ${Math.round(Math.max(4, 8 * scale * spacing))}px ${Math.round(Math.max(4, 10 * scale * spacing))}px; gap: ${Math.round(Math.max(4, 10 * scale * spacing))}px;`);
+	const gridStyle = $derived(cardGridStyle(gridWidth, scale, spacing, cards.length));
+	const cardPadding = $derived(cardPaddingStyle(scale, spacing));
 
 	async function load() {
 		if (!account) return;
@@ -239,13 +169,7 @@
 			if (type === 'avatar') history = await api.get<HistoryEntry[]>(accountPath(account, '/avatar-history')).catch(() => []);
 			const picker = await api.get<{ groups: Slot[] }>(`${base}/picker`, { type: TYPE_ENUM[type], targetId: '' }).catch(() => undefined);
 			slots = picker?.groups ?? list.groups.map((g) => ({ type: g.type, name: g.name, displayName: g.displayName || g.name, capacity: 0, count: list.favorites.filter((f) => f.groupName === g.name).length, visibility: g.visibility }));
-			if (!selected || (selected.kind === 'history' ? type !== 'avatar' : selected.kind === 'remote' ? !slots.some((s) => s.name === selected!.key) : !localGroups.some((g) => g.name === selected!.key)))
-				{
-					// The original opens the first group that has anything in it.
-					const first = slots.find((g) => g.count > 0) ?? slots[0];
-					// Then the first local group, then Local History, as the original's selectDefaultGroup.
-					selected = first ? { kind: 'remote', key: first.name } : localGroups[0] ? { kind: 'local', key: localGroups[0].name } : type === 'avatar' && history.length ? { kind: 'history', key: 'local-history' } : null;
-				}
+			if (!selectionExists(selected, type, slots, localGroups)) selected = defaultSelection(type, slots, localGroups, history.length);
 		} catch (err) {
 			notice = ApiError.from(err).message;
 		} finally {

@@ -1,0 +1,147 @@
+import { describe, expect, test } from 'vitest';
+import {
+	byPlayers,
+	cardPadding,
+	compareCards,
+	defaultSelection,
+	gridStyle,
+	historyCards,
+	localCard,
+	searchCards,
+	selectionExists,
+	toCard,
+	type Card,
+	type Favorite,
+	type LocalFavorite,
+	type Slot
+} from '../people/favorite-cards.js';
+
+const fav = (targetId: string, targetName: string, fields: Partial<Favorite> = {}): Favorite => ({ id: `fvrt_${targetId}`, type: 'world', targetId, targetName, groupName: 'worlds1', ...fields }) as Favorite;
+const local = (targetId: string, targetName: string, fields: Partial<LocalFavorite> = {}): LocalFavorite => ({ groupName: 'Mine', targetId, targetName, ...fields });
+const card = (id: string, name: string, createdAt?: string): Card => ({ id, name, favorite: createdAt ? fav(id, name, { createdAt }) : undefined });
+const slot = (name: string, count: number): Slot => ({ type: 'world', name, displayName: name, capacity: 100, count, visibility: 'private' });
+const byName = compareCards({ sortPlayers: false, sortByDate: false, occupants: {} });
+
+describe('favorite card sort', () => {
+	test('by name, ignoring case', () => {
+		expect([card('b', 'beta'), card('a', 'Alpha')].sort(byName).map((c) => c.id)).toEqual(['a', 'b']);
+	});
+
+	test('by date, newest favorite first', () => {
+		const byDate = compareCards({ sortPlayers: false, sortByDate: true, occupants: {} });
+		expect([card('old', 'a', '2026-01-01'), card('new', 'b', '2026-06-01')].sort(byDate).map((c) => c.id)).toEqual(['new', 'old']);
+	});
+
+	test('by players, worlds with no count last (upstream issue 674)', () => {
+		const occupants = { wrld_a: 3, wrld_b: 10 };
+		const cards = [card('wrld_none', 'x'), card('wrld_a', 'y'), card('wrld_b', 'z')];
+		expect(cards.sort(compareCards({ sortPlayers: true, sortByDate: true, occupants })).map((c) => c.id)).toEqual(['wrld_b', 'wrld_a', 'wrld_none']);
+		expect(byPlayers(occupants)(card('wrld_a', ''), card('wrld_b', ''))).toBeGreaterThan(0);
+	});
+});
+
+describe('favorite cards', () => {
+	test('a VRChat favorite shows its own name and thumbnail', () => {
+		expect(toCard(fav('wrld_1', 'Home', { thumbnailImageUrl: 'thumb' }))).toMatchObject({ id: 'wrld_1', name: 'Home', image: 'thumb' });
+	});
+
+	test('a local favorite that is also a VRChat one uses that favorite', () => {
+		const remote = fav('wrld_1', 'Home');
+		expect(localCard(local('wrld_1', 'Home'), 'world', [remote], [])).toMatchObject({ local: true, favorite: remote });
+	});
+
+	test('a local friend shows the sidebar name, status and picture', () => {
+		const friends = [{ userId: 'usr_a', displayName: 'Alice Now', status: 'active', thumbnailImageUrl: 'pic', location: 'wrld_1:1' }];
+		const shown = localCard(local('usr_a', 'Alice Then'), 'friend', [], friends);
+		expect(shown).toMatchObject({ name: 'Alice Now', image: 'pic', favorite: { status: 'active', location: 'wrld_1:1', missing: false } });
+	});
+
+	test('only a local favorite never stored (its name is its id) is unavailable', () => {
+		expect(localCard(local('wrld_1', 'wrld_1'), 'world', [], []).favorite?.missing).toBe(true);
+		expect(localCard(local('wrld_2', 'Somewhere'), 'world', [], []).favorite?.missing).toBe(false);
+	});
+
+	test('avatar history cards carry their VRChat favorite when there is one', () => {
+		const remote = fav('avtr_1', 'Robot');
+		const cards = historyCards(
+			[
+				{ id: 'avtr_1', name: 'Robot', lastUsedAt: '', isCurrent: true },
+				{ id: 'avtr_2', name: 'Cat', authorName: 'Bob', lastUsedAt: '', isCurrent: false }
+			],
+			[remote]
+		);
+		expect(cards[0].favorite).toBe(remote);
+		expect(cards[1].favorite).toMatchObject({ targetId: 'avtr_2', targetName: 'Cat', authorName: 'Bob' });
+	});
+});
+
+// The original searches the local groups and VRChat's alike (upstream issue 735 for author tags).
+describe('favorite search', () => {
+	const lists = {
+		localFavorites: [local('wrld_1', 'Sunset Bar', { authorName: 'Ann', tags: ['author_tag_chill'] })],
+		favorites: [fav('wrld_1', 'Sunset Bar'), fav('wrld_2', 'Night Club', { authorName: 'Sunny' })],
+		friends: []
+	};
+
+	test('by name or author, each world once, the local one first', () => {
+		const found = searchCards('  SUN ', 'name', 'world', lists, byName);
+		expect(found.map((c) => [c.id, c.local ?? false])).toEqual([
+			['wrld_2', false],
+			['wrld_1', true]
+		]);
+	});
+
+	test('worlds by author tag', () => {
+		expect(searchCards('chill', 'tag', 'world', lists, byName).map((c) => c.id)).toEqual(['wrld_1']);
+		expect(searchCards('sunset', 'tag', 'world', lists, byName)).toEqual([]);
+	});
+
+	test('the tag mode is only for worlds', () => {
+		expect(searchCards('ann', 'tag', 'avatar', lists, byName).map((c) => c.id)).toEqual(['wrld_1']);
+	});
+});
+
+describe('the group that opens', () => {
+	test('the first VRChat group with anything in it, else the first', () => {
+		expect(defaultSelection('world', [slot('worlds1', 0), slot('worlds2', 3)], [], 0)).toEqual({ kind: 'remote', key: 'worlds2' });
+		expect(defaultSelection('world', [slot('worlds1', 0)], [], 0)).toEqual({ kind: 'remote', key: 'worlds1' });
+	});
+
+	test('then the first local group, then Local History for avatars', () => {
+		expect(defaultSelection('world', [], [{ name: 'Mine', count: 1 }], 0)).toEqual({ kind: 'local', key: 'Mine' });
+		expect(defaultSelection('avatar', [], [], 2)).toEqual({ kind: 'history', key: 'local-history' });
+		expect(defaultSelection('world', [], [], 2)).toBeNull();
+	});
+
+	test('a chosen group is kept while it still exists', () => {
+		const slots = [slot('worlds1', 1)];
+		const locals = [{ name: 'Mine', count: 1 }];
+		expect(selectionExists({ kind: 'remote', key: 'worlds1' }, 'world', slots, locals)).toBe(true);
+		expect(selectionExists({ kind: 'remote', key: 'gone' }, 'world', slots, locals)).toBe(false);
+		expect(selectionExists({ kind: 'local', key: 'Mine' }, 'world', slots, locals)).toBe(true);
+		expect(selectionExists({ kind: 'history', key: 'local-history' }, 'avatar', slots, locals)).toBe(true);
+		expect(selectionExists({ kind: 'history', key: 'local-history' }, 'world', slots, locals)).toBe(false);
+		expect(selectionExists(null, 'world', slots, locals)).toBe(false);
+	});
+});
+
+// The original's useFavoritesCardScaling.
+describe('favorite card grid', () => {
+	test('as many 260px columns as fit, stretched once the row is full', () => {
+		expect(gridStyle(1100, 1, 1, 10)).toBe('grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;');
+	});
+
+	test('fewer cards than fit keep their width', () => {
+		expect(gridStyle(1100, 1, 1, 2)).toBe('grid-template-columns: repeat(2, 260px); gap: 12px;');
+	});
+
+	test('before the width is known there is one column', () => {
+		expect(gridStyle(0, 1, 1, 5)).toBe('grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 12px;');
+	});
+
+	test('scale and spacing size the cards, gaps and padding', () => {
+		expect(gridStyle(1100, 1.5, 2, 1)).toBe('grid-template-columns: repeat(1, 390px); gap: 32px;');
+		expect(cardPadding(1, 1)).toBe('padding: 8px 10px; gap: 10px;');
+		expect(cardPadding(0.1, 0.1)).toBe('padding: 4px 4px; gap: 4px;');
+	});
+});
