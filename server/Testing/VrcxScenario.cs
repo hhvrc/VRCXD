@@ -213,6 +213,14 @@ public sealed class VrcxScenario : IAsyncDisposable
         throw new HttpRequestException($"{what} answered {(int)response.StatusCode} {response.StatusCode}: {body}", null, response.StatusCode);
     }
 
+    /// <summary>The status and the problem type (<c>Domain.Reason</c>) a request was refused with.</summary>
+    public static async Task<(HttpStatusCode Status, string Type)> ProblemAsync(Task<HttpResponseMessage> request)
+    {
+        var response = await request;
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        return (response.StatusCode, body.GetProperty("type").GetString()!);
+    }
+
     /// <summary>A browser's live connection to /1/ws.</summary>
     public async Task<LiveClient> ConnectLiveAsync()
     {

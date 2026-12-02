@@ -10,13 +10,6 @@ namespace VRCX.API.IntegrationTests.Tests;
 // other test asks for.
 public sealed class SmallReadsEndpointTests
 {
-    private static async Task<(HttpStatusCode Status, string Type)> ProblemAsync(Task<HttpResponseMessage> request)
-    {
-        var response = await request;
-        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        return (response.StatusCode, body.GetProperty("type").GetString()!);
-    }
-
     [Test]
     public async Task An_unknown_account_answers_account_not_found()
     {
@@ -31,8 +24,8 @@ public sealed class SmallReadsEndpointTests
             app.Api.GetAsync("/1/accounts/usr_nobody/visits"),
         ];
         foreach (var request in requests)
-            await Assert.That(await ProblemAsync(request)).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
-        await Assert.That(await ProblemAsync(app.Api.GetAsync("/1/accounts/usr_nobody/avatars/avtr_x/exists"))).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
+            await Assert.That(await VrcxScenario.ProblemAsync(request)).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.GetAsync("/1/accounts/usr_nobody/avatars/avtr_x/exists"))).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
     }
 
     [Test]

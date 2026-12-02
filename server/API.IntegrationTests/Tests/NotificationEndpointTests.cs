@@ -10,20 +10,13 @@ namespace VRCX.API.IntegrationTests.Tests;
 // with the move; these pin the problems no other test asks for.
 public sealed class NotificationEndpointTests
 {
-    private static async Task<(HttpStatusCode Status, string Type)> ProblemAsync(Task<HttpResponseMessage> request)
-    {
-        var response = await request;
-        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        return (response.StatusCode, body.GetProperty("type").GetString()!);
-    }
-
     [Test]
     public async Task The_list_of_an_unknown_account_answers_account_not_found()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();
 
-        await Assert.That(await ProblemAsync(app.Api.GetAsync("/1/accounts/usr_nobody/notifications"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.GetAsync("/1/accounts/usr_nobody/notifications"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
     }
 
     [Test]
@@ -39,7 +32,7 @@ public sealed class NotificationEndpointTests
             app.Api.DeleteAsync(app.AccountPath("notifications/not_a_notification")),
         ];
         foreach (var request in requests)
-            await Assert.That(await ProblemAsync(request)).IsEqualTo((HttpStatusCode.NotFound, "Notification.NotFound"));
+            await Assert.That(await VrcxScenario.ProblemAsync(request)).IsEqualTo((HttpStatusCode.NotFound, "Notification.NotFound"));
     }
 
     [Test]
@@ -57,6 +50,6 @@ public sealed class NotificationEndpointTests
             app.Api.PostAsJsonAsync("/1/accounts/usr_nobody/notifications/not_1/invite-response", new { responseSlot = 1 }),
         ];
         foreach (var request in requests)
-            await Assert.That(await ProblemAsync(request)).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
+            await Assert.That(await VrcxScenario.ProblemAsync(request)).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
     }
 }

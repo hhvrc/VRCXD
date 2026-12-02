@@ -10,13 +10,6 @@ namespace VRCX.API.IntegrationTests.Tests;
 // test asks for.
 public sealed class ChartsEndpointTests
 {
-    private static async Task<(HttpStatusCode Status, string Type)> ProblemAsync(Task<HttpResponseMessage> request)
-    {
-        var response = await request;
-        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        return (response.StatusCode, body.GetProperty("type").GetString()!);
-    }
-
     [Test]
     public async Task An_unknown_account_answers_account_not_found()
     {
@@ -34,7 +27,7 @@ public sealed class ChartsEndpointTests
             app.Api.PostAsync("/1/accounts/usr_nobody/mutuals/usr_x/refresh", null),
         ];
         foreach (var request in requests)
-            await Assert.That(await ProblemAsync(request)).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
+            await Assert.That(await VrcxScenario.ProblemAsync(request)).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
     }
 
     [Test]

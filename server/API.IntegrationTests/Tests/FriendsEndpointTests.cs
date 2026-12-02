@@ -9,13 +9,6 @@ namespace VRCX.API.IntegrationTests.Tests;
 // and problem types are the contract and did not change with the move.
 public sealed class FriendsEndpointTests
 {
-    private static async Task<(HttpStatusCode Status, string Type)> ProblemAsync(Task<HttpResponseMessage> request)
-    {
-        var response = await request;
-        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        return (response.StatusCode, body.GetProperty("type").GetString()!);
-    }
-
     [Test]
     public async Task Reads_of_an_unknown_account_answer_account_not_found()
     {
@@ -23,8 +16,8 @@ public sealed class FriendsEndpointTests
         await app.LoginAsync();
 
         foreach (var path in new[] { "friends", "friends/details", "friend-log" })
-            await Assert.That(await ProblemAsync(app.Api.GetAsync($"/1/accounts/usr_nobody/{path}"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
-        await Assert.That(await ProblemAsync(app.Api.DeleteAsync("/1/accounts/usr_nobody/friend-log/Friend:1"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
+            await Assert.That(await VrcxScenario.ProblemAsync(app.Api.GetAsync($"/1/accounts/usr_nobody/{path}"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.DeleteAsync("/1/accounts/usr_nobody/friend-log/Friend:1"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
     }
 
     [Test]
@@ -42,7 +35,7 @@ public sealed class FriendsEndpointTests
             app.Api.PostAsync("/1/accounts/usr_nobody/friends/refresh", null),
         ];
         foreach (var action in actions)
-            await Assert.That(await ProblemAsync(action)).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
+            await Assert.That(await VrcxScenario.ProblemAsync(action)).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
         app.Vrchat.AssertNotCalled("POST", "user/usr_x/friendRequest");
         app.Vrchat.AssertNotCalled("DELETE", "user/usr_x/friendRequest");
         app.Vrchat.AssertNotCalled("DELETE", "auth/user/friends/usr_x");
@@ -56,7 +49,7 @@ public sealed class FriendsEndpointTests
         await app.LoginAsync();
         app.Vrchat.Fail("POST", "user/usr_x/friendRequest", HttpStatusCode.BadRequest, "nope");
 
-        await Assert.That(await ProblemAsync(app.Api.PostAsync(app.AccountPath("friend-requests/usr_x"), null))).IsEqualTo((HttpStatusCode.BadGateway, "Vrchat.Upstream"));
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.PostAsync(app.AccountPath("friend-requests/usr_x"), null))).IsEqualTo((HttpStatusCode.BadGateway, "Vrchat.Upstream"));
 
         await Assert.That((await app.GetJsonAsync(app.AccountPath("friend-log"))).GetArrayLength()).IsEqualTo(0);
     }

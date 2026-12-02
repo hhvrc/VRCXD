@@ -9,20 +9,13 @@ namespace VRCX.API.IntegrationTests.Tests;
 // move; these pin the parts no other test asks for.
 public sealed class FavoriteEndpointTests
 {
-    private static async Task<(HttpStatusCode Status, string Type)> ProblemAsync(Task<HttpResponseMessage> request)
-    {
-        var response = await request;
-        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        return (response.StatusCode, body.GetProperty("type").GetString()!);
-    }
-
     [Test]
     public async Task The_list_of_an_unknown_account_answers_account_not_found()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();
 
-        await Assert.That(await ProblemAsync(app.Api.GetAsync("/1/accounts/usr_nobody/favorites?type=friend"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.GetAsync("/1/accounts/usr_nobody/favorites?type=friend"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
     }
 
     [Test]
@@ -41,7 +34,7 @@ public sealed class FavoriteEndpointTests
             app.Api.DeleteAsync("/1/accounts/usr_nobody/favorites/groups/friend/group_0"),
         ];
         foreach (var request in requests)
-            await Assert.That(await ProblemAsync(request)).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
+            await Assert.That(await VrcxScenario.ProblemAsync(request)).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
     }
 
     [Test]

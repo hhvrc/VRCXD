@@ -9,20 +9,13 @@ namespace VRCX.API.IntegrationTests.Tests;
 // move; these pin the problems no other test asks for.
 public sealed class ModerationEndpointTests
 {
-    private static async Task<(HttpStatusCode Status, string Type)> ProblemAsync(Task<HttpResponseMessage> request)
-    {
-        var response = await request;
-        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        return (response.StatusCode, body.GetProperty("type").GetString()!);
-    }
-
     [Test]
     public async Task The_list_of_an_unknown_account_answers_account_not_found()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();
 
-        await Assert.That(await ProblemAsync(app.Api.GetAsync("/1/accounts/usr_nobody/moderations"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.GetAsync("/1/accounts/usr_nobody/moderations"))).IsEqualTo((HttpStatusCode.NotFound, "Account.NotFound"));
         await Assert.That((await app.GetJsonAsync(app.AccountPath("moderations"))).GetArrayLength()).IsEqualTo(0);
     }
 
@@ -40,7 +33,7 @@ public sealed class ModerationEndpointTests
             app.Api.PostAsync("/1/accounts/usr_nobody/moderations/refresh", null),
         ];
         foreach (var request in requests)
-            await Assert.That(await ProblemAsync(request)).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
+            await Assert.That(await VrcxScenario.ProblemAsync(request)).IsEqualTo((HttpStatusCode.Conflict, "Account.NoLiveSession"));
         app.Vrchat.AssertNotCalled("POST", "auth/user/playermoderations");
     }
 }
