@@ -201,7 +201,7 @@ public sealed partial class AccountProfileController
     public Task<IActionResult> ListGroupInstances([FromRoute] string accountId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
         FetchAsync(accountId, async client =>
         {
-            var instances = await cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, "group-instances", ""), VrchatReadCache.DialogTtl,
+            var instances = await cache.DialogAsync(accountId, VrchatReadCache.GroupInstances, "",
                 () => client.GetUserGroupInstancesAsync(accountId, cancellationToken));
             var groupIds = instances.Select(i => i.OwnerIdString).OfType<string>().Distinct().ToList();
             // Groups this server has never seen are read once and kept, as the original does.

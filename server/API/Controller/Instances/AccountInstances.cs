@@ -182,7 +182,7 @@ public sealed partial class AccountInstancesController
     public Task<IActionResult> GetLiveInstance([FromRoute] string accountId, [FromQuery] string location, [FromQuery] bool refresh, [FromServices] VRCX.Common.Services.Automation.AccountAutomation automation, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client =>
         {
-            var (instance, permissions) = await cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, "instance-live", location), VrchatReadCache.LiveInstanceTtl, async () =>
+            var (instance, permissions) = await cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, VrchatReadCache.InstanceLive, location), VrchatReadCache.LiveInstanceTtl, async () =>
             {
                 var json = await client.GetInstanceJsonAsync(location, cancellationToken);
                 var owner = json.TryGetProperty("ownerId", out var o) && o.ValueKind == JsonValueKind.String ? o.GetString() : null;

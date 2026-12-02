@@ -28,7 +28,26 @@ public sealed class VrchatReadCache(TimeProvider time)
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
+    // What a key is about. A refresh forgets the keys of what it refreshed by these names, so a key
+    // written under another spelling would never be forgotten.
+    public const string PublicProfile = "public-profile";
+    public const string MutualCounts = "mutual-counts";
+    public const string UserGroups = "user-groups";
+    public const string GroupInstances = "group-instances";
+    public const string InstanceLive = "instance-live";
+
+    /// <summary>The user dialog's tabs that are read live and kept here.</summary>
+    public static readonly IReadOnlyList<string> UserDialogTabs = [PublicProfile, MutualCounts, UserGroups];
+
     public static string Key(string accountId, string what, string target) => $"{accountId}\n{what}\n{target}";
+
+    /// <summary>A dialog's read of <paramref name="what"/> about <paramref name="target"/>, kept for <see cref="DialogTtl"/>.</summary>
+    public Task<T> DialogAsync<T>(string accountId, string what, string target, Func<Task<T>> fetch) =>
+        GetOrFetchAsync(Key(accountId, what, target), DialogTtl, fetch);
+
+    /// <summary>Forget the user dialog's kept tabs for one user: the dialog's refresh reads them again.</summary>
+    public void ForgetUserDialog(string accountId, string userId) =>
+        Forget([.. UserDialogTabs.Select(tab => Key(accountId, tab, userId))]);
 
     /// <summary>
     /// The kept answer for <paramref name="key"/> while it is younger than <paramref name="ttl"/>, else

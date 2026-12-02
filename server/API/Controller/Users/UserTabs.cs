@@ -50,7 +50,7 @@ public sealed partial class AccountUsersController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> GetUserPublicProfile([FromRoute] string accountId, [FromRoute] string userId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, "public-profile", userId), VrchatReadCache.DialogTtl,
+        ReadLiveAsync(accountId, client => cache.DialogAsync(accountId, VrchatReadCache.PublicProfile, userId,
             () => client.GetPublicProfileAsync(userId, cancellationToken)));
 
     /// <summary>How many friends and groups this account shares with a user, live from VRChat.</summary>
@@ -61,7 +61,7 @@ public sealed partial class AccountUsersController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> GetUserMutualCounts([FromRoute] string accountId, [FromRoute] string userId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, "mutual-counts", userId), VrchatReadCache.DialogTtl,
+        ReadLiveAsync(accountId, client => cache.DialogAsync(accountId, VrchatReadCache.MutualCounts, userId,
             () => client.GetMutualCountsAsync(userId, cancellationToken)));
 
     /// <summary>
@@ -100,7 +100,7 @@ public sealed partial class AccountUsersController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> ListUserGroups([FromRoute] string accountId, [FromRoute] string userId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, "user-groups", userId), VrchatReadCache.DialogTtl,
+        ReadLiveAsync(accountId, client => cache.DialogAsync(accountId, VrchatReadCache.UserGroups, userId,
             () => client.GetUserGroupsWithRepresentationAsync(userId, cancellationToken)));
 
     /// <summary>The worlds a user made, live from VRChat: public ones, or all of them for the account itself.</summary>

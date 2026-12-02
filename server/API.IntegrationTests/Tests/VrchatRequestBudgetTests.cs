@@ -216,6 +216,27 @@ public sealed class VrchatRequestBudgetTests
         await Assert.That(app.Vrchat.CountOf("GET", $"users/{alice.Id}/mutuals")).IsEqualTo(2);
     }
 
+    // The user dialog's refresh fetches the user and forgets the tabs it keeps, by the same names
+    // the tabs are kept under, so they are read again.
+    [Test]
+    public async Task Refreshing_a_user_reads_the_dialogs_tabs_again()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_budget_tabs", "Alice");
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+        string[] tabs = ["mutual-counts", "public-profile", "groups"];
+        foreach (var tab in tabs) await app.GetJsonAsync(app.AccountPath($"users/{alice.Id}/{tab}"));
+
+        await app.GetJsonAsync($"/1/users/{alice.Id}?refresh=true&account={app.AccountId}");
+        foreach (var tab in tabs) await app.GetJsonAsync(app.AccountPath($"users/{alice.Id}/{tab}"));
+
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{alice.Id}/mutuals")).IsEqualTo(2);
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{alice.Id}/groups")).IsEqualTo(2);
+        // The refresh reads the profile itself too, so the profile tab is not the one to count by.
+        await Assert.That(app.Vrchat.CountOf("GET", $"profile/{alice.Id}")).IsGreaterThanOrEqualTo(2);
+    }
+
     [Test]
     public async Task A_write_through_the_api_drops_what_was_kept()
     {

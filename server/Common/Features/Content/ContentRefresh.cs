@@ -20,7 +20,7 @@ public sealed class ContentRefresh(AccountSessionRunner runner, IAccountSyncServ
     public Task<VrcxProblem?> UserAsync(string? account, string userId, CancellationToken ct) =>
         RefreshAsync(account, "refresh-user", userId, via => sync.RefreshUserAsync(via, userId, ct), ct,
             // The dialog's refresh reads its tabs again too.
-            via => cache.Forget([.. new[] { "mutual-counts", "public-profile", "user-groups" }.Select(tab => VrchatReadCache.Key(via, tab, userId))]));
+            via => cache.ForgetUserDialog(via, userId));
 
     public Task<VrcxProblem?> WorldAsync(string? account, string worldId, CancellationToken ct) =>
         RefreshAsync(account, "refresh-world", worldId, via => sync.RefreshWorldAsync(via, worldId, ct), ct);
