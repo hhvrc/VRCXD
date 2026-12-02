@@ -10,6 +10,10 @@ public abstract class VrcxControllerBase : ControllerBase
     [NonAction]
     public ObjectResult Problem(VrcxProblem problem) => problem.ToObjectResult(HttpContext);
 
+    /// <summary>204 when a write succeeded, else its problem.</summary>
+    [NonAction]
+    protected IActionResult Done(VrcxProblem? problem) => problem is null ? NoContent() : Problem(problem);
+
     /// <summary>What a feature handed back, as the response: 200 with the value, 204 for a read that found nothing, else the problem.</summary>
     [NonAction]
     protected IActionResult Answer<T>(Result<T> result) => result switch

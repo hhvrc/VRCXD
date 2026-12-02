@@ -123,6 +123,4 @@ public sealed class NotificationsController(NotificationQueries queries, Notific
     [MapToApiVersion("1")]
     public async Task<IActionResult> RemoveNotificationFromLog([FromRoute] string accountId, [FromRoute] string notificationId, CancellationToken cancellationToken) =>
         Done(await actions.RemoveFromLogAsync(accountId, notificationId, cancellationToken));
-
-    private IActionResult Done(VrcxProblem? problem) => problem is null ? NoContent() : Problem(problem);
 }

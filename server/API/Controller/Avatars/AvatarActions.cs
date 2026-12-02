@@ -116,7 +116,7 @@ public sealed partial class AccountAvatarsController
         if (body.PrimaryStyle is not null) changes["primaryStyle"] = body.PrimaryStyle;
         if (body.SecondaryStyle is not null) changes["secondaryStyle"] = body.SecondaryStyle;
         if (body.Tags is not null) changes["tags"] = body.Tags;
-        return await ownAvatars.SaveAsync(accountId, avatarId, changes, cancellationToken) is { } problem ? Problem(problem) : NoContent();
+        return Done(await ownAvatars.SaveAsync(accountId, avatarId, changes, cancellationToken));
     }
 
     /// <summary>Change the image of an avatar this account made: the original's uploadImageLegacy (file and signature uploads, then the avatar's imageUrl).</summary>

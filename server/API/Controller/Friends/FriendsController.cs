@@ -129,6 +129,4 @@ public sealed class FriendsController(FriendQueries queries, FriendActions actio
         await actions.HideLogEntryAsync(accountId, key, cancellationToken);
         return NoContent();
     }
-
-    private IActionResult Done(VrcxProblem? problem) => problem is null ? NoContent() : Problem(problem);
 }

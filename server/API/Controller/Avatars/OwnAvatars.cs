@@ -63,7 +63,7 @@ public sealed partial class AccountAvatarsController
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public async Task<IActionResult> SelectAvatar([FromRoute] string accountId, [FromRoute] string avatarId, CancellationToken cancellationToken) =>
-        await ownAvatars.SelectAsync(accountId, avatarId, cancellationToken) is { } problem ? Problem(problem) : NoContent();
+        Done(await ownAvatars.SelectAsync(accountId, avatarId, cancellationToken));
 
     /// <summary>Rename, change the description or the visibility of one of the account's avatars (PUT avatars/{id} on VRChat).</summary>
     /// <response code="200">The avatar as VRChat now has it</response>

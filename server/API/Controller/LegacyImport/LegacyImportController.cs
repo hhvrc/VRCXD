@@ -98,5 +98,5 @@ public sealed class LegacyImportController(LegacyImportRuns runs) : VrcxControll
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public async Task<IActionResult> Discard(CancellationToken cancellationToken) =>
-        await runs.DiscardAsync(cancellationToken) is { } problem ? Problem(problem) : NoContent();
+        Done(await runs.DiscardAsync(cancellationToken));
 }

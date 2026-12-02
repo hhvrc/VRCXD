@@ -226,7 +226,4 @@ public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions
         await actions.DeleteLocalGroupAsync(accountId, type, name, cancellationToken);
         return NoContent();
     }
-
-    private IActionResult Done(VrcxProblem? problem) => problem is null ? NoContent() : Problem(problem);
-
 }

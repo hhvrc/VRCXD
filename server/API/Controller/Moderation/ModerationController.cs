@@ -77,6 +77,4 @@ public sealed class ModerationController(ModerationQueries queries, ModerationAc
     [MapToApiVersion("1")]
     public async Task<IActionResult> RefreshModerations([FromRoute] string accountId, CancellationToken cancellationToken) =>
         Done(await actions.RefreshAsync(accountId, cancellationToken));
-
-    private IActionResult Done(VrcxProblem? problem) => problem is null ? NoContent() : Problem(problem);
 }
