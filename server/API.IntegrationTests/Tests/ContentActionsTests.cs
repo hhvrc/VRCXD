@@ -148,12 +148,15 @@ public sealed class ContentActionsTests
         await using var app = await VrcxScenario.StartAsync();
         var me = app.Vrchat.SetMe("usr_economy", "Economy");
         app.Vrchat
-            .Json("infoPush?require=user-all&include=help-article&include=quick-menu-banner&include=loading-screen-banners", """[{"id":"ip_1","name":"Banner","data":{"article":{"content":{"text":"hello"}}}}]""")
+            .Json("infoPush?require=user-all&include=help-article%2Cquick-menu-banner%2Cloading-screen-banners", """[{"id":"ip_1","name":"Banner","data":{"article":{"content":{"text":"hello"}}}}]""")
             .Json($"economy/purchases?buyerId={me.Id}&order=desc&sort=purchaseDate&n=50&offset=0", """[{"purchaseId":"pur_1","listingDisplayName":"Hat","purchasePrice":200,"purchaseActive":true}]""")
             .Json($"user/{me.Id}/economy/transactions?n=100", """{"transactions":[{"transactionLineId":"tx_1","listingDisplayName":"Hat","amount":-200,"balance":800}]}""");
         await app.LoginAsync();
 
         var info = await app.GetJsonAsync(app.AccountPath("info-push"));
+        // The kinds asked for go as one comma separated value, as the original's request layer joins an
+        // array parameter (buildRequestInit in services/request.js), not as a key per kind.
+        await Assert.That(app.Vrchat.Calls).Contains("GET infoPush?require=user-all&include=help-article%2Cquick-menu-banner%2Cloading-screen-banners");
         await Assert.That(info[0].GetProperty("data").GetProperty("article").GetProperty("content").GetProperty("text").GetString()).IsEqualTo("hello");
         var purchases = await app.GetJsonAsync(app.AccountPath("purchases"));
         await Assert.That((purchases[0].GetProperty("purchaseId").GetString(), purchases[0].GetProperty("purchasePrice").GetDecimal())).IsEqualTo(("pur_1", 200m));

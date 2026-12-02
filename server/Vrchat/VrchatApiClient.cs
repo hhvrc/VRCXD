@@ -983,8 +983,13 @@ public sealed class VrchatApiClient : IDisposable
         return await response.Content.ReadAsStringAsync(ct);
     }
 
+    /// <summary>
+    /// GET infoPush as the original's Info Push dialog asks for it (its <c>loadInfoPush</c>). The kinds
+    /// to include are one comma separated value: the original's request layer joins an array
+    /// parameter with commas (<c>buildRequestInit</c> in <c>src/services/request.js</c>).
+    /// </summary>
     public Task<JsonElement> GetInfoPushAsync(CancellationToken ct = default) =>
-        GetRequiredAsync<JsonElement>("infoPush?require=user-all&include=help-article&include=quick-menu-banner&include=loading-screen-banners", ct);
+        GetRequiredAsync<JsonElement>($"infoPush?require=user-all&include={Escape("help-article,quick-menu-banner,loading-screen-banners")}", ct);
 
     /// <summary>
     /// GET infoPush as the original's Explore Instances page asks for it (its <c>loadShelves</c>):
