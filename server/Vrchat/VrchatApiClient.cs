@@ -257,6 +257,7 @@ public sealed class VrchatApiClient : IDisposable
     public Task SendFriendRequestAsync(string userId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Post, $"user/{Escape(userId)}/friendRequest", ct);
 
+    /// <summary>DELETE user/{id}/friendRequest: take back a sent friend request, or drop one that was ignored.</summary>
     public Task CancelFriendRequestAsync(string userId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Delete, $"user/{Escape(userId)}/friendRequest", ct);
 
@@ -382,7 +383,7 @@ public sealed class VrchatApiClient : IDisposable
         if (status is not null) body["status"] = status;
         if (statusDescription is not null) body["statusDescription"] = statusDescription;
         if (pronouns is not null) body["pronouns"] = pronouns;
-        return SendJsonAsync<CurrentUser>(HttpMethod.Put, $"users/{Escape(userId)}", body, ct);
+        return UpdateCurrentUserAsync(userId, body, ct);
     }
 
     /// <summary>POST users/{id}/addTags: the original's addUserTags (spoken languages are language_ tags).</summary>
@@ -757,15 +758,12 @@ public sealed class VrchatApiClient : IDisposable
     public Task DeleteFileAsync(string fileId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Delete, $"file/{Escape(fileId)}", ct);
 
-    public Task SaveProfileAsync(string userId, IReadOnlyDictionary<string, string> changes, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Put, $"profile/{Escape(userId)}", changes, ct);
-
     /// <summary>GET profile/{id}?asSelf=true: the original's getSelfProfile, with themes, effects and background.</summary>
     public Task<JsonElement> GetSelfProfileAsync(string userId, CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>($"profile/{Escape(userId)}?asSelf=true", ct);
 
     /// <summary>PUT profile/{id}: the original's saveProfile, with only the fields that changed.</summary>
-    public Task<JsonElement> UpdateProfileAsync(string userId, IReadOnlyDictionary<string, object> changes, CancellationToken ct = default) =>
+    public Task<JsonElement> UpdateProfileAsync<TValue>(string userId, IReadOnlyDictionary<string, TValue> changes, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Put, $"profile/{Escape(userId)}", changes, ct);
 
     /// <summary>POST profile/theme: the original's createProfileTheme. Answers with the new theme.</summary>
@@ -836,11 +834,11 @@ public sealed class VrchatApiClient : IDisposable
 
     // --- Automation ---
 
-    public Task<CurrentUser> UpdateCurrentUserAsync(string userId, IReadOnlyDictionary<string, string> changes, CancellationToken ct = default) =>
-        SendJsonAsync<CurrentUser>(HttpMethod.Put, $"users/{Escape(userId)}", changes, ct);
-
-    /// <summary>PUT users/{id} with on/off account options (allowAvatarCopying, isBoopingEnabled, ...).</summary>
-    public Task<CurrentUser> UpdateCurrentUserFlagsAsync(string userId, IReadOnlyDictionary<string, bool> changes, CancellationToken ct = default) =>
+    /// <summary>
+    /// PUT users/{id} with only the fields to change: the original's saveCurrentUser, for status and
+    /// its text, the home world, or on/off account options (allowAvatarCopying, isBoopingEnabled, ...).
+    /// </summary>
+    public Task<CurrentUser> UpdateCurrentUserAsync<TValue>(string userId, IReadOnlyDictionary<string, TValue> changes, CancellationToken ct = default) =>
         SendJsonAsync<CurrentUser>(HttpMethod.Put, $"users/{Escape(userId)}", changes, ct);
 
     /// <summary>GET users/{id}/clientConfig: the account's VRChat client options (accessReduceDecorAnim).</summary>
@@ -929,10 +927,6 @@ public sealed class VrchatApiClient : IDisposable
     /// <summary>POST invite/{id}/response: answer an invite or invite request with a saved message slot.</summary>
     public Task SendInviteResponseAsync(string notificationId, int responseSlot, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"invite/{Escape(notificationId)}/response", new { responseSlot, rsvp = true }, ct);
-
-    /// <summary>DELETE user/{id}/friendRequest: drop a friend request that was ignored.</summary>
-    public Task DeleteHiddenFriendRequestAsync(string userId, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"user/{Escape(userId)}/friendRequest", null, ct);
 
     public Task HideNotificationAsync(string notificationId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Put, $"auth/user/notifications/{Escape(notificationId)}/hide", null, ct);

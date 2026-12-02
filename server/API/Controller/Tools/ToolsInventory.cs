@@ -237,7 +237,7 @@ public sealed partial class AccountToolsController
         ReadLiveAsync(accountId, async client =>
         {
             var icon = body.FileId.Length > 0 ? $"{VrchatApiClient.BaseAddress}file/{Uri.EscapeDataString(body.FileId)}/1" : "";
-            await client.SaveProfileAsync(accountId, new Dictionary<string, string> { ["userIcon"] = icon }, cancellationToken);
+            await client.UpdateProfileAsync(accountId, new Dictionary<string, string> { ["userIcon"] = icon }, cancellationToken);
             return new SetUserIconResponse { UserIcon = icon };
         });
 

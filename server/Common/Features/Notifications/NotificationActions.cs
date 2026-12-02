@@ -135,7 +135,7 @@ public sealed class NotificationActions(VrcxContext db, AccountSessionRunner run
         if (row is null) return AccountError.NotificationNotFound;
         return await runner.RunAsync(accountId, async client =>
         {
-            if (row.Type == "ignoredFriendRequest" && row.SenderUserId is { } sender) await client.DeleteHiddenFriendRequestAsync(sender, ct);
+            if (row.Type == "ignoredFriendRequest" && row.SenderUserId is { } sender) await client.CancelFriendRequestAsync(sender, ct);
             else if (row.Version >= 2) await client.HideNotificationV2Async(notificationId, ct);
             else await client.HideNotificationAsync(notificationId, ct);
             row.Hidden = true;

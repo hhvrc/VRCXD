@@ -165,7 +165,7 @@ public sealed partial class AccountProfileController
             if (body.IsBoopingEnabled is { } booping) changes["isBoopingEnabled"] = booping;
             if (body.HasSharedConnectionsOptOut is { } shared) changes["hasSharedConnectionsOptOut"] = shared;
             if (body.HasDiscordFriendsOptOut is { } discord) changes["hasDiscordFriendsOptOut"] = discord;
-            var me = changes.Count > 0 ? await client.UpdateCurrentUserFlagsAsync(accountId, changes, cancellationToken) : await client.GetCurrentUserAsync(cancellationToken);
+            var me = changes.Count > 0 ? await client.UpdateCurrentUserAsync(accountId, changes, cancellationToken) : await client.GetCurrentUserAsync(cancellationToken);
             await profileStore.StoreAsync(me, cancellationToken);
             return MeResponse.From(me);
         });
