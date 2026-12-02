@@ -13,7 +13,7 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Calendar } from '#lib/components/ui/calendar/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as HoverCard from '#lib/components/ui/hover-card/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
@@ -363,11 +363,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Log in to VRChat to see your instance activity.</Card.Description>
-			</Card.Header>
-		</Card.Root>
+		<LoginRequired>Log in to VRChat to see your instance activity.</LoginRequired>
 	{:else}
 		<div class="pt-12">
 			<div class="mt-0 flex items-center justify-between">

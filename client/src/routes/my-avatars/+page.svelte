@@ -28,7 +28,7 @@
 	import UserIcon from '@lucide/svelte/icons/user';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -312,9 +312,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<Card.Root>
-			<Card.Header><Card.Description>Log in to VRChat to see your avatars.</Card.Description></Card.Header>
-		</Card.Root>
+		<LoginRequired>Log in to VRChat to see your avatars.</LoginRequired>
 	{:else}
 		<div class="grid h-full min-h-0 grid-rows-[auto_1fr] gap-4 overflow-hidden">
 			<div class="flex items-center gap-2 px-0.5 pt-1.5">

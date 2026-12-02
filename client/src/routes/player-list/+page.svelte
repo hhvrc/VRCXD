@@ -12,7 +12,7 @@
 	import UserIcon from '@lucide/svelte/icons/user';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc, userHref, worldHref } from '#lib/api/links.js';
@@ -277,11 +277,7 @@
 
 <Tooltip.Provider>
 	{#if !account}
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Log in to VRChat to see who is in your instance.</Card.Description>
-			</Card.Header>
-		</Card.Root>
+		<LoginRequired>Log in to VRChat to see who is in your instance.</LoginRequired>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto">
 			{#if view.waiting}<p class="mb-2 text-sm text-muted-foreground">{m.player_list_waiting_for_live()}</p>{/if}

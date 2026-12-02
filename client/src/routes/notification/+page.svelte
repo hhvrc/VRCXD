@@ -21,7 +21,7 @@
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
@@ -369,11 +369,7 @@
 <Tooltip.Provider>
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !account}
-			<Card.Root>
-				<Card.Header>
-					<Card.Description>Log in to VRChat to see your notifications.</Card.Description>
-				</Card.Header>
-			</Card.Root>
+			<LoginRequired>Log in to VRChat to see your notifications.</LoginRequired>
 		{:else}
 			<DataTable rows={shown} {columns} {loading} rowKey={(row) => row.id} persistKey="notifications" filtered={rows.length > 0} initialSort={{ id: 'created_at', desc: true }}>
 				{#snippet toolbar()}

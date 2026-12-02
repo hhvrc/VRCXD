@@ -20,7 +20,7 @@
 	import ListFilter from '@lucide/svelte/icons/list-filter';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.js';
@@ -223,11 +223,7 @@
 <Tooltip.Provider>
 	<div class="feed flex min-h-0 w-full flex-1 flex-col">
 		{#if !vrchatAuth.ownerUserId}
-			<Card.Root>
-				<Card.Header>
-					<Card.Description>Log in to VRChat to see the feed.</Card.Description>
-				</Card.Header>
-			</Card.Root>
+			<LoginRequired>Log in to VRChat to see the feed.</LoginRequired>
 		{:else}
 			<!-- toolbar -->
 			<div class="mx-0 mt-0 mb-2 flex items-center">

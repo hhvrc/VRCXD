@@ -7,7 +7,7 @@
 	import ExploreEvents from '#lib/components/explore/explore-events.svelte';
 	import ExploreInstanceCard from '#lib/components/explore/explore-instance-card.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
@@ -37,11 +37,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Log in to VRChat to explore instances.</Card.Description>
-			</Card.Header>
-		</Card.Root>
+		<LoginRequired>Log in to VRChat to explore instances.</LoginRequired>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col overflow-hidden">
 			<div class="mb-2 flex min-w-0 shrink-0 items-start gap-2 px-0.5 pt-2">

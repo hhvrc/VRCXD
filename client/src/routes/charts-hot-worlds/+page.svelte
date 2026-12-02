@@ -10,7 +10,7 @@
 	import TrendingDown from '@lucide/svelte/icons/trending-down';
 	import TrendingUp from '@lucide/svelte/icons/trending-up';
 	import Users from '@lucide/svelte/icons/users';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as HoverCard from '#lib/components/ui/hover-card/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
@@ -104,11 +104,7 @@
 </svelte:head>
 
 {#if !vrchatAuth.ownerUserId}
-	<Card.Root>
-		<Card.Header>
-			<Card.Description>Log in to VRChat to see hot worlds.</Card.Description>
-		</Card.Header>
-	</Card.Root>
+	<LoginRequired>Log in to VRChat to see hot worlds.</LoginRequired>
 {:else}
 	<div class="pt-4">
 		<div class="mt-0 flex items-center justify-between">

@@ -19,7 +19,7 @@
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import PreviousInstanceInfo from '#lib/components/instance/previous-instance-info.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
@@ -285,11 +285,7 @@
 <Tooltip.Provider>
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !vrchatAuth.ownerUserId}
-			<Card.Root>
-				<Card.Header>
-					<Card.Description>Log in to VRChat to see your game log.</Card.Description>
-				</Card.Header>
-			</Card.Root>
+			<LoginRequired>Log in to VRChat to see your game log.</LoginRequired>
 		{:else if viewMode === 'sessions'}
 			<GameLogSessions leading={viewToggle} onpreviousinstances={showPrevious} />
 		{:else}

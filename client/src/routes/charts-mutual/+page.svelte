@@ -13,7 +13,7 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -671,11 +671,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Log in to VRChat to see the mutual friend network.</Card.Description>
-			</Card.Header>
-		</Card.Root>
+		<LoginRequired>Log in to VRChat to see the mutual friend network.</LoginRequired>
 	{:else}
 		<div class="mt-0 flex min-h-[calc(100vh-140px)] flex-col items-center">
 			<div class="flex w-full items-center">

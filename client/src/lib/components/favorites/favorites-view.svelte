@@ -25,7 +25,7 @@
 	import Location from '#lib/components/instance/location.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -675,7 +675,7 @@
 
 <Tooltip.Provider>
 	{#if !account}
-		<Card.Root><Card.Header><Card.Description>Log in to VRChat to see your favorites.</Card.Description></Card.Header></Card.Root>
+		<LoginRequired>Log in to VRChat to see your favorites.</LoginRequired>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col pb-0">
 			<div class="mb-3 flex flex-wrap items-center justify-between gap-3">

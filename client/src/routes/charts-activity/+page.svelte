@@ -8,7 +8,7 @@
 	import RefreshCcw from '@lucide/svelte/icons/refresh-ccw';
 	import TrendingDown from '@lucide/svelte/icons/trending-down';
 	import UserCheck from '@lucide/svelte/icons/user-check';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as HoverCard from '#lib/components/ui/hover-card/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { ApiError } from '#lib/api/client.js';
@@ -170,11 +170,7 @@
 {/snippet}
 
 {#if !vrchatAuth.ownerUserId}
-	<Card.Root>
-		<Card.Header>
-			<Card.Description>{m.view_charts_activity_login()}</Card.Description>
-		</Card.Header>
-	</Card.Root>
+	<LoginRequired>{m.view_charts_activity_login()}</LoginRequired>
 {:else}
 	<div class="pt-4">
 		<div class="mt-0 flex items-center justify-between">

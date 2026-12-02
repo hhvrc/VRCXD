@@ -11,7 +11,7 @@
 	import Location from '#lib/components/instance/location.svelte';
 	import LocationWorld from '#lib/components/instance/location-world.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
@@ -209,11 +209,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Log in to VRChat to see where your friends are.</Card.Description>
-			</Card.Header>
-		</Card.Root>
+		<LoginRequired>Log in to VRChat to see where your friends are.</LoginRequired>
 	{:else}
 		<div class="grid h-full min-h-0 grid-rows-[auto_1fr] gap-4 overflow-hidden">
 			<div class="flex items-center gap-5 px-0.5 pt-2">

@@ -20,7 +20,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -394,9 +394,7 @@
 
 <Tooltip.Provider>
 	{#if !account}
-		<Card.Root>
-			<Card.Header><Card.Description>Log in to VRChat to search.</Card.Description></Card.Header>
-		</Card.Root>
+		<LoginRequired>Log in to VRChat to search.</LoginRequired>
 	{:else}
 		<Tabs.Root bind:value={tab} class="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
 			<div class="mx-0 mt-0 mb-2 flex items-center gap-5">

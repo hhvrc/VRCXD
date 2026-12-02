@@ -12,7 +12,7 @@
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -361,11 +361,7 @@
 <Tooltip.Provider>
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !vrchatAuth.ownerUserId}
-			<Card.Root>
-				<Card.Header>
-					<Card.Description>Log in to VRChat to see your friends.</Card.Description>
-				</Card.Header>
-			</Card.Root>
+			<LoginRequired>Log in to VRChat to see your friends.</LoginRequired>
 		{:else}
 			<DataTable
 				rows={shown}
