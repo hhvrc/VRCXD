@@ -46,20 +46,13 @@ public sealed partial class AccountToolsController
         {
             var events = await client.GetAllCalendarEventsAsync(scope == "all" ? "calendar" : $"calendar/{scope}", date, cancellationToken);
             var ownerIds = events.Select(e => e.OwnerId).Where(id => id.Length > 0).Distinct().ToList();
-            var known = (await groupQueries.CardsAsync(ownerIds, cancellationToken)).ToDictionary(g => g.Key, g => new CalendarGroup { Name = g.Value.Name, BannerUrl = g.Value.BannerUrl });
-            foreach (var missing in ownerIds.Where(id => !known.ContainsKey(id)))
+            // A group VRChat will not show leaves its events without a name, not the calendar unanswered.
+            var groups = await groupStore.KnownOrFetchAsync(ownerIds, async id =>
             {
-                try
-                {
-                    if (await _sync.RefreshGroupAsync(accountId, missing, cancellationToken) is { } group)
-                        known[missing] = new CalendarGroup { Name = group.Name, BannerUrl = group.BannerUrl };
-                }
-                catch (VrchatApiException ex)
-                {
-                    _logger.LogDebug(ex, "Group {Group} of a calendar event could not be fetched", missing);
-                }
-            }
-            return new CalendarResponse { Events = events, Groups = known };
+                try { return await client.GetGroupAsync(id, includeRoles: true, cancellationToken); }
+                catch (VrchatApiException) { return null; }
+            }, cancellationToken);
+            return new CalendarResponse { Events = events, Groups = groups.ToDictionary(g => g.Key, g => new CalendarGroup { Name = g.Value.Name, BannerUrl = g.Value.BannerUrl }) };
         });
 
     /// <summary>Follow or stop following an event.</summary>

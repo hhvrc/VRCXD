@@ -127,7 +127,8 @@ public sealed class ToolsTests
     {
         await using var app = await VrcxScenario.StartAsync();
         app.Vrchat
-            .Json("calendar", """{"results":[{"id":"cal_1","ownerId":"grp_c","title":"Party","startsAt":"2026-11-01T20:00:00Z","endsAt":"2026-11-01T21:00:00Z","userInterest":{"isFollowing":false}}],"hasNext":false}""")
+            .Json("calendar", """{"results":[{"id":"cal_1","ownerId":"grp_c","title":"Party","startsAt":"2026-11-01T20:00:00Z","endsAt":"2026-11-01T21:00:00Z","userInterest":{"isFollowing":false}},{"id":"cal_2","ownerId":"grp_gone","title":"Gone"}],"hasNext":false}""")
+            .Status("groups/grp_gone?includeRoles=true", HttpStatusCode.NotFound)
             .Json("groups/grp_c?includeRoles=true", """{"id":"grp_c","name":"Club","shortCode":"CLUB","discriminator":"0001","bannerUrl":"https://img/banner"}""")
             .Json("groups/grp_c/roles", "[]")
             .Json("calendar/grp_c/cal_1/follow", """{"id":"cal_1","ownerId":"grp_c","title":"Party","userInterest":{"isFollowing":true}}""")
@@ -137,6 +138,11 @@ public sealed class ToolsTests
         var month = await client.GetFromJsonAsync<JsonElement>("/1/accounts/usr_tools/calendar/all?date=2026-11-01T10:00:00Z");
         await Assert.That(month.GetProperty("events")[0].GetProperty("title").GetString()).IsEqualTo("Party");
         await Assert.That(month.GetProperty("groups").GetProperty("grp_c").GetProperty("name").GetString()).IsEqualTo("Club");
+        // A group VRChat will not show leaves its event without a name; one fetched is kept, so the
+        // next month view does not ask for it again.
+        await Assert.That(month.GetProperty("groups").TryGetProperty("grp_gone", out _)).IsFalse();
+        await client.GetFromJsonAsync<JsonElement>("/1/accounts/usr_tools/calendar/all?date=2026-11-01T10:00:00Z");
+        await Assert.That(app.Vrchat.CountOf("GET", "groups/grp_c")).IsEqualTo(1);
 
         var followed = await client.PostAsJsonAsync("/1/accounts/usr_tools/calendar/grp_c/cal_1/follow", new { isFollowing = true });
         await Assert.That(followed.StatusCode).IsEqualTo(HttpStatusCode.OK);

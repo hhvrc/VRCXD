@@ -6,7 +6,6 @@ using VRCX.Common.Features.Friends;
 using VRCX.Common.Features.Gallery;
 using VRCX.Common.Features.Groups;
 using VRCX.Common.Features.Users;
-using VRCX.Common.Services.Sync;
 
 namespace VRCX.API.Controller.Tools;
 
@@ -20,5 +19,5 @@ namespace VRCX.API.Controller.Tools;
 [Tags("Accounts")]
 [ApiVersion("1")]
 public sealed partial class AccountToolsController(
-    AccountSessionRunner runner, FriendQueries friends, UserNotes notes, PrintFavorites printFavorites, GroupQueries groupQueries,
-    AccountDesktop desktop, IAccountSyncService _sync, ILogger<AccountToolsController> _logger) : AccountForwardController(runner);
+    AccountSessionRunner runner, FriendQueries friends, UserNotes notes, PrintFavorites printFavorites, GroupStore groupStore,
+    AccountDesktop desktop) : AccountForwardController(runner);
