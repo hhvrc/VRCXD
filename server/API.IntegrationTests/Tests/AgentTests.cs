@@ -361,6 +361,46 @@ public sealed class AgentVrchatTests
     }
 
     [Test]
+    public async Task Config_registry_and_moderation_reads_and_a_restore_reach_the_pc()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-vrc-read");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+
+        var config = app.Api.GetAsync(app.AccountPath("agent/vrchat-config"));
+        var action = await pc.NextActionAsync();
+        await Assert.That(action.ActionCase).IsEqualTo(ClientAction.ActionOneofCase.ReadVrchatConfig);
+        await pc.CompleteAsync(action, json: """{"cache_size":30}""");
+        await Assert.That((await (await config).Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("cache_size").GetInt32()).IsEqualTo(30);
+
+        var registry = app.Api.GetAsync(app.AccountPath("agent/vrchat-registry"));
+        action = await pc.NextActionAsync();
+        await Assert.That(action.ActionCase).IsEqualTo(ClientAction.ActionOneofCase.ReadVrchatRegistry);
+        await pc.CompleteAsync(action, json: Registry);
+        await Assert.That((await (await registry).Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("FOV").GetProperty("type").GetInt32()).IsEqualTo(100);
+
+        var key = app.Api.GetAsync(app.AccountPath("agent/vrchat-registry/keys/LOGGING_ENABLED"));
+        action = await pc.NextActionAsync();
+        await Assert.That(action.ReadVrchatRegistryKey.Key).IsEqualTo("LOGGING_ENABLED");
+        await pc.CompleteAsync(action, json: """{"value":1}""");
+        await Assert.That((await key).StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        var moderations = app.Api.GetAsync(app.AccountPath("agent/local-moderations"));
+        action = await pc.NextActionAsync();
+        await Assert.That(action.ReadLocalModerations.CurrentUserId).IsEqualTo(app.AccountId!);
+        await pc.CompleteAsync(action, json: "{}");
+        await Assert.That((await moderations).StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        var restore = app.Api.PostAsJsonAsync(app.AccountPath("agent/vrchat-registry/restore"), new { data = System.Text.Json.JsonDocument.Parse(Registry).RootElement, confirm = true });
+        action = await pc.NextActionAsync();
+        await Assert.That(action.WriteVrchatRegistry.Confirm).IsTrue();
+        await Assert.That(System.Text.Json.JsonDocument.Parse(action.WriteVrchatRegistry.Json).RootElement.GetProperty("LOGGING_ENABLED").GetProperty("type").GetInt32()).IsEqualTo(4);
+        await pc.CompleteAsync(action);
+        await Assert.That((await restore).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+    }
+
+    [Test]
     public async Task A_backup_is_kept_listed_restored_and_forgotten()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -484,6 +524,40 @@ public sealed class AgentCacheTests
         await Assert.That(action.ClearCache.Confirm_).IsTrue();
         await pc.CompleteAsync(action);
         await Assert.That((await clear).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+    }
+
+    [Test]
+    public async Task Cache_info_delete_sweep_and_print_crop_reach_the_pc()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-cache-more");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+
+        var info = app.Api.GetAsync(app.AccountPath("agent/cache"));
+        var action = await pc.NextActionAsync();
+        await Assert.That(action.ActionCase).IsEqualTo(ClientAction.ActionOneofCase.GetCacheInfo);
+        await pc.CompleteAsync(action, json: """{"totalSize":42}""");
+        await Assert.That((await (await info).Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("totalSize").GetInt64()).IsEqualTo(42);
+
+        var delete = app.Api.PostAsJsonAsync(app.AccountPath("agent/cache/delete"), new { id = "file_a", version = 3 });
+        action = await pc.NextActionAsync();
+        await Assert.That(action.DeleteCacheEntry.Id).IsEqualTo("file_a");
+        await Assert.That(action.DeleteCacheEntry.Version).IsEqualTo(3);
+        await pc.CompleteAsync(action);
+        await Assert.That((await delete).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+
+        var sweep = app.Api.PostAsync(app.AccountPath("agent/cache/sweep"), null);
+        action = await pc.NextActionAsync();
+        await Assert.That(action.ActionCase).IsEqualTo(ClientAction.ActionOneofCase.SweepCache);
+        await pc.CompleteAsync(action, json: """["file_old"]""");
+        await Assert.That((await (await sweep).Content.ReadFromJsonAsync<System.Text.Json.JsonElement>())[0].GetString()).IsEqualTo("file_old");
+
+        var crop = app.Api.PostAsJsonAsync(app.AccountPath("agent/prints/crop"), new { confirm = true });
+        action = await pc.NextActionAsync();
+        await Assert.That(action.CropPrints.Confirm).IsTrue();
+        await pc.CompleteAsync(action, json: """{"cropped":2}""");
+        await Assert.That((await crop).StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
     [Test]

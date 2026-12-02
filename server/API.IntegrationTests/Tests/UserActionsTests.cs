@@ -386,6 +386,30 @@ public sealed class UserActionsTests
     }
 
     [Test]
+    public async Task Hiding_an_ignored_friend_request_takes_an_answer_that_is_not_json()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string sender = "usr_notify_ignored";
+        using var client = await LoginAsync(app);
+        await AddUserAsync(app, sender);
+        var at = new DateTimeOffset(2004, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await using (var db = app.CreateDbContext())
+        {
+            db.Notifications.Add(new Notification { Id = "not_ignored_text", OwnerUserId = Account, Type = "ignoredFriendRequest", Version = 1, SenderUserId = sender, Message = "m", CreatedAt = at, FetchedAt = at, Seen = true });
+            await db.SaveChangesAsync();
+        }
+        // The DELETE only needs to succeed: its answer is not read, so a 2xx that is not JSON still hides it.
+        app.Vrchat.Status($"user/{sender}/friendRequest", HttpStatusCode.OK, "OK");
+
+        var response = await client.PostAsJsonAsync($"/1/accounts/{Account}/notifications/not_ignored_text/hide", new { });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(app.Vrchat.Calls).Contains($"DELETE user/{sender}/friendRequest");
+        await using (var db = app.CreateDbContext())
+            await Assert.That((await db.Notifications.FirstAsync(n => n.Id == "not_ignored_text")).Hidden).IsTrue();
+    }
+
+    [Test]
     public async Task Clearing_a_moderation_type_asks_vrchat_and_drops_only_that_type()
     {
         await using var app = await VrcxScenario.StartAsync();
