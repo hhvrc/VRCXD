@@ -47,7 +47,7 @@ public sealed partial class AccountDesktopController
     [HttpGet("{accountId}/desktop")]
     [ProducesResponseType<DesktopStatusResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> GetDesktopStatus([FromRoute] string accountId, [FromServices] DesktopClients desktops, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetDesktopStatus([FromRoute] string accountId, CancellationToken cancellationToken)
     {
         var pc = await desktop.FindAsync(accountId, cancellationToken);
         // The session times of the PC this account played on last (connected or not).

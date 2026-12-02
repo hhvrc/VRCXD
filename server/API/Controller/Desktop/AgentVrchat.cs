@@ -37,7 +37,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentReadVrchatConfig([FromRoute] string accountId, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentReadVrchatConfig([FromRoute] string accountId, CancellationToken cancellationToken) =>
         AgentActionAsync(accountId, Capability.VrchatConfig, new ClientAction { ReadVrchatConfig = new LogNoData() }, cancellationToken);
 
     /// <summary>Writes VRChat's config.json on the PC (WriteConfigFile); a JSON object only.</summary>
@@ -45,7 +45,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentWriteVrchatConfig([FromRoute] string accountId, [FromBody] VrchatConfigBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentWriteVrchatConfig([FromRoute] string accountId, [FromBody] VrchatConfigBody body, CancellationToken cancellationToken) =>
         AgentActionAsync(accountId, Capability.VrchatConfig, new ClientAction { WriteVrchatConfig = new WriteVrchatConfig { Json = body.Json } }, cancellationToken);
 
     /// <summary>VRChat's whole registry on the PC (GetVRChatRegistry); 404 when VRChat has none.</summary>
@@ -53,7 +53,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentReadVrchatRegistry([FromRoute] string accountId, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentReadVrchatRegistry([FromRoute] string accountId, CancellationToken cancellationToken) =>
         AgentActionAsync(accountId, Capability.Registry, new ClientAction { ReadVrchatRegistry = new LogNoData() }, cancellationToken);
 
     /// <summary>Writes a backup into VRChat's registry (SetVRChatRegistry), e.g. one restored from a file.</summary>
@@ -61,7 +61,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentRestoreVrchatRegistry([FromRoute] string accountId, [FromBody] RegistryRestoreBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentRestoreVrchatRegistry([FromRoute] string accountId, [FromBody] RegistryRestoreBody body, CancellationToken cancellationToken) =>
         AgentActionAsync(accountId, Capability.Registry,
             new ClientAction { WriteVrchatRegistry = new WriteVrchatRegistry { Json = body.Data.GetRawText(), Confirm = body.Confirm } }, cancellationToken);
 
@@ -70,7 +70,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentDeleteVrchatRegistry([FromRoute] string accountId, [FromBody] ConfirmBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentDeleteVrchatRegistry([FromRoute] string accountId, [FromBody] ConfirmBody body, CancellationToken cancellationToken) =>
         AgentActionAsync(accountId, Capability.Registry, new ClientAction { DeleteVrchatRegistry = new Confirm { Confirm_ = body.Confirm } }, cancellationToken);
 
     /// <summary>One PlayerPrefs value (GetVRChatRegistryKey).</summary>
@@ -78,7 +78,7 @@ public sealed partial class AccountDesktopController
     [HttpGet("{accountId}/agent/vrchat-registry/keys/{key}")]
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentReadVrchatRegistryKey([FromRoute] string accountId, [FromRoute] string key, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentReadVrchatRegistryKey([FromRoute] string accountId, [FromRoute] string key, CancellationToken cancellationToken) =>
         AgentActionAsync(accountId, Capability.Registry, new ClientAction { ReadVrchatRegistryKey = new ReadVrchatRegistryKey { Key = key } }, cancellationToken);
 
     /// <summary>Sets one PlayerPrefs value (SetVRChatRegistryKey); 404 when VRChat has no registry key yet.</summary>
@@ -86,7 +86,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentSetVrchatRegistryKey([FromRoute] string accountId, [FromRoute] string key, [FromBody] RegistryKeyBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentSetVrchatRegistryKey([FromRoute] string accountId, [FromRoute] string key, [FromBody] RegistryKeyBody body, CancellationToken cancellationToken) =>
         AgentActionAsync(accountId, Capability.Registry,
             new ClientAction { SetVrchatRegistryKey = new SetVrchatRegistryKey { Key = key, ValueJson = body.Value.GetRawText(), Type = body.Type } }, cancellationToken);
 
@@ -95,7 +95,7 @@ public sealed partial class AccountDesktopController
     [HttpGet("{accountId}/agent/local-moderations")]
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentReadLocalModerations([FromRoute] string accountId, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentReadLocalModerations([FromRoute] string accountId, CancellationToken cancellationToken) =>
         AgentActionAsync(accountId, Capability.LocalModerations,
             new ClientAction { ReadLocalModerations = new ReadLocalModerations { CurrentUserId = accountId } }, cancellationToken);
 
@@ -104,7 +104,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentSetLocalModeration([FromRoute] string accountId, [FromRoute] string userId, [FromBody] LocalModerationBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentSetLocalModeration([FromRoute] string accountId, [FromRoute] string userId, [FromBody] LocalModerationBody body, CancellationToken cancellationToken) =>
         AgentActionAsync(accountId, Capability.LocalModerations,
             new ClientAction { SetLocalModeration = new SetLocalModeration { CurrentUserId = accountId, UserId = userId, Type = body.Type } }, cancellationToken);
 
@@ -122,7 +122,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType<RegistryBackupResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> CreateRegistryBackup([FromRoute] string accountId, [FromBody] RegistryBackupBody body, [FromServices] DesktopClients desktops, [FromServices] RegistryBackups backups, CancellationToken cancellationToken)
+    public async Task<IActionResult> CreateRegistryBackup([FromRoute] string accountId, [FromBody] RegistryBackupBody body, [FromServices] RegistryBackups backups, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(body.Name)) return Problem(AgentError.NotConfirmed);
         if (await desktop.FindAsync(accountId, cancellationToken) is not { } pc) return Problem(DesktopError.NotConnected);
@@ -138,7 +138,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> RestoreRegistryBackup([FromRoute] string accountId, [FromRoute] long id, [FromBody] ConfirmBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken)
+    public async Task<IActionResult> RestoreRegistryBackup([FromRoute] string accountId, [FromRoute] long id, [FromBody] ConfirmBody body, CancellationToken cancellationToken)
     {
         var backup = await desktop.RegistryBackupAsync(accountId, id, cancellationToken);
         if (backup is null) return Problem(AgentError.NotFound("No such backup"));
@@ -163,7 +163,7 @@ public sealed partial class AccountDesktopController
     [HttpPost("{accountId}/registry-backups/check")]
     [ProducesResponseType<RegistryCheckResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> CheckRegistryBackups([FromRoute] string accountId, [FromServices] DesktopClients desktops, [FromServices] RegistryBackups backups, CancellationToken cancellationToken)
+    public async Task<IActionResult> CheckRegistryBackups([FromRoute] string accountId, [FromServices] RegistryBackups backups, CancellationToken cancellationToken)
     {
         if (await desktop.FindAsync(accountId, cancellationToken) is not { } pc || !pc.Can(Capability.Registry))
             return Ok(new RegistryCheckResponse(false));

@@ -30,7 +30,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentOpenFolder([FromRoute] string accountId, [FromBody] OpenFolderBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentOpenFolder([FromRoute] string accountId, [FromBody] OpenFolderBody body, CancellationToken cancellationToken) =>
         !Enum.TryParse<Folder>(body.Folder.Replace("_", ""), ignoreCase: true, out var folder) || folder == Folder.Unspecified
             ? Task.FromResult<IActionResult>(Problem(AgentError.NotFound("No such folder")))
             : AgentActionAsync(accountId, Capability.Folders,
@@ -42,7 +42,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentPickPath([FromRoute] string accountId, [FromBody] PickPathBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentPickPath([FromRoute] string accountId, [FromBody] PickPathBody body, CancellationToken cancellationToken) =>
         !Enum.TryParse<PickPurpose>(body.Purpose.Replace("_", ""), ignoreCase: true, out var purpose) || purpose == PickPurpose.Unspecified
             ? Task.FromResult<IActionResult>(Problem(AgentError.NotFound("No such picker")))
             // A person picks: give them longer than an action's answer usually takes.
@@ -59,7 +59,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> AgentDeleteAllScreenshotMetadata([FromRoute] string accountId, [FromBody] ConfirmBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
+    public Task<IActionResult> AgentDeleteAllScreenshotMetadata([FromRoute] string accountId, [FromBody] ConfirmBody body, CancellationToken cancellationToken) =>
         // A whole photos folder takes a while.
         AgentActionAsync(accountId, Capability.Screenshots,
             new ClientAction { DeleteScreenshotMetadata = new DeleteScreenshotMetadata { All = true, Confirm = body.Confirm } }, cancellationToken, TimeSpan.FromMinutes(10));
