@@ -73,28 +73,43 @@ mod imp {
         }
     }
 
-    /// The process ids of every process with this executable name.
-    pub fn processes_named(name: &str) -> Vec<u32> {
-        let mut pids = Vec::new();
+    /// One row of the process list: the process's id, its parent's and its executable's name.
+    pub struct Process {
+        pub pid: u32,
+        pub parent: u32,
+        pub name: String,
+    }
+
+    /// Every running process, from one Toolhelp snapshot. No process is opened for it, so the game
+    /// monitor can afford it on every poll; what needs a handle is for the caller to add.
+    pub fn processes() -> Vec<Process> {
+        let mut out = Vec::new();
         // SAFETY: a snapshot handle is closed below; entry is sized as the API asks.
         unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snap == INVALID_HANDLE_VALUE {
-                return pids;
+                return out;
             }
             let mut entry: PROCESSENTRY32W = std::mem::zeroed();
             entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
             let mut ok = Process32FirstW(snap, &mut entry);
             while ok != 0 {
                 let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-                if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case(name) {
-                    pids.push(entry.th32ProcessID);
-                }
+                out.push(Process {
+                    pid: entry.th32ProcessID,
+                    parent: entry.th32ParentProcessID,
+                    name: String::from_utf16_lossy(&entry.szExeFile[..len]),
+                });
                 ok = Process32NextW(snap, &mut entry);
             }
             CloseHandle(snap);
         }
-        pids
+        out
+    }
+
+    /// The process ids of every process with this executable name.
+    pub fn processes_named(name: &str) -> Vec<u32> {
+        processes().into_iter().filter(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.pid).collect()
     }
 
     pub fn terminate(pid: u32) -> io::Result<()> {
@@ -393,12 +408,17 @@ mod imp {
 
     pub const GAME_URL_PIPE: &str = "";
 
+    /// The id of every process: `/proc`'s numbered folders.
+    pub fn process_ids() -> Vec<u32> {
+        let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+        dir.filter_map(Result::ok).filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()
+    }
+
     /// The process ids of every process with this name (`/proc/<pid>/comm`; Proton's VRChat shows
     /// as VRChat.exe there).
     pub fn processes_named(name: &str) -> Vec<u32> {
-        let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
-        dir.filter_map(Result::ok)
-            .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        process_ids()
+            .into_iter()
             .filter(|pid| {
                 std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim().eq_ignore_ascii_case(name))
             })
@@ -563,8 +583,22 @@ mod imp {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn this_process_is_in_the_process_list() {
+        let me = std::process::id();
+        #[cfg(windows)]
+        {
+            let row = super::processes().into_iter().find(|p| p.pid == me).expect("listed");
+            assert!(row.parent != 0 && row.name.ends_with(".exe"));
+            assert!(super::processes_named(&row.name).contains(&me));
+        }
+        #[cfg(not(windows))]
+        assert!(super::process_ids().contains(&me));
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn the_desktop_entry_hands_links_to_open_url() {
         let entry = super::desktop_entry(std::path::Path::new("/opt/my agent/vrcxd-agent"));

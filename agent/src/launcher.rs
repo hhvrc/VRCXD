@@ -253,10 +253,7 @@ pub async fn run(mut game: watch::Receiver<GameStatus>) {
 mod proc {
     use std::path::Path;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-    };
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
     use windows_sys::Win32::System::Threading::{
         GetProcessId, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         QueryFullProcessImageNameW,
@@ -295,30 +292,12 @@ mod proc {
         }
     }
 
+    /// The process list with each process's start time, which takes opening every process.
     pub fn table() -> Vec<Entry> {
-        let mut out = Vec::new();
-        // SAFETY: the snapshot handle is closed; entry is sized as the API asks.
-        unsafe {
-            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snap == INVALID_HANDLE_VALUE {
-                return out;
-            }
-            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-            let mut ok = Process32FirstW(snap, &mut entry);
-            while ok != 0 {
-                let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-                out.push(Entry {
-                    pid: entry.th32ProcessID,
-                    parent: entry.th32ParentProcessID,
-                    name: String::from_utf16_lossy(&entry.szExeFile[..len]),
-                    started: start_time(entry.th32ProcessID),
-                });
-                ok = Process32NextW(snap, &mut entry);
-            }
-            CloseHandle(snap);
-        }
-        out
+        crate::platform::processes()
+            .into_iter()
+            .map(|p| Entry { pid: p.pid, parent: p.parent, name: p.name, started: start_time(p.pid) })
+            .collect()
     }
 
     /// Only .lnk and .url shortcuts.
@@ -482,11 +461,7 @@ mod proc {
     }
 
     pub fn table() -> Vec<Entry> {
-        let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
-        dir.filter_map(Result::ok)
-            .filter_map(|e| e.file_name().to_str()?.parse().ok())
-            .filter_map(|pid| stat(pid, false))
-            .collect()
+        crate::platform::process_ids().into_iter().filter_map(|pid| stat(pid, false)).collect()
     }
 
     /// The kernel keeps 15 bytes of a process's name.
