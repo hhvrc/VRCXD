@@ -173,7 +173,7 @@
 				<div class={SECTION_ROW}>
 					{@render sectionTitle('Bio')}
 					<div class="flex items-center gap-1">
-						{#if translation.enabled && user.bio}
+						{#if translation.enabled.value && user.bio}
 							<Button class="h-5 w-5" size="icon-sm" variant="ghost" aria-label="Translate" onclick={() => tabs.translateBio(user?.bio ?? '')}>
 								{#if tabs.translating}<Spinner class="size-3" />{:else}<Languages class="h-3 w-3 text-(--profile-icon)" />{/if}
 							</Button>

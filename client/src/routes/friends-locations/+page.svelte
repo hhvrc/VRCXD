@@ -27,7 +27,7 @@
 	import { parseLocation } from '#lib/instances/location.js';
 	import { worldNames } from '#lib/people/names.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
-	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's FriendsLocations over GET /friends and the friend favorites: the sidebar's copy

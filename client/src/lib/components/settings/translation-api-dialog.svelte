@@ -22,7 +22,7 @@
 	let wasOpen = false;
 	$effect(() => {
 		if (open && !wasOpen) {
-			form = { ...translation.config, endpoint: translation.endpoint || DEFAULT_CHAT_ENDPOINT };
+			form = { ...translation.config, endpoint: translation.config.endpoint || DEFAULT_CHAT_ENDPOINT };
 			showKey = false;
 			models = [];
 		}
@@ -80,8 +80,8 @@
 		</Dialog.Header>
 		<div class="flex items-center justify-between gap-3">
 			<span class="text-sm">{m.view_settings_appearance_appearance_bio_language()}</span>
-			<Select.Root type="single" value={translation.bioLanguage} onValueChange={(v) => translation.setBioLanguage(v)}>
-				<Select.Trigger size="sm">{languageName(translation.bioLanguage)}</Select.Trigger>
+			<Select.Root type="single" value={translation.bioLanguage.value} onValueChange={(v) => (translation.bioLanguage.value = v)}>
+				<Select.Trigger size="sm">{languageName(translation.bioLanguage.value)}</Select.Trigger>
 				<Select.Content>
 					{#each BIO_LANGUAGES as l (l.code)}<Select.Item value={l.code} label={l.name} />{/each}
 				</Select.Content>

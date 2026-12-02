@@ -31,7 +31,8 @@
 	import type { Notification } from '#lib/api/types.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { canInvite, desktop } from '#lib/instances/instance-launch.svelte.js';
-	import { readSetting, shiftKey, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, linkHref, notificationGroupId, openLink, responseIcon } from '#lib/notifications/notification-meta.js';

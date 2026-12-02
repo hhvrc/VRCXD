@@ -636,10 +636,10 @@
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_notifications_notifications_inventory_notifications_header()}>
 					<SettingsItem label={m.view_settings_notifications_notifications_inventory_notifications_inventory_bundle_notifications()} description={m.view_settings_notifications_notifications_inventory_notifications_inventory_bundle_notifications_description()} toggle>
-						<Switch checked={storeCheckSettings.inventoryBundles} aria-label={m.view_settings_notifications_notifications_inventory_notifications_inventory_bundle_notifications()} onCheckedChange={(v) => storeCheckSettings.setInventoryBundles(v)} />
+						<Switch checked={storeCheckSettings.inventoryBundles.value} aria-label={m.view_settings_notifications_notifications_inventory_notifications_inventory_bundle_notifications()} onCheckedChange={(v) => (storeCheckSettings.inventoryBundles.value = v)} />
 					</SettingsItem>
 					<SettingsItem label={m.dialog_free_store_item_dialog_header()} description={m.view_settings_notifications_notifications_inventory_notifications_free_store_item_notifications_description()} toggle>
-						<Switch checked={storeCheckSettings.freeStoreItems} aria-label={m.dialog_free_store_item_dialog_header()} onCheckedChange={(v) => storeCheckSettings.setFreeStoreItems(v)} />
+						<Switch checked={storeCheckSettings.freeStoreItems.value} aria-label={m.dialog_free_store_item_dialog_header()} onCheckedChange={(v) => (storeCheckSettings.freeStoreItems.value = v)} />
 					</SettingsItem>
 				</SettingsGroup>
 			</div>
@@ -857,7 +857,7 @@
 				{/if}
 				<SettingsGroup title={m.view_settings_advanced_advanced_translation_api_header()}>
 					<SettingsItem label={m.view_settings_advanced_photon_event_hud_enable()} description={m.view_settings_advanced_advanced_translation_api_enable_tooltip()} toggle>
-						<Switch checked={translation.enabled} aria-label={m.view_settings_advanced_photon_event_hud_enable()} onCheckedChange={(v) => translation.setEnabled(v)} />
+						<Switch checked={translation.enabled.value} aria-label={m.view_settings_advanced_photon_event_hud_enable()} onCheckedChange={(v) => (translation.enabled.value = v)} />
 					</SettingsItem>
 					<SettingsItem label={m.view_settings_advanced_advanced_translation_api_translation_api_key()}>
 						<Button size="sm" variant="outline" onclick={() => (translationOpen = true)}><Languages class="mr-1.5 h-4 w-4" />{m.view_settings_advanced_advanced_translation_api_translation_api_key()}</Button>

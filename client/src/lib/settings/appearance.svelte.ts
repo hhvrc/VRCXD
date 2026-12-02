@@ -2,7 +2,8 @@ import { browser } from '$app/env';
 import { toast } from 'svelte-sonner';
 import { isLanguageCode, type LanguageCode } from '#lib/settings/languages.js';
 import { defineCustomClientStrategy } from '#lib/paraglide/runtime.js';
-import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+import { readSetting } from '#lib/settings/settings-storage.js';
+import { Setting } from '#lib/settings/setting.svelte.js';
 import { THEME_COLORS, THEME_CONFIG, type ThemeColor, type ThemeMode } from '#lib/settings/themes.js';
 import {
 	APP_CJK_FONT_PACK_CONFIG,
@@ -15,34 +16,6 @@ import {
 // it to the page: theme mode and colour, font, zoom, status indicators, trust colours, and the
 // display options the rest of the client reads. Everything is per browser, under the original's
 // storage names, and takes effect as soon as it changes.
-
-class Setting<T> {
-	#value: T = $state() as T;
-	readonly key: string;
-	readonly #normalize: (value: unknown) => T;
-	readonly #fallback: T;
-
-	constructor(key: string, fallback: T, normalize: (value: unknown) => T = (value) => value as T) {
-		this.key = key;
-		this.#normalize = normalize;
-		this.#fallback = fallback;
-		this.#value = normalize(readSetting<unknown>(key, fallback));
-	}
-
-	get value(): T {
-		return this.#value;
-	}
-
-	set value(next: T) {
-		this.#value = this.#normalize(next);
-		storeSetting(this.key, this.#value);
-	}
-
-	/** Reads the stored value again, for a change made in another tab. */
-	reload() {
-		this.#value = this.#normalize(readSetting<unknown>(this.key, this.#fallback));
-	}
-}
 
 const oneOf =
 	<T>(allowed: readonly T[], fallback: T) =>

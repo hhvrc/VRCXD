@@ -1,5 +1,5 @@
 import type { Friend } from '#lib/api/types.js';
-import { readSetting } from '#lib/settings/table-settings.svelte.js';
+import { readSetting } from '#lib/settings/settings-storage.js';
 import { sortStatus } from '#lib/people/user-display.js';
 
 // The original's getFriendsSortFunction over the sidebar's sort setting. Friend lists keep this

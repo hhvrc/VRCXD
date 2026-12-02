@@ -26,7 +26,7 @@
 	let shownListings = new Set<string>();
 
 	async function checkBundles(accountId: string) {
-		if (!storeCheckSettings.inventoryBundles) return;
+		if (!storeCheckSettings.inventoryBundles.value) return;
 		let items: Bundle[];
 		try {
 			items = await api.get<Bundle[]>(accountPath(accountId, '/inventory'));
@@ -47,7 +47,7 @@
 	}
 
 	async function checkListings(accountId: string) {
-		if (!storeCheckSettings.freeStoreItems) return;
+		if (!storeCheckSettings.freeStoreItems.value) return;
 		let store: { shelves: { listings?: Listing[] | null }[]; purchases: StorePurchase[] };
 		let supporter = false;
 		try {
@@ -86,17 +86,17 @@
 	});
 
 	// Turning a setting off hides its popup; turning it on checks at once.
-	let bundlesWasOn = storeCheckSettings.inventoryBundles;
+	let bundlesWasOn = storeCheckSettings.inventoryBundles.value;
 	$effect(() => {
-		const on = storeCheckSettings.inventoryBundles;
+		const on = storeCheckSettings.inventoryBundles.value;
 		if (on === bundlesWasOn) return;
 		bundlesWasOn = on;
 		if (!on) bundles.open = false;
 		else if (account) untrack(() => checkBundles(account!));
 	});
-	let listingsWasOn = storeCheckSettings.freeStoreItems;
+	let listingsWasOn = storeCheckSettings.freeStoreItems.value;
 	$effect(() => {
-		const on = storeCheckSettings.freeStoreItems;
+		const on = storeCheckSettings.freeStoreItems.value;
 		if (on === listingsWasOn) return;
 		listingsWasOn = on;
 		if (!on) listings.open = false;
@@ -105,13 +105,13 @@
 
 	function closeBundles() {
 		bundles.open = false;
-		if (bundles.dontShow && storeCheckSettings.inventoryBundles) storeCheckSettings.setInventoryBundles(false);
+		if (bundles.dontShow && storeCheckSettings.inventoryBundles.value) storeCheckSettings.inventoryBundles.value = false;
 		bundles.dontShow = false;
 	}
 
 	function closeListings() {
 		listings.open = false;
-		if (listings.dontShow && storeCheckSettings.freeStoreItems) storeCheckSettings.setFreeStoreItems(false);
+		if (listings.dontShow && storeCheckSettings.freeStoreItems.value) storeCheckSettings.freeStoreItems.value = false;
 		listings.dontShow = false;
 	}
 

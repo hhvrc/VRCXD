@@ -30,7 +30,7 @@
 	import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
 	import { GAME_LOG_TYPE_LABELS as LABELS } from '#lib/activity/type-labels.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
-	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 

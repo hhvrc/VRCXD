@@ -4,7 +4,7 @@ import { directAccess } from '#lib/nav/direct-access.svelte.js';
 import { quickSearch } from '#lib/nav/quick-search.svelte.js';
 import { dispatchShortcut, focusKind, type FocusTarget, type PendingSequence, type ShortcutAction } from '#lib/nav/shortcuts.js';
 import { refreshCustomCss } from '#lib/settings/appearance.svelte.js';
-import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+import { Setting } from '#lib/settings/setting.svelte.js';
 
 // The page's one key listener: it asks the dispatcher (shortcuts.ts) what a press means and does
 // it. The original has no option to turn its keys off; here they share the keyboard with the
@@ -15,19 +15,18 @@ const ENABLED_KEY = 'VRCXD_keyboardShortcuts';
 export const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 
 class KeyboardShortcuts {
-	#enabled = $state(readSetting<unknown>(ENABLED_KEY, true) !== false);
+	#enabled = new Setting(ENABLED_KEY, true, (value) => value !== false);
 	/** The shortcuts dialog. */
 	open = $state(false);
 	#pending: PendingSequence | undefined;
 
 	get enabled(): boolean {
-		return this.#enabled;
+		return this.#enabled.value;
 	}
 
 	set enabled(value: boolean) {
-		this.#enabled = value;
+		this.#enabled.value = value;
 		this.#pending = undefined;
-		storeSetting(ENABLED_KEY, value);
 	}
 
 	/** For the window's keydown. */
@@ -39,7 +38,7 @@ class KeyboardShortcuts {
 		// dialog's. The Ctrl and Cmd bindings still fire: the quick search's own list handles Ctrl+K
 		// too, and the original closes the dialog on it all the same.
 		const focus = event.defaultPrevented ? 'overlay' : focusKind(target);
-		const { shortcut, pending } = dispatchShortcut(event, { enabled: this.#enabled, focus, mac: isMac, now: Date.now(), pending: this.#pending });
+		const { shortcut, pending } = dispatchShortcut(event, { enabled: this.#enabled.value, focus, mac: isMac, now: Date.now(), pending: this.#pending });
 		this.#pending = pending;
 		if (!shortcut) return;
 		event.preventDefault();

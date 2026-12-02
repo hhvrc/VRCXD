@@ -15,7 +15,7 @@
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import NumberField from '#lib/components/common/number-field.svelte';
 	import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
-	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { vrchatStatus } from '#lib/api/vrchat-status.svelte.js';
 	import { clockElapsed, formatAppUptime, formatUtcHour, loadClockCount, loadClocks, loadVisibility, normalizeUtcHour, parseClockOffset, type NowPlayingClock, type Visibility } from './status-bar-utils.js';
 

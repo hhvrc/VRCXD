@@ -1,5 +1,5 @@
 import { toast } from 'svelte-sonner';
-import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+import { Setting } from '#lib/settings/setting.svelte.js';
 import { DEFAULT_CHAT_ENDPOINT, translateChat, translateGoogle, type TranslationApiType } from '#lib/settings/translation-api.js';
 
 // The original's Bio Translation API settings (stores/settings/advanced.js): Google Translate with
@@ -24,57 +24,39 @@ export const BIO_LANGUAGES: { code: string; name: string }[] = [
 	{ code: 'zh-TW', name: '繁體中文 (zh-TW)' }
 ];
 
-const str = (key: string, fallback: string) => {
-	const value = readSetting<unknown>(key, fallback);
-	return typeof value === 'string' ? value : fallback;
-};
+const text = (key: string) => new Setting(key, '', (value) => (typeof value === 'string' ? value : ''));
 
 export type TranslationApiConfig = { type: TranslationApiType; key: string; endpoint: string; model: string; prompt: string };
 
 class Translation {
-	enabled = $state(readSetting('VRCX_translationAPI', false));
-	bioLanguage = $state(BIO_LANGUAGES.some((l) => l.code === str('VRCX_bioLanguage', 'en')) ? str('VRCX_bioLanguage', 'en') : 'en');
-	type = $state<TranslationApiType>(str('VRCX_translationAPIType', 'google') === 'openai' ? 'openai' : 'google');
-	key = $state(str('VRCX_translationAPIKey', ''));
-	endpoint = $state(str('VRCX_translationAPIEndpoint', ''));
-	model = $state(str('VRCX_translationAPIModel', ''));
-	prompt = $state(str('VRCX_translationAPIPrompt', ''));
-
-	setEnabled(value: boolean) {
-		this.enabled = value;
-		storeSetting('VRCX_translationAPI', value);
-	}
-
-	setBioLanguage(code: string) {
-		this.bioLanguage = code;
-		storeSetting('VRCX_bioLanguage', code);
-	}
+	enabled = new Setting('VRCX_translationAPI', false);
+	bioLanguage = new Setting('VRCX_bioLanguage', 'en', (value) => (BIO_LANGUAGES.some((l) => l.code === value) ? (value as string) : 'en'));
+	#type = new Setting<TranslationApiType>('VRCX_translationAPIType', 'google', (value) => (value === 'openai' ? 'openai' : 'google'));
+	#key = text('VRCX_translationAPIKey');
+	#endpoint = text('VRCX_translationAPIEndpoint');
+	#model = text('VRCX_translationAPIModel');
+	#prompt = text('VRCX_translationAPIPrompt');
 
 	get config(): TranslationApiConfig {
-		return { type: this.type, key: this.key, endpoint: this.endpoint, model: this.model, prompt: this.prompt };
+		return { type: this.#type.value, key: this.#key.value, endpoint: this.#endpoint.value, model: this.#model.value, prompt: this.#prompt.value };
 	}
 
 	/** saveTranslationApiConfig: every field, as the dialog has them. */
 	saveConfig(config: TranslationApiConfig) {
-		this.type = config.type;
-		this.key = config.key;
-		this.endpoint = config.endpoint;
-		this.model = config.model;
-		this.prompt = config.prompt;
-		storeSetting('VRCX_translationAPIType', config.type);
-		storeSetting('VRCX_translationAPIKey', config.key);
-		storeSetting('VRCX_translationAPIEndpoint', config.endpoint);
-		storeSetting('VRCX_translationAPIModel', config.model);
-		storeSetting('VRCX_translationAPIPrompt', config.prompt);
+		this.#type.value = config.type;
+		this.#key.value = config.key;
+		this.#endpoint.value = config.endpoint;
+		this.#model.value = config.model;
+		this.#prompt.value = config.prompt;
 	}
 
 	get providerLabel() {
-		return this.type === 'openai' ? 'OpenAI' : 'Google';
+		return this.#type.value === 'openai' ? 'OpenAI' : 'Google';
 	}
 
 	/** translateText: null, with a toast saying why, when it can't. `overrides` is the dialog's unsaved form, for its Test. */
 	async translate(text: string, target: string, overrides?: TranslationApiConfig): Promise<string | null> {
-		if (!this.enabled) {
+		if (!this.enabled.value) {
 			toast.warning('Translation API disabled');
 			return null;
 		}

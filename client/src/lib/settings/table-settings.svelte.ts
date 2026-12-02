@@ -1,18 +1,15 @@
 import { browser } from '$app/env';
 import { appearance } from '#lib/settings/appearance.svelte.js';
-import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+import { Setting } from '#lib/settings/setting.svelte.js';
 
 // The table options from the original's appearance store, under the same storage names, and the
 // Shift key that turns a table's delete button into an immediate delete (uiStore.shiftHeld).
-export { readSetting, storeSetting };
-
-const read = readSetting;
 
 class TableSettings {
-	#pageSize = $state(read('VRCX_tablePageSize', 20));
-	#striped = $state(read('VRCX_dataTableStriped', false));
-	#hideUnfriends = $state(read('VRCX_hideUnfriends', false));
-	#randomUserColours = $state(read('VRCX_randomUserColours', false));
+	#pageSize = new Setting('VRCX_tablePageSize', 20);
+	#striped = new Setting('VRCX_dataTableStriped', false);
+	#hideUnfriends = new Setting('VRCX_hideUnfriends', false);
+	#randomUserColours = new Setting('VRCX_randomUserColours', false);
 	/** The page sizes tables offer (Settings > Interface > Table Page Sizes). */
 	get pageSizes() {
 		return appearance.tablePageSizes.value;
@@ -22,32 +19,28 @@ class TableSettings {
 	get pageSize() {
 		// The original moves the page size onto the first offered one when it is no longer offered.
 		const sizes = appearance.tablePageSizes.value;
-		return sizes.includes(this.#pageSize) ? this.#pageSize : sizes[0];
+		return sizes.includes(this.#pageSize.value) ? this.#pageSize.value : sizes[0];
 	}
 	set pageSize(value: number) {
-		this.#pageSize = value;
-		storeSetting('VRCX_tablePageSize', value);
+		this.#pageSize.value = value;
 	}
 	get striped() {
-		return this.#striped;
+		return this.#striped.value;
 	}
 	set striped(value: boolean) {
-		this.#striped = value;
-		storeSetting('VRCX_dataTableStriped', value);
+		this.#striped.value = value;
 	}
 	get randomUserColours() {
-		return this.#randomUserColours;
+		return this.#randomUserColours.value;
 	}
 	set randomUserColours(value: boolean) {
-		this.#randomUserColours = value;
-		storeSetting('VRCX_randomUserColours', value);
+		this.#randomUserColours.value = value;
 	}
 	get hideUnfriends() {
-		return this.#hideUnfriends;
+		return this.#hideUnfriends.value;
 	}
 	set hideUnfriends(value: boolean) {
-		this.#hideUnfriends = value;
-		storeSetting('VRCX_hideUnfriends', value);
+		this.#hideUnfriends.value = value;
 	}
 }
 

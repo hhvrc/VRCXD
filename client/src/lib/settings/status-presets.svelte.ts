@@ -1,4 +1,4 @@
-import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 
 // The original's useStatusPresets: up to ten saved status and status text pairs, kept per browser
 // under the original's config key. The sidebar's Presets menu and the Edit Profile dialog share them.

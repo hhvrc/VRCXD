@@ -20,7 +20,7 @@
 	import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
 	import { editProfile } from '#lib/content/edit-profile.svelte.js';
 	import { statusPresets } from '#lib/settings/status-presets.svelte.js';
-	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import FriendItem from './friend-item.svelte';

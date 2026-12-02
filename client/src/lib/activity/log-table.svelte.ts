@@ -1,6 +1,6 @@
 import { accountPath, api, ApiError } from '#lib/api/client.js';
 import type { Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
-import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 export type LogType = { value: string; readonly label: string };

@@ -5,7 +5,8 @@ import type { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { replaceBioSymbols } from '#lib/helpers/format.js';
 import { m } from '#lib/paraglide/messages.js';
-import { readSetting, shiftKey } from '#lib/settings/table-settings.svelte.js';
+import { readSetting } from '#lib/settings/settings-storage.js';
+import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 import { translation } from '#lib/settings/translation.svelte.js';
 import { toast } from 'svelte-sonner';
 import { agentCan } from '#lib/instances/instance-launch.svelte.js';
@@ -102,7 +103,7 @@ export class UserTabs {
 		try {
 			const result = await translation.translate(`${text}
 
-Translated by ${translation.providerLabel}`, translation.bioLanguage);
+Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 			if (result) this.translated = { userId: target, text: result };
 		} finally {
 			this.translating = false;

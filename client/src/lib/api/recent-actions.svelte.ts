@@ -1,4 +1,4 @@
-import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+import { Setting } from '#lib/settings/setting.svelte.js';
 
 // The original's useRecentActions: when invites and invite requests were last sent to someone, so the
 // user menu and the friends list can mark them with a clock for a while (Settings > Social > Recent
@@ -38,8 +38,8 @@ export function recentActionOf(method: string, path: string, body?: unknown): { 
 
 class RecentActions {
 	#actions = $state<Record<string, number>>({});
-	#enabled = $state(readSetting('VRCX_recentActionCooldownEnabled', false));
-	#minutes = $state(readSetting('VRCX_recentActionCooldownMinutes', 60));
+	#enabled = new Setting('VRCX_recentActionCooldownEnabled', false);
+	#minutes = new Setting('VRCX_recentActionCooldownMinutes', 60);
 	/** Re-read twice a minute so markers expire on screen. */
 	#tick = $state(0);
 
@@ -53,23 +53,21 @@ class RecentActions {
 
 	/** The original's purgeExpiredRecentActions: entries past the cooldown are dropped. */
 	#purge() {
-		this.#actions = pruneRecentActions(this.#actions, this.#minutes * 60_000, Date.now());
+		this.#actions = pruneRecentActions(this.#actions, this.#minutes.value * 60_000, Date.now());
 	}
 
 	get enabled() {
-		return this.#enabled;
+		return this.#enabled.value;
 	}
 	set enabled(value: boolean) {
-		this.#enabled = value;
-		storeSetting('VRCX_recentActionCooldownEnabled', value);
+		this.#enabled.value = value;
 	}
 
 	get minutes() {
-		return this.#minutes;
+		return this.#minutes.value;
 	}
 	set minutes(value: number) {
-		this.#minutes = Math.max(1, Math.min(1440, Math.round(value) || 1));
-		storeSetting('VRCX_recentActionCooldownMinutes', this.#minutes);
+		this.#minutes.value = Math.max(1, Math.min(1440, Math.round(value) || 1));
 	}
 
 	record(userId: string, action: RecentAction) {
@@ -79,8 +77,8 @@ class RecentActions {
 	/** The original's isActionRecent. */
 	isRecent(userId: string, ...actions: RecentAction[]): boolean {
 		void this.#tick;
-		if (!this.#enabled) return false;
-		const cooldown = this.#minutes * 60_000;
+		if (!this.#enabled.value) return false;
+		const cooldown = this.#minutes.value * 60_000;
 		return actions.some((action) => {
 			const at = this.#actions[`${userId}:${action}`];
 			return !!at && Date.now() - at < cooldown;
