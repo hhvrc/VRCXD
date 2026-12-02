@@ -3,8 +3,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { onMount, tick, untrack } from 'svelte';
-	import Graph from 'graphology';
-	import louvain from 'graphology-communities-louvain';
+	import type Graph from 'graphology';
 	import type Sigma from 'sigma';
 	import Check from '@lucide/svelte/icons/check';
 	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
@@ -30,24 +29,33 @@
 	import { isDarkMode } from '#lib/activity/charts.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+	import {
+		applyCommunitySeparation,
+		applyEdgeCurvature,
+		assignCommunitiesAndColors,
+		buildMutualGraph,
+		clamp,
+		COMMUNITY_SEPARATION_MAX,
+		COMMUNITY_SEPARATION_MIN,
+		EDGE_CURVATURE_MAX,
+		EDGE_CURVATURE_MIN,
+		LAYOUT_DEFAULTS,
+		LAYOUT_ITERATIONS_MAX,
+		LAYOUT_ITERATIONS_MIN,
+		LAYOUT_SPACING_MAX,
+		LAYOUT_SPACING_MIN,
+		pickerItems as mutualPickerItems,
+		serializeGraph,
+		toMutualMap,
+		type MutualMap
+	} from '#lib/activity/mutual-graph.js';
 
 	// The original's Mutual Friend Network: every friend and the friends they share with the
 	// account as a force-directed graph (Sigma + graphology, layout in a worker, Louvain
 	// communities for colour). The data is fetched by the server on request
 	// (POST /1/accounts/{id}/mutuals/fetch) and read back from GET .../mutuals; while a fetch
-	// runs the page polls its progress.
+	// runs the page polls its progress. The graph itself is activity/mutual-graph.ts.
 
-	const MAX_LABEL_NAME_LENGTH = 20;
-	const COLORS_PALETTE = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', '#3ba272', '#fc8452', '#9a60b4', '#ea7ccc'];
-	const LAYOUT_ITERATIONS_MIN = 300;
-	const LAYOUT_ITERATIONS_MAX = 1500;
-	const LAYOUT_SPACING_MIN = 8;
-	const LAYOUT_SPACING_MAX = 240;
-	const EDGE_CURVATURE_MIN = 0;
-	const EDGE_CURVATURE_MAX = 0.2;
-	const COMMUNITY_SEPARATION_MIN = 0;
-	const COMMUNITY_SEPARATION_MAX = 3;
-	const LAYOUT_DEFAULTS = { layoutIterations: 800, layoutSpacing: 60, edgeCurvature: 0.1, communitySeparation: 0 };
 	const KEYS = {
 		iterations: 'VRCX_MutualGraphLayoutIterations',
 		spacing: 'VRCX_MutualGraphLayoutSpacing',
@@ -55,13 +63,6 @@
 		separation: 'VRCX_MutualGraphCommunitySeparation',
 		excluded: 'VRCX_MutualGraphExcludedFriends'
 	};
-
-	function clamp(value: number, min: number, max: number): number {
-		const normalized = Number.isFinite(value) ? value : min;
-		return Math.min(max, Math.max(min, normalized));
-	}
-
-	type MutualMap = Map<string, string[]>;
 
 	let snapshot = $state<MutualGraphSnapshot | null>(null);
 	let fetchStatus = $state<MutualGraphFetchStatus | null>(null);
@@ -112,34 +113,12 @@
 		? Math.min(100, Math.round(fetchStatus.processed / fetchStatus.total * 100))
 		: 0);
 
-	const pickerItems = $derived.by(() => {
-		if (!lastMutualMap || !snapshot) return [] as { value: string; label: string }[];
-		const me = vrchatAuth.ownerUserId;
-		const seen = new Set<string>();
-		const items: { value: string; label: string }[] = [];
-		for (const [friendId, mutuals] of lastMutualMap.entries()) {
-			if (friendId === me || seen.has(friendId)) continue;
-			seen.add(friendId);
-			items.push({ value: friendId, label: snapshot.names[friendId] || friendId });
-			for (const id of mutuals) {
-				if (!id || id === me || seen.has(id)) continue;
-				seen.add(id);
-				items.push({ value: id, label: snapshot.names[id] || id });
-			}
-		}
-		items.sort((a, b) => a.label.localeCompare(b.label));
-		return items;
-	});
+	const pickerItems = $derived(mutualPickerItems(lastMutualMap, snapshot?.names, vrchatAuth.ownerUserId));
 	const goToItems = $derived(pickerItems.filter((i) => i.label.toLowerCase().includes(goToSearch.toLowerCase())).slice(0, 200));
 	const excludeItems = $derived(pickerItems.filter((i) => i.label.toLowerCase().includes(excludeSearch.toLowerCase())).slice(0, 200));
 
 	function nameOf(id: string): string {
 		return snapshot?.names[id] || id;
-	}
-
-	function truncateLabel(text: string): string {
-		if (!text) return 'Unknown';
-		return text.length > MAX_LABEL_NAME_LENGTH ? `${text.slice(0, MAX_LABEL_NAME_LENGTH)}…` : text;
 	}
 
 	// ---- layout worker ---------------------------------------------------------------------
@@ -164,14 +143,6 @@
 		return layoutWorker;
 	}
 
-	function serializeGraph(graph: Graph) {
-		const nodes: { id: string; attributes: Record<string, unknown> }[] = [];
-		graph.forEachNode((id, attributes) => nodes.push({ id, attributes: { ...attributes } }));
-		const edges: { key: string; source: string; target: string; attributes: Record<string, unknown> }[] = [];
-		graph.forEachEdge((key, attributes, source, target) => edges.push({ key, source, target, attributes: { ...attributes } }));
-		return { nodes, edges };
-	}
-
 	async function runLayout(graph: Graph, { reinitialize = false } = {}) {
 		const spacing = clamp(layoutSpacing, LAYOUT_SPACING_MIN, LAYOUT_SPACING_MAX);
 		const deltaSpacing = spacing - lastLayoutSpacing;
@@ -192,61 +163,6 @@
 		return task;
 	}
 
-	function applyEdgeCurvature(graph: Graph) {
-		const curvature = clamp(edgeCurvature, EDGE_CURVATURE_MIN, EDGE_CURVATURE_MAX);
-		graph.forEachEdge((edge) => graph.mergeEdgeAttributes(edge, { curvature }));
-	}
-
-	function applyCommunitySeparation(graph: Graph) {
-		const separation = communitySeparation;
-		if (separation <= 0) return;
-		const communities = new Map<unknown, { nodes: { node: string; x: number; y: number }[]; cx: number; cy: number }>();
-		graph.forEachNode((node, attrs) => {
-			const cid = attrs.community;
-			if (cid === undefined) return;
-			if (!communities.has(cid)) communities.set(cid, { nodes: [], cx: 0, cy: 0 });
-			(communities.get(cid)!).nodes.push({ node, x: attrs.x, y: attrs.y });
-		});
-		for (const data of communities.values()) {
-			let sx = 0;
-			let sy = 0;
-			for (const n of data.nodes) (sx += n.x, sy += n.y);
-			data.cx = sx / data.nodes.length;
-			data.cy = sy / data.nodes.length;
-		}
-		let gcx = 0;
-		let gcy = 0;
-		let total = 0;
-		for (const data of communities.values()) {
-			gcx += data.cx * data.nodes.length;
-			gcy += data.cy * data.nodes.length;
-			total += data.nodes.length;
-		}
-		gcx /= total;
-		gcy /= total;
-		for (const data of communities.values()) {
-			const dx = data.cx - gcx;
-			const dy = data.cy - gcy;
-			const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-			const pushX = dx / dist * separation * 100;
-			const pushY = dy / dist * separation * 100;
-			for (const n of data.nodes) graph.mergeNodeAttributes(n.node, { x: n.x + pushX, y: n.y + pushY });
-		}
-	}
-
-	function assignCommunitiesAndColors(graph: Graph) {
-		const communities = louvain(graph) as Record<string, number>;
-		const ids = Array.from(new Set(Object.values(communities)));
-		ids.sort((a, b) => String(a).localeCompare(String(b)));
-		const idToIndex = new Map(ids.map((id, i) => [id, i]));
-		graph.forEachNode((node) => {
-			const communityId = communities[node];
-			const idx = idToIndex.get(communityId) ?? 0;
-			graph.setNodeAttribute(node, 'community', communityId);
-			graph.setNodeAttribute(node, 'color', COLORS_PALETTE[idx % COLORS_PALETTE.length]);
-		});
-	}
-
 	function scheduleLayoutUpdate(shouldRunLayout: boolean) {
 		if (!currentGraph) return;
 		if (pendingLayoutUpdate) clearTimeout(pendingLayoutUpdate);
@@ -254,10 +170,10 @@
 				pendingLayoutUpdate = null;
 				if (!currentGraph) return;
 				try {
-					applyEdgeCurvature(currentGraph);
+					applyEdgeCurvature(currentGraph, edgeCurvature);
 					if (shouldRunLayout) {
 						await runLayout(currentGraph, { reinitialize: false });
-						applyCommunitySeparation(currentGraph);
+						applyCommunitySeparation(currentGraph, communitySeparation);
 					}
 					renderGraph(currentGraph);
 			} catch (err) {
@@ -268,55 +184,12 @@
 
 	// ---- graph build and render ------------------------------------------------------------
 	async function buildGraph(mutualMap: MutualMap): Promise<Graph> {
-		const graph = new Graph({ type: 'undirected', multi: false, allowSelfLoops: false });
-		const excludeSet = new Set(excludedFriendIds);
-		const nodeDegree = new Map<string, number>();
-		const ensureNode = (id: string) => {
-			if (!id || excludeSet.has(id)) return;
-			if (!graph.hasNode(id)) {
-				graph.addNode(id);
-				nodeDegree.set(id, 0);
-			}
-		};
-		const addEdge = (source: string, target: string) => {
-			if (!source || !target || source === target) return;
-			if (excludeSet.has(source) || excludeSet.has(target)) return;
-			const [a, b] = [source, target].sort();
-			const key = `${a}__${b}`;
-			if (graph.hasEdge(key)) return;
-			graph.addEdgeWithKey(key, a, b, { size: 0.75 });
-			nodeDegree.set(a, (nodeDegree.get(a) || 0) + 1);
-			nodeDegree.set(b, (nodeDegree.get(b) || 0) + 1);
-		};
-		for (const [friendId, mutuals] of mutualMap.entries()) {
-			ensureNode(friendId);
-			for (const id of mutuals) {
-				ensureNode(id);
-				addEdge(friendId, id);
-			}
-		}
-		const nodeIds = graph.nodes();
-		const maxDegree = nodeIds.reduce((max, id) => Math.max(max, nodeDegree.get(id) || 0), 0);
-		for (const id of nodeIds) {
-			const degree = nodeDegree.get(id) || 0;
-
-			const attrs: Record<string, unknown> = {
-				label: truncateLabel(nameOf(id)),
-				size: 4 + (maxDegree ? degree / maxDegree * 18 : 0)
-			};
-
-			const m = snapshot?.meta[id];
-			if (m) {
-				attrs.optedOut = m.optedOut;
-				attrs.lastFetchedAt = m.lastFetchedAt;
-			}
-			graph.mergeNodeAttributes(id, attrs);
-		}
+		const graph = buildMutualGraph(mutualMap, excludedFriendIds, snapshot?.names, snapshot?.meta);
 		if (graph.order > 1) {
 			await runLayout(graph, { reinitialize: true });
 			assignCommunitiesAndColors(graph);
-			applyCommunitySeparation(graph);
-			applyEdgeCurvature(graph);
+			applyCommunitySeparation(graph, communitySeparation);
+			applyEdgeCurvature(graph, edgeCurvature);
 		}
 		graphNodeCount = graph.order;
 		return graph;
@@ -485,10 +358,6 @@
 	}
 
 	// ---- data ------------------------------------------------------------------------------
-	function toMutualMap(s: MutualGraphSnapshot): MutualMap {
-		return new Map(Object.entries(s.friends));
-	}
-
 	async function loadSnapshot({ prompt = true } = {}) {
 		const accountId = vrchatAuth.ownerUserId;
 		if (!accountId || isLoadingSnapshot) return;

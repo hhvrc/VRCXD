@@ -1,0 +1,107 @@
+import { describe, expect, test } from 'vitest';
+import {
+	applyCommunitySeparation,
+	applyEdgeCurvature,
+	assignCommunitiesAndColors,
+	buildMutualGraph,
+	clamp,
+	COLORS_PALETTE,
+	pickerItems,
+	serializeGraph,
+	toMutualMap,
+	truncateLabel,
+	type MutualMap
+} from '../activity/mutual-graph.js';
+
+const map = (entries: Record<string, string[]>): MutualMap => new Map(Object.entries(entries));
+
+// The original's Mutual Friend Network graph.
+describe('mutual graph', () => {
+	test('each friend and mutual friend is a node, each pair one edge', () => {
+		const graph = buildMutualGraph(map({ usr_a: ['usr_b', 'usr_c'], usr_b: ['usr_a'] }), []);
+		expect(graph.nodes().sort()).toEqual(['usr_a', 'usr_b', 'usr_c']);
+		expect(graph.edges().sort()).toEqual(['usr_a__usr_b', 'usr_a__usr_c']);
+	});
+
+	test('excluded friends and their edges are left out, as are self loops and empty ids', () => {
+		const graph = buildMutualGraph(map({ usr_a: ['usr_b', 'usr_a', ''], usr_b: ['usr_c'] }), ['usr_c']);
+		expect(graph.nodes().sort()).toEqual(['usr_a', 'usr_b']);
+		expect(graph.size).toBe(1);
+	});
+
+	test('nodes are sized 4 to 22 by degree and labelled with the name', () => {
+		const graph = buildMutualGraph(map({ usr_a: ['usr_b', 'usr_c'] }), [], { usr_a: 'Alice' });
+		expect(graph.getNodeAttribute('usr_a', 'size')).toBe(22);
+		expect(graph.getNodeAttribute('usr_b', 'size')).toBe(13);
+		expect(graph.getNodeAttribute('usr_a', 'label')).toBe('Alice');
+		expect(graph.getNodeAttribute('usr_b', 'label')).toBe('usr_b');
+	});
+
+	test('nodes carry their fetch meta', () => {
+		const graph = buildMutualGraph(map({ usr_a: [] }), [], {}, { usr_a: { lastFetchedAt: '2026-01-01T00:00:00Z', optedOut: true } });
+		expect(graph.getNodeAttributes('usr_a')).toMatchObject({ optedOut: true, lastFetchedAt: '2026-01-01T00:00:00Z', size: 4 });
+	});
+
+	test('labels over 20 characters are cut, an empty one is Unknown', () => {
+		expect(truncateLabel('a'.repeat(25))).toBe(`${'a'.repeat(20)}…`);
+		expect(truncateLabel('short')).toBe('short');
+		expect(truncateLabel('')).toBe('Unknown');
+	});
+
+	test('settings are held to their range', () => {
+		expect(clamp(5, 8, 240)).toBe(8);
+		expect(clamp(500, 8, 240)).toBe(240);
+		expect(clamp(Number.NaN, 8, 240)).toBe(8);
+	});
+
+	test('a snapshot reads as a map, and the graph serializes for the worker', () => {
+		const mutuals = toMutualMap({ friends: { usr_a: ['usr_b'] }, meta: {}, names: {}, optedOut: false, fetch: {} as never });
+		const { nodes, edges } = serializeGraph(buildMutualGraph(mutuals, []));
+		expect(nodes.map((n) => n.id)).toEqual(['usr_a', 'usr_b']);
+		expect(edges).toEqual([{ key: 'usr_a__usr_b', source: 'usr_a', target: 'usr_b', attributes: { size: 0.75 } }]);
+	});
+
+	test('every edge gets the curvature, held to 0.2 at most', () => {
+		const graph = buildMutualGraph(map({ usr_a: ['usr_b'] }), []);
+		applyEdgeCurvature(graph, 0.5);
+		expect(graph.getEdgeAttribute('usr_a__usr_b', 'curvature')).toBe(0.2);
+	});
+
+	test('every node gets a community and a palette colour', () => {
+		const graph = buildMutualGraph(map({ usr_a: ['usr_b', 'usr_c'], usr_b: ['usr_c'], usr_d: ['usr_e'] }), []);
+		assignCommunitiesAndColors(graph);
+		graph.forEachNode((_node, attrs) => {
+			expect(attrs.community).toBeDefined();
+			expect(COLORS_PALETTE).toContain(attrs.color);
+		});
+		expect(graph.getNodeAttribute('usr_d', 'community')).toBe(graph.getNodeAttribute('usr_e', 'community'));
+		expect(graph.getNodeAttribute('usr_a', 'community')).not.toBe(graph.getNodeAttribute('usr_d', 'community'));
+	});
+
+	test('community separation pushes each community away from the centre', () => {
+		const graph = buildMutualGraph(map({ usr_a: ['usr_b'], usr_c: ['usr_d'] }), []);
+		const place = { usr_a: [-10, 0, 1], usr_b: [-10, 0, 1], usr_c: [10, 0, 2], usr_d: [10, 0, 2] } as const;
+		for (const [id, [x, y, community]] of Object.entries(place)) graph.mergeNodeAttributes(id, { x, y, community });
+		applyCommunitySeparation(graph, 0);
+		expect(graph.getNodeAttribute('usr_a', 'x')).toBe(-10);
+		applyCommunitySeparation(graph, 1);
+		expect(graph.getNodeAttribute('usr_a', 'x')).toBe(-110);
+		expect(graph.getNodeAttribute('usr_c', 'x')).toBe(110);
+		expect(graph.getNodeAttribute('usr_c', 'y')).toBe(0);
+	});
+});
+
+describe('mutual graph pickers', () => {
+	test('every friend and mutual friend but the account, once each, by name', () => {
+		const items = pickerItems(map({ usr_b: ['usr_me', 'usr_c'], usr_c: ['usr_b'] }), { usr_b: 'Bob', usr_c: 'Carol' }, 'usr_me');
+		expect(items).toEqual([
+			{ value: 'usr_b', label: 'Bob' },
+			{ value: 'usr_c', label: 'Carol' }
+		]);
+	});
+
+	test('nothing before the snapshot is read', () => {
+		expect(pickerItems(null, {}, 'usr_me')).toEqual([]);
+		expect(pickerItems(map({ usr_b: [] }), undefined, 'usr_me')).toEqual([]);
+	});
+});
