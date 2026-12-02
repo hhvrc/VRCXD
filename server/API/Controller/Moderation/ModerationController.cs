@@ -1,11 +1,9 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.Moderation;
 
 namespace VRCX.API.Controller.Moderation;
@@ -15,12 +13,9 @@ namespace VRCX.API.Controller.Moderation;
 /// Everything is done by Common/Features/Moderation; the routes stay under /accounts, where they
 /// were while they were part of the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class ModerationController(ModerationQueries queries, ModerationActions actions) : VrcxControllerBase
+public sealed class ModerationController(ModerationQueries queries, ModerationActions actions) : AccountControllerBase
 {
     private const string ModerationTypes = "^(block|mute|muteChat|interactOff)$";
     // VRChat also reports the opposite kinds, such as an explicit unmute, and any of them can be removed.

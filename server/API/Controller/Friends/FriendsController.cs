@@ -1,11 +1,9 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Errors;
 using VRCX.Common.Features.Friends;
 
@@ -16,12 +14,9 @@ namespace VRCX.API.Controller.Friends;
 /// requests and unfriending. Everything is done by Common/Features/Friends; the routes stay under
 /// /accounts, where they were while they were part of the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class FriendsController(FriendQueries queries, FriendActions actions) : VrcxControllerBase
+public sealed class FriendsController(FriendQueries queries, FriendActions actions) : AccountControllerBase
 {
     /// <summary>
     /// The account's current friends with their latest known presence, in friend-number order.

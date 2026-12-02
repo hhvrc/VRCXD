@@ -1,11 +1,9 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Errors;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Charts;
@@ -18,12 +16,9 @@ namespace VRCX.API.Controller.Charts;
 /// Common/Features/Charts; the routes stay under /accounts, where they were while they were part of
 /// the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class ChartsController(AccountSessionRunner runner, IChartsService charts, MutualGraphService mutuals) : VrcxControllerBase
+public sealed class ChartsController(AccountSessionRunner runner, IChartsService charts, MutualGraphService mutuals) : AccountControllerBase
 {
     /// <summary>When the account's game-log stays ended, so the activity chart knows which days have data.</summary>
     /// <response code="200">Timestamps</response>

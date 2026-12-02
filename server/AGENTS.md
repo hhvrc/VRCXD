@@ -36,6 +36,9 @@ is where its code lives.
   `AccountSessionRunner` (`API/Controller/Groups/` is the example). What such an endpoint reads or
   writes in the database goes through a feature class, as `GroupQueries` does for the group
   pop-up's visit counts.
+- A controller under `/1/accounts` derives from `API/Controller/AccountControllerBase.cs` (or
+  `AccountForwardController`, which does), which carries the route, the API token and
+  `[ApiController]`. It still names `[Tags]` and `[ApiVersion]`: those attributes do not inherit.
 - An action on an account's stored data that answers 404 for an unknown account takes
   `[ExistingAccount]` (`API/Attributes/`), which answers `Account.NotFound` before the action
   runs; the action does not check `AccountQueries.ExistsAsync` itself. An action that can answer

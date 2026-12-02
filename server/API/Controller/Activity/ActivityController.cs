@@ -1,10 +1,8 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Errors;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Activity;
@@ -31,12 +29,9 @@ public sealed class ActivityPeriod
 /// Common/Features/Activity from what is stored; nothing here asks VRChat. The MCP tools call the
 /// same queries.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class ActivityController(AccountQueries accounts, ActivityQueries queries) : VrcxControllerBase
+public sealed class ActivityController(AccountQueries accounts, ActivityQueries queries) : AccountControllerBase
 {
     private async Task<Result<TimeWindow>> WindowAsync(string accountId, ActivityPeriod period, CancellationToken cancellationToken, string fallback = "30d")
     {

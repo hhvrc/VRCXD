@@ -14,7 +14,7 @@ namespace VRCX.API.Controller;
 /// forwarding controller takes no session manager and no client of its own. An endpoint that also
 /// reads or writes the database does that through its feature's classes.
 /// </summary>
-public abstract class AccountForwardController(AccountSessionRunner runner) : VrcxControllerBase
+public abstract class AccountForwardController(AccountSessionRunner runner) : AccountControllerBase
 {
     /// <summary>For the endpoint that needs more than one call's result turned into a response.</summary>
     protected AccountSessionRunner Runner => runner;

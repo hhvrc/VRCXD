@@ -1,12 +1,10 @@
 using System.Net;
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.Feed;
 
 namespace VRCX.API.Controller.Feed;
@@ -24,12 +22,9 @@ public sealed record PurgeAvatarFeedResponse(int Deleted);
 /// Common/Features/Feed; the routes stay under /accounts, where they were while they were part of
 /// the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class FeedController(IFeedService feed, AvatarFeedCleanup cleanup) : VrcxControllerBase
+public sealed class FeedController(IFeedService feed, AvatarFeedCleanup cleanup) : AccountControllerBase
 {
     /// <summary>
     /// The account's feed: friends moving between instances (GPS), going online or offline, and

@@ -1,13 +1,11 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.API.Models.Requests;
 using VRCX.API.Models.Response;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Errors;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Services.Sessions;
@@ -20,11 +18,8 @@ namespace VRCX.API.Controller.Accounts;
 /// and a full sync on request. Done by Common/Features/Accounts. What an account does with its
 /// friends, groups, worlds and the rest is in the controllers named after those.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
 public sealed class AccountsController(AccountSessionRunner runner, AccountQueries accounts, AccountLogin login, IAccountSyncService sync) : AccountForwardController(runner)
 {
     /// <summary>

@@ -1,11 +1,9 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.GameLog;
 using VRCX.Common.Utils.Pagination;
 
@@ -17,12 +15,9 @@ namespace VRCX.API.Controller.GameLog;
 /// Instances dialogs. Everything is read by Common/Features/GameLog; the routes stay under
 /// /accounts, where they were while they were part of the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class GameLogController(GameLogQueries gameLog, PreviousInstanceQueries previous, GameLogActions actions) : VrcxControllerBase
+public sealed class GameLogController(GameLogQueries gameLog, PreviousInstanceQueries previous, GameLogActions actions) : AccountControllerBase
 {
     /// <summary>The account's game log, newest first: places it went, players it saw, videos, portals, events and resource loads.</summary>
     /// <param name="accountId"></param>

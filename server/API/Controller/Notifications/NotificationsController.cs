@@ -1,11 +1,9 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.Notifications;
 using VRCX.Common.Utils.Pagination;
 
@@ -20,12 +18,9 @@ public sealed record InviteResponseBody(int ResponseSlot);
 /// Common/Features/Notifications; the routes stay under /accounts, where they were while they were
 /// part of the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class NotificationsController(NotificationQueries queries, NotificationActions actions) : VrcxControllerBase
+public sealed class NotificationsController(NotificationQueries queries, NotificationActions actions) : AccountControllerBase
 {
     /// <summary>The account's notifications (both feeds), newest first.</summary>
     /// <response code="200">A page of notifications</response>

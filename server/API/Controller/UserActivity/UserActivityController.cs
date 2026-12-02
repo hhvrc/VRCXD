@@ -1,9 +1,7 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.UserActivity;
 
 namespace VRCX.API.Controller.UserActivity;
@@ -13,12 +11,9 @@ namespace VRCX.API.Controller.UserActivity;
 /// Common/Features/UserActivity; the routes stay under /accounts, where they were while they were
 /// part of the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class UserActivityController(UserActivityQueries queries) : VrcxControllerBase
+public sealed class UserActivityController(UserActivityQueries queries) : AccountControllerBase
 {
     /// <summary>The rows the Activity tab builds its charts from, over the last <paramref name="days"/> days, or everything for 0.</summary>
     /// <response code="200">The rows, oldest first</response>

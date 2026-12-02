@@ -1,10 +1,8 @@
 using System.Net.Mime;
 using System.Text.Json;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Problems;
 
@@ -16,11 +14,8 @@ namespace VRCX.API.Controller.Explore;
 /// <c>useExploreInstances</c> reads them. Nothing is kept here, and no instance, world or friend
 /// is asked about on the side: a shelf's page already carries what a card shows.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
 public sealed class AccountExploreController(AccountSessionRunner runner) : AccountForwardController(runner)
 {
     // The original's getInfoPushContent asks for 5 results in English unless told otherwise, and

@@ -1,7 +1,5 @@
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Desktop;
 using VRCX.Common.Features.Friends;
@@ -19,11 +17,8 @@ namespace VRCX.API.Controller.Tools;
 /// export) go through their features. The routes stay under /accounts, where they were while they
 /// were part of the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
 public sealed partial class AccountToolsController(
     AccountSessionRunner runner, FriendQueries friends, UserNotes notes, PrintFavorites printFavorites, GroupQueries groupQueries,
     AccountDesktop desktop, IAccountSyncService _sync, ILogger<AccountToolsController> _logger) : AccountForwardController(runner);

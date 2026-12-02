@@ -1,11 +1,9 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.QuickSearch;
 
 namespace VRCX.API.Controller.QuickSearch;
@@ -14,12 +12,9 @@ namespace VRCX.API.Controller.QuickSearch;
 /// The original's Ctrl+K search. Everything is read by Common/Features/QuickSearch; the route stays
 /// under /accounts, where it was while it was part of the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class QuickSearchController(QuickSearchQueries queries) : VrcxControllerBase
+public sealed class QuickSearchController(QuickSearchQueries queries) : AccountControllerBase
 {
     /// <summary>Everything the quick search dialog matches against, read once when it opens.</summary>
     /// <response code="200">The index</response>

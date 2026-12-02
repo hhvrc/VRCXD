@@ -1,11 +1,9 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.Favorites;
 using VRCX.Common.VrcxDb;
 
@@ -27,12 +25,9 @@ public sealed record RenameLocalFavoriteGroupBody(FavoriteType Type, string Name
 /// is done by Common/Features/Favorites; the routes stay under /accounts, where they were while
 /// they were part of the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions actions) : VrcxControllerBase
+public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions actions) : AccountControllerBase
 {
     /// <summary>The account's VRChat favorites of one kind, with their groups.</summary>
     /// <param name="accountId"></param>

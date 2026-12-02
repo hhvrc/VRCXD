@@ -1,10 +1,8 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Problems;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Errors;
 using VRCX.Common.Features.Avatars;
 
@@ -14,12 +12,9 @@ namespace VRCX.API.Controller.Avatars;
 /// The Favorites page's local avatar history. Everything is done by Common/Features/Avatars; the
 /// routes stay under /accounts, where they were while they were part of the accounts controller.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class AvatarHistoryController(AvatarHistory history) : VrcxControllerBase
+public sealed class AvatarHistoryController(AvatarHistory history) : AccountControllerBase
 {
     /// <summary>Avatars the account wore lately that it did not make, newest first, at most 100.</summary>
     /// <response code="200">The history</response>

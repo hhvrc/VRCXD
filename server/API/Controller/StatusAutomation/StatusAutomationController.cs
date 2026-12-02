@@ -1,10 +1,8 @@
 using System.Net.Mime;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using VRCX.Common;
-using VRCX.Common.Authentication;
 using VRCX.Common.Features.StatusAutomation;
 using VRCX.Common.Problems;
 using VRCX.Common.VrcxDb;
@@ -16,12 +14,9 @@ namespace VRCX.API.Controller.StatusAutomation;
 /// Common/Features/StatusAutomation; the rules themselves are applied by the server on its own,
 /// with no page open.
 /// </summary>
-[ApiController]
 [Tags("Accounts")]
 [ApiVersion("1")]
-[Route("/{version:apiVersion}/accounts")]
-[Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class StatusAutomationController(StatusAutomationStore rules) : VrcxControllerBase
+public sealed class StatusAutomationController(StatusAutomationStore rules) : AccountControllerBase
 {
     /// <summary>The account's status rules, their order and the time zone they are read in.</summary>
     /// <response code="200">The rules</response>
