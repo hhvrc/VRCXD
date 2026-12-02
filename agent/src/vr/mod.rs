@@ -1,6 +1,7 @@
-//! The original's VR process (Dotnet/Overlay/Cef/VRCXVRCef.cs ThreadLoop) without its overlays yet:
-//! joins SteamVR as a background app while the settings and the game want it, says whether the
-//! headset is worn (IsHmdAfk) and keeps the device battery rows the wrist feed shows.
+//! The original's VR process (Dotnet/Overlay/Cef/VRCXVRCef.cs ThreadLoop): joins SteamVR as a
+//! background app while the settings and the game want it, says whether the headset is worn
+//! (IsHmdAfk), keeps the device battery rows the wrist feed shows and draws the HMD and wrist
+//! overlays.
 
 pub mod hmd;
 mod openvr;
@@ -74,12 +75,10 @@ fn set_afk(game: &watch::Sender<GameStatus>, afk: bool) {
 pub fn run(game: Arc<watch::Sender<GameStatus>>) {
     let mut library: Option<&'static openvr::Library> = None;
     let mut tried_library = false;
-    let mut system: Option<openvr::System<'static>> = None;
+    let mut session: Option<Session> = None;
     let mut next_init = Instant::now();
     let mut settings = Settings::load();
     let mut settings_read = Instant::now();
-    let mut hmd = HmdOverlay::default();
-    let mut wrist = WristOverlay::default();
     loop {
         std::thread::sleep(Duration::from_millis(100));
         if settings_read.elapsed() > Duration::from_secs(2) {
@@ -88,15 +87,13 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>) {
         }
         let status = *game.borrow();
         if !wanted(&settings, status, GAME_NO_VR.load(Ordering::Relaxed)) {
-            if system.take().is_some() {
-                hmd = HmdOverlay::default();
-                wrist = WristOverlay::default();
+            if session.take().is_some() {
                 info!("OpenVR off");
                 stopped(&game);
             }
             continue;
         }
-        if system.is_none() {
+        if session.is_none() {
             if Instant::now() < next_init {
                 continue;
             }
@@ -112,7 +109,7 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>) {
             match lib.connect() {
                 Ok(s) => {
                     info!("OpenVR on");
-                    system = Some(s);
+                    session = Some(Session { system: s, hmd: HmdOverlay::default(), wrist: WristOverlay::default() });
                 }
                 Err(e) => {
                     warn!("OpenVR would not start: error {e}");
@@ -120,7 +117,7 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>) {
                 }
             }
         }
-        let Some(vr) = system.as_ref() else { continue };
+        let Some(Session { system: vr, hmd, wrist }) = session.as_mut() else { continue };
         let mut quit = false;
         while let Some(event) = vr.poll_event() {
             if event.event_type == openvr::EVENT_QUIT {
@@ -130,9 +127,7 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>) {
         }
         if quit {
             info!("SteamVR is quitting");
-            hmd = HmdOverlay::default();
-            wrist = WristOverlay::default();
-            system = None;
+            session = None;
             next_init = Instant::now() + Duration::from_secs(10);
             stopped(&game);
             continue;
@@ -143,14 +138,70 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>) {
     }
 }
 
-/// The HMD overlay ("VRCX2"): 1 m wide, 1.5 m ahead and 0.3 m down, shown while it has toasts or HUD lines and
-/// the dashboard is closed, as ProcessOverlay2 placed it.
-#[derive(Default)]
-struct HmdOverlay {
+/// A connection to SteamVR and the overlays made on it, which go with it when it ends.
+struct Session {
+    system: openvr::System<'static>,
+    hmd: HmdOverlay,
+    wrist: WristOverlay,
+}
+
+/// One of the two overlays: its key, its handle once it is made, and whether it is shown.
+struct OverlayHandle {
+    key: &'static str,
+    name: &'static str,
     handle: Option<u64>,
     visible: bool,
+}
+
+impl OverlayHandle {
+    fn new(key: &'static str, name: &'static str) -> Self {
+        Self { key, name, handle: None, visible: false }
+    }
+
+    /// The handle, the overlay made on first use as both of the original's were: 0.9 alpha, 1 m
+    /// wide, no input, then `setup` for what only this one has.
+    fn get(&mut self, overlay: &openvr::Overlay, setup: impl FnOnce(u64)) -> Option<u64> {
+        if self.handle.is_none() {
+            match overlay.find_or_create(self.key) {
+                Ok(handle) => {
+                    overlay.set_alpha(handle, 0.9);
+                    overlay.set_width(handle, 1.0);
+                    overlay.set_no_input(handle);
+                    setup(handle);
+                    self.handle = Some(handle);
+                    self.visible = false;
+                }
+                Err(e) => warn!("the {} overlay could not be made: error {e}", self.name),
+            }
+        }
+        self.handle
+    }
+
+    /// Shows or hides the overlay when that changes; nothing before it is made.
+    fn set_visible(&mut self, overlay: &openvr::Overlay, show: bool) {
+        if let Some(handle) = self.handle.filter(|_| show != self.visible) {
+            if show {
+                overlay.show(handle)
+            } else {
+                overlay.hide(handle)
+            };
+            self.visible = show;
+        }
+    }
+}
+
+/// The HMD overlay ("VRCX2"): 1 m wide, 1.5 m ahead and 0.3 m down, shown while it has toasts or HUD lines and
+/// the dashboard is closed, as ProcessOverlay2 placed it.
+struct HmdOverlay {
+    overlay: OverlayHandle,
     has_content: bool,
     dashboard: bool,
+}
+
+impl Default for HmdOverlay {
+    fn default() -> Self {
+        Self { overlay: OverlayHandle::new("VRCX2", "HMD"), has_content: false, dashboard: false }
+    }
 }
 
 const HMD_TRANSFORM: openvr::Matrix34 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, -0.3], [0.0, 0.0, 1.0, -1.5]];
@@ -167,49 +218,32 @@ impl HmdOverlay {
         if let Some(frame) = changes {
             self.has_content = !frame.is_empty();
             if self.has_content {
-                let Some(handle) = self.handle(&overlay) else { return };
+                let Some(handle) = self.overlay.get(&overlay, |handle| {
+                    overlay.set_transform_relative(handle, 0, &HMD_TRANSFORM);
+                }) else {
+                    return;
+                };
                 if let Some(mut rgba) = hmd::render(&hmd::frame_svg(&frame), hmd::SIZE, hmd::SIZE) {
                     overlay.set_raw(handle, &mut rgba, hmd::SIZE, hmd::SIZE);
                 }
             }
         }
-        let show = self.has_content && !dashboard;
-        if let Some(handle) = self.handle.filter(|_| show != self.visible) {
-            if show {
-                overlay.show(handle)
-            } else {
-                overlay.hide(handle)
-            };
-            self.visible = show;
-        }
-    }
-
-    fn handle(&mut self, overlay: &openvr::Overlay) -> Option<u64> {
-        if self.handle.is_none() {
-            match overlay.find_or_create("VRCX2") {
-                Ok(handle) => {
-                    overlay.set_alpha(handle, 0.9);
-                    overlay.set_width(handle, 1.0);
-                    overlay.set_no_input(handle);
-                    overlay.set_transform_relative(handle, 0, &HMD_TRANSFORM);
-                    self.handle = Some(handle);
-                    self.visible = false;
-                }
-                Err(e) => warn!("the HMD overlay could not be made: error {e}"),
-            }
-        }
-        self.handle
+        self.overlay.set_visible(&overlay, self.has_content && !dashboard);
     }
 }
 
 /// The wrist overlay ("VRCX1"): a quarter metre on the controller whose button is held, shown
 /// for 10 s after it is let go, as ProcessOverlay1 did.
-#[derive(Default)]
 struct WristOverlay {
-    handle: Option<u64>,
-    visible: bool,
+    overlay: OverlayHandle,
     until: Option<Instant>,
     drawn: Option<wrist::Live>,
+}
+
+impl Default for WristOverlay {
+    fn default() -> Self {
+        Self { overlay: OverlayHandle::new("VRCX1", "wrist"), until: None, drawn: None }
+    }
 }
 
 /// Where the panel sits on each hand: the original's _translation and _rotation per side.
@@ -270,13 +304,10 @@ impl WristOverlay {
     fn frame(&mut self, vr: &openvr::System<'_>, settings: &Settings, held: Option<Held>) {
         let Some(overlay) = vr.overlay() else { return };
         if !settings.wrist_overlay {
-            if let (Some(handle), true) = (self.handle, self.visible) {
-                overlay.hide(handle);
-                self.visible = false;
-            }
+            self.overlay.set_visible(&overlay, false);
             return;
         }
-        let Some(handle) = self.handle(&overlay) else { return };
+        let Some(handle) = self.overlay.get(&overlay, |_| {}) else { return };
         let now = Instant::now();
         if let Some(held) = held {
             self.until = Some(now + Duration::from_secs(10));
@@ -301,30 +332,7 @@ impl WristOverlay {
                 self.drawn = Some(live);
             }
         }
-        if show != self.visible {
-            if show {
-                overlay.show(handle)
-            } else {
-                overlay.hide(handle)
-            };
-            self.visible = show;
-        }
-    }
-
-    fn handle(&mut self, overlay: &openvr::Overlay) -> Option<u64> {
-        if self.handle.is_none() {
-            match overlay.find_or_create("VRCX1") {
-                Ok(handle) => {
-                    overlay.set_alpha(handle, 0.9);
-                    overlay.set_width(handle, 1.0);
-                    overlay.set_no_input(handle);
-                    self.handle = Some(handle);
-                    self.visible = false;
-                }
-                Err(e) => warn!("the wrist overlay could not be made: error {e}"),
-            }
-        }
-        self.handle
+        self.overlay.set_visible(&overlay, show);
     }
 }
 
