@@ -14,6 +14,7 @@
 	import CountedInput from '#lib/components/group/counted-input.svelte';
 	import { hasPermission, languageOptions } from '#lib/groups/group-dialog.svelte.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { copyText } from '#lib/helpers/feedback.js';
 	import { TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER } from '#lib/details.js';
 	import { buildLegacyInstanceTag, canOpenInGame, createInstance, getShortNames, instanceCatalog, instanceDialogs, launchUrl, loadInstanceCategoriesAndVibes, openInGame, loadInstanceChoices, REGIONS, saveInstanceChoices, selfInvite, type CreatedInstance } from '#lib/instances/instance-launch.svelte.js';
 	import { INSTANCE_CATEGORY_ICONS, MAX_INSTANCE_TAGS } from '#lib/instances/instance-create.js';
@@ -152,13 +153,7 @@
 		const L = parseLocation(shownLocation);
 		const names = await getShortNames(shownLocation).catch(() => ({ shortName: '' }));
 		shortName = names.shortName ?? '';
-		try {
-			await navigator.clipboard.writeText(launchUrl({ worldId: L.worldId, instanceId: L.instanceId, shortName }));
-			toast.success('Copied successfully!');
-		} catch {
-			error = 'Copy failed';
-			toast.error(error);
-		}
+		if (!(await copyText(launchUrl({ worldId: L.worldId, instanceId: L.instanceId, shortName })))) error = m.message_copy_failed();
 	}
 
 	async function sendSelfInvite() {
