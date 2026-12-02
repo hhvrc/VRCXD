@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -9,16 +10,13 @@ public sealed class SidebarTests
 {
     private const string Account = "usr_sidebar_account";
 
-    [ClassDataSource<IsolatedHost>(Shared = SharedType.None)]
-    public required IsolatedHost Factory { get; init; }
-
     private static string Me(string status, string text) =>
         $$"""{"id":"{{Account}}","displayName":"Side","username":"side","status":"{{status}}","statusDescription":"{{text}}","statusHistory":["{{text}}","older"],"isBoopingEnabled":false,"currentAvatar":"avtr_worn"}""";
 
-    private async Task<HttpClient> LoginAsync()
+    private static async Task<HttpClient> LoginAsync(VrcxScenario app)
     {
-        Factory.Vrchat.Json("auth/user", Me("active", "hello"));
-        var client = Factory.CreateAuthenticatedClient();
+        app.Vrchat.Json("auth/user", Me("active", "hello"));
+        var client = app.CreateClient();
         var login = await client.PostAsJsonAsync("/1/accounts/login", new { username = "side", password = "pw" });
         await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
         return client;
@@ -27,7 +25,8 @@ public sealed class SidebarTests
     [Test]
     public async Task The_own_row_shows_status_history_and_booping()
     {
-        using var client = await LoginAsync();
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
 
         var me = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/me");
 
@@ -41,23 +40,25 @@ public sealed class SidebarTests
     [Test]
     public async Task Changing_status_reaches_vrchat()
     {
-        using var client = await LoginAsync();
-        Factory.Vrchat.Json($"users/{Account}", Me("busy", "away"));
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
+        app.Vrchat.Json($"users/{Account}", Me("busy", "away"));
 
         var response = await client.PutAsJsonAsync($"/1/accounts/{Account}/me", new { status = "busy" });
         var me = await response.Content.ReadFromJsonAsync<JsonElement>();
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
-        await Assert.That(Factory.Vrchat.Calls).Contains($"PUT users/{Account}");
+        await Assert.That(app.Vrchat.Calls).Contains($"PUT users/{Account}");
         await Assert.That(me.GetProperty("status").GetString()).IsEqualTo("busy");
     }
 
     [Test]
     public async Task Group_instances_carry_their_group()
     {
-        using var client = await LoginAsync();
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
         const string location = "wrld_side:1~group(grp_side)~groupAccessType(public)~ageGate~region(us)";
-        Factory.Vrchat
+        app.Vrchat
             .Json($"users/{Account}/instances/groups", $$"""{"instances":[{"id":"{{location}}","location":"{{location}}","worldId":"wrld_side","instanceId":"1~group(grp_side)","ownerId":"grp_side","n_users":3,"capacity":16}],"fetchedAt":"2026-11-08T00:00:00Z"}""")
             .Json("groups/grp_side?includeRoles=false", """{"id":"grp_side","name":"Side Group","iconUrl":"https://img/icon"}""");
 
@@ -73,7 +74,8 @@ public sealed class SidebarTests
     [Test]
     public async Task Quick_search_lists_every_category()
     {
-        using var client = await LoginAsync();
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
 
         var index = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/quick-search");
 

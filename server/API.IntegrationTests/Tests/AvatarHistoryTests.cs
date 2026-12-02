@@ -2,8 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using VRCX.Common.VrcxDb;
+using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -12,13 +12,10 @@ public sealed class AvatarHistoryTests
 {
     private const string Account = "usr_history_account";
 
-    [ClassDataSource<IsolatedHost>(Shared = SharedType.None)]
-    public required IsolatedHost Factory { get; init; }
-
-    private async Task<HttpClient> LoginAsync()
+    private static async Task<HttpClient> LoginAsync(VrcxScenario app)
     {
-        Factory.Vrchat.Json("auth/user", $$"""{"id":"{{Account}}","displayName":"History","username":"history"}""");
-        var client = Factory.CreateAuthenticatedClient();
+        app.Vrchat.Json("auth/user", $$"""{"id":"{{Account}}","displayName":"History","username":"history"}""");
+        var client = app.CreateClient();
         var login = await client.PostAsJsonAsync("/1/accounts/login", new { username = "history", password = "pw" });
         await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
         return client;
@@ -27,9 +24,10 @@ public sealed class AvatarHistoryTests
     [Test]
     public async Task History_lists_others_avatars_newest_first_and_clearing_keeps_usage()
     {
-        using var client = await LoginAsync();
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
         var now = DateTimeOffset.UtcNow;
-        await using (var db = await Factory.Services.GetRequiredService<IDbContextFactory<VrcxContext>>().CreateDbContextAsync())
+        await using (var db = app.CreateDbContext())
         {
             if (await db.Users.FindAsync("usr_other") is null) db.Users.Add(new User { Id = "usr_other", DisplayName = "Other" });
             db.Avatars.AddRange(
@@ -52,17 +50,18 @@ public sealed class AvatarHistoryTests
 
         await Assert.That(cleared.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await Assert.That(after.GetArrayLength()).IsEqualTo(0);
-        await using var check = await Factory.Services.GetRequiredService<IDbContextFactory<VrcxContext>>().CreateDbContextAsync();
+        await using var check = app.CreateDbContext();
         await Assert.That(await check.AvatarUsages.CountAsync(u => u.OwnerUserId == Account)).IsEqualTo(3);
     }
 
     [Test]
     public async Task An_avatar_vrchat_refuses_counts_as_gone()
     {
-        Factory.Vrchat
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat
             .Json("avatars/avtr_alive", """{"id":"avtr_alive","name":"Alive","authorId":"usr_other"}""")
             .Status("avatars/avtr_gone", HttpStatusCode.NotFound, """{"error":{"message":"Not found","status_code":404}}""");
-        using var client = await LoginAsync();
+        using var client = await LoginAsync(app);
 
         var alive = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/avatars/avtr_alive/exists");
         var gone = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/avatars/avtr_gone/exists");
