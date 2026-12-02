@@ -429,6 +429,23 @@ public sealed class SavedCredentialsTests
         await Assert.That(app.Logs.All.Any(l => l.ToString().Contains(Primary, StringComparison.Ordinal) || l.ToString().Contains(Password, StringComparison.Ordinal))).IsFalse();
     }
 
+    // The original's prompt takes 1 to 32 characters, and so does the client's; the server holds the
+    // same limit, so nothing can set a primary password the prompt could not type.
+    [Test]
+    public async Task A_primary_password_longer_than_32_characters_is_refused()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+
+        var tooLong = await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = new string('p', 33) });
+        var empty = await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = "" });
+
+        await Assert.That(tooLong.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(empty.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await app.GetJsonAsync("/1/accounts/primary-password")).GetProperty("enabled").GetBoolean()).IsFalse();
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = new string('p', 32) }), "32 characters");
+    }
+
     [Test]
     public async Task Saving_while_the_primary_password_is_on_needs_it()
     {
