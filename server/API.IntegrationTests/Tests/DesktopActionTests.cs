@@ -121,12 +121,7 @@ public sealed class DesktopActionTests
 
     private static async Task WaitForAsync(Func<Task<bool>> condition)
     {
-        for (var i = 0; i < 50; i++)
-        {
-            if (await condition()) return;
-            await Task.Delay(100);
-        }
-        throw new TimeoutException("condition never held");
+        if (!await VRCX.Testing.VrcxScenario.EventuallyAsync(condition, TimeSpan.FromSeconds(5))) throw new TimeoutException("condition never held");
     }
 
     private static async Task<ClientAction> NextActionAsync(WebSocket socket)

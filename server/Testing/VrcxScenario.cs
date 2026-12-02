@@ -221,6 +221,27 @@ public sealed class VrcxScenario : IAsyncDisposable
         return (response.StatusCode, body.GetProperty("type").GetString()!);
     }
 
+    /// <summary>
+    /// Reads until <paramref name="ready"/> holds for what was read, every 50 ms, for 10 seconds unless
+    /// told otherwise. It hands back the last read either way, so the test's own assertion says what was wrong.
+    /// </summary>
+    public static async Task<T> EventuallyAsync<T>(Func<Task<T>> read, Func<T, bool> ready, TimeSpan? timeout = null)
+    {
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            var value = await read();
+            if (ready(value) || DateTime.UtcNow >= deadline) return value;
+            await Task.Delay(50);
+        }
+    }
+
+    /// <summary>Waits the same way for a condition, and says whether it came to hold.</summary>
+    public static Task<bool> EventuallyAsync(Func<Task<bool>> condition, TimeSpan? timeout = null) => EventuallyAsync(condition, held => held, timeout);
+
+    /// <inheritdoc cref="EventuallyAsync(Func{Task{bool}}, TimeSpan?)"/>
+    public static Task<bool> EventuallyAsync(Func<bool> condition, TimeSpan? timeout = null) => EventuallyAsync(() => Task.FromResult(condition()), timeout);
+
     /// <summary>A browser's live connection to /1/ws.</summary>
     public async Task<LiveClient> ConnectLiveAsync()
     {

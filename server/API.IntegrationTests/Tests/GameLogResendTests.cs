@@ -154,12 +154,11 @@ public sealed class GameLogResendTests
 
         await using (var db = app.CreateDbContext())
             await Assert.That(await db.InstanceVisits.AnyAsync(v => v.UserId == "usr_backlog_later" && v.InstanceLocation == Here)).IsTrue();
-        for (var i = 0; i < 50; i++)
+        await VrcxScenario.EventuallyAsync(async () =>
         {
             await using var db = app.CreateDbContext();
-            if (!await db.InstanceVisits.AnyAsync(v => v.InstanceLocation == Here && v.LeftAt == null)) break;
-            await Task.Delay(100);
-        }
+            return !await db.InstanceVisits.AnyAsync(v => v.InstanceLocation == Here && v.LeftAt == null);
+        }, TimeSpan.FromSeconds(5));
         // Once the backlog is read, the stay ends when VRChat stopped.
         await using (var db = app.CreateDbContext())
         {

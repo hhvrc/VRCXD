@@ -87,16 +87,8 @@ public sealed class SessionWebhookTests
     }
 
     /// <summary>The account's session status once <paramref name="ready"/> holds; what is sent is recorded just after it arrives.</summary>
-    private static async Task<JsonElement> SessionStatusAsync(VrcxScenario app, string accountId, Func<JsonElement, bool> ready)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (true)
-        {
-            var status = await SessionStatusAsync(app, accountId);
-            if (ready(status) || DateTime.UtcNow > deadline) return status;
-            await Task.Delay(50);
-        }
-    }
+    private static Task<JsonElement> SessionStatusAsync(VrcxScenario app, string accountId, Func<JsonElement, bool> ready) =>
+        VrcxScenario.EventuallyAsync(() => SessionStatusAsync(app, accountId), ready, TimeSpan.FromSeconds(15));
 
     /// <summary>The API leaves a null value out of its JSON.</summary>
     private static bool Absent(JsonElement json, string property) => !json.TryGetProperty(property, out var value) || value.ValueKind == JsonValueKind.Null;
@@ -669,8 +661,7 @@ public sealed class SessionWebhookTests
         // The server restarts while VRChat is still down: its first try fails again.
         await app.RestartAsync();
         await app.Services.GetRequiredService<IAccountSessionManager>().ResumeAllAsync(CancellationToken.None);
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (session.PasswordLogins < 2 && DateTime.UtcNow < deadline) await Task.Delay(20);
+        await VrcxScenario.EventuallyAsync(() => session.PasswordLogins >= 2, TimeSpan.FromSeconds(15));
         var afterRestart = await SessionStatusAsync(app, accountId, s => s.GetProperty("autoLoginAttempts").GetInt32() >= 2);
         await app.Webhooks.AssertNoneAsync(_ => false, TimeSpan.FromSeconds(1));
         var lostReports = Count(app, SessionAlerts.LostEvent);

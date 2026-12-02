@@ -406,8 +406,7 @@ public sealed class CurrentInstanceTopicTests
         var first = await app.ConnectLiveAsync();
         await first.SubscribeSnapshotAsync(1, Topic, app.AccountId);
         await first.DisposeAsync();
-        var until = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (topic.FeedCount > 0 && DateTime.UtcNow < until) await Task.Delay(50);
+        await VrcxScenario.EventuallyAsync(() => topic.FeedCount == 0);
         await Assert.That(topic.FeedCount).IsEqualTo(0);
 
         // Missed while away.

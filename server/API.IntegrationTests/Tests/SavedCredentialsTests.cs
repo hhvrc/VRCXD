@@ -332,8 +332,7 @@ public sealed class SavedCredentialsTests
         var sessions = app.Services.GetRequiredService<IAccountSessionManager>();
         await sessions.ResumeAllAsync(CancellationToken.None);
 
-        var deadline = DateTime.UtcNow.AddSeconds(20);
-        while (sessions.Get(accountId) is null && DateTime.UtcNow < deadline) await Task.Delay(50);
+        await VrcxScenario.EventuallyAsync(() => sessions.Get(accountId) is not null, TimeSpan.FromSeconds(20));
         await Assert.That(sessions.Get(accountId)).IsNotNull();
     }
 

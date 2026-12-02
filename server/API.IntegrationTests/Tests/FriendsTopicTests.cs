@@ -250,8 +250,7 @@ public sealed class FriendsTopicTests
         await live.SubscribeSnapshotAsync(1, "friends", app.AccountId);
         await live.DisposeAsync();
 
-        var until = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (topic.FeedCount > 0 && DateTime.UtcNow < until) await Task.Delay(50);
+        await VrcxScenario.EventuallyAsync(() => topic.FeedCount == 0);
         await Assert.That(topic.FeedCount).IsEqualTo(0);
     }
 

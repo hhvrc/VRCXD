@@ -30,13 +30,6 @@ public sealed class GameSessionTimesTests
         await Assert.That(stopped.GetProperty("lastGameStoppedAt").GetDateTimeOffset()).IsGreaterThanOrEqualTo(started);
     }
 
-    private static async Task<JsonElement> StatusAsync(VrcxScenario app, Func<JsonElement, bool> ready)
-    {
-        for (var i = 0; ; i++)
-        {
-            var status = await app.Api.GetFromJsonAsync<JsonElement>($"/1/accounts/{app.AccountId}/desktop");
-            if (ready(status) || i == 50) return status;
-            await Task.Delay(100);
-        }
-    }
+    private static Task<JsonElement> StatusAsync(VrcxScenario app, Func<JsonElement, bool> ready) =>
+        VrcxScenario.EventuallyAsync(() => app.Api.GetFromJsonAsync<JsonElement>($"/1/accounts/{app.AccountId}/desktop"), ready, TimeSpan.FromSeconds(5));
 }

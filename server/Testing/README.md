@@ -57,6 +57,10 @@ pass and returns what went where. The PC's side is `pc.NextNotificationAsync()` 
 webhook's is `app.Webhooks`. Call it once after `LoginAsync` when a test's own pass should hold
 only what the test did.
 
+For something the server finishes in the background with no event to await, poll with
+`VrcxScenario.EventuallyAsync(() => condition)` (or `(read, ready)` to get the value back) instead
+of a loop of your own; it gives up after 10 seconds and leaves the failure to the test's assertion.
+
 `QueryCountTests` bounds the syncs and game-log batches this way, and `VrchatRequestBudgetTests`
 pins how often flows call VRChat (`app.Vrchat.CountOf`, `AssertNotCalled`).
 
