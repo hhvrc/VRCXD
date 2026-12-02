@@ -130,6 +130,44 @@ public sealed class LegacyImportTests
         await Assert.That(again.Tables.Sum(t => t.Inserted ?? 0)).IsEqualTo(0);
     }
 
+    // The three feeds read through one FeedRows: a row without created_at or user_id is counted as
+    // read and skipped with that reason, and the others are still imported.
+    [Test]
+    public async Task A_feed_row_without_its_time_or_user_is_skipped_and_reported()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0);
+        var prefix = LegacyDatabase.TablePrefix(Me);
+        using (var db = new SqliteConnection($"Data Source={fixture.Path};Pooling=False"))
+        {
+            db.Open();
+            foreach (var sql in new[]
+                     {
+                         $"INSERT INTO {prefix}_feed_status (created_at, user_id, status) VALUES (NULL, '{Alice}', 'busy')",
+                         $"INSERT INTO {prefix}_feed_bio (created_at, user_id, bio) VALUES ('{Iso(t0)}', NULL, 'nobody')",
+                         $"INSERT INTO {prefix}_feed_avatar (created_at, user_id, avatar_name) VALUES (NULL, NULL, 'Nobody')",
+                     })
+            {
+                using var command = db.CreateCommand();
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+        }
+
+        var report = await ImportAsync(app, fixture.Path);
+
+        foreach (var feed in new[] { "feed_status", "feed_bio", "feed_avatar" })
+        {
+            var table = report.Tables.Single(t => t.Source == $"{prefix}_{feed}");
+            await Assert.That(table.Skipped.GetValueOrDefault("no created_at or user_id")).IsEqualTo(1).Because(feed);
+            await Assert.That(table.Read).IsEqualTo(2).Because(feed);
+        }
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM user_bio_changes WHERE user_id = '{Alice}' AND bio_links = ARRAY['https://example.com']")).IsEqualTo(1);
+    }
+
     [Test]
     public async Task A_dry_run_only_reads_and_works_while_VRCX_has_the_file_open()
     {

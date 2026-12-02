@@ -37,6 +37,21 @@ public sealed class SidebarTests
         await Assert.That(me.GetProperty("currentAvatar").GetString()).IsEqualTo("avtr_worn");
     }
 
+    // VRC+ is the system_supporter tag, as the original's $isVRCPlus reads it.
+    [Test]
+    public async Task The_own_row_has_vrc_plus_only_with_the_supporter_tag()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
+
+        var without = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/me");
+        await Assert.That(without.GetProperty("isVrcPlus").GetBoolean()).IsFalse();
+
+        app.Vrchat.Json("auth/user", Me("active", "hello").Replace("\"currentAvatar\"", "\"tags\":[\"system_supporter\"],\"currentAvatar\""));
+        var with = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/me?refresh=true");
+        await Assert.That(with.GetProperty("isVrcPlus").GetBoolean()).IsTrue();
+    }
+
     [Test]
     public async Task Changing_status_reaches_vrchat()
     {

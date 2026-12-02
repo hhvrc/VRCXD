@@ -303,10 +303,11 @@ public sealed class McpSocialTests
         var best = await CallAsync(mcp, "get_best_time_to_play", new() { ["users"] = "Alice, kim" });
         var recall = await CallAsync(mcp, "recall_encounter", new() { ["withUser"] = "kim" });
         var feed = await CallAsync(mcp, "search_feed", new() { ["user"] = "kim" });
+        var changes = await CallAsync(mcp, "get_friend_changes", Week(("user", "kim")));
         var none = await CallFailingAsync(mcp, "get_user", new() { ["userId"] = "Nobody At All" });
         var unknownId = await CallFailingAsync(mcp, "get_user", new() { ["userId"] = "usr_never_seen" });
 
-        foreach (var (name, answer) in new[] { ("user", user), ("history", history), ("mutuals", mutuals), ("companions", companions), ("pattern", pattern), ("best", best), ("recall", recall), ("feed", feed) })
+        foreach (var (name, answer) in new[] { ("user", user), ("history", history), ("mutuals", mutuals), ("companions", companions), ("pattern", pattern), ("best", best), ("recall", recall), ("feed", feed), ("changes", changes) })
         {
             var choice = answer.GetProperty("needsDisambiguation");
             await Assert.That(choice.GetProperty("query").GetString()!.ToLowerInvariant()).IsEqualTo("kim").Because(name);
