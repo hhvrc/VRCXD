@@ -21,6 +21,10 @@
 		numeric?: boolean;
 		/** An empty answer is allowed (the original's Rename Instance clears the name with one). */
 		allowEmpty?: boolean;
+		/** What the answer must match, as the original's prompt pattern; errorMessage says so otherwise. */
+		pattern?: RegExp;
+		/** The OK button's text, as the original's prompt confirmText. */
+		confirmText?: string;
 		errorMessage: string;
 		run: (value: string) => Promise<unknown>;
 	};
@@ -41,7 +45,7 @@
 	function submit() {
 		if (!prompting) return;
 		const value = prompting.value.trim();
-		if ((!value && !prompting.allowEmpty) || (prompting.numeric && value && !/^\d+$/.test(value))) {
+		if ((!value && !prompting.allowEmpty) || (prompting.numeric && value && !/^\d+$/.test(value)) || (prompting.pattern && !prompting.pattern.test(value))) {
 			invalid = true;
 			return;
 		}
@@ -87,7 +91,7 @@
 		{/if}
 		<Dialog.Footer>
 			<Button variant="secondary" class="mr-2" onclick={() => (prompting = undefined)}>{m.dialog_alertdialog_cancel()}</Button>
-			<Button disabled={busy} onclick={submit}>{m.dialog_alertdialog_ok()}</Button>
+			<Button disabled={busy} onclick={submit}>{prompting?.confirmText ?? m.dialog_alertdialog_ok()}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

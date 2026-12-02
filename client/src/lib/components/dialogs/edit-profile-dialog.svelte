@@ -10,17 +10,32 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
 	import ColorPickerButton from '#lib/components/common/color-picker-button.svelte';
+	import ActionDialogs, { type Prompting } from '#lib/components/dialogs/action-dialogs.svelte';
 	import GallerySelectDialog from '#lib/components/dialogs/gallery-select-dialog.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
+	import {
+		chooseTheme,
+		clearTheme,
+		draftFrom,
+		emptyDraft,
+		normalizeColor,
+		profilePatch,
+		themeHexColor,
+		userPatch,
+		type ColorField,
+		type EditProfileData,
+		type ProfileDraft,
+		type SelfProfile,
+		type Theme
+	} from '#lib/content/edit-profile.js';
 	import { editProfile } from '#lib/content/edit-profile.svelte.js';
 	import { getFaviconUrl } from '#lib/helpers/format.js';
 	import { profileBackgrounds } from '#lib/settings/profile-backgrounds.js';
@@ -32,48 +47,8 @@
 
 	// The original's EditProfileDialog: social status with history and presets, icon, banner,
 	// pronouns, bio and links, languages, profile theme and background, and the three cosmetics.
-	// Saving sends only what changed: the profile fields to PUT profile, the rest to PUT users.
-	type Theme = { id: string; name: string; buttonColor?: string | null; iconColor?: string | null; subtextColor?: string | null };
-	type SelfProfile = {
-		status?: string;
-		statusDescription?: string;
-		pronouns?: string;
-		bio?: string;
-		bioLinks?: string[];
-		bannerColor?: string;
-		bannerUrl?: string;
-		bannerType?: string;
-		userIcon?: string;
-		iconUrl?: string;
-		themes?: Theme[];
-		themeId?: string;
-		themeButtonColor?: string;
-		themeIconColor?: string;
-		themeSubtextColor?: string;
-		backgroundType?: string;
-		backgroundTextureId?: string;
-		backgroundGradientBottom?: string;
-		backgroundGradientTop?: string;
-		nameplateEffect?: string;
-		profileEffect?: string;
-		iconFrame?: string;
-	};
-	type EditProfileData = {
-		status: string;
-		statusDescription: string;
-		pronouns: string;
-		statusHistory: string[];
-		iconUrl?: string | null;
-		bannerUrl?: string | null;
-		bannerType?: string | null;
-		currentAvatarThumbnailImageUrl: string;
-		isModerator: boolean;
-		isVrcPlus: boolean;
-		languages: string[];
-		profile: SelfProfile;
-		languageOptions: Record<string, string>;
-		profileDefaults?: Record<string, string> | null;
-	};
+	// Saving sends only what changed (edit-profile.ts): the profile fields to PUT profile, the rest
+	// to PUT me.
 	type InventoryItem = { id: string; name?: string; imageUrl?: string; itemType?: string; templateId?: string };
 
 	const BANNER_TYPES = [
@@ -91,88 +66,40 @@
 	let self = $state<SelfProfile>({});
 	let inventory = $state<InventoryItem[]>([]);
 	let loading = $state(false);
-
-	// The dialog's working copy, the original's editProfileDialog.
-	let status = $state('');
-	let statusDescription = $state('');
-	let pronouns = $state('');
-	let bio = $state('');
-	let bioLinks = $state<string[]>([]);
-	let bannerColor = $state<string | undefined>('');
-	let bannerUrl = $state<string | undefined>('');
-	let bannerType = $state<string | undefined>('');
-	let iconUrl = $state<string | null | undefined>('');
-	let themes = $state<Theme[]>([]);
-	let themeId = $state<string | undefined>('');
-	let themeName = $state('');
-	let themeButtonColor = $state<string | undefined>('');
-	let themeIconColor = $state<string | undefined>('');
-	let themeSubtextColor = $state<string | undefined>('');
-	let backgroundType = $state<string | undefined>('default');
-	let backgroundTextureId = $state<string | undefined>('');
-	let backgroundGradientBottom = $state<string | undefined>('');
-	let backgroundGradientTop = $state<string | undefined>('');
-	let nameplateEffect = $state<string | undefined>('');
-	let profileEffect = $state<string | undefined>('');
-	let iconFrame = $state<string | undefined>('');
-	let languages = $state<string[]>([]);
+	let draft = $state<ProfileDraft>(emptyDraft());
 	let selectedLanguageToAdd = $state('');
 
 	let pickerOpen = $state({ nameplate: false, profile: false, frame: false });
 	let gallery = $state({ open: false, icon: false });
-	let themePrompt = $state({ open: false, value: '', error: '' });
+	let prompting = $state<Prompting | undefined>();
 
 	const path = ownPath;
 	const avatarThumbnail = $derived(data?.currentAvatarThumbnailImageUrl ?? '');
 
 	const statusOptions = $derived([...USER_STATUSES, ...(data?.isModerator ? [OFFLINE_STATUS] : [])]);
-	const selectedStatusOption = $derived(statusOptions.find((o) => o.value === status));
+	const selectedStatusOption = $derived(statusOptions.find((o) => o.value === draft.status));
 	const historyItems = $derived((data?.statusHistory ?? sidebarData.me?.statusHistory ?? []).map((item, i) => ({ no: i + 1, status: item })));
 	const getStatusLabel = (value: string) => statusOptions.find((o) => o.value === value)?.label || value;
 
-	const selectedBannerType = $derived(BANNER_TYPES.some((o) => o.value === bannerType) ? (bannerType as string) : 'color');
-	const selectedProfileBackgroundTextureOption = $derived(profileBackgrounds.find((o) => o.id === backgroundTextureId));
+	const selectedBannerType = $derived(BANNER_TYPES.some((o) => o.value === draft.bannerType) ? (draft.bannerType as string) : 'color');
+	const selectedProfileBackgroundTextureOption = $derived(profileBackgrounds.find((o) => o.id === draft.backgroundTextureId));
 
 	const nameplateEffects = $derived(inventory.filter((item) => item.itemType === 'nameplateEffect'));
 	const profileEffects = $derived(inventory.filter((item) => item.itemType === 'profileEffect'));
 	const iconFrames = $derived(inventory.filter((item) => item.itemType === 'iconFrame'));
 
-	const languageNames = $derived(new Map(languagesOf(languages.map((key) => `language_${key}`)).map((l) => [l.key, l.value])));
-	const currentLanguages = $derived(languages.map((key) => ({ key, value: data?.languageOptions[key] ?? languageNames.get(key) ?? key })));
+	const languageNames = $derived(new Map(languagesOf(draft.languages.map((key) => `language_${key}`)).map((l) => [l.key, l.value])));
+	const currentLanguages = $derived(draft.languages.map((key) => ({ key, value: data?.languageOptions[key] ?? languageNames.get(key) ?? key })));
 	const availableLanguages = $derived(Object.entries(data?.languageOptions ?? {}).map(([key, value]) => ({ key, value })));
-
-	function normalizeColor(value: unknown): string {
-		const hex = String(value ?? '')
-			.trim()
-			.replace(/^#/, '')
-			.toLowerCase();
-		return /^[0-9a-f]{6}$/.test(hex) ? hex : '';
-	}
-
-	function getThemeHexColor(value: unknown): string {
-		const normalized = normalizeColor(value);
-		return normalized ? `#${normalized}` : '#ffffff';
-	}
 
 	// The original's showEditProfileDialog: start from the account, then fill in the self profile.
 	$effect(() => {
 		if (!editProfile.open) return;
 		untrack(() => {
-			const me = sidebarData.me;
 			data = undefined;
 			self = {};
 			inventory = [];
-			status = me?.status ?? '';
-			statusDescription = me?.statusDescription ?? '';
-			pronouns = '';
-			bio = '';
-			bioLinks = [];
-			themes = [];
-			themeId = '';
-			themeName = '';
-			themeButtonColor = '';
-			themeIconColor = '';
-			themeSubtextColor = '';
+			draft = emptyDraft(sidebarData.me);
 			load();
 			api.get<InventoryItem[]>(path('/inventory')).then(
 				(items) => (inventory = items),
@@ -184,124 +111,72 @@
 	async function load() {
 		try {
 			const next = await api.get<EditProfileData>(path('/profile'));
-			const ref = next.profile;
 			data = next;
-			self = ref;
-			iconUrl = next.iconUrl;
-			languages = next.languages;
-			status = ref.status ?? next.status;
-			statusDescription = ref.statusDescription ?? next.statusDescription;
-			pronouns = ref.pronouns ?? next.pronouns;
-			bio = ref.bio ?? '';
-			bioLinks = (ref.bioLinks ?? []).slice();
-			bannerColor = ref.bannerColor;
-			bannerUrl = ref.bannerUrl;
-			bannerType = ref.bannerType || 'color';
-			themes = ref.themes ?? [];
-			themeId = ref.themeId;
-			themeName = themes.find((theme) => theme.id === ref.themeId)?.name ?? '';
-			themeButtonColor = ref.themeButtonColor;
-			themeIconColor = ref.themeIconColor;
-			themeSubtextColor = ref.themeSubtextColor;
-			backgroundType = ref.backgroundType || 'default';
-			backgroundTextureId = ref.backgroundTextureId;
-			backgroundGradientBottom = ref.backgroundGradientBottom;
-			backgroundGradientTop = ref.backgroundGradientTop;
-			nameplateEffect = ref.nameplateEffect;
-			profileEffect = ref.profileEffect;
-			iconFrame = ref.iconFrame;
+			self = next.profile;
+			draft = draftFrom(next);
 		} catch (err) {
 			toastError(err);
 		}
 	}
 
 	function applyPreset(preset: StatusPreset) {
-		status = preset.status;
-		statusDescription = preset.statusDescription;
+		draft.status = preset.status;
+		draft.statusDescription = preset.statusDescription;
 	}
 
 	function handleSavePreset() {
-		const result = statusPresets.add(status, statusDescription);
+		const result = statusPresets.add(draft.status, draft.statusDescription);
 		if (result === 'ok') toast.success(m.dialog_social_status_preset_saved());
 		else if (result === 'exists') toast.info(m.dialog_social_status_preset_exists());
-		else if (result === 'limit') toast.warning(`Maximum ${MAX_PRESETS} presets`);
+		else if (result === 'limit') toast.warning(m.dialog_social_status_preset_limit({ max: MAX_PRESETS }));
 	}
 
-	function handleBannerColorInput(value: string) {
+	/**
+	 * A colour picked for the banner or the gradient: kept only when it is a colour, and the banner
+	 * or background type it belongs to chosen with it, as the original's colour inputs do.
+	 */
+	function setColor(field: ColorField, value: string, implies?: () => void) {
 		const normalized = normalizeColor(value);
 		if (!normalized) return;
-		bannerColor = normalized;
-		bannerType = 'color';
+		draft[field] = normalized;
+		implies?.();
+	}
+
+	/** A theme colour picked: kept as it reads, and the theme saved a moment later. */
+	function setThemeColor(field: 'themeButtonColor' | 'themeIconColor' | 'themeSubtextColor', value: string) {
+		draft[field] = normalizeColor(value);
+		handleThemeInput();
 	}
 
 	function handleBannerTypeChange(value: string) {
 		if (!BANNER_TYPES.some((o) => o.value === value)) return;
-		bannerType = value;
+		draft.bannerType = value;
 	}
 
 	function handleProfileBackgroundTypeChange(value: string) {
 		if (!BACKGROUND_TYPES.some((o) => o.value === value)) return;
-		backgroundType = value;
-		if (value === 'texture' && !profileBackgrounds.some((o) => o.id === backgroundTextureId)) {
-			backgroundTextureId = profileBackgrounds[0]?.id ?? '';
+		draft.backgroundType = value;
+		if (value === 'texture' && !profileBackgrounds.some((o) => o.id === draft.backgroundTextureId)) {
+			draft.backgroundTextureId = profileBackgrounds[0]?.id ?? '';
 		}
 		if (value === 'gradient') {
 			const defaults = data?.profileDefaults;
-			backgroundGradientTop = defaults?.backgroundGradientTop ?? '000000';
-			backgroundGradientBottom = defaults?.backgroundGradientBottom ?? '000000';
+			draft.backgroundGradientTop = defaults?.backgroundGradientTop ?? '000000';
+			draft.backgroundGradientBottom = defaults?.backgroundGradientBottom ?? '000000';
 		}
 	}
 
 	function handleBackgroundTextureChange(value: string) {
 		if (!profileBackgrounds.some((o) => o.id === value)) return;
-		backgroundTextureId = value;
-		backgroundType = 'texture';
-	}
-
-	function handleBackgroundGradientTopColorInput(value: string) {
-		const normalized = normalizeColor(value);
-		if (!normalized) return;
-		backgroundGradientTop = normalized;
-		backgroundType = 'gradient';
-	}
-
-	function handleBackgroundGradientBottomColorInput(value: string) {
-		const normalized = normalizeColor(value);
-		if (!normalized) return;
-		backgroundGradientBottom = normalized;
-		backgroundType = 'gradient';
-	}
-
-	function handleThemeChange(value: string) {
-		themeId = value;
-		const selectedTheme = themes.find((o) => o.id === themeId);
-		if (!selectedTheme) return;
-		themeName = selectedTheme.name;
-		themeButtonColor = normalizeColor(selectedTheme.buttonColor);
-		themeIconColor = normalizeColor(selectedTheme.iconColor);
-		themeSubtextColor = normalizeColor(selectedTheme.subtextColor);
-	}
-
-	function handleThemeButtonColorInput(value: string) {
-		themeButtonColor = normalizeColor(value);
-		handleThemeInput();
-	}
-
-	function handleThemeIconColorInput(value: string) {
-		themeIconColor = normalizeColor(value);
-		handleThemeInput();
-	}
-
-	function handleThemeSubtextColorInput(value: string) {
-		themeSubtextColor = normalizeColor(value);
-		handleThemeInput();
+		draft.backgroundTextureId = value;
+		draft.backgroundType = 'texture';
 	}
 
 	let saveThemeTimer: ReturnType<typeof setTimeout> | undefined;
 	function handleThemeInput() {
-		if (!themeId) return;
-		const selectedTheme = themes.find((o) => o.id === themeId);
-		if (selectedTheme) selectedTheme.name = themeName;
+		if (!draft.themeId) return;
+		const selectedTheme = draft.themes.find((o) => o.id === draft.themeId);
+		if (selectedTheme) selectedTheme.name = draft.themeName;
 		clearTimeout(saveThemeTimer);
 		saveThemeTimer = setTimeout(saveTheme, 300);
 	}
@@ -310,18 +185,18 @@
 		const defaults = data?.profileDefaults;
 		try {
 			const newTheme = await api.post<Theme>(path('/profile/themes'), {
-				name: themeName,
+				name: draft.themeName,
 				buttonColor: defaults?.themeButtonColor ?? '064b5c',
 				iconColor: defaults?.themeIconColor ?? '6ae3f9',
 				subtextColor: defaults?.themeSubtextColor ?? 'a9a9a9'
 			});
 			if (newTheme?.id) {
-				themes.push(newTheme);
-				themeId = newTheme.id;
-				themeName = newTheme.name;
-				themeButtonColor = newTheme.buttonColor ?? '';
-				themeIconColor = newTheme.iconColor ?? '';
-				themeSubtextColor = newTheme.subtextColor ?? '';
+				draft.themes.push(newTheme);
+				draft.themeId = newTheme.id;
+				draft.themeName = newTheme.name;
+				draft.themeButtonColor = newTheme.buttonColor ?? '';
+				draft.themeIconColor = newTheme.iconColor ?? '';
+				draft.themeSubtextColor = newTheme.subtextColor ?? '';
 			}
 		} catch (err) {
 			console.error('Failed to create profile theme:', err);
@@ -329,56 +204,50 @@
 	}
 
 	async function saveTheme() {
-		const id = themeId;
+		const id = draft.themeId;
 		if (!id) return;
-		const payload = { name: themeName, buttonColor: themeButtonColor ?? '', iconColor: themeIconColor ?? '', subtextColor: themeSubtextColor ?? '' };
+		const payload = { name: draft.themeName, buttonColor: draft.themeButtonColor ?? '', iconColor: draft.themeIconColor ?? '', subtextColor: draft.themeSubtextColor ?? '' };
 		try {
 			await api.put(path(`/profile/themes/${encodeURIComponent(id)}`), payload);
-			const index = themes.findIndex((o) => o.id === id);
-			if (index !== -1) themes[index] = { id, ...payload };
+			const index = draft.themes.findIndex((o) => o.id === id);
+			if (index !== -1) draft.themes[index] = { id, ...payload };
 		} catch (err) {
 			console.error('Failed to update profile theme:', err);
 		}
 	}
 
 	async function deleteTheme() {
-		const id = themeId;
+		const id = draft.themeId;
 		if (!id) return;
 		try {
 			await api.delete(path(`/profile/themes/${encodeURIComponent(id)}`));
-			const index = themes.findIndex((o) => o.id === id);
+			const index = draft.themes.findIndex((o) => o.id === id);
 			if (index !== -1) {
-				themes.splice(index, 1);
-				themeId = '';
-				themeName = '';
-				themeButtonColor = '';
-				themeIconColor = '';
-				themeSubtextColor = '';
-				if (themes.length) handleThemeChange(themes[themes.length - 1].id);
+				draft.themes.splice(index, 1);
+				clearTheme(draft);
+				if (draft.themes.length) chooseTheme(draft, draft.themes[draft.themes.length - 1].id);
 			}
 		} catch (err) {
 			console.error('Failed to delete profile theme:', err);
 		}
 	}
 
+	// The original's handleCreateNewTheme: a name of 1 to 12 characters, then a new theme by it.
 	function handleCreateNewTheme() {
-		themePrompt = { open: true, value: '', error: '' };
-	}
-
-	function submitThemePrompt(e: SubmitEvent) {
-		e.preventDefault();
-		if (!/^.{1,12}$/.test(themePrompt.value)) {
-			themePrompt.error = 'Theme name must be between 1 and 12 characters.';
-			return;
-		}
-		const value = themePrompt.value;
-		themePrompt = { open: false, value: '', error: '' };
-		themeId = '';
-		themeName = value;
-		themeButtonColor = '';
-		themeIconColor = '';
-		themeSubtextColor = '';
-		createTheme();
+		prompting = {
+			title: m.dialog_edit_profile_profile_theme(),
+			description: m.dialog_edit_profile_theme_name_description(),
+			value: '',
+			pattern: /^.{1,12}$/,
+			confirmText: m.dialog_group_gallery_create(),
+			errorMessage: m.dialog_edit_profile_theme_name_invalid(),
+			run: async (value) => {
+				prompting = undefined;
+				clearTheme(draft);
+				draft.themeName = value;
+				await createTheme();
+			}
+		};
 	}
 
 	function showGallerySelectDialog() {
@@ -391,15 +260,15 @@
 
 	function handleGalleryImageSelect({ imageUrl }: { imageUrl: string }) {
 		if (gallery.icon) {
-			iconUrl = imageUrl;
+			draft.iconUrl = imageUrl;
 			return;
 		}
 		if (!imageUrl) {
-			bannerType = 'color';
-			bannerUrl = '';
+			draft.bannerType = 'color';
+			draft.bannerUrl = '';
 			return;
 		}
-		bannerUrl = imageUrl;
+		draft.bannerUrl = imageUrl;
 	}
 
 	function handleAddUserLanguage(language: string) {
@@ -411,7 +280,7 @@
 		if (!language) return;
 		loading = true;
 		try {
-			languages = add
+			draft.languages = add
 				? await api.post<string[]>(path('/profile/languages'), { language })
 				: await api.delete<string[]>(path(`/profile/languages/${encodeURIComponent(language)}`));
 		} catch (err) {
@@ -421,53 +290,17 @@
 		}
 	}
 
-	function arraysMatch(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
-		if (!a || !b || a.length !== b.length) return false;
-		return a.every((value, i) => value === b[i]);
-	}
-
 	async function saveProfile() {
 		if (loading || !data) return;
-		const current = data;
-
-		const userPayload: { status?: string; statusDescription?: string; pronouns?: string } = {};
-		if (status !== current.status) userPayload.status = status;
-		if (statusDescription !== current.statusDescription) userPayload.statusDescription = statusDescription;
-		if (pronouns !== current.pronouns) userPayload.pronouns = pronouns;
-
-		const profilePayload: Record<string, unknown> = {};
-		if (bio !== self.bio) profilePayload.bio = bio;
-		if (!arraysMatch(bioLinks, self.bioLinks)) profilePayload.bioLinks = bioLinks;
-		if (bannerColor !== self.bannerColor) profilePayload.bannerColor = bannerColor;
-		if (bannerUrl !== self.bannerUrl) profilePayload.bannerCustomUrl = bannerUrl;
-		if (bannerType !== self.bannerType) {
-			profilePayload.bannerType = bannerType;
-			if (bannerType === 'avatarBanner') {
-				delete profilePayload.bannerCustomUrl;
-				delete profilePayload.bannerColor;
-			}
-			if (bannerType === 'color') delete profilePayload.bannerCustomUrl;
-			if (bannerType === 'customImage') delete profilePayload.bannerColor;
-		}
-		if (iconUrl !== self.iconUrl) profilePayload.userIcon = iconUrl;
-		if (themeId !== self.themeId) profilePayload.themeId = themeId;
-		if (backgroundType !== self.backgroundType) profilePayload.backgroundType = backgroundType;
-		if (backgroundTextureId !== self.backgroundTextureId) profilePayload.backgroundTextureId = backgroundTextureId;
-		if (backgroundGradientBottom !== self.backgroundGradientBottom) profilePayload.backgroundGradientBottom = backgroundGradientBottom;
-		if (backgroundGradientTop !== self.backgroundGradientTop) profilePayload.backgroundGradientTop = backgroundGradientTop;
-		if (nameplateEffect !== self.nameplateEffect) profilePayload.nameplateEffect = nameplateEffect;
-		if (profileEffect !== self.profileEffect) profilePayload.profileEffect = profileEffect;
-		if (iconFrame !== self.iconFrame) profilePayload.iconFrame = iconFrame;
-		// JSON leaves out what is undefined, as the original's request did.
-		for (const key of Object.keys(profilePayload)) if (profilePayload[key] === undefined) delete profilePayload[key];
-
+		const user = userPatch(data, draft);
+		const profile = profilePatch(self, draft);
 		loading = true;
 		try {
-			if (Object.keys(profilePayload).length) await api.put(path('/profile'), profilePayload);
-			if (Object.keys(userPayload).length) sidebarData.me = await api.put<Me>(path('/me'), userPayload);
+			if (Object.keys(profile).length) await api.put(path('/profile'), profile);
+			if (Object.keys(user).length) sidebarData.me = await api.put<Me>(path('/me'), user);
 			editProfile.open = false;
 			editProfile.notifySaved();
-			toast.success('Profile updated');
+			toast.success(m.dialog_edit_profile_updated());
 		} catch (err) {
 			toastError(err);
 		} finally {
@@ -554,7 +387,7 @@
 				<h3 class="text-sm font-semibold">{m.dialog_social_status_header()}</h3>
 
 				<div class="flex min-w-0 items-center gap-2">
-					<Select.Root type="single" value={status} disabled={loading} onValueChange={(value) => (status = String(value))}>
+					<Select.Root type="single" value={draft.status} disabled={loading} onValueChange={(value) => (draft.status = String(value))}>
 						<Select.Trigger size="sm" class="w-42 shrink-0">
 							{#if selectedStatusOption}
 								<span class="inline-flex items-center gap-2">
@@ -576,10 +409,10 @@
 					</Select.Root>
 
 					<InputGroup.Root class="min-w-0 flex-1 flex-nowrap">
-						<InputGroup.Input bind:value={statusDescription} placeholder={m.dialog_social_status_status_placeholder()} maxlength={32} />
-						{#if statusDescription.length > 0}
+						<InputGroup.Input bind:value={draft.statusDescription} placeholder={m.dialog_social_status_status_placeholder()} maxlength={32} />
+						{#if draft.statusDescription.length > 0}
 							<InputGroup.Addon align="inline-end">
-								<InputGroup.Button size="icon-xs" aria-label={m.dialog_gallery_icons_clear()} onclick={() => (statusDescription = '')}>
+								<InputGroup.Button size="icon-xs" aria-label={m.dialog_gallery_icons_clear()} onclick={() => (draft.statusDescription = '')}>
 									<X class="size-3.5" />
 									<span class="sr-only">{m.dialog_gallery_icons_clear()}</span>
 								</InputGroup.Button>
@@ -599,7 +432,7 @@
 								<DropdownMenu.Item disabled>{m.dialog_social_status_history()}</DropdownMenu.Item>
 							{/if}
 							{#each historyItems as item (item.no)}
-								<DropdownMenu.Item onSelect={() => (statusDescription = item.status)}>{item.status}</DropdownMenu.Item>
+								<DropdownMenu.Item onSelect={() => (draft.statusDescription = item.status)}>{item.status}</DropdownMenu.Item>
 							{/each}
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
@@ -644,9 +477,9 @@
 				<h3 class="text-sm font-semibold">{m.dialog_edit_profile_icon()}</h3>
 
 				<div class="flex items-center gap-2">
-					<img src={imageSrc(iconUrl || avatarThumbnail)} class="inline-block aspect-square h-16 rounded-md object-cover" alt="Icon" loading="lazy" />
-					{#if iconUrl !== avatarThumbnail}
-						<Button size="sm" variant="outline" disabled={loading} onclick={() => (iconUrl = '')} aria-label={m.dialog_world_actions_delete()}>
+					<img src={imageSrc(draft.iconUrl || avatarThumbnail)} class="inline-block aspect-square h-16 rounded-md object-cover" alt="Icon" loading="lazy" />
+					{#if draft.iconUrl !== avatarThumbnail}
+						<Button size="sm" variant="outline" disabled={loading} onclick={() => (draft.iconUrl = '')} aria-label={m.dialog_world_actions_delete()}>
 							<X class="size-4" />
 						</Button>
 					{/if}
@@ -668,7 +501,7 @@
 
 				{#if selectedBannerType === 'color'}
 					<div class="flex items-center gap-2">
-						<ColorPickerButton value={getThemeHexColor(bannerColor)} disabled={loading} onchange={handleBannerColorInput} />
+						<ColorPickerButton value={themeHexColor(draft.bannerColor)} disabled={loading} onchange={(v) => setColor('bannerColor', v, () => (draft.bannerType = 'color'))} />
 					</div>
 				{:else if selectedBannerType === 'avatarBanner'}
 					<div>
@@ -678,9 +511,9 @@
 				{:else if selectedBannerType === 'customImage'}
 					<div>
 						<div class="mt-2 flex items-center gap-2">
-							{#if bannerUrl}
+							{#if draft.bannerUrl}
 								<!-- svelte-ignore a11y_img_redundant_alt -->
-								<img src={imageSrc(bannerUrl)} class="inline-block aspect-17/6 h-16 rounded-md object-cover" alt="Custom Image" />
+								<img src={imageSrc(draft.bannerUrl)} class="inline-block aspect-17/6 h-16 rounded-md object-cover" alt="Custom Image" />
 							{/if}
 							<Button size="sm" variant="outline" onclick={showGallerySelectDialog}>{m.dialog_gallery_select_header()}</Button>
 						</div>
@@ -691,10 +524,10 @@
 			<section class="space-y-3">
 				<h3 class="text-sm font-semibold">{m.dialog_user_pronouns()}</h3>
 				<InputGroup.Root class="flex-nowrap">
-					<InputGroup.Textarea bind:value={pronouns} maxlength={32} rows={1} class="min-h-0 py-2" placeholder={m.dialog_pronouns_pronouns_placeholder()} />
+					<InputGroup.Textarea bind:value={draft.pronouns} maxlength={32} rows={1} class="min-h-0 py-2" placeholder={m.dialog_pronouns_pronouns_placeholder()} />
 					<InputGroup.Addon align="block-end">
 						<InputGroup.Text class="gap-1 text-xs tabular-nums">
-							<span>{pronouns.length}</span>
+							<span>{draft.pronouns.length}</span>
 							<span class="text-muted-foreground/70">/ 32</span>
 						</InputGroup.Text>
 					</InputGroup.Addon>
@@ -705,16 +538,16 @@
 				<h3 class="text-sm font-semibold">{m.dialog_bio_header()}</h3>
 
 				<InputGroup.Root class="flex-nowrap">
-					<InputGroup.Textarea bind:value={bio} maxlength={512} rows={5} placeholder={m.dialog_bio_bio_placeholder()} />
+					<InputGroup.Textarea bind:value={draft.bio} maxlength={512} rows={5} placeholder={m.dialog_bio_bio_placeholder()} />
 					<InputGroup.Addon align="block-end">
 						<InputGroup.Text class="gap-1 text-xs tabular-nums">
-							<span>{bio.length}</span>
+							<span>{draft.bio.length}</span>
 							<span class="text-muted-foreground/70">/ 512</span>
 						</InputGroup.Text>
 					</InputGroup.Addon>
 				</InputGroup.Root>
 
-				{#each bioLinks as link, index (index)}
+				{#each draft.bioLinks as link, index (index)}
 					<InputGroup.Root class="h-8 flex-nowrap">
 						<InputGroup.Addon align="inline-start">
 							{#if link}
@@ -723,16 +556,16 @@
 								<div style="width: 16px; height: 16px"></div>
 							{/if}
 						</InputGroup.Addon>
-						<InputGroup.Input bind:value={bioLinks[index]} maxlength={1000} />
+						<InputGroup.Input bind:value={draft.bioLinks[index]} maxlength={1000} />
 						<InputGroup.Addon align="inline-end">
-							<Button variant="ghost" size="icon-sm" onclick={() => bioLinks.splice(index, 1)} aria-label={m.dialog_world_actions_delete()}>
+							<Button variant="ghost" size="icon-sm" onclick={() => draft.bioLinks.splice(index, 1)} aria-label={m.dialog_world_actions_delete()}>
 								<Trash2 class="size-4" />
 							</Button>
 						</InputGroup.Addon>
 					</InputGroup.Root>
 				{/each}
 
-				<Button variant="outline" disabled={bioLinks.length >= 3 || loading} size="sm" onclick={() => bioLinks.push('')}>{m.dialog_bio_add_link()}</Button>
+				<Button variant="outline" disabled={draft.bioLinks.length >= 3 || loading} size="sm" onclick={() => draft.bioLinks.push('')}>{m.dialog_bio_add_link()}</Button>
 			</section>
 
 			<section class="space-y-3">
@@ -771,18 +604,18 @@
 			<section class="space-y-3">
 				<h3 class="text-sm font-semibold">{m.dialog_edit_profile_profile_theme()}</h3>
 				<div class="flex items-center gap-2">
-					<Select.Root type="single" value={themeId ?? ''} disabled={loading} onValueChange={handleThemeChange}>
+					<Select.Root type="single" value={draft.themeId ?? ''} disabled={loading} onValueChange={(id) => chooseTheme(draft, id)}>
 						<Select.Trigger size="sm" class="w-42">
-							{#if themeName}{themeName}{:else}<span class="text-muted-foreground">{m.dialog_edit_profile_theme_name_placeholder()}</span>{/if}
+							{#if draft.themeName}{draft.themeName}{:else}<span class="text-muted-foreground">{m.dialog_edit_profile_theme_name_placeholder()}</span>{/if}
 						</Select.Trigger>
 						<Select.Content>
-							{#each themes as option (option.id)}
+							{#each draft.themes as option (option.id)}
 								<Select.Item value={option.id} label={option.name}>
 									<div class="flex w-full items-center justify-between gap-3">
 										<span class="inline-flex shrink-0 items-center gap-1">
-											<span class="size-3 rounded-sm border" style:background-color={getThemeHexColor(option.buttonColor)} title="Button color"></span>
-											<span class="size-3 rounded-sm border" style:background-color={getThemeHexColor(option.iconColor)} title="Icon color"></span>
-											<span class="size-3 rounded-sm border" style:background-color={getThemeHexColor(option.subtextColor)} title="Subtext color"></span>
+											<span class="size-3 rounded-sm border" style:background-color={themeHexColor(option.buttonColor)} title="Button color"></span>
+											<span class="size-3 rounded-sm border" style:background-color={themeHexColor(option.iconColor)} title="Icon color"></span>
+											<span class="size-3 rounded-sm border" style:background-color={themeHexColor(option.subtextColor)} title="Subtext color"></span>
 										</span>
 										<span class="truncate">{option.name}</span>
 									</div>
@@ -792,24 +625,24 @@
 					</Select.Root>
 
 					<Button size="sm" variant="outline" disabled={loading} onclick={handleCreateNewTheme}>{m.dialog_edit_profile_create_theme()}</Button>
-					<Button size="sm" variant="outline" disabled={loading || !themeId} onclick={deleteTheme}>{m.dialog_edit_profile_delete_theme()}</Button>
+					<Button size="sm" variant="outline" disabled={loading || !draft.themeId} onclick={deleteTheme}>{m.dialog_edit_profile_delete_theme()}</Button>
 				</div>
 
 				<InputGroup.Root class="mb-1 min-w-0 flex-1 flex-nowrap">
-					<InputGroup.Input bind:value={themeName} oninput={handleThemeInput} maxlength={12} placeholder={m.dialog_edit_profile_theme_name_placeholder()} />
+					<InputGroup.Input bind:value={draft.themeName} oninput={handleThemeInput} maxlength={12} placeholder={m.dialog_edit_profile_theme_name_placeholder()} />
 				</InputGroup.Root>
 				<div class="flex gap-2">
-					{@render colorField('Button', getThemeHexColor(themeButtonColor), handleThemeButtonColorInput)}
-					{@render colorField('Icon', getThemeHexColor(themeIconColor), handleThemeIconColorInput)}
-					{@render colorField('Subtext', getThemeHexColor(themeSubtextColor), handleThemeSubtextColorInput)}
+					{@render colorField(m.dialog_edit_profile_button(), themeHexColor(draft.themeButtonColor), (v) => setThemeColor('themeButtonColor', v))}
+					{@render colorField(m.dialog_edit_profile_icon(), themeHexColor(draft.themeIconColor), (v) => setThemeColor('themeIconColor', v))}
+					{@render colorField(m.dialog_edit_profile_subtext(), themeHexColor(draft.themeSubtextColor), (v) => setThemeColor('themeSubtextColor', v))}
 				</div>
 			</section>
 
 			<section class="space-y-3">
 				<h3 class="text-sm font-semibold">{m.dialog_edit_profile_profile_background()}</h3>
 				<div class="flex items-center gap-2">
-					<Select.Root type="single" value={backgroundType ?? ''} disabled={loading} onValueChange={handleProfileBackgroundTypeChange}>
-						<Select.Trigger size="sm" class="w-42">{BACKGROUND_TYPES.find((o) => o.value === backgroundType)?.label ?? ''}</Select.Trigger>
+					<Select.Root type="single" value={draft.backgroundType ?? ''} disabled={loading} onValueChange={handleProfileBackgroundTypeChange}>
+						<Select.Trigger size="sm" class="w-42">{BACKGROUND_TYPES.find((o) => o.value === draft.backgroundType)?.label ?? ''}</Select.Trigger>
 						<Select.Content>
 							{#each BACKGROUND_TYPES as option (option.value)}
 								<Select.Item value={option.value} label={option.label} />
@@ -818,16 +651,16 @@
 					</Select.Root>
 				</div>
 
-				{#if backgroundType === 'gradient'}
+				{#if draft.backgroundType === 'gradient'}
 					<div class="flex gap-2">
-						{@render colorField('Gradient Top', getThemeHexColor(backgroundGradientTop), handleBackgroundGradientTopColorInput)}
-						{@render colorField('Gradient Bottom', getThemeHexColor(backgroundGradientBottom), handleBackgroundGradientBottomColorInput)}
+						{@render colorField(m.dialog_edit_profile_gradient_top(), themeHexColor(draft.backgroundGradientTop), (v) => setColor('backgroundGradientTop', v, () => (draft.backgroundType = 'gradient')))}
+						{@render colorField(m.dialog_edit_profile_gradient_bottom(), themeHexColor(draft.backgroundGradientBottom), (v) => setColor('backgroundGradientBottom', v, () => (draft.backgroundType = 'gradient')))}
 					</div>
 				{/if}
 
-				{#if backgroundType === 'texture'}
+				{#if draft.backgroundType === 'texture'}
 					<div class="space-y-2">
-						<Select.Root type="single" value={backgroundTextureId ?? ''} disabled={loading} onValueChange={handleBackgroundTextureChange}>
+						<Select.Root type="single" value={draft.backgroundTextureId ?? ''} disabled={loading} onValueChange={handleBackgroundTextureChange}>
 							<Select.Trigger size="sm" class="h-14! w-80">
 								{#if selectedProfileBackgroundTextureOption}
 									<span class="inline-flex min-w-0 items-center gap-2">
@@ -853,9 +686,9 @@
 				{/if}
 			</section>
 
-			{@render effectPicker('Nameplate Effect', nameplateEffects, nameplateEffect, 'nameplate', (id) => (nameplateEffect = id))}
-			{@render effectPicker('Profile Effect', profileEffects, profileEffect, 'profile', (id) => (profileEffect = id))}
-			{@render effectPicker('Icon Frame', iconFrames, iconFrame, 'frame', (id) => (iconFrame = id))}
+			{@render effectPicker(m.dialog_edit_profile_nameplate_effect(), nameplateEffects, draft.nameplateEffect, 'nameplate', (id) => (draft.nameplateEffect = id))}
+			{@render effectPicker(m.dialog_edit_profile_profile_effect(), profileEffects, draft.profileEffect, 'profile', (id) => (draft.profileEffect = id))}
+			{@render effectPicker(m.dialog_edit_profile_icon_frame(), iconFrames, draft.iconFrame, 'frame', (id) => (draft.iconFrame = id))}
 		</div>
 
 		<Dialog.Footer class="px-6 py-4">
@@ -867,19 +700,4 @@
 
 <GallerySelectDialog bind:open={gallery.open} icon={gallery.icon} onselect={handleGalleryImageSelect} />
 
-<Dialog.Root bind:open={themePrompt.open}>
-	<Dialog.Content showCloseButton={false} class="bg-background">
-		<form onsubmit={submitThemePrompt}>
-			<Dialog.Header class="mb-5">
-				<Dialog.Title>{m.dialog_edit_profile_profile_theme()}</Dialog.Title>
-				<Dialog.Description>Enter a theme name (1-12 characters).</Dialog.Description>
-			</Dialog.Header>
-			<Input bind:value={themePrompt.value} aria-invalid={!!themePrompt.error} />
-			{#if themePrompt.error}<p class="mt-2 text-sm text-destructive">{themePrompt.error}</p>{/if}
-			<Dialog.Footer class="mt-5">
-				<Button type="button" variant="outline" onclick={() => (themePrompt.open = false)}>{m.dialog_alertdialog_cancel()}</Button>
-				<Button type="submit">{m.dialog_group_gallery_create()}</Button>
-			</Dialog.Footer>
-		</form>
-	</Dialog.Content>
-</Dialog.Root>
+<ActionDialogs bind:prompting />
