@@ -99,6 +99,7 @@ export type GroupMemberUser = {
 	displayName: string;
 	thumbnailUrl?: string | null;
 	iconUrl?: string | null;
+	userIcon?: string | null;
 	profilePicOverride?: string | null;
 	currentAvatarThumbnailImageUrl?: string | null;
 	currentAvatarImageUrl?: string | null;

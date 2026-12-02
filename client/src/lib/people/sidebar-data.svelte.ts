@@ -1,9 +1,8 @@
-import { loadFriendGroups } from '#lib/people/friend-groups.js';
+import { loadFriendGroups, type FriendGroup } from '#lib/people/friend-groups.js';
 import { isRealInstance } from '#lib/instances/location.js';
 import { accountPath, api } from '#lib/api/client.js';
 import type { Friend } from '#lib/api/types.js';
 import type { ServerEvent } from '#lib/gen/vrcx_live_pb.js';
-import type { FriendGroup } from '#lib/components/sidebar/sidebar-utils.js';
 import { debounce } from '#lib/helpers/debounce.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { planSidebarEvent, type SidebarPlan } from '#lib/people/sidebar-events.js';

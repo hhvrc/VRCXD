@@ -32,7 +32,7 @@
 	import { api, ApiError } from '#lib/api/client.js';
 	import { userHref } from '#lib/api/links.js';
 	import { formatDateFilter, timeToText } from '#lib/helpers/format.js';
-	import { buildGameLogSessions, isGroup, searchSessions, type GameLogRow, type GroupMember, type SessionEvent, type SessionSegment } from '#lib/activity/game-log-sessions.js';
+	import { buildGameLogSessions, isGroup, searchSessions, type GameLogRow, type SessionMember, type SessionEvent, type SessionSegment } from '#lib/activity/game-log-sessions.js';
 	import { desktop } from '#lib/instances/instance-launch.svelte.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
@@ -253,7 +253,7 @@
 	});
 </script>
 
-{#snippet friendMark(member: GroupMember)}
+{#snippet friendMark(member: SessionMember)}
 	{#if member.isFriend}<span class="ml-1">{member.isFavorite ? '⭐' : '💚'}</span>{/if}
 {/snippet}
 
@@ -265,7 +265,7 @@
 	<div class="min-w-28 shrink-0"><Badge variant="outline" class="justify-center text-muted-foreground">{label}</Badge></div>
 {/snippet}
 
-{#snippet userName(member: GroupMember)}
+{#snippet userName(member: SessionMember)}
 	{#if member.userId}<a class="cursor-pointer" href={userHref(member.userId)}>{member.displayName}</a>{:else}<button type="button" class="cursor-pointer" onclick={() => lookupUser(member)}>{member.displayName}</button>{/if}
 {/snippet}
 

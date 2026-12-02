@@ -6,7 +6,7 @@ import { userDialog } from '#lib/people/user-dialog.svelte.js';
 import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { formatDateFilter } from '#lib/helpers/format.js';
-import { hasPermission, mergeGroupMemberSearchResults } from '#lib/groups/group-dialog.svelte.js';
+import { hasPermission, mergeGroupMemberSearchResults, type GroupMemberUser, type GroupRole } from '#lib/groups/group-dialog.svelte.js';
 import { MemberLoadAll } from '#lib/groups/member-load-all.svelte.js';
 
 // The original's group member moderation state (groupStore.groupMemberModeration with
@@ -14,16 +14,8 @@ import { MemberLoadAll } from '#lib/groups/member-load-all.svelte.js';
 // the component, as the original's store does, so going to a user from a table and back along the
 // crumbs finds the tables and the selection as they were.
 
-export type ModUser = {
-	id: string;
-	displayName: string;
-	thumbnailUrl?: string | null;
-	iconUrl?: string | null;
-	userIcon?: string | null;
-	profilePicOverride?: string | null;
-	currentAvatarThumbnailImageUrl?: string | null;
-	currentAvatarImageUrl?: string | null;
-};
+/** The user inside a member row: the same shape the group pop-up's members carry. */
+export type ModUser = GroupMemberUser;
 
 export type ModMember = {
 	id?: string;
@@ -40,7 +32,7 @@ export type ModMember = {
 	user?: ModUser | null;
 };
 
-export type ModRole = { id: string; name: string; defaultRole?: boolean };
+export type ModRole = Pick<GroupRole, 'id' | 'name' | 'defaultRole'>;
 
 export type ModGroup = {
 	id: string;

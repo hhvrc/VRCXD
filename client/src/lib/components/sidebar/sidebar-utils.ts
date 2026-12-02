@@ -30,5 +30,4 @@ export function userColour(friend: Friend, dark: boolean): string {
 	return nameColour(friend, dark);
 }
 
-export type FriendGroup = { key: string; name: string; members: Set<string> };
 export type SidebarFriend = Friend;
