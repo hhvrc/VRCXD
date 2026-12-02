@@ -3,7 +3,7 @@
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import Pause from '@lucide/svelte/icons/pause';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import ClearableInput from '#lib/components/group-moderation/clearable-input.svelte';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import MemberTable from '#lib/components/group-moderation/member-table.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';

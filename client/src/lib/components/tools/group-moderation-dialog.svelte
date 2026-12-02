@@ -5,7 +5,7 @@
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import Users from '@lucide/svelte/icons/users';
 	import { untrack } from 'svelte';
-	import ClearableInput from '#lib/components/group-moderation/clearable-input.svelte';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';

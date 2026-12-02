@@ -11,7 +11,7 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCcw from '@lucide/svelte/icons/refresh-ccw';
 	import Tag from '@lucide/svelte/icons/tag';
-	import ClearableInput from '#lib/components/group-moderation/clearable-input.svelte';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';

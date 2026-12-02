@@ -3,11 +3,10 @@
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
-	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api } from '#lib/api/client.js';
@@ -141,14 +140,7 @@
 			<p class="mt-2 ml-2 text-xs text-muted-foreground">{m.view_tools_login()}</p>
 		{:else}
 			<div class="my-2 flex shrink-0 items-center justify-end gap-2">
-				<div class="relative w-[200px]">
-					<Input bind:value={searchText} placeholder={m.view_tools_marketplace_search_placeholder()} class="h-8 pr-8" />
-					{#if searchText}
-						<button type="button" aria-label={m.view_favorite_clear()} class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground" onclick={() => (searchText = '')}>
-							<X class="size-4" />
-						</button>
-					{/if}
-				</div>
+				<ClearableInput class="w-[200px]" bind:value={searchText} placeholder={m.view_tools_marketplace_search_placeholder()} />
 				{#if credits !== null}<span class="text-sm text-muted-foreground">{m.view_tools_marketplace_credits({ credits: commaNumber(credits) })}</span>{/if}
 				<RefreshButton label={m.view_tools_marketplace_refresh_tooltip()} hint="tooltip" {loading} onclick={loadStore} />
 			</div>

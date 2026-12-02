@@ -4,7 +4,7 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import GroupPostMeta from '#lib/components/group/group-post-meta.svelte';
-	import ClearableInput from '#lib/components/group-moderation/clearable-input.svelte';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';

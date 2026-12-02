@@ -8,7 +8,7 @@
 	import Info from '@lucide/svelte/icons/info';
 	import X from '@lucide/svelte/icons/x';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
-	import ClearableInput from '#lib/components/group-moderation/clearable-input.svelte';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';

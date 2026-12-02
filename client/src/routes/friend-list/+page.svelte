@@ -5,7 +5,6 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
-	import X from '@lucide/svelte/icons/x';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import UserMinus from '@lucide/svelte/icons/user-minus';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
@@ -17,7 +16,7 @@
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
@@ -363,14 +362,7 @@
 						<div class="mr-2 flex flex-none items-center">
 							<FavoritesOnlyToggle pressed={vipOnly} onPressedChange={(value) => (vipOnly = value)} />
 							<MultiSelect class="mx-2 w-37.5" values={filters} options={FILTERS} placeholder={m.view_my_avatars_filter()} onchange={(value) => (filters = value)} />
-							<div class="relative w-62.5">
-								<Input class="h-8 pr-8" placeholder={m.view_favorite_worlds_search()} bind:value={search} oninput={scheduleSearch} onkeydown={(event: KeyboardEvent) => event.key === 'Enter' && applySearch()} />
-								{#if search}
-									<button type="button" aria-label={m.view_favorite_clear()} class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground" onclick={() => { search = ''; applySearch(); }}>
-										<X class="size-4" />
-									</button>
-								{/if}
-							</div>
+							<ClearableInput class="w-62.5" placeholder={m.view_favorite_worlds_search()} bind:value={search} oninput={scheduleSearch} onclear={applySearch} onenter={applySearch} />
 						</div>
 						<div class="flex items-center">
 							{#if notice}<span class="mr-2 text-xs text-muted-foreground">{notice}</span>{/if}

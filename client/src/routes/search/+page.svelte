@@ -17,13 +17,13 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import Users from '@lucide/svelte/icons/users';
-	import X from '@lucide/svelte/icons/x';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
@@ -406,19 +406,7 @@
 					<Tabs.Trigger value="marketplace">{m.view_search_marketplace_header()}</Tabs.Trigger>
 				</Tabs.List>
 				<div class="flex min-w-0 flex-1 items-center">
-					<div class="relative flex-1">
-						<Input
-							bind:value={text}
-							placeholder={tab === 'avatar' ? 'Type at least 3 characters' : 'Search'}
-							class="pr-8"
-							onkeyup={(event: KeyboardEvent) => event.key === 'Enter' && search()}
-						/>
-						{#if text}
-							<button type="button" aria-label={m.view_favorite_clear()} class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground" onclick={() => (text = '')}>
-								<X class="size-4" />
-							</button>
-						{/if}
-					</div>
+					<ClearableInput class="flex-1" bind:value={text} placeholder={tab === 'avatar' ? 'Type at least 3 characters' : 'Search'} onenter={search} />
 					<Tooltip.Root>
 						<Tooltip.Trigger>
 							{#snippet child({ props })}
