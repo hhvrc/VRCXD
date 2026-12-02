@@ -96,8 +96,8 @@ public sealed class ActivityTools(McpAccountResolver accounts, McpUserResolver r
         foreach (var name in (users ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var one = await resolver.ResolveAsync(who.Id, name, "users", cancellationToken);
-            if (one.NeedsDisambiguation is { } unclear) return new McpAggregate<BestTimeResult>(who, null, NeedsDisambiguation: unclear);
-            chosen.Add(one.User!);
+            if (one is not McpUserResolution.Found(var resolved)) return new McpAggregate<BestTimeResult>(who, null, NeedsDisambiguation: ((McpUserResolution.Unclear)one).Choices);
+            chosen.Add(resolved);
         }
         var result = await activity.BestTimeAsync(who.Id, window, chosen.Select(c => c.UserId).ToList(), cancellationToken);
         return new McpAggregate<BestTimeResult>(who, result, ResolvedUsers: chosen.Count > 0 ? chosen : null);
@@ -121,7 +121,7 @@ public sealed class ActivityTools(McpAccountResolver accounts, McpUserResolver r
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var window = McpArgs.Window(activity, timeWindow, from, to, utcOffsetMinutes);
         var target = await resolver.ResolveAsync(who.Id, user, "user", cancellationToken);
-        if (target.User is not { } found) return new McpAggregate<FriendPatternResult>(who, null, NeedsDisambiguation: target.NeedsDisambiguation);
+        if (target is not McpUserResolution.Found(var found)) return new McpAggregate<FriendPatternResult>(who, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
         return new McpAggregate<FriendPatternResult>(who, await activity.FriendPatternAsync(who.Id, window, found.UserId, cancellationToken), found);
     }
 
@@ -235,8 +235,8 @@ public sealed class ActivityTools(McpAccountResolver accounts, McpUserResolver r
         if (!string.IsNullOrWhiteSpace(user))
         {
             var target = await resolver.ResolveAsync(who.Id, user, "user", cancellationToken);
-            if (target.User is null) return new McpAggregate<FriendChangesResult>(who, null, NeedsDisambiguation: target.NeedsDisambiguation);
-            found = target.User;
+            if (target is not McpUserResolution.Found(var resolved)) return new McpAggregate<FriendChangesResult>(who, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
+            found = resolved;
         }
         return new McpAggregate<FriendChangesResult>(who, await activity.FriendChangesAsync(who.Id, window, found?.UserId, limit, cancellationToken), found);
     }
@@ -271,8 +271,8 @@ public sealed class ActivityTools(McpAccountResolver accounts, McpUserResolver r
         if (!string.IsNullOrWhiteSpace(withUser))
         {
             var target = await resolver.ResolveAsync(who.Id, withUser, "withUser", cancellationToken);
-            if (target.User is null) return new McpAggregate<RecallResult>(who, null, NeedsDisambiguation: target.NeedsDisambiguation);
-            with = target.User;
+            if (target is not McpUserResolution.Found(var resolved)) return new McpAggregate<RecallResult>(who, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
+            with = resolved;
         }
         return new McpAggregate<RecallResult>(who, await activity.RecallAsync(who.Id, window, name, world, with?.UserId, limit, cancellationToken), with);
     }
@@ -297,7 +297,7 @@ public sealed class ActivityTools(McpAccountResolver accounts, McpUserResolver r
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var window = McpArgs.Window(activity, timeWindow, from, to, utcOffsetMinutes, "all");
         var target = await resolver.ResolveAsync(who.Id, user, "user", cancellationToken);
-        if (target.User is not { } found) return new McpAggregate<CompanionsResult>(who, null, NeedsDisambiguation: target.NeedsDisambiguation);
+        if (target is not McpUserResolution.Found(var found)) return new McpAggregate<CompanionsResult>(who, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
         return new McpAggregate<CompanionsResult>(who, await activity.CompanionsAsync(who.Id, window, found.UserId, limit, cancellationToken), found);
     }
 

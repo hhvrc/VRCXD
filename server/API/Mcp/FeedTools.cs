@@ -81,8 +81,8 @@ public sealed class FeedTools(McpAccountResolver accounts, McpUserResolver resol
         if (!string.IsNullOrWhiteSpace(user))
         {
             var target = await resolver.ResolveAsync(who.Id, user, "user", cancellationToken);
-            if (target.User is null) return new McpFeedPage(who, [], offset, false, null, null, NeedsDisambiguation: target.NeedsDisambiguation);
-            only = target.User;
+            if (target is not McpUserResolution.Found(var resolved)) return new McpFeedPage(who, [], offset, false, null, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
+            only = resolved;
         }
         var typeList = (types ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(t => FeedService.AllTypes.FirstOrDefault(a => string.Equals(a, t, StringComparison.OrdinalIgnoreCase)))

@@ -91,7 +91,7 @@ public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resol
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var target = await resolver.ResolveAsync(who.Id, userId, "userId", cancellationToken);
-        if (target.User is not { } resolved) return McpUser.Unclear(who, target.NeedsDisambiguation!);
+        if (target is not McpUserResolution.Found(var resolved)) return McpUser.Unclear(who, ((McpUserResolution.Unclear)target).Choices);
         var id = resolved.UserId;
         var stored = await users.StoredAsync(who.Id, id, cancellationToken)
             ?? throw new McpException($"This server has never seen {id}. Use find_user to search the stored users by name.");
@@ -131,7 +131,7 @@ public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resol
         // The history itself belongs to no account, so a usr_ id needs none; only a name does.
         var byName = !(userId ?? "").TrimStart().StartsWith("usr_", StringComparison.Ordinal);
         var target = await resolver.ResolveAsync(byName ? (await accounts.ResolveAsync(account, cancellationToken)).Id : null, userId, "userId", cancellationToken);
-        if (target.User is not { } resolved) return new McpUserHistory(null, null, [], false, null, NeedsDisambiguation: target.NeedsDisambiguation);
+        if (target is not McpUserResolution.Found(var resolved)) return new McpUserHistory(null, null, [], false, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
         var id = resolved.UserId;
         var displayName = resolved.DisplayName;
         var wanted = (kinds ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);

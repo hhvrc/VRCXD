@@ -95,7 +95,7 @@ public sealed class FriendTools(McpAccountResolver accounts, McpUserResolver res
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var target = await resolver.ResolveAsync(who.Id, userId, "userId", cancellationToken);
-        if (target.User is not { } resolved) return new McpMutualFriends(who, null, null, false, null, false, false, null, NeedsDisambiguation: target.NeedsDisambiguation);
+        if (target is not McpUserResolution.Found(var resolved)) return new McpMutualFriends(who, null, null, false, null, false, false, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
         var id = resolved.UserId;
         var graph = await mutuals.GetSnapshotAsync(who.Id, cancellationToken);
         var isFriend = graph.Friends.TryGetValue(id, out var shared);

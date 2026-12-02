@@ -18,7 +18,11 @@ public sealed record McpUserChoice(string UserId, string DisplayName, bool IsFri
 public sealed record McpDisambiguation(string Query, string Message, IReadOnlyList<McpUserChoice> Candidates);
 
 /// <summary>Either the user, or the candidates to choose from.</summary>
-public sealed record McpUserResolution(McpResolvedUser? User, McpDisambiguation? NeedsDisambiguation);
+public closed record McpUserResolution
+{
+    public sealed record Found(McpResolvedUser User) : McpUserResolution;
+    public sealed record Unclear(McpDisambiguation Choices) : McpUserResolution;
+}
 
 /// <summary>
 /// What an aggregate tool answers with: the account, the aggregate's result (its summary states
@@ -82,7 +86,7 @@ public sealed class McpUserResolver(UserQueries users, ActivityQueries activity)
             var name = await users.DisplayNameAsync(text, cancellationToken)
                 ?? throw new McpException($"This server has never seen {text}. Use find_user to search the stored users by name.");
             bool? isFriend = accountId is null ? null : (await users.FindAsync(accountId, text, 1, cancellationToken)).Candidates.FirstOrDefault()?.IsFriend;
-            return new McpUserResolution(new McpResolvedUser(text, name, isFriend, "id"), null);
+            return new McpUserResolution.Found(new McpResolvedUser(text, name, isFriend, "id"));
         }
 
         if (accountId is null) throw new McpException($"`{argument}` is a name; pass `account` too, or a usr_ id from find_user.");
@@ -103,12 +107,12 @@ public sealed class McpUserResolver(UserQueries users, ActivityQueries activity)
         var next = ranked.Count > 1 ? ranked[1].Encounters?.Encounters ?? 0 : 0;
         if (most > 0 && most >= 3 * next && (exact.Count > 0 || !found.Truncated)) return Resolved(ranked[0].Candidate);
 
-        return new McpUserResolution(null, new McpDisambiguation(text,
+        return new McpUserResolution.Unclear(new McpDisambiguation(text,
             $"\"{text}\" fits {(found.Truncated && exact.Count == 0 ? "more than " : "")}{pool.Count} stored users and none stands out. Nothing was read; call again with the userId of one of the candidates.",
             ranked.Take(ChoiceLimit).Select(c => new McpUserChoice(c.Candidate.UserId, c.Candidate.DisplayName, c.Candidate.IsFriend, c.Candidate.MatchedOn,
                 c.Encounters?.Encounters ?? 0, c.Encounters?.LastSeen)).ToList()));
     }
 
     private static McpUserResolution Resolved(UserCandidate candidate) =>
-        new(new McpResolvedUser(candidate.UserId, candidate.DisplayName, candidate.IsFriend, candidate.MatchedOn), null);
+        new McpUserResolution.Found(new McpResolvedUser(candidate.UserId, candidate.DisplayName, candidate.IsFriend, candidate.MatchedOn));
 }
