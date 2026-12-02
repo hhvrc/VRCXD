@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::config;
 use crate::platform;
 use crate::proto::AgentSettings;
 
@@ -28,12 +29,11 @@ fn path() -> std::path::PathBuf {
 
 impl Settings {
     pub fn load() -> Self {
-        std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        config::load_json(&path()).unwrap_or_default()
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(platform::data_dir())?;
-        std::fs::write(path(), serde_json::to_vec_pretty(self)?)
+        config::save_json_atomic(&path(), self)
     }
 }
 

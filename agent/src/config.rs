@@ -85,8 +85,7 @@ impl Config {
     }
 
     pub fn load_from(path: &Path) -> Self {
-        let mut config: Config =
-            std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let mut config: Config = load_json(path).unwrap_or_default();
         if config.client_id.trim().is_empty() {
             config.client_id = machine_name();
         }
@@ -106,15 +105,14 @@ impl Config {
         ] {
             *field = field.trim().to_owned();
         }
-        let json = serde_json::to_vec_pretty(&clean)?;
         if env("VRCX_CLIENT_CONFIG").is_some() {
-            return write_atomic(&shared_path(), &json).map(|()| shared_path());
+            return save_json_atomic(&shared_path(), &clean).map(|()| shared_path());
         }
         let user = user_path();
         let primary = if user.exists() { user.clone() } else { shared_path() };
-        match write_atomic(&primary, &json) {
+        match save_json_atomic(&primary, &clean) {
             Ok(()) => Ok(primary),
-            Err(_) if primary != user => write_atomic(&user, &json).map(|()| user),
+            Err(_) if primary != user => save_json_atomic(&user, &clean).map(|()| user),
             Err(e) => Err(e),
         }
     }
@@ -144,6 +142,18 @@ impl Config {
         let web = if self.web_address.trim().is_empty() { &self.server_address } else { &self.web_address };
         web.trim().trim_end_matches('/').to_owned()
     }
+}
+
+/// A JSON file's value, or `None` when the file is missing or does not parse.
+pub fn load_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// Writes a value as a JSON file in one step. The agent's files are read on other threads and by
+/// `vrcxd-agent status` while they are written, and a reader that met a half-written file would take
+/// it for a missing one and fall back to defaults.
+pub fn save_json_atomic<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    write_atomic(path, &serde_json::to_vec_pretty(value)?)
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -184,6 +194,34 @@ mod tests {
         let config = Config::load_from(Path::new("does/not/exist.json"));
         assert!(!config.client_id.is_empty());
         assert!(!config.is_configured());
+    }
+
+    #[test]
+    fn a_reader_never_sees_a_half_written_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("agent-settings.json");
+        let short = Config::default();
+        let long = Config { launch_arguments: "x".repeat(256 * 1024), ..Default::default() };
+        save_json_atomic(&file, &long).unwrap();
+
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut reads = 0;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    let read: Config = load_json(&file).expect("a whole file on every read");
+                    assert!(read == long || read == short);
+                    reads += 1;
+                }
+                reads
+            });
+            for round in 0..200 {
+                save_json_atomic(&file, if round % 2 == 0 { &short } else { &long }).unwrap();
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(reader.join().unwrap() > 0);
+        });
+        assert!(!file.with_extension("json.tmp").exists());
     }
 
     #[test]
