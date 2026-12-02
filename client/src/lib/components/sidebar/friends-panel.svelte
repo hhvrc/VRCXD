@@ -5,16 +5,18 @@
 	import PersonAvatar from '#lib/components/common/person-avatar.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import BackToTop from '#lib/components/common/back-to-top.svelte';
-	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { inviteToLocation, requestInvite, sendBoop } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
-	import { ApiError } from '#lib/api/client.js';
 	import type { Friend } from '#lib/api/types.js';
 	import { iconSrc } from '#lib/api/links.js';
 	import { friendComparator } from '#lib/people/friend-sort.js';
-	import { canInvite, canInviteSelf, desktop, instanceDialogs, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { canInvite, canInviteSelf, desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { PanelNotice } from '#lib/people/panel-notice.svelte.js';
+	import PanelNoticeBox from './panel-notice.svelte';
+	import SelfInviteItems from './self-invite-items.svelte';
+	import SidebarSectionHeader from './sidebar-section-header.svelte';
 	import { isRealInstance } from '#lib/instances/location.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
@@ -54,7 +56,7 @@
 	const instancesCollapsed = fold('VRCX_sidebarGroupByInstanceCollapsed', false);
 	let collapsedGroups = $state<string[]>([]);
 	const now = $derived(clock(1000).now);
-	let notice = $state('');
+	const notice = new PanelNotice();
 	let boopFor = $state<Friend | undefined>();
 	let boopOpen = $state(false);
 
@@ -149,21 +151,9 @@
 		return list;
 	});
 
-	function say(text: string) {
-		notice = text;
-		setTimeout(() => notice === text && (notice = ''), 3000);
-	}
+	const act = (work: () => Promise<unknown>, done: string) => notice.act(work, done);
 
-	async function act(work: () => Promise<unknown>, done: string) {
-		try {
-			await work();
-			say(done);
-		} catch (err) {
-			say(ApiError.from(err).message);
-		}
-	}
-
-	const saveMe = (changes: { status?: string; statusDescription?: string }) => act(() => sidebarData.saveMe(changes), 'Status updated');
+	const saveMe = (changes: { status?: string; statusDescription?: string }) => act(() => sidebarData.saveMe(changes), m.side_panel_status_updated());
 	const presetText = (p: { status: string; statusDescription: string }) => p.statusDescription || statusMenuLabel(p.status);
 
 	function invite(friend: Friend) {
@@ -183,10 +173,7 @@
 			{#each rows as row (row.key)}
 				<div style="content-visibility: auto; contain-intrinsic-size: auto {row.type === 'friend' ? 48 : 28}px">
 					{#if row.type === 'toggle'}
-						<div class="flex cursor-pointer items-center pt-4 pb-1.5 text-xs" style={row.padding ? `padding: ${row.padding}` : undefined} role="button" tabindex="0" onclick={row.onclick} onkeydown={(e) => e.key === 'Enter' && row.onclick()}>
-							<ChevronDown class={['size-4 transition-transform duration-200 ease-in-out', !row.expanded && '-rotate-90']} />
-							<span class="ml-1.5">{row.label}{#if row.count !== undefined}&nbsp;&horbar; {row.count}{/if}</span>
-						</div>
+						<SidebarSectionHeader label={row.label} count={row.count} expanded={row.expanded} style={row.padding ? `padding: ${row.padding}` : undefined} onclick={row.onclick} />
 					{:else if row.type === 'me'}
 						{#if me}
 							<ContextMenu.Root>
@@ -277,8 +264,7 @@
 									>
 									{#if hasLocation}
 										<ContextMenu.Separator />
-										<ContextMenu.Item disabled={!canInviteSelf(where, account, friendIds)} onSelect={() => (instanceDialogs.launch = { location: where })}>{m.dialog_user_info_launch_invite_tooltip()}</ContextMenu.Item>
-										<ContextMenu.Item disabled={!canInviteSelf(where, account, friendIds)} onSelect={() => act(() => selfInvite(where), m.message_invite_self_sent())}>{m.dialog_user_info_self_invite_tooltip()}</ContextMenu.Item>
+										<SelfInviteItems location={where} disabled={!canInviteSelf(where, account, friendIds)} {notice} />
 									{/if}
 								</ContextMenu.Content>
 							</ContextMenu.Root>
@@ -288,7 +274,7 @@
 			{/each}
 		</div>
 	</div>
-	{#if notice}<div class="absolute right-2 bottom-2 left-2 rounded-md border bg-card px-3 py-2 text-xs shadow">{notice}</div>{/if}
+	<PanelNoticeBox {notice} />
 </div>
 
 {#if boopFor}
