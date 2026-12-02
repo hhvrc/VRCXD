@@ -65,8 +65,7 @@ pub fn device_row(devices: &[Device]) -> Vec<Device> {
         _ => 5,
     };
     let mut row: Vec<Device> = devices.iter().filter(|d| !(d.kind == "base" && d.connected)).cloned().collect();
-    row.sort_by_key(|d| (rank(d), !d.connected));
-    row.sort_by_key(|d| !d.connected);
+    row.sort_by_key(|d| (!d.connected, rank(d)));
     let bases = devices.iter().filter(|d| d.kind == "base" && d.connected).count();
     if bases > 0 {
         row.push(Device {
