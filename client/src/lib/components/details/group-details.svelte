@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
+	import BioLink from '#lib/components/common/bio-link.svelte';
 	// The original keeps the last tab across groups (groupDialog.lastActiveTab).
 	let lastActiveTab = 'info';
 </script>
@@ -65,7 +65,7 @@
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import type { Friend } from '#lib/api/types.js';
 	import { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
-	import { formatDateFilter, getFaviconUrl, replaceBioSymbols, sanitizeEntity, timeAgo } from '#lib/helpers/format.js';
+	import { formatDateFilter, replaceBioSymbols, sanitizeEntity, timeAgo } from '#lib/helpers/format.js';
 	import { canCancelGroupTransfer, groupChanges, groupEdit, groupEventEdit, groupEvents, hasGroupPermission, isSoleGroupOwner, languageOptions, type Group, type GroupEvent, type GroupMember, type GroupPost } from '#lib/groups/group-dialog.svelte.js';
 	import { languageClass } from '#lib/people/user-display.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
@@ -469,7 +469,7 @@
 								<div class="flex gap-1">
 									{#each group.links as link, index (`${link}:${index}`)}
 										{#if link}
-											<a href={link} target="_blank" rel="noopener noreferrer" title={link} onclick={(event) => { event.preventDefault(); event.stopPropagation(); openExternalLink(link); }}><img src={getFaviconUrl(link)} alt="" class="size-4 cursor-pointer align-middle" loading="lazy" /></a>
+											<BioLink {link} />
 										{/if}
 									{/each}
 								</div>

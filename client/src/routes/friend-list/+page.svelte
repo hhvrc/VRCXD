@@ -1,4 +1,6 @@
 <script lang="ts">
+	import BioLink from '#lib/components/common/bio-link.svelte';
+	import LanguageFlag from '#lib/components/common/language-flag.svelte';
 	import { SMALL_DIALOG } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
@@ -19,17 +21,16 @@
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { externalLinkClick } from '#lib/nav/external-link.svelte.js';
 	import { ApiError } from '#lib/api/client.js';
 	import { loadFriendDetails, loadFriendProfile, unfriend as unfriendOnVrchat } from '#lib/people/friends-api.js';
 	import { imageSrc } from '#lib/api/links.js';
 	import type { FriendDetail, FriendDetails } from '#lib/api/types.js';
 	import removeConfusables, { removeWhitespace } from '#lib/people/confusables.js';
-	import { formatDateFilter, getFaviconUrl, replaceBioSymbols, statusClass, timeToText } from '#lib/helpers/format.js';
+	import { formatDateFilter, replaceBioSymbols, statusClass, timeToText } from '#lib/helpers/format.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
-	import { hueToHex, languageClass, languagesOf, sortStatus, trustInfo } from '#lib/people/user-display.js';
+	import { hueToHex, languagesOf, sortStatus, trustInfo } from '#lib/people/user-display.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 
@@ -269,33 +270,13 @@
 
 {#snippet languageCell(row: FriendDetail)}
 	<div class="flex items-center">
-		{#each languagesOf(row.tags) as language (language.key)}
-			<Tooltip.Root>
-				<Tooltip.Trigger>
-					{#snippet child({ props })}
-						<span {...props} class="flags mr-1 inline-block {languageClass(language.key)}"></span>
-					{/snippet}
-				</Tooltip.Trigger>
-				<Tooltip.Content side="top">{language.value} ({language.key})</Tooltip.Content>
-			</Tooltip.Root>
-		{/each}
+		{#each languagesOf(row.tags) as language (language.key)}<LanguageFlag {language} />{/each}
 	</div>
 {/snippet}
 
 {#snippet bioCell(row: FriendDetail)}
 	<div class="flex items-center">
-		{#each row.bioLinks.filter(Boolean) as link, index (index)}
-			<Tooltip.Root>
-				<Tooltip.Trigger>
-					{#snippet child({ props })}
-						<a {...props} href={link} target="_blank" rel="noopener noreferrer" onclick={externalLinkClick(link)}>
-							<img src={getFaviconUrl(link)} alt="" class="mr-1 size-4 cursor-pointer align-middle" loading="lazy" />
-						</a>
-					{/snippet}
-				</Tooltip.Trigger>
-				<Tooltip.Content>{link}</Tooltip.Content>
-			</Tooltip.Root>
-		{/each}
+		{#each row.bioLinks.filter(Boolean) as link, index (index)}<BioLink {link} tooltip class="mr-1" />{/each}
 	</div>
 {/snippet}
 

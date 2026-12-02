@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import BioLink from '#lib/components/common/bio-link.svelte';
 	import type { FriendLogDate } from '#lib/people/user-display.js';
 
 	/** GET .../users/{id}/together */
@@ -28,20 +29,18 @@
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { editProfile } from '#lib/content/edit-profile.svelte.js';
 	import { credits, refreshCredits } from '#lib/content/credits.svelte.js';
-	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { INFO_ROW, NONE, PANEL, PROFILE_SECTION, SECTION_ROW } from '#lib/details.js';
 	import type { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
-	import { formatDate, formatDateFilter, getFaviconUrl, replaceBioSymbols, timeAgo, timeToText } from '#lib/helpers/format.js';
+	import { formatDate, formatDateFilter, replaceBioSymbols, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import { friendedInfo, userOnlineFor } from '#lib/people/user-display.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import type { Friend, Instance, User } from '#lib/api/types.js';
 	import Info from '@lucide/svelte/icons/info';
 	import Languages from '@lucide/svelte/icons/languages';
-	import LinkIcon from '@lucide/svelte/icons/link';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -187,13 +186,7 @@
 				{#if user.bioLinks.length > 0}
 					<div class="mt-2 flex flex-wrap items-center gap-1.5">
 						{#each user.bioLinks as link (link)}
-							<a href={link} target="_blank" rel="noreferrer" title={link} onclick={(event) => { event.preventDefault(); event.stopPropagation(); openExternalLink(link); }}>
-								{#if getFaviconUrl(link) && !tabs.brokenFavicons.has(link)}
-									<img src={getFaviconUrl(link)} alt="" style="width: 16px; height: 16px; vertical-align: middle; cursor: pointer" loading="lazy" onerror={() => (tabs.brokenFavicons = new Set(tabs.brokenFavicons).add(link))} />
-								{:else}
-									<LinkIcon class="size-4" />
-								{/if}
-							</a>
+							<BioLink {link} fallback />
 						{/each}
 					</div>
 				{/if}

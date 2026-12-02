@@ -1,4 +1,5 @@
 <script lang="ts">
+	import LanguageFlag from '#lib/components/common/language-flag.svelte';
 	import { PERSON_NAME, PERSON_SUBTEXT } from '#lib/details.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -21,7 +22,7 @@
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { CurrentInstanceView } from '#lib/live/topics/current-instance.svelte.js';
 	import type { CurrentInstancePlayer } from '#lib/live/topics/current-instance.js';
-	import { languageClass, languagesOf, trustInfo } from '#lib/people/user-display.js';
+	import { languagesOf, trustInfo } from '#lib/people/user-display.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
@@ -220,12 +221,7 @@
 
 {#snippet languageCell(row: Player)}
 	<div class="flex items-center gap-0.5">
-		{#each languagesOf(row.tags) as item (item.key)}
-			<Tooltip.Root>
-				<Tooltip.Trigger><span class={['flags mr-1 inline-block', languageClass(item.key)]}></span></Tooltip.Trigger>
-				<Tooltip.Content side="top">{item.value} ({item.key})</Tooltip.Content>
-			</Tooltip.Root>
-		{/each}
+		{#each languagesOf(row.tags) as item (item.key)}<LanguageFlag language={item} />{/each}
 	</div>
 {/snippet}
 

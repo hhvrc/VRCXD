@@ -46,8 +46,6 @@ export class UserTabs {
 	// provider, and shows the original again when pressed a second time. Another user starts over.
 	translated = $state<{ userId: string; text: string }>({ userId: '', text: '' });
 	translating = $state(false);
-	// Bio links whose favicon failed to load show a plain link icon instead (upstream PR 1031).
-	brokenFavicons = $state(new Set<string>());
 
 	// The original's groups tab edit mode on your own page (upstream PRs 1241 and 1244): per-group
 	// visibility and leave, plus Manage Selected for many at once. Holding Shift leaves without asking
