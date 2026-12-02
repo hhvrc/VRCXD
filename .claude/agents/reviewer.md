@@ -13,8 +13,11 @@ commit, `git log -p <from>..<to>` for a range. Read the changed files around eac
 
 Check each of these and report only what is wrong or missing:
 
-1. **Tests.** Every behaviour change has a test in the same change. Upstream items are tagged and
-   named as `AGENTS.md` says. Logic sits in a testable module, not in a component or controller.
+1. **Tests.** Every behaviour change has a test in the same change. A change that adds no test
+   (a refactor) names the existing tests that cover it in its commit body; read them and check
+   they really run the changed code, and report any changed path no test reaches. Upstream items
+   are tagged and named as `AGENTS.md` says. Logic sits in a testable module, not in a component
+   or controller.
 2. **VRChat.** Calls go through `VrchatApiClient`; no per-item calls where a list or stored data
    answers; repeated calls are cached or pinned in `VrchatRequestBudgetTests`; MCP tools make no
    VRChat call.

@@ -59,6 +59,12 @@ many Postgres databases; run it once at the end, not in a loop.
 
 - Every feature and every fix comes with tests in the same commit. Every upstream VRCX bug that
   applies to the port gets a regression test.
+- Nothing that changes code may regress unnoticed, refactors (`chore`, `perf`) included. A change
+  either adds or changes the tests that pin what it touches, or its commit body names the existing
+  tests that already run the changed code ("Covered by `QueryCountTests`, `McpTests`"). Read those
+  tests before relying on them: a test that never reaches the changed line covers nothing. When
+  no test reaches it, write one first, against the old code, so it shows the refactor kept the
+  behaviour.
 - Server: TUnit. Behaviour goes in `server/API.IntegrationTests` through `VrcxScenario`
   (`server/Testing/README.md`); pure logic and stores go in `server/Common.Tests`.
 - Client: vitest under `client/src/lib/__tests__`. Browser flows: Playwright in `client/e2e`.
