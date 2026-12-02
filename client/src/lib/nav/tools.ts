@@ -59,12 +59,6 @@ export const tools: Tool[] = [
 	{ key: 'info-push', category: 'other', icon: 'ri-megaphone-line', get title() { return m.view_tools_other_info_push(); }, get description() { return m.view_tools_other_info_push_description(); }, kind: 'dialog' }
 ];
 
-/** Quotes a CSV field the way the original's export dialogs do. */
-export function csvField(value: string): string {
-	// eslint-disable-next-line no-control-regex
-	return /[\x00-\x1f,"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
 /** The original's Discord name pattern, applied to status text and then the bio. */
 export function findDiscordName(text: string | null | undefined): string {
 	if (!text) return '';

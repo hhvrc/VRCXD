@@ -12,6 +12,7 @@
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
 	import type { Favorites } from '#lib/api/types.js';
+	import { csvField } from '#lib/helpers/csv.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 
 	// The original's Friend, World and Avatar Import and Export dialogs. Import resolves pasted ids into
@@ -160,13 +161,6 @@
 	let exportFields = $state<string[]>(['ID', 'Name']);
 	let exportRemote = $state(ALL);
 	let exportLocal = $state(NONE);
-
-	function csvField(value: unknown): string {
-		if (value === null || value === undefined) return '';
-		const text = String(value);
-		// eslint-disable-next-line no-control-regex
-		return /[\x00-\x1f,"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-	}
 
 	const exportRows = $derived.by((): Row[] => {
 		const fromFavorite = (f: Favorite): Row => ({ id: f.targetId, name: f.targetName, authorId: f.authorId, authorName: f.authorName, thumbnailImageUrl: f.thumbnailImageUrl });

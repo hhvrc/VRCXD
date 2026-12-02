@@ -180,14 +180,6 @@ export function userImageFull(user: ModUser | null | undefined): string {
 	return user.iconUrl || user.userIcon || user.profilePicOverride || user.currentAvatarImageUrl || '';
 }
 
-/** The original's formatCsvField. */
-export function csvField(value: unknown): string {
-	if (value === null || value === undefined) return '';
-	const text = String(value);
-	// eslint-disable-next-line no-control-regex
-	return /[\x00-\x1f,"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
 
 /** Names that contain the search but VRChat's lagging search index left out, as the original merges them. */
 function mergeSearchResults(results: ModMember[], members: ModMember[], search: string): ModMember[] {
