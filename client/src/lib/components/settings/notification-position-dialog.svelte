@@ -25,7 +25,7 @@
 				/>
 				<rect style="fill: #c4c4c4" x="5" y="5" width="290" height="158.75" rx="2.5" />
 			</svg>
-			<RadioGroup.Root value={positionRadio(notySettings.notificationPosition)} class="absolute inset-0" onValueChange={(v) => v && notySettings.setNotificationPosition(v)}>
+			<RadioGroup.Root value={positionRadio(notySettings.settings.notificationPosition)} class="absolute inset-0" onValueChange={(v) => v && notySettings.set('notificationPosition', v)}>
 				{#each NOTIFICATION_POSITIONS as position (position.value)}
 					<RadioGroup.Item id={`notificationPosition-${position.value}`} aria-label={position.value} value={position.value} class={['absolute -translate-x-1/2 -translate-y-1/2', position.class]} />
 				{/each}

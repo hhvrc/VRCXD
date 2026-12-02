@@ -81,23 +81,6 @@ class NotySettings {
 	get settings(): NotificationSettings { return this.view?.settings ?? EMPTY; }
 	get doNotDisturb() { return this.view?.doNotDisturb ?? false; }
 
-	get desktopToast() { return this.settings.desktopToast; }
-	get afkDesktopToast() { return this.settings.afkDesktopToast; }
-	get browserToast() { return this.settings.browserToast; }
-	get notificationAlarmVolume() { return this.settings.notificationAlarmVolume; }
-	get notificationAlarmSound() { return this.settings.notificationAlarmSound; }
-	get notificationTTS() { return this.settings.notificationTts; }
-	get notificationTTSNickName() { return this.settings.notificationTtsNickName; }
-	get overlayToast() { return this.settings.overlayToast; }
-	get xsNotifications() { return this.settings.xsNotifications; }
-	get overlayNotifications() { return this.settings.overlayNotifications; }
-	get notificationPosition() { return this.settings.notificationPosition; }
-	get ovrtHudNotifications() { return this.settings.ovrtHudNotifications; }
-	get ovrtWristNotifications() { return this.settings.ovrtWristNotifications; }
-	get imageNotifications() { return this.settings.imageNotifications; }
-	get notificationTimeout() { return this.settings.notificationTimeout; }
-	get notificationOpacity() { return this.settings.notificationOpacity; }
-
 	/**
 	 * Reads the account's settings. An account that has none yet is offered what this browser kept
 	 * in localStorage, once: the server stores it only while it has none, so a second browser, or
@@ -146,6 +129,16 @@ class NotySettings {
 		});
 	}
 
+	/** One setting changed, saved as save() does. */
+	set<K extends keyof NotificationSettings>(key: K, value: NotificationSettings[K]) {
+		this.save({ [key]: value } as Partial<NotificationSettings>);
+	}
+
+	/** One of the wrist feed's settings (the original's wristOverlay config); the server draws the feed with them. */
+	setWrist(key: keyof NotificationSettings['wrist'], value: boolean) {
+		this.save({ wrist: { ...this.settings.wrist, [key]: value } });
+	}
+
 	setScope(channel: Channel, kind: string, value: FilterValue) {
 		this.save({ channels: { ...this.settings.channels, [channel]: { ...this.settings.channels[channel], [kind]: value } } });
 	}
@@ -165,14 +158,6 @@ class NotySettings {
 
 	setDoNotDisturbOption(key: 'endOnGameStart' | 'followStatus', value: boolean) {
 		this.save({ dnd: { ...this.settings.dnd, [key]: value } });
-	}
-
-	setDesktopToast(value: string) {
-		this.save({ desktopToast: value });
-	}
-
-	setAfkDesktopToast(value: boolean) {
-		this.save({ afkDesktopToast: value });
 	}
 
 	setBrowserToast(value: string) {
@@ -218,7 +203,7 @@ class NotySettings {
 
 	/** The Preview button: the alarm as it would sound now. The click also lets the browser play sound from this tab later. */
 	previewAlarm() {
-		playAlarm(this.notificationAlarmVolume, this.notificationAlarmSound !== '');
+		playAlarm(this.settings.notificationAlarmVolume, this.settings.notificationAlarmSound !== '');
 	}
 
 	stopAlarm() {
@@ -244,12 +229,8 @@ class NotySettings {
 	setNotificationTTS(value: string) {
 		if (!browser) return;
 		speechSynthesis.cancel();
-		if (this.notificationTTS === 'Never' && value !== 'Never') this.speak('Notification text-to-speech enabled');
+		if (this.settings.notificationTts === 'Never' && value !== 'Never') this.speak('Notification text-to-speech enabled');
 		this.save({ notificationTts: value });
-	}
-
-	setNickName(value: boolean) {
-		this.save({ notificationTtsNickName: value });
 	}
 
 	/** The original's changeTTSVoice: saved, then the voice says its own name. */
@@ -262,24 +243,8 @@ class NotySettings {
 		this.speak(voice.name);
 	}
 
-	setNotificationPosition(value: string) {
-		this.save({ notificationPosition: value });
-	}
-
-	setOverlay(key: 'xsNotifications' | 'ovrtHudNotifications' | 'ovrtWristNotifications' | 'imageNotifications' | 'overlayNotifications', value: boolean) {
-		this.save({ [key]: value });
-	}
-
-	setOverlayToast(value: string) {
-		this.save({ overlayToast: value });
-	}
-
 	setNotificationTimeout(seconds: number) {
 		this.save({ notificationTimeout: Math.max(0, Math.trunc(seconds)) * 1000 });
-	}
-
-	setNotificationOpacity(value: number) {
-		this.save({ notificationOpacity: value });
 	}
 
 	updateVoices() {
@@ -304,26 +269,6 @@ const alarm = new AlarmPlayer({
 	playChime: browserAlarmChime,
 	onPlaying: (playing) => (notySettings.alarmPlaying = playing)
 });
-
-type WristKey = 'hidePrivateFromFeed' | 'vrBackgroundEnabled' | 'hideDevicesFromFeed' | 'minimalFeed' | 'vrOverlayCpuUsage' | 'hideUptimeFromFeed' | 'pcUptimeOnFeed';
-const WRIST_FIELD = { vrBackgroundEnabled: 'background', hideDevicesFromFeed: 'hideDevices', minimalFeed: 'minimal', vrOverlayCpuUsage: 'cpuUsage', hideUptimeFromFeed: 'hideUptime', pcUptimeOnFeed: 'pcUptime' } as const;
-
-/** The original's wristOverlay settings, under its names; the server draws the feed with them. */
-export const wristFeedSettings = {
-	get hidePrivateFromFeed() { return notySettings.settings.hidePrivateFromFeed; },
-	get vrBackgroundEnabled() { return notySettings.settings.wrist.background; },
-	get hideDevicesFromFeed() { return notySettings.settings.wrist.hideDevices; },
-	/** The bottom bar without labels (VRCX_minimalFeed). */
-	get minimalFeed() { return notySettings.settings.wrist.minimal; },
-	get vrOverlayCpuUsage() { return notySettings.settings.wrist.cpuUsage; },
-	/** Hides how long the game has run (VRCX_hideUptimeFromFeed). */
-	get hideUptimeFromFeed() { return notySettings.settings.wrist.hideUptime; },
-	get pcUptimeOnFeed() { return notySettings.settings.wrist.pcUptime; },
-	set(key: WristKey, value: boolean) {
-		if (key === 'hidePrivateFromFeed') notySettings.save({ hidePrivateFromFeed: value });
-		else notySettings.save({ wrist: { ...notySettings.settings.wrist, [WRIST_FIELD[key]]: value } });
-	}
-};
 
 /** Carries out the sound: the file this browser keeps for the account when it has a sound of its own, else the default chime. */
 function playAlarm(volume: number, custom: boolean) {

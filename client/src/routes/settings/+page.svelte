@@ -37,7 +37,7 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { DESKTOP_CONDITIONS, DO_NOT_DISTURB_DURATIONS, doNotDisturbChoice, HUD_FILTERS, hudFilterLabel, TTS_CONDITIONS, VR_CONDITIONS, type DoNotDisturbDuration } from '#lib/notifications/noty.js';
-	import { notySettings, testNotification, wristFeedSettings } from '#lib/notifications/noty.svelte.js';
+	import { notySettings, testNotification } from '#lib/notifications/noty.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { SWITCH_AVATAR_CONFIRM_KEY } from '#lib/instances/launch-command.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
@@ -79,7 +79,7 @@
 	// The original shows the path's file name, or "Default chime". The file is kept in the browser
 	// it was chosen in, so the name also says whether this is that browser.
 	const alarmSoundLabel = $derived.by(() => {
-		const name = notySettings.notificationAlarmSound;
+		const name = notySettings.settings.notificationAlarmSound;
 		if (!name) return m.view_settings_notifications_notifications_notification_alarm_sound_default();
 		return notySettings.alarmSoundKept !== null
 			? m.view_settings_notifications_notifications_notification_alarm_sound_kept({ name })
@@ -547,7 +547,7 @@
 						<!-- The original opens the PC's file dialog through its bridge; a page has the browser's own picker, and keeps the file it gives in this browser. -->
 						<input bind:this={alarmSoundInput} type="file" class="hidden" accept={ALARM_SOUND_ACCEPT} onchange={pickAlarmSound} />
 						<Button size="sm" variant="outline" disabled={!notySettings.loaded} onclick={() => alarmSoundInput?.click()}>{m.view_settings_notifications_notifications_notification_alarm_sound_browse()}</Button>
-						{#if notySettings.notificationAlarmSound}
+						{#if notySettings.settings.notificationAlarmSound}
 							<Button size="sm" variant="outline" onclick={() => notySettings.clearAlarmSound()}>{m.view_settings_notifications_notifications_notification_alarm_sound_reset()}</Button>
 						{/if}
 						{#if notySettings.alarmPlaying}
@@ -558,7 +558,7 @@
 					</SettingsItem>
 					<SettingsItem label={m.view_settings_notifications_notifications_notification_alarm_volume()}>
 						<div class="w-75 max-w-full pt-1">
-							<Slider type="single" value={notySettings.notificationAlarmVolume} min={0} max={100} step={1} disabled={!notySettings.loaded} onValueChange={(v) => notySettings.hearNotificationAlarmVolume(v)} onValueCommit={(v) => notySettings.setNotificationAlarmVolume(v)} />
+							<Slider type="single" value={notySettings.settings.notificationAlarmVolume} min={0} max={100} step={1} disabled={!notySettings.loaded} onValueChange={(v) => notySettings.hearNotificationAlarmVolume(v)} onValueCommit={(v) => notySettings.setNotificationAlarmVolume(v)} />
 						</div>
 					</SettingsItem>
 					<SettingsItem label={m.view_settings_notifications_notifications_test_notification()}>
@@ -574,23 +574,23 @@
 				<SettingsGroup title={m.view_settings_notifications_browser_header()}>
 					{#snippet description()}{m.view_settings_notifications_browser_description()}{/snippet}
 					{#if notificationPermission === 'denied'}<p class="text-sm text-destructive">{m.view_settings_notifications_browser_blocked()}</p>{/if}
-					<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.browserToast} onchange={(v) => { notySettings.setBrowserToast(v); setTimeout(readPermission, 1500); }} />
+					<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.settings.browserToast} onchange={(v) => { notySettings.setBrowserToast(v); setTimeout(readPermission, 1500); }} />
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_notifications_notifications_desktop_notifications_header()}>
-					<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.desktopToast} onchange={(v) => notySettings.setDesktopToast(v)} />
-					<SettingsSwitch label={m.view_settings_notifications_notifications_desktop_notifications_desktop_notification_while_afk()} checked={notySettings.afkDesktopToast} onchange={(v) => notySettings.setAfkDesktopToast(v)} />
+					<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.settings.desktopToast} onchange={(v) => notySettings.set('desktopToast', v)} />
+					<SettingsSwitch label={m.view_settings_notifications_notifications_desktop_notifications_desktop_notification_while_afk()} checked={notySettings.settings.afkDesktopToast} onchange={(v) => notySettings.set('afkDesktopToast', v)} />
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_notifications_notifications_text_to_speech_header()}>
-					<SettingsSelect label={m.view_settings_notifications_notifications_text_to_speech_when_to_play()} options={TTS_CONDITIONS} value={notySettings.notificationTTS} selected={conditionLabel(notySettings.notificationTTS)} onchange={(v) => notySettings.setNotificationTTS(v)} />
+					<SettingsSelect label={m.view_settings_notifications_notifications_text_to_speech_when_to_play()} options={TTS_CONDITIONS} value={notySettings.settings.notificationTts} selected={conditionLabel(notySettings.settings.notificationTts)} onchange={(v) => notySettings.setNotificationTTS(v)} />
 					<SettingsItem label={m.view_settings_notifications_notifications_text_to_speech_tts_voice()}>
-						<Select.Root type="single" value={String(notySettings.ttsVoice)} disabled={notySettings.notificationTTS === 'Never'} onValueChange={(v) => notySettings.setVoice(Number(v))}>
+						<Select.Root type="single" value={String(notySettings.ttsVoice)} disabled={notySettings.settings.notificationTts === 'Never'} onValueChange={(v) => notySettings.setVoice(Number(v))}>
 							<Select.Trigger size="sm" class="max-w-64"><span class="truncate">{notySettings.voices[notySettings.ttsVoice]?.name ?? notySettings.voices[0]?.name ?? ''}</span></Select.Trigger>
 							<Select.Content>
 								{#each notySettings.voices as voice, i (i)}<Select.Item value={String(i)} label={voice.name} />{/each}
 							</Select.Content>
 						</Select.Root>
 					</SettingsItem>
-					<SettingsSwitch label={m.view_settings_notifications_notifications_text_to_speech_use_memo_nicknames()} checked={notySettings.notificationTTSNickName} disabled={notySettings.notificationTTS === 'Never'} onchange={(v) => notySettings.setNickName(v)} />
+					<SettingsSwitch label={m.view_settings_notifications_notifications_text_to_speech_use_memo_nicknames()} checked={notySettings.settings.notificationTtsNickName} disabled={notySettings.settings.notificationTts === 'Never'} onchange={(v) => notySettings.set('notificationTtsNickName', v)} />
 					<SettingsSwitch label={m.view_settings_notifications_notifications_text_to_speech_tts_test_placeholder()} checked={ttsTestVisible} onchange={(v) => (ttsTestVisible = v)} />
 					{#if ttsTestVisible}
 						<div class="mt-1 flex items-center gap-2">
@@ -615,32 +615,32 @@
 						<SettingsSelect label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_start_overlay_with()} options={START_OVERLAY_WITH} value={settings.openVrAlways ? 'true' : 'false'} disabled={!settings.openVr} onchange={(v) => saveSettings({ openVrAlways: v === 'true' })} />
 					{/if}
 				{#if desktop.os !== 'linux'}
-						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_xsoverlay_notifications()} checked={notySettings.xsNotifications} onchange={(v) => notySettings.setOverlay('xsNotifications', v)} />
-						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_hud_notifications()} checked={notySettings.ovrtHudNotifications} onchange={(v) => notySettings.setOverlay('ovrtHudNotifications', v)} />
-						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_wrist_notifications()} checked={notySettings.ovrtWristNotifications} onchange={(v) => notySettings.setOverlay('ovrtWristNotifications', v)} />
+						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_xsoverlay_notifications()} checked={notySettings.settings.xsNotifications} onchange={(v) => notySettings.set('xsNotifications', v)} />
+						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_hud_notifications()} checked={notySettings.settings.ovrtHudNotifications} onchange={(v) => notySettings.set('ovrtHudNotifications', v)} />
+						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_wrist_notifications()} checked={notySettings.settings.ovrtWristNotifications} onchange={(v) => notySettings.set('ovrtWristNotifications', v)} />
 				{/if}
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_vr_vr_notifications_header()}>
 					<SettingsSelect
 						label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display_vr()}
 						options={VR_CONDITIONS}
-						value={notySettings.overlayToast}
-						disabled={(!notySettings.overlayNotifications || !settings?.openVr) && !notySettings.xsNotifications && !notySettings.ovrtHudNotifications && !notySettings.ovrtWristNotifications}
-						onchange={(v) => notySettings.setOverlayToast(v)}
+						value={notySettings.settings.overlayToast}
+						disabled={(!notySettings.settings.overlayNotifications || !settings?.openVr) && !notySettings.settings.xsNotifications && !notySettings.settings.ovrtHudNotifications && !notySettings.settings.ovrtWristNotifications}
+						onchange={(v) => notySettings.set('overlayToast', v)}
 					/>
-					<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_overlay_notifications()} checked={notySettings.overlayNotifications} disabled={!settings?.openVr} onchange={(v) => notySettings.setOverlay('overlayNotifications', v)} />
+					<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_overlay_notifications()} checked={notySettings.settings.overlayNotifications} disabled={!settings?.openVr} onchange={(v) => notySettings.set('overlayNotifications', v)} />
 					<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_notification_position()}>
-						<Button size="sm" variant="outline" disabled={!notySettings.overlayNotifications || !settings?.openVr} onclick={() => (notificationPositionOpen = true)}>{m.view_settings_notifications_notifications_steamvr_notifications_notification_position()}</Button>
+						<Button size="sm" variant="outline" disabled={!notySettings.settings.overlayNotifications || !settings?.openVr} onclick={() => (notificationPositionOpen = true)}>{m.view_settings_notifications_notifications_steamvr_notifications_notification_position()}</Button>
 					</SettingsItem>
 					<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_notification_opacity()}>
 						<div class="w-75 max-w-full pt-1">
-							<Slider type="single" value={notySettings.notificationOpacity} min={0} max={100} step={1} onValueChange={(v) => notySettings.setNotificationOpacity(v)} />
+							<Slider type="single" value={notySettings.settings.notificationOpacity} min={0} max={100} step={1} onValueChange={(v) => notySettings.set('notificationOpacity', v)} />
 						</div>
 					</SettingsItem>
 					<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_notification_timeout()}>
-						<Input type="number" class="h-8 w-32" min={0} step={1} disabled={!notySettings.xsNotifications} value={notySettings.notificationTimeout / 1000} onchange={(e) => notySettings.setNotificationTimeout(Number(e.currentTarget.value) || 0)} />
+						<Input type="number" class="h-8 w-32" min={0} step={1} disabled={!notySettings.settings.xsNotifications} value={notySettings.settings.notificationTimeout / 1000} onchange={(e) => notySettings.setNotificationTimeout(Number(e.currentTarget.value) || 0)} />
 					</SettingsItem>
-					<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_user_images()} description={m.view_settings_notifications_notifications_steamvr_notifications_user_images_description()} checked={notySettings.imageNotifications} onchange={(v) => notySettings.setOverlay('imageNotifications', v)} />
+					<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_user_images()} description={m.view_settings_notifications_notifications_steamvr_notifications_user_images_description()} checked={notySettings.settings.imageNotifications} onchange={(v) => notySettings.set('imageNotifications', v)} />
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_wrist_overlay_steamvr_wrist_overlay_header()}>
 					<p class={SUBTEXT_MUTED}>{m.view_settings_wrist_overlay_steamvr_wrist_overlay_description()}</p>
@@ -648,13 +648,13 @@
 						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_wrist_feed_overlay()} checked={settings.overlayWrist} disabled={!settings.openVr} onchange={(v) => saveSettings({ overlayWrist: v })} />
 						<SettingsSelect label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_overlay_button()} options={OVERLAY_BUTTONS} value={settings.overlayButton ? 'menu' : 'grip'} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => saveSettings({ overlayButton: v === 'menu' })} />
 						<SettingsSelect label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on()} options={OVERLAY_HANDS} value={String(settings.overlayHand)} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => saveSettings({ overlayHand: Number(v) })} />
-						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_hide_private_worlds()} checked={wristFeedSettings.hidePrivateFromFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('hidePrivateFromFeed', v)} />
-						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_grey_background()} checked={wristFeedSettings.vrBackgroundEnabled} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('vrBackgroundEnabled', v)} />
-						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_vr_devices()} checked={!wristFeedSettings.hideDevicesFromFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('hideDevicesFromFeed', !v)} />
-						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_minimal_feed_icons()} checked={wristFeedSettings.minimalFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('minimalFeed', v)} />
-						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_cpu_usage()} checked={wristFeedSettings.vrOverlayCpuUsage} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('vrOverlayCpuUsage', v)} />
-						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_game_uptime()} checked={!wristFeedSettings.hideUptimeFromFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('hideUptimeFromFeed', !v)} />
-						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_pc_uptime()} checked={wristFeedSettings.pcUptimeOnFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('pcUptimeOnFeed', v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_hide_private_worlds()} checked={notySettings.settings.hidePrivateFromFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => notySettings.set('hidePrivateFromFeed', v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_grey_background()} checked={notySettings.settings.wrist.background} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => notySettings.setWrist('background', v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_vr_devices()} checked={!notySettings.settings.wrist.hideDevices} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => notySettings.setWrist('hideDevices', !v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_minimal_feed_icons()} checked={notySettings.settings.wrist.minimal} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => notySettings.setWrist('minimal', v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_cpu_usage()} checked={notySettings.settings.wrist.cpuUsage} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => notySettings.setWrist('cpuUsage', v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_game_uptime()} checked={!notySettings.settings.wrist.hideUptime} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => notySettings.setWrist('hideUptime', !v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_pc_uptime()} checked={notySettings.settings.wrist.pcUptime} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => notySettings.setWrist('pcUptime', v)} />
 						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_wrist_feed_filters()}>
 							<Button size="sm" variant="outline" disabled={!settings.openVr || !settings.overlayWrist} onclick={() => (feedFiltersMode = 'wrist')}>{m.view_settings_wrist_overlay_steamvr_wrist_overlay_wrist_feed_filters()}</Button>
 						</SettingsItem>
