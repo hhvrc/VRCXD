@@ -27,6 +27,7 @@
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { userHref, worldHref } from '#lib/api/links.js';
 	import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
+	import { GAME_LOG_TYPE_LABELS as LABELS } from '#lib/activity/type-labels.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
 	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
@@ -34,18 +35,7 @@
 
 	// The original's Game Log over GET /1/accounts/{id}/game-log. Deleting a row hides it from this
 	// view on the server; the log behind it stays in the database.
-	const LABELS: Record<string, string> = {
-		Location: 'Location',
-		OnPlayerJoined: 'Player joined',
-		OnPlayerLeft: 'Player left',
-		PortalSpawn: 'Portal spawn',
-		VideoPlay: 'Video play',
-		Event: 'Event',
-		External: 'External',
-		StringLoad: 'String load',
-		ImageLoad: 'Image load'
-	};
-	const FILTER_TYPES = ['Location', 'OnPlayerJoined', 'OnPlayerLeft', 'VideoPlay', 'Event', 'External', 'StringLoad', 'ImageLoad'].map((value) => ({ value, label: LABELS[value] }));
+	const FILTER_TYPES = ['Location', 'OnPlayerJoined', 'OnPlayerLeft', 'VideoPlay', 'Event', 'External', 'StringLoad', 'ImageLoad'].map((value) => ({ value, get label() { return LABELS[value]; } }));
 	const UNACTIONABLE = new Set(['OnPlayerJoined', 'OnPlayerLeft', 'Location', 'PortalSpawn']);
 	const FILTERS_KEY = 'VRCX_gameLogTableFilters';
 	const VIP_KEY = 'VRCX_gameLogTableVIPFilter';

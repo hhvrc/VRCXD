@@ -272,7 +272,7 @@
 {#snippet singlePlayer(event: SessionEvent, joined: boolean)}
 	<div class={['flex min-h-7 items-center gap-1.5 rounded px-2 py-0.5 text-[0.8125rem] hover:bg-muted/50', !joined && 'text-muted-foreground']}>
 		{@render time(event.createdAt)}
-		{@render kind(joined ? 'Player joined' : 'Player left')}
+		{@render kind(joined ? m.view_game_log_filters_OnPlayerJoined() : m.view_game_log_filters_OnPlayerLeft())}
 		<span class="flex min-w-0 flex-1 items-center gap-1 truncate">
 			{#if joined}<LogIn class="size-3 shrink-0" />{:else}<LogOut class="size-3 shrink-0" />{/if}
 			{@render userName(event)}{@render friendMark(event)}
@@ -418,7 +418,7 @@
 											onclick={() => (expanded[event.key] = !expanded[event.key])}
 										>
 											{@render time(event.createdAt)}
-											{@render kind(joined ? 'Player joined' : 'Player left')}
+											{@render kind(joined ? m.view_game_log_filters_OnPlayerJoined() : m.view_game_log_filters_OnPlayerLeft())}
 											<span class="flex-1 font-medium">{event.count} players {joined ? 'joined' : 'left'}</span>
 											<ChevronRight class={['size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', expanded[event.key] && 'rotate-90']} />
 										</button>

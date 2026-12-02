@@ -15,6 +15,7 @@
 	import { accountPath, api } from '#lib/api/client.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
+	import { GAME_LOG_TYPE_LABELS } from '#lib/activity/type-labels.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -27,15 +28,6 @@
 	let { config = {}, configUpdater }: { config?: Record<string, unknown>; configUpdater?: (config: Record<string, unknown>) => void } = $props();
 
 	const TYPES = ['Location', 'OnPlayerJoined', 'OnPlayerLeft', 'VideoPlay', 'PortalSpawn', 'Event', 'External'] as const;
-	const LABELS: Record<string, string> = {
-		Location: 'Location',
-		OnPlayerJoined: 'Player joined',
-		OnPlayerLeft: 'Player left',
-		VideoPlay: 'Video play',
-		PortalSpawn: 'Portal spawn',
-		Event: 'Event',
-		External: 'External'
-	};
 	const MAX = 200;
 
 	let rows = $state.raw<GameLogRow[]>([]);
@@ -65,7 +57,7 @@
 
 <div class="flex h-full min-h-0 flex-col">
 	<WidgetHeader title={m.dashboard_widget_game_log()} icon="ri-history-line" href="/game-log">
-		<WidgetSettingsMenu options={TYPES} labels={LABELS} {config} {configUpdater} toggles={[{ key: 'showDetail', label: m.table_gameLog_detail(), checked: showDetail }]} />
+		<WidgetSettingsMenu options={TYPES} labels={GAME_LOG_TYPE_LABELS} {config} {configUpdater} toggles={[{ key: 'showDetail', label: m.table_gameLog_detail(), checked: showDetail }]} />
 	</WidgetHeader>
 
 	<div class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">

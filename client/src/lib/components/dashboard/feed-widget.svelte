@@ -12,6 +12,7 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { FEED_TYPES, type FeedEntry } from '#lib/api/types.js';
+	import { FEED_TYPE_LABELS } from '#lib/activity/type-labels.js';
 	import { formatDateFilter, statusClass } from '#lib/helpers/format.js';
 	import { live, watchLive } from '#lib/api/live.svelte.js';
 	import { feedEventMatters } from '#lib/people/sidebar-events.js';
@@ -23,8 +24,6 @@
 
 	// The original's FeedWidget: the newest 100 feed rows of the chosen types.
 	let { config = {}, configUpdater }: { config?: Record<string, unknown>; configUpdater?: (config: Record<string, unknown>) => void } = $props();
-
-	const LABELS: Record<string, string> = { GPS: 'GPS', Online: 'Online', Offline: 'Offline', Status: 'Status', Avatar: 'Avatar', Bio: 'Bio' };
 
 	let rows = $state.raw<FeedEntry[]>([]);
 	const showType = $derived(config.showType === true);
@@ -59,7 +58,7 @@
 
 <div class="flex h-full min-h-0 flex-col">
 	<WidgetHeader title={m.dashboard_widget_feed()} icon="ri-rss-line" href="/feed">
-		<WidgetSettingsMenu options={FEED_TYPES} labels={LABELS} {config} {configUpdater} toggles={[{ key: 'showType', label: m.dashboard_widget_config_show_type(), checked: showType }]} />
+		<WidgetSettingsMenu options={FEED_TYPES} labels={FEED_TYPE_LABELS} {config} {configUpdater} toggles={[{ key: 'showType', label: m.dashboard_widget_config_show_type(), checked: showType }]} />
 	</WidgetHeader>
 
 	<div class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
