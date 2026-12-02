@@ -1263,6 +1263,9 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         await PreloadAvatarsAsync(db, list.Where(t => t.Type == FavoriteType.Avatar).Select(t => t.Id), ct);
     }
 
+    /// <summary>The group a favorite is in: its first tag, as the original's applyFavorite reads it (<c>ref.tags[0]</c>).</summary>
+    private static string? FavoriteGroupName(Vrc.Favorite favorite) => favorite.Tags.Count > 0 ? favorite.Tags[0] : null;
+
     /// <summary>Stores one favorite VRChat just accepted, without waiting for the next full sync.</summary>
     public async Task UpsertFavoriteAsync(VrcxContext db, string ownerId, Vrc.Favorite favorite, DateTimeOffset now, CancellationToken ct)
     {
@@ -1274,7 +1277,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             row = new Favorite { Id = favorite.Id, OwnerUserId = ownerId, Type = type, TargetId = favorite.FavoriteId, FirstSeenAt = now };
             db.Favorites.Add(row);
         }
-        row.GroupName = favorite.Tags.Count > 0 ? favorite.Tags[0] : null;
+        row.GroupName = FavoriteGroupName(favorite);
         row.FetchedAt = now;
     }
 
@@ -1314,7 +1317,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             }
             row.Type = type;
             row.TargetId = f.FavoriteId;
-            row.GroupName = f.Tags.FirstOrDefault(t => t.StartsWith("group_", StringComparison.Ordinal)) ?? (f.Tags.Count > 0 ? f.Tags[0] : null);
+            row.GroupName = FavoriteGroupName(f);
             row.FetchedAt = now;
         }
         db.Favorites.RemoveRange(existing.Values);

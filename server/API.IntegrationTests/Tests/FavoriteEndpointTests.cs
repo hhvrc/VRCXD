@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using VRCX.Testing;
 
@@ -48,5 +49,30 @@ public sealed class FavoriteEndpointTests
         await Assert.That((await app.GetJsonAsync(app.AccountPath("favorites/local/groups?type=friend"))).GetArrayLength()).IsEqualTo(0);
         var favorites = await app.GetJsonAsync(app.AccountPath("favorites?type=friend"));
         await Assert.That(favorites.GetProperty("favorites").GetArrayLength()).IsEqualTo(0);
+    }
+
+    // A favorite's group is its first tag, as the original's applyFavorite reads it (tags[0]). The full
+    // sync looked for a tag starting with group_ first, so a favorite with more than one tag changed
+    // group between being added and the next sync.
+    [Test]
+    public async Task A_favorite_is_in_the_group_its_first_tag_names_when_added_and_after_a_full_sync()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string world = "wrld_favorite_tags";
+        await app.LoginAsync();
+        app.Vrchat.Json("POST", "favorites", $$"""{"id":"fvrt_tags","type":"world","favoriteId":"{{world}}","tags":["worlds2","group_0"]}""");
+
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync(app.AccountPath("favorites"), new { type = "world", targetId = world, group = "worlds2" }), "add");
+        await Assert.That(await GroupAsync()).IsEqualTo("worlds2");
+
+        app.Vrchat.Favorite("world", world, "worlds2").Set("tags", new[] { "worlds2", "group_0" });
+        await app.SyncAsync();
+        await Assert.That(await GroupAsync()).IsEqualTo("worlds2");
+
+        async Task<string?> GroupAsync()
+        {
+            await using var db = app.CreateDbContext();
+            return db.Favorites.Single(f => f.OwnerUserId == app.AccountId && f.TargetId == world).GroupName;
+        }
     }
 }
