@@ -70,7 +70,7 @@ public sealed partial class AccountDesktopController
 
     /// <summary>Starts VRChat on this account's PC.</summary>
     /// <response code="204">Started</response>
-    /// <response code="409">No desktop app is connected, or the game is running and a second copy was not asked for</response>
+    /// <response code="409">No desktop app is connected or it does not launch the game, or the game is running and a second copy was not asked for</response>
     /// <response code="502">The desktop app could not start it</response>
     /// <response code="504">The desktop app did not answer</response>
     [HttpPost("{accountId}/game/launch")]
@@ -80,12 +80,14 @@ public sealed partial class AccountDesktopController
     [ProducesVrchatProblems]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status504GatewayTimeout, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> LaunchGame([FromRoute] string accountId, [FromBody] LaunchGameBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
-        DesktopActionAsync(accountId, body.Url, desktops, new ClientAction { LaunchVrchat = new LaunchVrchat { LaunchUrl = body.Url, DesktopMode = body.DesktopMode, AllowSecondInstance = body.AllowSecondInstance } }, cancellationToken);
+    public async Task<IActionResult> LaunchGame([FromRoute] string accountId, [FromBody] LaunchGameBody body, CancellationToken cancellationToken) =>
+        !LaunchUrlPattern().IsMatch(body.Url) ? Problem(DesktopError.InvalidLaunchUrl)
+        : Desktop(await desktop.RequestAsync(accountId, Capability.Launch,
+            new ClientAction { LaunchVrchat = new LaunchVrchat { LaunchUrl = body.Url, DesktopMode = body.DesktopMode, AllowSecondInstance = body.AllowSecondInstance } }, cancellationToken));
 
     /// <summary>Opens an instance in the VRChat already running on this account's PC.</summary>
     /// <response code="204">VRChat took it</response>
-    /// <response code="409">No desktop app is connected</response>
+    /// <response code="409">No desktop app is connected, or it does not open instances</response>
     /// <response code="502">VRChat did not take it</response>
     /// <response code="504">The desktop app did not answer</response>
     [HttpPost("{accountId}/game/open")]
@@ -95,22 +97,7 @@ public sealed partial class AccountDesktopController
     [ProducesVrchatProblems]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status504GatewayTimeout, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> OpenInGame([FromRoute] string accountId, [FromBody] OpenInGameBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken) =>
-        DesktopActionAsync(accountId, body.Url, desktops, new ClientAction { OpenInstance = new OpenInstanceInGame { LaunchUrl = body.Url } }, cancellationToken);
-
-    private async Task<IActionResult> DesktopActionAsync(string accountId, string url, DesktopClients desktops, ClientAction action, CancellationToken ct)
-    {
-        if (!LaunchUrlPattern().IsMatch(url)) return Problem(DesktopError.InvalidLaunchUrl);
-        if (await desktop.FindAsync(accountId, ct) is not { } pc) return Problem(DesktopError.NotConnected);
-
-        var result = await desktops.RequestAsync(pc.ClientId, action, ct);
-        return result?.Status switch
-        {
-            null => Problem(DesktopError.NoAnswer),
-            ActionStatus.Ok => NoContent(),
-            ActionStatus.GameRunning => Problem(DesktopError.GameRunning),
-            _ => Problem(DesktopError.ActionFailed(result.Error)),
-        };
-    }
-
+    public async Task<IActionResult> OpenInGame([FromRoute] string accountId, [FromBody] OpenInGameBody body, CancellationToken cancellationToken) =>
+        !LaunchUrlPattern().IsMatch(body.Url) ? Problem(DesktopError.InvalidLaunchUrl)
+        : Desktop(await desktop.RequestAsync(accountId, Capability.OpenInstance, new ClientAction { OpenInstance = new OpenInstanceInGame { LaunchUrl = body.Url } }, cancellationToken));
 }

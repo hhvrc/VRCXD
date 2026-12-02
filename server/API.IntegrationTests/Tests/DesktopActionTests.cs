@@ -83,6 +83,28 @@ public sealed class DesktopActionTests
         await Assert.That(await failure.Content.ReadAsStringAsync()).Contains("pipe closed");
     }
 
+    // The proto names the capability each action needs: an agent that does not declare it (opening
+    // an instance needs the pipe, which the agent has on Windows only) is not asked at all.
+    [Test]
+    public async Task An_app_without_the_capability_is_not_asked_to_launch_or_open()
+    {
+        const string account = "usr_launch_caps";
+        await using var app = await VrcxScenario.StartAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-launch-caps", signedInAs: account, capabilities: [Capability.Screenshots]);
+
+        var launch = await app.Api.PostAsJsonAsync(AccountPath(account, "game/launch"), new { url = Url, desktopMode = false, allowSecondInstance = false });
+        var open = await app.Api.PostAsJsonAsync(AccountPath(account, "game/open"), new { url = Url });
+        await pc.PingAsync();
+
+        foreach (var response in new[] { launch, open })
+        {
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+            await Assert.That(await response.Content.ReadAsStringAsync()).Contains("Agent.Unsupported");
+        }
+        await Assert.That(pc.Received.Any(m => m.MessageCase == ServerMessage.MessageOneofCase.Action
+            && m.Action.ActionCase is ClientAction.ActionOneofCase.LaunchVrchat or ClientAction.ActionOneofCase.OpenInstance)).IsFalse();
+    }
+
     [Test]
     public async Task An_app_going_away_ends_the_wait_and_clears_the_state()
     {

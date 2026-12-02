@@ -58,6 +58,17 @@ public sealed class AccountDesktop(VrcxContext db, DesktopClients desktops)
         };
     }
 
+    /// <summary>
+    /// Sends one action to the account's PC without waiting for an answer, when it is connected and
+    /// does that kind of action. False when nothing was sent.
+    /// </summary>
+    public async Task<bool> PostAsync(string accountId, Capability capability, ClientAction action, CancellationToken ct)
+    {
+        if (await FindAsync(accountId, ct) is not { } desktop || !desktop.Can(capability)) return false;
+        await desktops.PostAsync(desktop.ClientId, action, ct);
+        return true;
+    }
+
     /// <summary>The session times of the PC this account played on last, connected or not; <paramref name="connectedClientId"/> wins when given.</summary>
     public Task<DesktopSessionTimes?> SessionTimesAsync(string accountId, string? connectedClientId, CancellationToken ct) =>
         db.GameLogClients.AsNoTracking()

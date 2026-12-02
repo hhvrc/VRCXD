@@ -115,6 +115,20 @@ public sealed class IpcTests
     }
 
     [Test]
+    public async Task A_user_dialog_is_not_sent_to_an_app_without_the_pipe()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-no-pipe", capabilities: [VRCX.Common.Live.Capability.Launch]);
+
+        var response = await app.Api.PostAsJsonAsync(app.AccountPath("desktop/ipc/user-dialog"), new { userId = "usr_ann" });
+        await pc.PingAsync();
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(pc.Received.Any(m => m.Action?.SendIpc?.MsgType == "ShowUserDialog")).IsFalse();
+    }
+
+    [Test]
     public async Task A_user_dialog_with_no_desktop_connected_is_a_no_op()
     {
         await using var app = await VrcxScenario.StartAsync();

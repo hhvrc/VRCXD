@@ -30,17 +30,16 @@ public sealed partial class AccountDesktopController
 
     /// <summary>
     /// Tells the programs on the account's PC pipe that a user dialog opened (the original's
-    /// SendIpc ShowUserDialog). Nothing happens when no desktop app is connected.
+    /// SendIpc ShowUserDialog). Nothing happens when no desktop app is connected, or when it has no pipe.
     /// </summary>
     /// <response code="204">Sent, or nobody to send it to</response>
     [HttpPost("{accountId}/desktop/ipc/user-dialog")]
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> SendShowUserDialog([FromRoute] string accountId, [FromBody] ShowUserDialogBody body, [FromServices] DesktopClients desktops, CancellationToken cancellationToken)
+    public async Task<IActionResult> SendShowUserDialog([FromRoute] string accountId, [FromBody] ShowUserDialogBody body, CancellationToken cancellationToken)
     {
-        if (await desktop.FindAsync(accountId, cancellationToken) is { } pc)
-            await desktops.PostAsync(pc.ClientId, new ClientAction { SendIpc = new SendIpc { Type = "VrcxMessage", MsgType = "ShowUserDialog", Data = body.UserId } }, cancellationToken);
+        await desktop.PostAsync(accountId, Capability.Ipc, new ClientAction { SendIpc = new SendIpc { Type = "VrcxMessage", MsgType = "ShowUserDialog", Data = body.UserId } }, cancellationToken);
         return NoContent();
     }
 }
