@@ -33,7 +33,7 @@
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, linkHref, notificationGroupId, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
+	import { NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, linkHref, notificationGroupId, notificationLabel, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { mergeNotificationLog } from '#lib/notifications/notification-log.js';
@@ -221,7 +221,7 @@
 {/snippet}
 
 {#snippet typeCell(row: Notification)}
-	{@const label = NOTIFICATION_LABELS[row.type] ?? row.type}
+	{@const label = notificationLabel(row.type)}
 	{@const details = detailsOf(row)}
 	<Badge variant="outline" class="text-muted-foreground">
 		{#if row.type === 'group.queueReady' || row.type === 'instance.closed'}

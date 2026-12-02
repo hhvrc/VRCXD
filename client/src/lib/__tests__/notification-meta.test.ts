@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Notification } from '../api/types.js';
-import { boopView, canOpenModeration, detailsOf, notificationCategory, notificationGroupId } from '../notifications/notification-meta.js';
+import { NOTIFICATION_LABELS, boopView, canOpenModeration, detailsOf, notificationCategory, notificationGroupId, notificationLabel } from '../notifications/notification-meta.js';
 
 const row = (fields: Partial<Notification>): Notification => ({ id: 'not_1', version: 1, type: 'message', message: '', seen: false, hidden: false, createdAt: '', ...fields });
 
@@ -96,5 +96,21 @@ describe('upstream #1963 open moderation on a join request', () => {
 		expect(canOpenModeration(row({ type: 'group.joinRequest', senderUserId: 'usr_asking' }))).toBe(false);
 		expect(canOpenModeration(row({ type: 'group.invite', senderUserId: 'grp_1' }))).toBe(false);
 		expect(canOpenModeration(row({ type: 'group.announcement', senderUserId: 'grp_1' }))).toBe(false);
+	});
+});
+
+// The original's view.notification.filters names, read from the messages when shown.
+describe('notification labels', () => {
+	test('each type reads its filter name', () => {
+		expect(notificationLabel('friendRequest')).toBe('Friend Request');
+		expect(notificationLabel('group.joinRequest')).toBe('Group Join Request');
+		expect(notificationLabel('moderation.contentrestriction')).toBe('Moderation Content Restriction');
+		expect(notificationLabel('twitchdrop.fulfilled')).toBe('Twitch Drop Fulfilled');
+		expect(Object.keys(NOTIFICATION_LABELS)).toHaveLength(29);
+		for (const label of Object.values(NOTIFICATION_LABELS)) expect(label).toBeTruthy();
+	});
+
+	test('an unknown type shows itself', () => {
+		expect(notificationLabel('something.new')).toBe('something.new');
 	});
 });

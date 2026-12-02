@@ -9,6 +9,7 @@ import X from '@lucide/svelte/icons/x';
 import { groupHref, userHref, worldHref } from '#lib/api/links.js';
 import type { Notification } from '#lib/api/types.js';
 import { fromNow as relativeTime } from '#lib/helpers/format.js';
+import { m } from '#lib/paraglide/messages.js';
 
 // What the Notifications page and the notification center share: type names, categories, links and
 // which buttons a notification gets.
@@ -26,36 +27,38 @@ export type NotificationDetails = {
 	responseMessage?: string;
 };
 
+// The original's view.notification.filters names. Each is read when it is shown, so it follows the
+// language.
 export const NOTIFICATION_LABELS: Record<string, string> = {
-	requestInvite: 'Request Invite',
-	invite: 'Invite',
-	requestInviteResponse: 'Request Invite Response',
-	inviteResponse: 'Invite Response',
-	friendRequest: 'Friend Request',
-	ignoredFriendRequest: 'Ignored Friend Request',
-	message: 'Message',
-	boop: 'Boop',
-	'event.announcement': 'Event Announcement',
-	groupChange: 'Group Change',
-	'group.announcement': 'Group Announcement',
-	'group.informative': 'Group Informative',
-	'group.invite': 'Group Invite',
-	'group.joinRequest': 'Group Join Request',
-	'group.transfer': 'Group Transfer',
-	'group.queueReady': 'Queue Ready',
-	'group.event.created': 'Group Event Created',
-	'group.event.starting': 'Group Event Starting',
-	'moderation.warning.group': 'Moderation Warning Group',
-	'moderation.report.closed': 'Moderation Report Closed',
-	'moderation.contentrestriction': 'Moderation Content Restriction',
-	'moderation.sanction': 'Moderation Sanction',
-	'instance.closed': 'Instance Closed',
-	'instance.announcement': 'Instance Announcement',
-	'badge.earned': 'Badge Earned',
-	'vrcplus.gift': 'VRC+ Gift',
-	'economy.received.gift': 'Gift Received',
-	'economy.alert': 'Economy Alert',
-	'twitchdrop.fulfilled': 'Twitch Drop Fulfilled'
+	get requestInvite() { return m.view_notification_filters_requestInvite(); },
+	get invite() { return m.view_notification_filters_invite(); },
+	get requestInviteResponse() { return m.view_notification_filters_requestInviteResponse(); },
+	get inviteResponse() { return m.view_notification_filters_inviteResponse(); },
+	get friendRequest() { return m.view_notification_filters_friendRequest(); },
+	get ignoredFriendRequest() { return m.view_notification_filters_ignoredFriendRequest(); },
+	get message() { return m.view_notification_filters_message(); },
+	get boop() { return m.view_notification_filters_boop(); },
+	get 'event.announcement'() { return m.view_notification_filters_event_announcement(); },
+	get groupChange() { return m.view_notification_filters_groupChange(); },
+	get 'group.announcement'() { return m.view_notification_filters_group_announcement(); },
+	get 'group.informative'() { return m.view_notification_filters_group_informative(); },
+	get 'group.invite'() { return m.view_notification_filters_group_invite(); },
+	get 'group.joinRequest'() { return m.view_notification_filters_group_joinRequest(); },
+	get 'group.transfer'() { return m.view_notification_filters_group_transfer(); },
+	get 'group.queueReady'() { return m.view_notification_filters_group_queueReady(); },
+	get 'group.event.created'() { return m.view_notification_filters_group_event_created(); },
+	get 'group.event.starting'() { return m.view_notification_filters_group_event_starting(); },
+	get 'moderation.warning.group'() { return m.view_notification_filters_moderation_warning_group(); },
+	get 'moderation.report.closed'() { return m.view_notification_filters_moderation_report_closed(); },
+	get 'moderation.contentrestriction'() { return m.view_notification_filters_moderation_contentrestriction(); },
+	get 'moderation.sanction'() { return m.view_notification_filters_moderation_sanction(); },
+	get 'instance.closed'() { return m.view_notification_filters_instance_closed(); },
+	get 'instance.announcement'() { return m.view_notification_filters_instance_announcement(); },
+	get 'badge.earned'() { return m.view_notification_filters_badge_earned(); },
+	get 'vrcplus.gift'() { return m.view_notification_filters_vrcplus_gift(); },
+	get 'economy.received.gift'() { return m.view_notification_filters_economy_received_gift(); },
+	get 'economy.alert'() { return m.view_notification_filters_economy_alert(); },
+	get 'twitchdrop.fulfilled'() { return m.view_notification_filters_twitchdrop_fulfilled(); }
 };
 
 export const notificationLabel = (type: string) => NOTIFICATION_LABELS[type] ?? type;
