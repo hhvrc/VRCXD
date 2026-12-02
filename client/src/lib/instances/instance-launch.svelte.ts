@@ -2,7 +2,7 @@ import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 import { SvelteMap } from 'svelte/reactivity';
 import { accountPath, api } from '#lib/api/client.js';
 import type { Instance } from '#lib/api/types.js';
-import { parseLocation, type ParsedLocation } from '#lib/instances/location.js';
+import { isRealInstance, parseLocation, type ParsedLocation } from '#lib/instances/location.js';
 import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { createInstanceBody, DEFAULT_INSTANCE_CHOICES, quickInstanceChoices, REGIONS, usableCategories, usableVibes, type InstanceCategory, type InstanceChoices, type InstanceVibe } from '#lib/instances/instance-create.js';
 
@@ -186,12 +186,15 @@ export async function launchGame(location: string, shortName: string | null | un
 
 // The original's isOpeningInstance: a second click while one is opening, or within a second of it,
 // is ignored, since two quick opens hang VRChat (upstream issue 1384).
-let openingInstance = false;
+const opening = $state({ now: false });
+
+/** An instance is being opened in the game, or was within the last second: the original's isOpeningInstance. */
+export const isOpeningInstance = (): boolean => opening.now;
 
 /** The original's tryOpenInstanceInVrc: falls back to a self invite. Returns which of the two happened, or 'ignored' during the guard. */
 export async function openInGame(location: string, shortName?: string | null): Promise<'opened' | 'invited' | 'ignored'> {
-	if (openingInstance) return 'ignored';
-	openingInstance = true;
+	if (opening.now) return 'ignored';
+	opening.now = true;
 	try {
 		const url = await gameLaunchLink(location, shortName);
 		await api.post(ownPath('/game/open'), { url });
@@ -200,7 +203,7 @@ export async function openInGame(location: string, shortName?: string | null): P
 		await selfInvite(location, shortName);
 		return 'invited';
 	} finally {
-		setTimeout(() => (openingInstance = false), 1000);
+		setTimeout(() => (opening.now = false), 1000);
 	}
 }
 
@@ -245,6 +248,18 @@ export function canInviteSelf(location: string, ownUserId: string, friendIds?: R
 	const L = parseLocation(location);
 	if (L.userId === ownUserId) return true;
 	return !(L.accessType === 'friends' && friendIds && !friendIds.has(L.userId ?? ''));
+}
+
+/**
+ * What the original's InstanceActionBar shows for an instance. Launch and the button beside it
+ * come together, and only where checkCanInviteSelf holds: not for a closed instance, nor for a
+ * friends instance of someone who is no friend. The second button opens the instance in the
+ * running game where that can be done and is a self invite otherwise; while an instance is
+ * opening it is a spinner that cannot be clicked.
+ */
+export function instanceActionBar(location: string, ownUserId: string, friendIds?: ReadonlySet<string>): { visible: boolean; opensInGame: boolean; opening: boolean } {
+	const opensInGame = canOpenInGame();
+	return { visible: isRealInstance(location) && canInviteSelf(location, ownUserId, friendIds), opensInGame, opening: opensInGame && isOpeningInstance() };
 }
 
 export type CreatedInstance = { location: string; instanceId: string; shortName?: string | null; secureName?: string | null };

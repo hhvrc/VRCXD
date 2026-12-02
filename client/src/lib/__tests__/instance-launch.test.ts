@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const get = vi.hoisted(() => vi.fn());
 vi.mock('../api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post: vi.fn() } }));
 
 import { disabledContent } from '../components/instance/instance-info.svelte';
-import { buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, desktop, gameLaunchLink, refreshDesktop } from '../instances/instance-launch.svelte.js';
+import { buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, desktop, gameLaunchLink, instanceActionBar, isOpeningInstance, openInGame, refreshDesktop } from '../instances/instance-launch.svelte.js';
 import { vrchatAuth } from '../api/vrchat-auth.svelte.js';
 
 beforeEach(() => {
@@ -108,6 +108,63 @@ describe('canInviteSelf', () => {
 
 	test('an open invite instance of someone else can', () => {
 		expect(canInviteSelf('wrld_123:instance~private(usr_other)', me, new Set())).toBe(true);
+	});
+});
+
+// The original's InstanceActionBar: `v-if="canInviteSelf"` wraps Launch and the button beside it.
+describe('instanceActionBar', () => {
+	const me = 'usr_me';
+
+	afterEach(() => {
+		vi.useRealTimers();
+		desktop.connected = false;
+		desktop.gameRunning = false;
+	});
+
+	test('Launch shows with Invite Yourself where you can invite yourself', () => {
+		expect(instanceActionBar('wrld_123:instance', me, new Set())).toEqual({ visible: true, opensInGame: false, opening: false });
+		expect(instanceActionBar('wrld_123:instance~friends(usr_owner)', me, new Set(['usr_owner'])).visible).toBe(true);
+	});
+
+	test('neither button shows where you cannot: a friends instance of no friend, a closed instance, no location', () => {
+		expect(instanceActionBar('wrld_123:instance~friends(usr_other)', me, new Set()).visible).toBe(false);
+		closedInstances.set('wrld_123:closed', '2024-01-01');
+		expect(instanceActionBar('wrld_123:closed', me, new Set()).visible).toBe(false);
+		expect(instanceActionBar('offline', me, new Set()).visible).toBe(false);
+	});
+
+	test('the second button opens in the game when it runs next to a connected desktop app', () => {
+		desktop.connected = true;
+		expect(instanceActionBar('wrld_123:instance', me).opensInGame).toBe(false);
+		desktop.gameRunning = true;
+		expect(instanceActionBar('wrld_123:instance', me).opensInGame).toBe(true);
+	});
+
+	test('it spins while an instance opens and for a second after, as isOpeningInstance', async () => {
+		vi.useFakeTimers();
+		desktop.connected = true;
+		desktop.gameRunning = true;
+		get.mockResolvedValue({});
+		expect(instanceActionBar('wrld_123:instance', me).opening).toBe(false);
+
+		const opened = openInGame('wrld_123:instance');
+		expect(instanceActionBar('wrld_123:instance', me).opening).toBe(true);
+		expect(await openInGame('wrld_123:instance')).toBe('ignored');
+		expect(await opened).toBe('opened');
+		expect(instanceActionBar('wrld_123:instance', me).opening).toBe(true);
+
+		vi.advanceTimersByTime(1000);
+		expect(isOpeningInstance()).toBe(false);
+		expect(instanceActionBar('wrld_123:instance', me).opening).toBe(false);
+	});
+
+	test('a self invite, with no game to open it in, never spins', async () => {
+		vi.useFakeTimers();
+		get.mockResolvedValue({});
+		const opened = openInGame('wrld_123:instance');
+		expect(instanceActionBar('wrld_123:instance', me).opening).toBe(false);
+		await opened;
+		vi.advanceTimersByTime(1000);
 	});
 });
 
