@@ -29,6 +29,10 @@ public static class GameLogScope
 {
     private const double SlackSeconds = 5;
 
+    /// <summary>The game-log stays not ended yet: who a PC sees in its instance now.</summary>
+    public static IQueryable<InstanceVisit> OpenGameLogStays(this IQueryable<InstanceVisit> visits) =>
+        visits.Where(v => v.Source == VisitSource.GameLog && v.LeftAt == null);
+
     /// <summary>The stays of other players that overlap a stay of the account in the same instance.</summary>
     public static IQueryable<InstanceVisit> SeenBy(this IQueryable<InstanceVisit> rows, IQueryable<InstanceVisit> visits, string accountId, Expression<Func<InstanceVisit, bool>>? or = null) =>
         rows.WhileThere(visits, accountId, v => v.InstanceLocation, v => v.JoinedAt, v => v.LeftAt, or);

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Features.Accounts;
+using VRCX.Common.Features.GameLog;
 using VRCX.Common.Live;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Presence;
@@ -84,13 +85,7 @@ public sealed class GameLogIngestor(
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var now = DateTimeOffset.UtcNow;
-        var row = await db.GameLogClients.FindAsync([session.ClientId], ct);
-        if (row is null)
-        {
-            row = new GameLogClient { ClientId = session.ClientId, FirstSeenAt = now };
-            db.GameLogClients.Add(row);
-        }
-        row.ClientName = session.ClientName ?? row.ClientName;
+        var row = await ClientRowAsync(db, session, ct);
         row.LastSeenAt = now;
         await db.SaveChangesAsync(ct);
 
@@ -99,8 +94,8 @@ public sealed class GameLogIngestor(
         var live = await clientState.GetAsync(session.ClientId, ct);
         session.CurrentInstanceLocation = live is not null
             ? live.CurrentInstanceLocation
-            : await db.InstanceVisits.AsNoTracking()
-                .Where(v => v.UserId == row.AccountId && v.Source == VisitSource.GameLog && v.LeftAt == null)
+            : await db.InstanceVisits.AsNoTracking().OpenGameLogStays()
+                .Where(v => v.UserId == row.AccountId)
                 .Select(v => v.InstanceLocation).FirstOrDefaultAsync(ct);
         await clientState.SetAsync(session.ClientId, new GameClientLive(session.CurrentInstanceLocation, now), ct);
         session.LastEntryAt = row.LastEntryAt;
@@ -258,6 +253,26 @@ public sealed class GameLogIngestor(
             return url;
         }
     }
+
+    /// <summary>The PC's game_log_clients row, added when it has none, with the name it goes by now.</summary>
+    private static async Task<GameLogClient> ClientRowAsync(VrcxContext db, GameLogSession session, CancellationToken ct)
+    {
+        var row = await db.GameLogClients.FindAsync([session.ClientId], ct);
+        if (row is null)
+        {
+            var now = DateTimeOffset.UtcNow;
+            row = new GameLogClient { ClientId = session.ClientId, FirstSeenAt = now, LastSeenAt = now };
+            db.GameLogClients.Add(row);
+        }
+        row.ClientName = session.ClientName ?? row.ClientName;
+        return row;
+    }
+
+    /// <summary>
+    /// A line logged within <paramref name="within"/> (five minutes unless said) of now, not one read
+    /// while catching up on old log: only a fresh line may act on the PC or tell the page.
+    /// </summary>
+    private static bool IsFresh(DateTimeOffset at, TimeSpan? within = null) => DateTimeOffset.UtcNow - at < (within ?? TimeSpan.FromMinutes(5));
 
     private static bool IsDuplicate(DbUpdateException ex) => ex.InnerException is Npgsql.PostgresException { SqlState: "23505" };
 
@@ -420,12 +435,8 @@ public sealed class GameLogIngestor(
         {
             if (!_namesInInstance.TryGetValue(location, out var here))
             {
-                var rows = await db.InstanceVisits.AsNoTracking()
-                    .Where(v => v.InstanceLocation == location && v.Source == VisitSource.GameLog && v.LeftAt == null)
-                    .Select(v => new { v.UserId, v.User.DisplayName })
-                    .ToListAsync(ct);
                 here = [with(StringComparer.Ordinal)];
-                foreach (var row in rows) here.TryAdd(row.DisplayName, row.UserId);
+                foreach (var (userId, name) in await PlayersInAsync(db, location, ct)) here.TryAdd(name, userId);
                 _namesInInstance[location] = here;
             }
             return here.GetValueOrDefault(displayName);
@@ -549,7 +560,7 @@ public sealed class GameLogIngestor(
                     await LeaveAllAsync(db, session, at, published, ct);
                     // The original's quit fix: VRChat tends to hang after logging its quit, so the
                     // desktop app kills it - but only for a fresh line, never while replaying old log.
-                    if ((await SettingsAsync()).VrcQuitFix && DateTimeOffset.UtcNow - at < TimeSpan.FromSeconds(3))
+                    if ((await SettingsAsync()).VrcQuitFix && IsFresh(at, TimeSpan.FromSeconds(3)))
                         actions.Add(new ClientAction { QuitVrchat = new QuitVrchat() });
                     accepted++;
                     break;
@@ -558,7 +569,7 @@ public sealed class GameLogIngestor(
                     {
                         var s = await SettingsAsync();
                         var path = entry.Screenshot.Text;
-                        if (!string.IsNullOrEmpty(path) && (s.ScreenshotHelper || s.ScreenshotHelperCopyToClipboard) && DateTimeOffset.UtcNow - at < TimeSpan.FromMinutes(5))
+                        if (!string.IsNullOrEmpty(path) && (s.ScreenshotHelper || s.ScreenshotHelperCopyToClipboard) && IsFresh(at))
                             pendingScreenshots.Add((path, s));
                         accepted++;
                         break;
@@ -571,7 +582,7 @@ public sealed class GameLogIngestor(
                         if (await NewRowAsync(new RowKey("event", at, instance, text),
                                 () => db.GameLogEvents.CountAsync(e => e.At == at && e.InstanceLocation == instance && e.Kind == "Event" && e.Data == text, ct)))
                             db.GameLogEvents.Add(new GameLogEvent { At = at, InstanceLocation = instance, Kind = "Event", Data = text });
-                        if (text.StartsWith("VideoError: ", StringComparison.Ordinal) && text.Contains("Sign in to confirm", StringComparison.Ordinal) && DateTimeOffset.UtcNow - at < TimeSpan.FromMinutes(5))
+                        if (text.StartsWith("VideoError: ", StringComparison.Ordinal) && text.Contains("Sign in to confirm", StringComparison.Ordinal) && IsFresh(at))
                             published.Add(LiveEvents.YouTubeBotError(session.AccountId, text));
                     }
                     accepted++;
@@ -706,7 +717,7 @@ public sealed class GameLogIngestor(
 
                 case LogEntry.EntryOneofCase.UdonException:
                     // The original's udonExceptionLogging: the exception goes to the log, only when asked for.
-                    if (DateTimeOffset.UtcNow - at < TimeSpan.FromMinutes(5) && (await SettingsAsync()).UdonExceptionLogging)
+                    if (IsFresh(at) && (await SettingsAsync()).UdonExceptionLogging)
                         logger.LogInformation("UdonException from {Client}: {Text}", session.ClientId, entry.UdonException.Text);
                     accepted++;
                     break;
@@ -728,13 +739,7 @@ public sealed class GameLogIngestor(
             }
         }
 
-        var client = await db.GameLogClients.FindAsync([session.ClientId], ct);
-        if (client is null)
-        {
-            client = new GameLogClient { ClientId = session.ClientId, FirstSeenAt = DateTimeOffset.UtcNow, LastSeenAt = DateTimeOffset.UtcNow };
-            db.GameLogClients.Add(client);
-        }
-        client.ClientName = session.ClientName ?? client.ClientName;
+        var client = await ClientRowAsync(db, session, ct);
         client.AccountId = session.AccountId;
         client.LastEntryAt = newest;
         var noVrChanged = gameNoVr is { } noVr && noVr != client.GameNoVr;
@@ -815,10 +820,7 @@ public sealed class GameLogIngestor(
             ? await db.Worlds.AsNoTracking().Where(w => w.Id == location.WorldId).Select(w => w.Name).FirstOrDefaultAsync(ct)
             : null;
         var players = session.CurrentInstanceLocation is { } here
-            ? await db.InstanceVisits.AsNoTracking()
-                .Where(v => v.InstanceLocation == here && v.Source == VisitSource.GameLog && v.LeftAt == null)
-                .Select(v => new { id = v.UserId, displayName = v.User.DisplayName })
-                .ToListAsync(ct)
+            ? (await PlayersInAsync(db, here, ct)).Select(p => new { id = p.UserId, displayName = p.DisplayName }).ToList()
             : [];
         var metadata = new
         {
@@ -841,6 +843,14 @@ public sealed class GameLogIngestor(
         };
     }
 
+    /// <summary>The players whose game-log stay in an instance is open, with their names.</summary>
+    private static async Task<List<(string UserId, string DisplayName)>> PlayersInAsync(VrcxContext db, string location, CancellationToken ct) =>
+        (await db.InstanceVisits.AsNoTracking().OpenGameLogStays()
+            .Where(v => v.InstanceLocation == location)
+            .Select(v => new { v.UserId, v.User.DisplayName })
+            .ToListAsync(ct))
+        .Select(v => (v.UserId, v.DisplayName)).ToList();
+
     private async Task EnterAsync(VrcxContext db, GameLogSession session, BatchLookups lookups, string tag, string? worldName, DateTimeOffset at, List<ServerEvent> published, CancellationToken ct)
     {
         var location = VrchatLocation.Parse(tag);
@@ -860,15 +870,10 @@ public sealed class GameLogIngestor(
         // reported the game, or before this PC reconnected) ends here: the account is in one place.
         var stale = lookups.OpenVisitsLoaded(me.Id)
             ? []
-            : await db.InstanceVisits
-                .Where(v => v.UserId == me.Id && v.Source == VisitSource.GameLog && v.LeftAt == null && v.InstanceLocation != instance.Location)
+            : await db.InstanceVisits.OpenGameLogStays()
+                .Where(v => v.UserId == me.Id && v.InstanceLocation != instance.Location)
                 .ToListAsync(ct);
-        foreach (var visit in stale.Union(db.InstanceVisits.Local.Where(v => v.UserId == me.Id && v.Source == VisitSource.GameLog && v.InstanceLocation != instance.Location)).ToList())
-        {
-            if (visit.LeftAt is not null) continue;
-            visit.LeftAt = at;
-            published.Add(LiveEvents.Visit(me.Id, me.DisplayName, visit.InstanceLocation, VrchatLocation.Parse(visit.InstanceLocation).WorldId, joined: false, VisitSource.GameLog, session.AccountId, at));
-        }
+        await CloseStaysAsync(db, session, stale, v => v.UserId == me.Id && v.InstanceLocation != instance.Location, at, published, ct);
         if (await AlreadyStoredAsync(db, lookups, me.Id, instance.Location, at, ct)) return;
         db.InstanceVisits.Add(new InstanceVisit { UserId = me.Id, InstanceLocation = instance.Location, JoinedAt = at, Source = VisitSource.GameLog });
         published.Add(LiveEvents.Visit(me.Id, me.DisplayName, instance.Location, instance.WorldId, joined: true, VisitSource.GameLog, session.AccountId, at));
@@ -884,7 +889,7 @@ public sealed class GameLogIngestor(
 
         var user = await store.EnsureUserAsync(db, userId, player.DisplayName, at, ct);
         var open = db.InstanceVisits.Local.FirstOrDefault(v => v.UserId == userId && v.Source == VisitSource.GameLog && v.LeftAt is null)
-            ?? (lookups.OpenVisitsLoaded(userId) ? null : await db.InstanceVisits.FirstOrDefaultAsync(v => v.UserId == userId && v.Source == VisitSource.GameLog && v.LeftAt == null, ct));
+            ?? (lookups.OpenVisitsLoaded(userId) ? null : await db.InstanceVisits.OpenGameLogStays().FirstOrDefaultAsync(v => v.UserId == userId, ct));
         var instance = await db.Instances.FindAsync([session.CurrentInstanceLocation], ct);
         var worldId = instance?.WorldId ?? VrchatLocation.Parse(session.CurrentInstanceLocation).WorldId;
 
@@ -919,17 +924,25 @@ public sealed class GameLogIngestor(
         var location = session.CurrentInstanceLocation;
         session.CurrentInstanceLocation = null;
 
-        // Stays this batch added are not saved yet, so they are looked for in the context too.
-        var open = await db.InstanceVisits.Include(v => v.User)
-            .Where(v => v.InstanceLocation == location && v.Source == VisitSource.GameLog && v.LeftAt == null)
+        var open = await db.InstanceVisits.Include(v => v.User).OpenGameLogStays()
+            .Where(v => v.InstanceLocation == location)
             .ToListAsync(ct);
-        var worldId = VrchatLocation.Parse(location).WorldId;
-        foreach (var visit in open.Union(db.InstanceVisits.Local.Where(v => v.InstanceLocation == location && v.Source == VisitSource.GameLog)).ToList())
+        await CloseStaysAsync(db, session, open, v => v.InstanceLocation == location, at, published, ct);
+    }
+
+    /// <summary>
+    /// Ends the open game-log stays among <paramref name="stored"/> and those this batch added that
+    /// match <paramref name="added"/> (not saved yet, so looked for in the context), and tells
+    /// pages each one left.
+    /// </summary>
+    private static async Task CloseStaysAsync(VrcxContext db, GameLogSession session, List<InstanceVisit> stored, Func<InstanceVisit, bool> added, DateTimeOffset at, List<ServerEvent> published, CancellationToken ct)
+    {
+        foreach (var visit in stored.Union(db.InstanceVisits.Local.Where(v => v.Source == VisitSource.GameLog && added(v))).ToList())
         {
             if (visit.LeftAt is not null) continue;
             visit.LeftAt = at;
             var name = visit.User?.DisplayName ?? (await db.Users.FindAsync([visit.UserId], ct))?.DisplayName ?? "";
-            published.Add(LiveEvents.Visit(visit.UserId, name, location, worldId, joined: false, VisitSource.GameLog, session.AccountId, at));
+            published.Add(LiveEvents.Visit(visit.UserId, name, visit.InstanceLocation, VrchatLocation.Parse(visit.InstanceLocation).WorldId, joined: false, VisitSource.GameLog, session.AccountId, at));
         }
     }
 
