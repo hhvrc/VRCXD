@@ -25,26 +25,8 @@ export default defineConfig({
 		}
 	},
 	// Unit tests for the pure modules in src/lib; the browser tests are Playwright's, under e2e/.
-	// Component tests (*.svelte.test.ts) are a project of their own: they mount components into
-	// happy-dom with @testing-library/svelte, so they need Svelte's browser build, while the
-	// other tests keep node and the server build that their svelte/server renders use.
 	test: {
-		projects: [
-			{
-				extends: true,
-				test: { name: 'unit', include: ['src/**/*.test.ts'], exclude: ['src/**/*.svelte.test.ts'] }
-			},
-			{
-				extends: true,
-				resolve: { conditions: ['browser'] },
-				test: {
-					name: 'component',
-					include: ['src/**/*.svelte.test.ts'],
-					environment: 'happy-dom',
-					setupFiles: ['@testing-library/svelte/vitest']
-				}
-			}
-		]
+		include: ['src/**/*.test.ts']
 	},
 	plugins: [
 		tailwindcss(),

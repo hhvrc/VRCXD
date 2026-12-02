@@ -14,10 +14,6 @@ pnpm exec playwright install chromium   # once, before the first e2e run
 pnpm run dev          # proxies /1/... to VRCX_SERVER_URL, default http://localhost:5280
 ```
 
-Component tests are named `*.svelte.test.ts`: vitest runs them as the `component` project, in
-happy-dom with Svelte's browser build, and they mount with `@testing-library/svelte`; every other
-test stays in node (`unit`).
-
 The linter checks correctness only and there is no formatter: match the indentation and style of
 the file you edit. A rule that is wrong about a line is switched off on that line with
 `// oxlint-disable-next-line <rule>` and the reason; a rule goes off in `.oxlintrc.json` only when
