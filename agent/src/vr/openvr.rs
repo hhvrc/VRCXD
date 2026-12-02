@@ -2,7 +2,7 @@
 //! loaded at run time: the agent starts on PCs without SteamVR, and the original shipped the same
 //! library beside its exe (Dotnet/libs/openvr_api.dll).
 
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::path::{Path, PathBuf};
 
 /// `EVRApplicationType::VRApplication_Background`: never starts SteamVR, only joins it.
@@ -114,12 +114,12 @@ impl Library {
         if module.is_null() {
             return None;
         }
-        let symbol = |name: &[u8]| unsafe { GetProcAddress(module, name.as_ptr()) }.map(|f| f as *const c_void);
+        let symbol = |name: &CStr| unsafe { GetProcAddress(module, name.as_ptr().cast()) }.map(|f| f as *const c_void);
         unsafe {
             Self::from_symbols(
-                symbol(b"VR_InitInternal2\0")?,
-                symbol(b"VR_ShutdownInternal\0")?,
-                symbol(b"VR_GetGenericInterface\0")?,
+                symbol(c"VR_InitInternal2")?,
+                symbol(c"VR_ShutdownInternal")?,
+                symbol(c"VR_GetGenericInterface")?,
             )
         }
     }
@@ -127,20 +127,20 @@ impl Library {
     #[cfg(not(windows))]
     unsafe fn open(path: &Path) -> Option<Self> {
         use std::os::unix::ffi::OsStrExt;
-        let name = CString::new(path.as_os_str().as_bytes()).ok()?;
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
         let module = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW) };
         if module.is_null() {
             return None;
         }
-        let symbol = |name: &[u8]| {
-            let f = unsafe { libc::dlsym(module, name.as_ptr().cast()) };
+        let symbol = |name: &CStr| {
+            let f = unsafe { libc::dlsym(module, name.as_ptr()) };
             (!f.is_null()).then_some(f as *const c_void)
         };
         unsafe {
             Self::from_symbols(
-                symbol(b"VR_InitInternal2\0")?,
-                symbol(b"VR_ShutdownInternal\0")?,
-                symbol(b"VR_GetGenericInterface\0")?,
+                symbol(c"VR_InitInternal2")?,
+                symbol(c"VR_ShutdownInternal")?,
+                symbol(c"VR_GetGenericInterface")?,
             )
         }
     }
@@ -163,16 +163,26 @@ impl Library {
             return Err(error);
         }
         // IVRSystem_023 added PollNextEventWithPoseAndOverlays before GetControllerState.
-        for (version, controller_state) in [("FnTable:IVRSystem_023", 30), ("FnTable:IVRSystem_022", 29)] {
-            let name = CString::new(version).expect("no nul");
+        let Some((table, controller_state)) =
+            self.interface([(c"FnTable:IVRSystem_023", 30), (c"FnTable:IVRSystem_022", 29)])
+        else {
+            unsafe { (self.shutdown)() };
+            return Err(-1);
+        };
+        let overlay = self
+            .interface([(c"FnTable:IVROverlay_028", OVERLAY_028), (c"FnTable:IVROverlay_027", OVERLAY_027)])
+            .map(|(table, at)| Overlay { table, at });
+        Ok(System { library: self, table, controller_state, overlay })
+    }
+
+    /// The function table of the first of these interface versions SteamVR has, newest first, and
+    /// what goes with that version.
+    fn interface<T, const N: usize>(&self, versions: [(&CStr, T); N]) -> Option<(*const *const c_void, T)> {
+        versions.into_iter().find_map(|(version, with)| {
             let mut error = 0;
-            let table = unsafe { (self.get_interface)(name.as_ptr(), &mut error) };
-            if error == 0 && !table.is_null() {
-                return Ok(System { library: self, table: table.cast(), controller_state });
-            }
-        }
-        unsafe { (self.shutdown)() };
-        Err(-1)
+            let table = unsafe { (self.get_interface)(version.as_ptr(), &mut error) };
+            (error == 0 && !table.is_null()).then(|| (table.cast_const().cast(), with))
+        })
     }
 }
 
@@ -226,11 +236,13 @@ pub struct Overlay {
     at: OverlayIndices,
 }
 
-/// An `IVRSystem` function table; shutting OpenVR down when dropped.
+/// An `IVRSystem` function table and the `IVROverlay` one, resolved once per connection; shutting
+/// OpenVR down when dropped.
 pub struct System<'a> {
     library: &'a Library,
     table: *const *const c_void,
     controller_state: usize,
+    overlay: Option<Overlay>,
 }
 
 impl Drop for System<'_> {
@@ -248,16 +260,8 @@ macro_rules! call {
 }
 
 impl System<'_> {
-    pub fn overlay(&self) -> Option<Overlay> {
-        for (version, at) in [("FnTable:IVROverlay_028", OVERLAY_028), ("FnTable:IVROverlay_027", OVERLAY_027)] {
-            let name = CString::new(version).expect("no nul");
-            let mut error = 0;
-            let table = unsafe { (self.library.get_interface)(name.as_ptr(), &mut error) };
-            if error == 0 && !table.is_null() {
-                return Some(Overlay { table: table.cast(), at });
-            }
-        }
-        None
+    pub fn overlay(&self) -> Option<&Overlay> {
+        self.overlay.as_ref()
     }
 
     pub fn poses(&self) -> [Pose; MAX_DEVICES] {
@@ -331,8 +335,7 @@ impl System<'_> {
 
 impl Overlay {
     /// The overlay with this key, made if it is not there yet.
-    pub fn find_or_create(&self, key: &str) -> Result<u64, i32> {
-        let key = CString::new(key).map_err(|_| -1)?;
+    pub fn find_or_create(&self, key: &CStr) -> Result<u64, i32> {
         let mut handle = 0u64;
         let error = call!(self, self.at.find, fn(*const c_char, *mut u64) -> i32, key.as_ptr(), &mut handle);
         if error == 0 {

@@ -8,6 +8,7 @@ mod openvr;
 mod system;
 pub mod wrist;
 
+use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -147,14 +148,14 @@ struct Session {
 
 /// One of the two overlays: its key, its handle once it is made, and whether it is shown.
 struct OverlayHandle {
-    key: &'static str,
+    key: &'static CStr,
     name: &'static str,
     handle: Option<u64>,
     visible: bool,
 }
 
 impl OverlayHandle {
-    fn new(key: &'static str, name: &'static str) -> Self {
+    fn new(key: &'static CStr, name: &'static str) -> Self {
         Self { key, name, handle: None, visible: false }
     }
 
@@ -200,7 +201,7 @@ struct HmdOverlay {
 
 impl Default for HmdOverlay {
     fn default() -> Self {
-        Self { overlay: OverlayHandle::new("VRCX2", "HMD"), has_content: false, dashboard: false }
+        Self { overlay: OverlayHandle::new(c"VRCX2", "HMD"), has_content: false, dashboard: false }
     }
 }
 
@@ -218,7 +219,7 @@ impl HmdOverlay {
         if let Some(frame) = changes {
             self.has_content = !frame.is_empty();
             if self.has_content {
-                let Some(handle) = self.overlay.get(&overlay, |handle| {
+                let Some(handle) = self.overlay.get(overlay, |handle| {
                     overlay.set_transform_relative(handle, 0, &HMD_TRANSFORM);
                 }) else {
                     return;
@@ -228,7 +229,7 @@ impl HmdOverlay {
                 }
             }
         }
-        self.overlay.set_visible(&overlay, self.has_content && !dashboard);
+        self.overlay.set_visible(overlay, self.has_content && !dashboard);
     }
 }
 
@@ -242,7 +243,7 @@ struct WristOverlay {
 
 impl Default for WristOverlay {
     fn default() -> Self {
-        Self { overlay: OverlayHandle::new("VRCX1", "wrist"), until: None, drawn: None }
+        Self { overlay: OverlayHandle::new(c"VRCX1", "wrist"), until: None, drawn: None }
     }
 }
 
@@ -304,10 +305,10 @@ impl WristOverlay {
     fn frame(&mut self, vr: &openvr::System<'_>, settings: &Settings, held: Option<Held>) {
         let Some(overlay) = vr.overlay() else { return };
         if !settings.wrist_overlay {
-            self.overlay.set_visible(&overlay, false);
+            self.overlay.set_visible(overlay, false);
             return;
         }
-        let Some(handle) = self.overlay.get(&overlay, |_| {}) else { return };
+        let Some(handle) = self.overlay.get(overlay, |_| {}) else { return };
         let now = Instant::now();
         if let Some(held) = held {
             self.until = Some(now + Duration::from_secs(10));
@@ -332,7 +333,7 @@ impl WristOverlay {
                 self.drawn = Some(live);
             }
         }
-        self.overlay.set_visible(&overlay, show);
+        self.overlay.set_visible(overlay, show);
     }
 }
 
