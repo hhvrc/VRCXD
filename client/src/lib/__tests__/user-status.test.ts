@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { ownStatusClass, userStatusClass } from '../components/sidebar/sidebar-utils.js';
-import { statusClass } from '../helpers/format.js';
+import { getStatusClass } from '../settings/status-presets.svelte.js';
+import { USER_STATUSES, ownStatusClass, statusClass, statusDot, statusLabel, statusMenuLabel, userStatusClass } from '../people/user-status.js';
 
 // The original's statusClass and userStatusClass: the status dot's classes.
 describe('status dot for a status', () => {
@@ -62,5 +62,47 @@ describe('status dot for the current user', () => {
 
 	test('is marked mobile on a platform other than PC', () => {
 		expect(ownStatusClass('active', 'android')).toBe('status-icon online mobile');
+	});
+});
+
+describe('the status dot alone', () => {
+	test('is what userStatusClass puts beside status-icon', () => {
+		expect(statusDot({ state: 'online', status: 'ask me', location: 'wrld_1:1' })).toBe('askme');
+		expect(statusDot({ state: 'active', status: 'busy' })).toBe('active-busy');
+		expect(statusDot({ state: 'active', status: 'weird' })).toBe('active');
+		expect(statusDot({ state: 'online', status: 'weird', location: 'wrld_1:1' })).toBe('');
+	});
+});
+
+describe('status labels', () => {
+	test('the menus list join me, online, ask me and busy', () => {
+		expect(USER_STATUSES.map((s) => [s.value, s.className, s.label])).toEqual([
+			['join me', 'joinme', 'Join Me'],
+			['active', 'online', 'Online'],
+			['ask me', 'askme', 'Ask Me'],
+			['busy', 'busy', 'Do Not Disturb']
+		]);
+	});
+
+	test('the user dialog reads active as Active and anything else as Offline', () => {
+		expect(statusLabel('active')).toBe('Active');
+		expect(statusLabel('busy')).toBe('Do Not Disturb');
+		expect(statusLabel('offline')).toBe('Offline');
+		expect(statusLabel(undefined)).toBe('Offline');
+	});
+
+	test('a menu label falls back to the value', () => {
+		expect(statusMenuLabel('active')).toBe('Online');
+		expect(statusMenuLabel('offline')).toBe('Offline');
+		expect(statusMenuLabel('weird')).toBe('weird');
+	});
+});
+
+// The original's useStatusPresets getStatusClass.
+describe('preset status dot', () => {
+	test('offline has its own dot and an unknown status reads online', () => {
+		expect(getStatusClass('busy')).toBe('busy');
+		expect(getStatusClass('offline')).toBe('offline');
+		expect(getStatusClass('weird')).toBe('online');
 	});
 });

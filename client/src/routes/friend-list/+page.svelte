@@ -26,7 +26,8 @@
 	import { imageSrc } from '#lib/api/links.js';
 	import type { FriendDetail, FriendDetails } from '#lib/api/types.js';
 	import removeConfusables, { removeWhitespace } from '#lib/people/confusables.js';
-	import { formatDateFilter, replaceBioSymbols, statusClass, timeToText } from '#lib/helpers/format.js';
+	import { formatDateFilter, replaceBioSymbols, timeToText } from '#lib/helpers/format.js';
+	import { statusClass } from '#lib/people/user-status.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';

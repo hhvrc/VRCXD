@@ -194,22 +194,6 @@ export function formatDifference(
 		.replace(/<br> /g, '<br>');
 }
 
-/** The original's statusClass: the dot colour for a VRChat status ("active" is the plain online green). */
-export function statusClass(status: string | undefined | null): string {
-	switch (status) {
-		case 'active':
-			return 'online';
-		case 'join me':
-			return 'joinme';
-		case 'ask me':
-			return 'askme';
-		case 'busy':
-			return 'busy';
-		default:
-			return '';
-	}
-}
-
 /** How long ago, as the original's dialogs show it: the two largest units, like "2 years, 3 months". */
 export function timeAgo(datetime: string | undefined | null, now = Date.now()): string {
 	if (!datetime) return '-';

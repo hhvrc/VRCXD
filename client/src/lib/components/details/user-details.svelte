@@ -73,7 +73,8 @@
 	import { requestInvite, sendBoop, sendInvite as postInvite } from '#lib/people/invites-api.js';
 	import { acceptFriendRequest, cancelFriendRequest, declineFriendRequest, sendFriendRequest, unfriend } from '#lib/people/friends-api.js';
 	import { imageSrc, groupHref, vrchatUrl } from '#lib/api/links.js';
-	import { formatDateFilter, replaceBioSymbols, statusClass } from '#lib/helpers/format.js';
+	import { formatDateFilter, replaceBioSymbols } from '#lib/helpers/format.js';
+	import { statusClass, statusLabel as statusText } from '#lib/people/user-status.js';
 	import type { Friend, Instance, Memo, PlayerModeration, User, UserBadge, UserHistory } from '#lib/api/types.js';
 	import type { Together } from './user/user-info-tab.svelte';
 	import { lookupAvatar, openAvatarFromImage, type AvatarLookup } from '#lib/content/avatar-lookup.js';
@@ -98,8 +99,6 @@
 	let { userId }: { userId: string } = $props();
 
 	// The original's getUserStatusText: anything else reads as Offline.
-	const STATUSES: Record<string, () => string> = { active: m.dialog_user_status_active, 'join me': m.dialog_user_status_join_me, 'ask me': m.dialog_user_status_ask_me, busy: m.dialog_user_status_busy };
-	const statusText = (status: string) => (STATUSES[status] ?? m.dialog_user_status_offline)();
 	const PADDED_TAB = `${TAB_CONTENT} pt-2`;
 
 	let user = $state<User | undefined>();

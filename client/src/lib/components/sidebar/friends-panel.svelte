@@ -24,7 +24,7 @@
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import FriendItem from './friend-item.svelte';
-	import { ownStatusClass } from './sidebar-utils';
+	import { ownStatusClass, statusClass, statusMenuLabel, USER_STATUSES } from '#lib/people/user-status.js';
 
 	// The original's FriendsSidebar: Me, Favorites (optionally split by group), Same Instance, Online,
 	// Active and Offline, each section folding and remembered.
@@ -33,13 +33,6 @@
 		| { type: 'me'; key: string }
 		| { type: 'instance'; key: string; location: string; count: number }
 		| { type: 'friend'; key: string; friend: Friend; groupByInstance?: boolean; last?: boolean };
-
-	const STATUS_OPTIONS = [
-		{ value: 'join me', className: 'joinme', get label() { return m.dialog_user_status_join_me(); } },
-		{ value: 'active', className: 'online', get label() { return m.view_friends_locations_online(); } },
-		{ value: 'ask me', className: 'askme', get label() { return m.dialog_user_status_ask_me(); } },
-		{ value: 'busy', className: 'busy', get label() { return m.dialog_user_status_busy(); } }
-	];
 
 	function fold(key: string, fallback = true) {
 		let value = $state(readSetting<boolean>(key, fallback));
@@ -171,7 +164,7 @@
 	}
 
 	const saveMe = (changes: { status?: string; statusDescription?: string }) => act(() => sidebarData.saveMe(changes), 'Status updated');
-	const presetText = (p: { status: string; statusDescription: string }) => p.statusDescription || STATUS_OPTIONS.find((o) => o.value === p.status)?.label || p.status;
+	const presetText = (p: { status: string; statusDescription: string }) => p.statusDescription || statusMenuLabel(p.status);
 
 	function invite(friend: Friend) {
 		let location = sidebarData.currentLocation ?? '';
@@ -218,7 +211,7 @@
 									<ContextMenu.Sub>
 										<ContextMenu.SubTrigger>{m.dialog_user_actions_edit_status()}</ContextMenu.SubTrigger>
 										<ContextMenu.SubContent>
-											{#each STATUS_OPTIONS as option (option.value)}
+											{#each USER_STATUSES as option (option.value)}
 												<ContextMenu.CheckboxItem class="gap-2" checked={me.status === option.value} onSelect={() => saveMe({ status: option.value })}>
 													<i class={['x-user-status', option.className]}></i>{option.label}
 												</ContextMenu.CheckboxItem>
@@ -241,7 +234,7 @@
 											<ContextMenu.SubContent>
 												{#each presets as preset, i (i)}
 													<ContextMenu.Item class="gap-2" onSelect={() => saveMe({ status: preset.status, statusDescription: preset.statusDescription })}>
-														<i class={['x-user-status', STATUS_OPTIONS.find((o) => o.value === preset.status)?.className]}></i>
+														<i class={['x-user-status', statusClass(preset.status)]}></i>
 														<span class="max-w-45 truncate">{presetText(preset)}</span>
 													</ContextMenu.Item>
 												{/each}

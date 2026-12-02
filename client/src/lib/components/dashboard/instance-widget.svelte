@@ -8,7 +8,8 @@
 	import Monitor from '@lucide/svelte/icons/monitor';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { statusClass, timeToText } from '#lib/helpers/format.js';
+	import { timeToText } from '#lib/helpers/format.js';
+	import { statusClass } from '#lib/people/user-status.js';
 	import { CurrentInstanceView } from '#lib/live/topics/current-instance.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { languageClass, languagesOf, trustInfo } from '#lib/people/user-display.js';

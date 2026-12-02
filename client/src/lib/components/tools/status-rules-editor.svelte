@@ -16,6 +16,7 @@
 	import { api, ApiError } from '#lib/api/client.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
+	import { STATUS_SWATCH, statusMenuLabel } from '#lib/people/user-status.js';
 	import {
 		emptySettings,
 		isDirty,
@@ -56,12 +57,6 @@
 	// Whether the stored rules decide the status, for the dialog to put its own settings aside.
 	let { open, active = $bindable(false) }: { open: boolean; active?: boolean } = $props();
 
-	const STATUS_TEXT: Record<string, { label: () => string; dot: string }> = {
-		'join me': { label: m.dialog_user_status_join_me, dot: 'bg-sky-500' },
-		active: { label: m.dialog_user_status_online, dot: 'bg-green-500' },
-		'ask me': { label: m.dialog_user_status_ask_me, dot: 'bg-orange-500' },
-		busy: { label: m.dialog_user_status_busy, dot: 'bg-red-500' }
-	};
 	const INSTANCE_TYPE_TEXT: Record<string, () => string> = {
 		invite: m.dialog_launch_invite,
 		'invite+': m.dialog_new_instance_access_type_invite_plus,
@@ -247,7 +242,7 @@
 
 	function setsText(rule: StatusRule): string {
 		const parts: string[] = [];
-		if (rule.status != null) parts.push(STATUS_TEXT[rule.status]?.label() ?? rule.status);
+		if (rule.status != null) parts.push(statusMenuLabel(rule.status));
 		if (rule.statusDescription != null) parts.push(`"${rule.statusDescription}"`);
 		if (rule.inviteAutoReply != null)
 			parts.push(rule.inviteAutoReply ? m.view_settings_general_automation_rules_invite_reply_on() : m.view_settings_general_automation_rules_invite_reply_off());
@@ -256,7 +251,7 @@
 </script>
 
 {#snippet statusLabel(value: string)}
-	<span class="inline-flex items-center gap-2"><span class="size-2 rounded-full {STATUS_TEXT[value]?.dot}"></span>{STATUS_TEXT[value]?.label() ?? value}</span>
+	<span class="inline-flex items-center gap-2"><span class="size-2 rounded-full {STATUS_SWATCH[value]}"></span>{statusMenuLabel(value)}</span>
 {/snippet}
 
 {#snippet multiSelect(values: string[], options: { value: string; label: string }[], placeholder: string, onchange: (v: string[]) => void)}
@@ -483,15 +478,15 @@
 							: m.view_settings_general_automation_rules_preview_no_instance()} ·
 						{preview.context.gameRunning ? m.view_settings_general_automation_rules_preview_game_running() : m.view_settings_general_automation_rules_preview_game_not_running()}
 					</span>
-					{@render claim(m.view_settings_general_automation_rules_status(), e.status ? (STATUS_TEXT[e.status.value]?.label() ?? e.status.value) : undefined, e.status?.ruleName || e.status?.ruleId)}
+					{@render claim(m.view_settings_general_automation_rules_status(), e.status ? (statusMenuLabel(e.status.value)) : undefined, e.status?.ruleName || e.status?.ruleId)}
 					{@render claim(m.view_settings_general_automation_change_status_description(), e.statusDescription ? e.statusDescription.value || m.view_settings_general_automation_rules_preview_description_cleared() : undefined, e.statusDescription?.ruleName || e.statusDescription?.ruleId)}
 					{@render claim(m.view_settings_general_automation_rules_invite_reply(), e.inviteAutoReply ? (e.inviteAutoReply.value ? m.view_settings_general_automation_rules_invite_reply_on() : m.view_settings_general_automation_rules_invite_reply_off()) : undefined, e.inviteAutoReply?.ruleName || e.inviteAutoReply?.ruleId)}
 					<div class="flex justify-between gap-2">
 						<span class="text-muted-foreground">{m.view_settings_general_automation_rules_preview_current()}</span>
-						<span class="text-right">{STATUS_TEXT[preview.currentStatus]?.label() ?? preview.currentStatus}{preview.currentStatusDescription ? ` · ${preview.currentStatusDescription}` : ''}</span>
+						<span class="text-right">{statusMenuLabel(preview.currentStatus)}{preview.currentStatusDescription ? ` · ${preview.currentStatusDescription}` : ''}</span>
 					</div>
 					{#if preview.baselineStatus}
-						<span class="text-xs text-muted-foreground">{m.view_settings_general_automation_rules_preview_baseline({ status: STATUS_TEXT[preview.baselineStatus]?.label() ?? preview.baselineStatus })}</span>
+						<span class="text-xs text-muted-foreground">{m.view_settings_general_automation_rules_preview_baseline({ status: statusMenuLabel(preview.baselineStatus) })}</span>
 					{/if}
 					{#if preview.overridden}<span class="text-xs text-muted-foreground">{m.view_settings_general_automation_rules_preview_overridden()}</span>{/if}
 					{#if !preview.active}<span class="text-xs text-muted-foreground">{m.view_settings_general_automation_rules_preview_off()}</span>{/if}

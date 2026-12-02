@@ -9,26 +9,13 @@
 	import { iconSrc } from '#lib/api/links.js';
 	import type { Friend } from '#lib/api/types.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
+	import { statusDot } from '#lib/people/user-status.js';
 
 	// The original's FriendsLocationsCard: picture, name, status dot, status text and where they are.
 	let { friend, scale = 1, spacing = 1, showLocation = true, showCosmetics = true }: { friend: Friend; scale?: number; spacing?: number; showLocation?: boolean; showCosmetics?: boolean } = $props();
 
-	const dot = $derived.by(() => {
-		// A friend VRChat reported offline a moment ago shows offline, as the original's userStatusClass.
-		if (friend.pendingOffline) return 'offline';
-		if (friend.state === 'active') {
-			if (friend.status === 'join me') return 'active-joinme';
-			if (friend.status === 'ask me') return 'active-askme';
-			if (friend.status === 'busy') return 'active-busy';
-			return 'active';
-		}
-		if (friend.state !== 'online' || friend.location === 'offline') return 'offline';
-		if (friend.status === 'active') return 'online';
-		if (friend.status === 'join me') return 'joinme';
-		if (friend.status === 'ask me') return 'askme';
-		if (friend.status === 'busy') return 'busy';
-		return 'hidden';
-	});
+	// The original's userStatusClass dot; a friend with no status shows none.
+	const dot = $derived(statusDot(friend, friend.pendingOffline) || 'hidden');
 </script>
 
 <UserContextMenu userId={friend.userId} name={friend.displayName} state={friend.state} location={friend.location ?? ''}>

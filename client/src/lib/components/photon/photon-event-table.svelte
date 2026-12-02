@@ -9,7 +9,8 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { avatarHref, groupHref, imageSrc } from '#lib/api/links.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
-	import { formatDateFilter, statusClass } from '#lib/helpers/format.js';
+	import { formatDateFilter } from '#lib/helpers/format.js';
+	import { statusClass, statusLabel } from '#lib/people/user-status.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { filterPhotonEvents, PHOTON_EVENT_TYPES, type PhotonEvent } from '#lib/photon/photon.svelte.js';
@@ -34,13 +35,6 @@
 	let tab = $state('current');
 	const current = $derived(filterPhotonEvents(events, query, typeFilter));
 	const previous = $derived(filterPhotonEvents(previousEvents, query, typeFilter));
-
-	const statusLabel = (key: string | null | undefined) =>
-		key === 'active' ? m.dialog_user_status_active()
-		: key === 'join me' ? m.dialog_user_status_join_me()
-		: key === 'ask me' ? m.dialog_user_status_ask_me()
-		: key === 'busy' ? m.dialog_user_status_busy()
-		: m.dialog_user_status_offline();
 
 	const columns: Column<PhotonEvent>[] = [
 		{ id: 'created_at', get label() { return m.table_playerList_date(); }, size: 130, sortable: true, value: (r) => Date.parse(r.createdAt), cell: dateCell },

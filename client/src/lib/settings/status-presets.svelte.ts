@@ -1,3 +1,4 @@
+import { OFFLINE_STATUS, statusClass } from '#lib/people/user-status.js';
 import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 
 // The original's useStatusPresets: up to ten saved status and status text pairs, kept per browser
@@ -6,14 +7,6 @@ export type StatusPreset = { status: string; statusDescription: string };
 
 const STORAGE_KEY = 'VRCX_statusPresets';
 export const MAX_PRESETS = 10;
-
-const STATUS_CLASS_MAP: Record<string, string> = {
-	'join me': 'joinme',
-	active: 'online',
-	'ask me': 'askme',
-	busy: 'busy',
-	offline: 'offline'
-};
 
 class StatusPresets {
 	list = $state<StatusPreset[]>(readSetting<StatusPreset[]>(STORAGE_KEY, []));
@@ -34,6 +27,7 @@ class StatusPresets {
 
 export const statusPresets = new StatusPresets();
 
+/** The original's getStatusClass for a preset: offline is its own dot, and anything unknown reads online. */
 export function getStatusClass(status: string): string {
-	return STATUS_CLASS_MAP[status] || 'online';
+	return status === OFFLINE_STATUS.value ? OFFLINE_STATUS.className : statusClass(status) || 'online';
 }

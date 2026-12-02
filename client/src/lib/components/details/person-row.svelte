@@ -7,7 +7,7 @@
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { ROW, PERSON_NAME, PERSON_SUBTEXT } from '#lib/details.js';
 	import { timeToText } from '#lib/helpers/format.js';
-	import { userStatusClass } from '#lib/components/sidebar/sidebar-utils.js';
+	import { userStatusClass } from '#lib/people/user-status.js';
 	import { nameColour } from '#lib/people/user-colour.js';
 	import Timer from '#lib/components/common/timer.svelte';
 	import Crown from '@lucide/svelte/icons/crown';

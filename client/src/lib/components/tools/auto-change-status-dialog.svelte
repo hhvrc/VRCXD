@@ -11,6 +11,7 @@
 	import type { AccountSettings } from '#lib/api/types.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import StatusRulesEditor from '#lib/components/tools/status-rules-editor.svelte';
+	import { STATUS_SWATCH, statusMenuLabel, USER_STATUSES } from '#lib/people/user-status.js';
 
 	// The original's AutoChangeStatusDialog. The rules themselves run on the server, so they keep
 	// working while no client is open. Local favorite groups are not on the server yet.
@@ -19,12 +20,6 @@
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
-	const STATUSES = [
-		{ value: 'join me', get label() { return m.dialog_user_status_join_me(); }, dot: 'bg-sky-500' },
-		{ value: 'active', get label() { return m.dialog_user_status_online(); }, dot: 'bg-green-500' },
-		{ value: 'ask me', get label() { return m.dialog_user_status_ask_me(); }, dot: 'bg-orange-500' },
-		{ value: 'busy', get label() { return m.dialog_user_status_busy(); }, dot: 'bg-red-500' }
-	];
 	const INSTANCE_TYPES = [
 		{ value: 'invite', get label() { return m.dialog_launch_invite(); } },
 		{ value: 'invite+', get label() { return m.dialog_new_instance_access_type_invite_plus(); } },
@@ -43,7 +38,6 @@
 	let rulesActive = $state(false);
 
 	const path = ownPath;
-	const statusOf = (value: string) => STATUSES.find((s) => s.value === value);
 	const joined = (values: string[], options: { value: string; label: string }[]) => values.map((v) => options.find((o) => o.value === v)?.label ?? v).join(', ');
 	// The original's group keys: VRChat groups as "friend:group_N", local groups as "local:Name".
 	const groupOptions = $derived([
@@ -90,14 +84,14 @@
 </script>
 
 {#snippet statusLabel(value: string)}
-	<span class="inline-flex items-center gap-2"><span class="size-2 rounded-full {statusOf(value)?.dot}"></span>{statusOf(value)?.label ?? value}</span>
+	<span class="inline-flex items-center gap-2"><span class="size-2 rounded-full {STATUS_SWATCH[value]}"></span>{statusMenuLabel(value)}</span>
 {/snippet}
 
 {#snippet statusSelect(value: string, disabled: boolean, onchange: (v: string) => void)}
 	<Select.Root type="single" {value} {disabled} onValueChange={onchange}>
 		<Select.Trigger size="sm" class="w-full">{@render statusLabel(value)}</Select.Trigger>
 		<Select.Content>
-			{#each STATUSES as status (status.value)}
+			{#each USER_STATUSES as status (status.value)}
 				<Select.Item value={status.value}>{@render statusLabel(status.value)}</Select.Item>
 			{/each}
 		</Select.Content>
@@ -192,7 +186,7 @@
 
 				<div class="flex flex-col gap-2">
 					<span class="font-medium">{m.view_settings_general_automation_auto_accept_invite_statuses()}</span>
-					{@render multiSelect(settings.autoAcceptInviteStatuses, STATUSES, 'All Statuses', !accepting, (v) => save({ autoAcceptInviteStatuses: v }))}
+					{@render multiSelect(settings.autoAcceptInviteStatuses, USER_STATUSES, 'All Statuses', !accepting, (v) => save({ autoAcceptInviteStatuses: v }))}
 				</div>
 			</div>
 		{/if}

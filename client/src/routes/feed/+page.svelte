@@ -33,7 +33,8 @@
 	import UserContextMenu from '#lib/components/common/user-context-menu.svelte';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { FEED_TYPES, type FeedEntry, type FeedType } from '#lib/api/types.js';
-	import { formatDateFilter, formatDifference, getFaviconUrl, replaceBioSymbols, statusClass, timeToText } from '#lib/helpers/format.js';
+	import { formatDateFilter, formatDifference, getFaviconUrl, replaceBioSymbols, timeToText } from '#lib/helpers/format.js';
+	import { statusClass } from '#lib/people/user-status.js';
 	import { live, watchLive } from '#lib/api/live.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { feedEventMatters } from '#lib/people/sidebar-events.js';

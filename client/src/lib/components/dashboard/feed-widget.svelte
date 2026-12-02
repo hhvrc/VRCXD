@@ -13,7 +13,8 @@
 	import { accountPath, api } from '#lib/api/client.js';
 	import { FEED_TYPES, type FeedEntry } from '#lib/api/types.js';
 	import { FEED_TYPE_LABELS } from '#lib/activity/type-labels.js';
-	import { formatDateFilter, statusClass } from '#lib/helpers/format.js';
+	import { formatDateFilter } from '#lib/helpers/format.js';
+	import { statusClass } from '#lib/people/user-status.js';
 	import { live, watchLive } from '#lib/api/live.svelte.js';
 	import { feedEventMatters } from '#lib/people/sidebar-events.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';

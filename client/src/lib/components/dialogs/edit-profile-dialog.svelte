@@ -25,6 +25,7 @@
 	import { getFaviconUrl } from '#lib/helpers/format.js';
 	import { profileBackgrounds } from '#lib/settings/profile-backgrounds.js';
 	import { sidebarData, type Me } from '#lib/people/sidebar-data.svelte.js';
+	import { OFFLINE_STATUS, USER_STATUSES } from '#lib/people/user-status.js';
 	import { getStatusClass, MAX_PRESETS, statusPresets, type StatusPreset } from '#lib/settings/status-presets.svelte.js';
 	import { languageClass, languagesOf } from '#lib/people/user-display.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
@@ -124,13 +125,7 @@
 	const path = ownPath;
 	const avatarThumbnail = $derived(data?.currentAvatarThumbnailImageUrl ?? '');
 
-	const statusOptions = $derived([
-		{ value: 'join me', statusClass: 'joinme', get label() { return m.dialog_user_status_join_me(); } },
-		{ value: 'active', statusClass: 'online', get label() { return m.dialog_user_status_online(); } },
-		{ value: 'ask me', statusClass: 'askme', get label() { return m.dialog_user_status_ask_me(); } },
-		{ value: 'busy', statusClass: 'busy', get label() { return m.dialog_user_status_busy(); } },
-		...(data?.isModerator ? [{ value: 'offline', statusClass: 'offline', get label() { return m.dialog_user_status_offline(); } }] : [])
-	]);
+	const statusOptions = $derived([...USER_STATUSES, ...(data?.isModerator ? [OFFLINE_STATUS] : [])]);
 	const selectedStatusOption = $derived(statusOptions.find((o) => o.value === status));
 	const historyItems = $derived((data?.statusHistory ?? sidebarData.me?.statusHistory ?? []).map((item, i) => ({ no: i + 1, status: item })));
 	const getStatusLabel = (value: string) => statusOptions.find((o) => o.value === value)?.label || value;
@@ -563,7 +558,7 @@
 						<Select.Trigger size="sm" class="w-42 shrink-0">
 							{#if selectedStatusOption}
 								<span class="inline-flex items-center gap-2">
-									<i class={['x-user-status', selectedStatusOption.statusClass]}></i>
+									<i class={['x-user-status', selectedStatusOption.className]}></i>
 									<span>{selectedStatusOption.label}</span>
 								</span>
 							{/if}
@@ -572,7 +567,7 @@
 							{#each statusOptions as option (option.value)}
 								<Select.Item value={option.value} label={option.label}>
 									<div class="flex items-center gap-2">
-										<i class={['x-user-status', option.statusClass]}></i>
+										<i class={['x-user-status', option.className]}></i>
 										<span>{option.label}</span>
 									</div>
 								</Select.Item>

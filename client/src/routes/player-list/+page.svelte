@@ -18,7 +18,8 @@
 	import { externalLinkClick } from '#lib/nav/external-link.svelte.js';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc, userHref, worldHref } from '#lib/api/links.js';
-	import { formatDateFilter, getFaviconUrl, statusClass, timeToText } from '#lib/helpers/format.js';
+	import { formatDateFilter, getFaviconUrl, timeToText } from '#lib/helpers/format.js';
+	import { statusClass } from '#lib/people/user-status.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { CurrentInstanceView } from '#lib/live/topics/current-instance.svelte.js';
 	import type { CurrentInstancePlayer } from '#lib/live/topics/current-instance.js';
