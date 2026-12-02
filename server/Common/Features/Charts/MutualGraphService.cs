@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
@@ -62,7 +63,7 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
     public async Task<MutualGraphSnapshot> GetSnapshotAsync(string accountId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var friendIds = await db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == accountId && f.EndedAt == null).Select(f => f.FriendUserId).Distinct().ToListAsync(ct);
+        var friendIds = await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).Distinct().ToListAsync(ct);
         var links = await db.MutualFriendLinks.AsNoTracking().Where(l => l.OwnerUserId == accountId)
             .Select(l => new { l.FriendUserId, l.MutualUserId }).ToListAsync(ct);
         var meta = await db.MutualGraphMetas.AsNoTracking().Where(m => m.OwnerUserId == accountId).ToListAsync(ct);
@@ -104,7 +105,7 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
     {
         if (_jobs.TryGetValue(accountId, out var existing) && !existing.Task.IsCompleted) return false;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var friendIds = await db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == accountId && f.EndedAt == null).Select(f => f.FriendUserId).Distinct().ToListAsync(ct);
+        var friendIds = await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).Distinct().ToListAsync(ct);
         var job = new Job { Total = friendIds.Count };
         _jobs[accountId] = job;
         job.Task = Task.Run(() => RunAsync(accountId, friendIds, job), CancellationToken.None);

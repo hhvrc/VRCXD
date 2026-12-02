@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
@@ -218,7 +219,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence)
         var ids = players.Select(p => p.User.Id).ToArray();
 
         // Only who is a friend: the list does not mark favorites, so their two reads are left out.
-        var friends = (await db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == accountId && f.EndedAt == null && ids.Contains(f.FriendUserId))
+        var friends = (await db.Friendships.AsNoTracking().CurrentOf(accountId).Where(f => ids.Contains(f.FriendUserId))
             .Select(f => f.FriendUserId).ToListAsync(cancellationToken)).ToHashSet();
         var notes = (await db.UserNotes.AsNoTracking().Where(n => n.OwnerUserId == accountId && ids.Contains(n.TargetUserId))
             .Select(n => new { n.TargetUserId, n.Note }).ToListAsync(cancellationToken)).GroupBy(n => n.TargetUserId).ToDictionary(g => g.Key, g => g.First().Note);
@@ -266,7 +267,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence)
 
     private async Task<(HashSet<string> Friends, HashSet<string> Favorites)> FriendSetsAsync(string accountId, CancellationToken cancellationToken)
     {
-        var friends = (await db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == accountId && f.EndedAt == null).Select(f => f.FriendUserId).ToListAsync(cancellationToken)).ToHashSet();
+        var friends = (await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).ToListAsync(cancellationToken)).ToHashSet();
         var favorites = await FavoriteFriends.IdSetAsync(db, accountId, cancellationToken);
         return (friends, favorites);
     }

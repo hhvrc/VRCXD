@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.Services.Sessions;
 using VRCX.Common.Services.Sync;
 using VRCX.Common.VrcxDb;
@@ -123,7 +124,7 @@ public sealed class ProfileRefreshService(
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
             var candidates = await db.Friendships.AsNoTracking()
-                .Where(f => f.OwnerUserId == accountId && f.EndedAt == null)
+                .CurrentOf(accountId)
                 .Where(f => f.Friend.ProfileFetchedAt == null || f.Friend.ProfileFetchedAt < mayBeStaleBefore)
                 .Where(f => !skip.Contains(f.FriendUserId))
                 .Select(f => new { f.FriendUserId, f.Friend.ProfileFetchedAt })

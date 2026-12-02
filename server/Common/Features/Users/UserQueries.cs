@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Users;
@@ -149,7 +150,7 @@ public sealed class UserQueries(VrcxContext db)
     public async Task<string?> IdByNameAsync(string accountId, string displayName, CancellationToken cancellationToken)
     {
         var friend = await db.Friendships.AsNoTracking()
-            .Where(f => f.OwnerUserId == accountId && f.EndedAt == null && f.Friend.DisplayName == displayName)
+            .CurrentOf(accountId).Where(f => f.Friend.DisplayName == displayName)
             .Select(f => f.FriendUserId).FirstOrDefaultAsync(cancellationToken);
         if (friend is not null) return friend;
         return await db.Users.AsNoTracking()

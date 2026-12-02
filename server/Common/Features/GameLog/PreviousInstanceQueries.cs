@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.Services;
 using VRCX.Common.VrcxDb;
 
@@ -107,7 +108,7 @@ public sealed class PreviousInstanceQueries(VrcxContext db)
             .Select(v => new PreviousInstanceStayResponse { Id = v.Id, UserId = v.UserId, DisplayName = v.User.DisplayName, JoinedAt = v.JoinedAt, LeftAt = v.LeftAt })
             .ToListAsync(cancellationToken);
         var stays = rows.DistinctBy(r => (r.UserId, r.JoinedAt, r.LeftAt)).ToList();
-        var friends = (await db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == accountId && f.EndedAt == null).Select(f => f.FriendUserId).ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
+        var friends = (await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
         var favorites = await FavoriteFriends.IdSetAsync(db, accountId, cancellationToken);
         foreach (var stay in stays)
         {

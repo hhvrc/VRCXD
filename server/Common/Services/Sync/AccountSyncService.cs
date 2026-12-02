@@ -116,7 +116,7 @@ public sealed class AccountSyncService(
             var account = await db.Accounts.FindAsync([accountId], ct);
             if (account is not null) ApplyCurrentUser(account, me);
             if (account is not null) await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar, now, ct);
-            var friendIds = await db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == accountId && f.EndedAt == null).Select(f => f.FriendUserId).ToListAsync(ct);
+            var friendIds = await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).ToListAsync(ct);
             using var presenceHeld = await _presenceLocks.AcquireAsync(friendIds, ct);
             cameOnline = await ReconcileFriendStatesAsync(db, friendIds, me, fetchStarted, now, published, ct);
             await db.SaveChangesAsync(ct);
@@ -329,7 +329,7 @@ public sealed class AccountSyncService(
     {
         var listed = friends.Select(f => f.Id).ToHashSet(StringComparer.Ordinal);
         var missing = await db.Friendships.AsNoTracking()
-            .Where(f => f.OwnerUserId == accountId && f.EndedAt == null && !listed.Contains(f.FriendUserId))
+            .CurrentOf(accountId).Where(f => !listed.Contains(f.FriendUserId))
             .Select(f => f.FriendUserId).ToListAsync(ct);
         var ids = me.Friends.ToHashSet(StringComparer.Ordinal);
         HashSet<string> stillFriends = [with(StringComparer.Ordinal)];

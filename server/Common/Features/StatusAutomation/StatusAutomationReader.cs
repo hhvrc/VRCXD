@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.Features.GameLog;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Automation;
@@ -41,7 +42,7 @@ public sealed class StatusAutomationReader(DesktopClients desktops, IPresenceCac
         {
             present.UnionWith(placed);
             friends.AddRange(await db.Friendships.AsNoTracking()
-                .Where(f => f.OwnerUserId == accountId && f.EndedAt == null && placed.Contains(f.FriendUserId))
+                .CurrentOf(accountId).Where(f => placed.Contains(f.FriendUserId))
                 .Select(f => f.FriendUserId).Distinct().ToListAsync(ct));
         }
         var rules = settings.TimeRules.Concat(settings.ContextRules).ToList();
