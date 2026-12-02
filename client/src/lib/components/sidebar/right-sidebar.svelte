@@ -54,7 +54,7 @@
 {#snippet sortSelect(index: 0 | 1 | 2, disabled: boolean)}
 	{@const value = sidebarSettings.sortMethods[index] ?? ''}
 	<Select.Root type="single" value={value || (index ? NONE : '')} {disabled} onValueChange={(v) => sidebarSettings.setSort(index, v === NONE ? '' : v)}>
-		<Select.Trigger size="sm" class="w-full">{value ? sortLabel(value) : index ? 'None' : m.view_settings_appearance_side_panel_sorting_placeholder()}</Select.Trigger>
+		<Select.Trigger size="sm" class="w-full">{value ? sortLabel(value) : index ? m.dialog_gallery_select_none() : m.view_settings_appearance_side_panel_sorting_placeholder()}</Select.Trigger>
 		<Select.Content>
 			{#if index}<Select.Item value={NONE} label={m.dialog_gallery_select_none()} />{/if}
 			{#each SORT_OPTIONS as option (option.value)}
@@ -104,7 +104,7 @@
 					{/snippet}
 				</ContextMenu.Trigger>
 				<ContextMenu.Content>
-					<ContextMenu.Item onSelect={() => notificationCenter.markAllSeen()}>Mark All Read</ContextMenu.Item>
+					<ContextMenu.Item onSelect={() => notificationCenter.markAllSeen()}>{m.nav_menu_mark_all_read()}</ContextMenu.Item>
 				</ContextMenu.Content>
 			</ContextMenu.Root>
 			<Popover.Root bind:open={settingsOpen}>

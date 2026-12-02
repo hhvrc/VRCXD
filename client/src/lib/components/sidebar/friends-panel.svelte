@@ -216,7 +216,7 @@
 								</ContextMenu.Trigger>
 								<ContextMenu.Content>
 									<ContextMenu.Sub>
-										<ContextMenu.SubTrigger>Edit Status</ContextMenu.SubTrigger>
+										<ContextMenu.SubTrigger>{m.dialog_user_actions_edit_status()}</ContextMenu.SubTrigger>
 										<ContextMenu.SubContent>
 											{#each STATUS_OPTIONS as option (option.value)}
 												<ContextMenu.CheckboxItem class="gap-2" checked={me.status === option.value} onSelect={() => saveMe({ status: option.value })}>
@@ -226,7 +226,7 @@
 										</ContextMenu.SubContent>
 									</ContextMenu.Sub>
 									<ContextMenu.Sub>
-										<ContextMenu.SubTrigger>Status History</ContextMenu.SubTrigger>
+										<ContextMenu.SubTrigger>{m.dialog_social_status_history()}</ContextMenu.SubTrigger>
 										<ContextMenu.SubContent>
 											<ContextMenu.CheckboxItem checked={!me.statusDescription} onSelect={() => saveMe({ statusDescription: '' })}>{m.dialog_gallery_select_none()}</ContextMenu.CheckboxItem>
 											{#if me.statusHistory.length}<ContextMenu.Separator />{/if}

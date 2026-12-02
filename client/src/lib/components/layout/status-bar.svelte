@@ -306,7 +306,7 @@
 					<HoverCard.Root bind:open={serversOpen} openDelay={50} closeDelay={50}>
 						<HoverCard.Trigger>
 							{#snippet child({ props })}
-								<button {...props} type="button" class="{SEGMENT} cursor-pointer hover:bg-accent" title={vrchatStatus.hasIssue ? undefined : 'VRChat servers are operational'} onclick={() => vrchatStatus.openPage()}>
+								<button {...props} type="button" class="{SEGMENT} cursor-pointer hover:bg-accent" title={vrchatStatus.hasIssue ? undefined : m.status_bar_servers_ok()} onclick={() => vrchatStatus.openPage()}>
 									<span class="inline-block size-2 shrink-0 rounded-full {dot}"></span>
 									<span class="text-2xs text-foreground">{m.status_bar_servers()}</span>
 								</button>
@@ -332,12 +332,12 @@
 									<span class="inline-block size-2 shrink-0 rounded-full {live.connected ? 'bg-status-online' : 'bg-status-offline'}"></span>
 									<span class="text-2xs text-foreground">{m.view_login_field_websocket()}</span>
 									<canvas bind:this={canvas} class="shrink-0 rounded-sm"></canvas>
-									<span class="text-3xs text-foreground">{perMinute} avg/min</span>
+									<span class="text-3xs text-foreground">{m.status_bar_ws_avg_per_minute({ count: perMinute })}</span>
 									{#if live.error && !live.connected}<span class="text-3xs text-destructive">{live.error}</span>{/if}
 								</div>
 							{/snippet}
 						</Tooltip.Trigger>
-						<Tooltip.Content side="top">WebSocket: {live.connected ? 'Connected' : 'Disconnected'}{live.serverVersion ? ` (server ${live.serverVersion})` : ''}</Tooltip.Content>
+						<Tooltip.Content side="top">WebSocket: {live.connected ? m.status_bar_ws_connected() : m.status_bar_ws_disconnected()}{live.serverVersion ? ` (server ${live.serverVersion})` : ''}</Tooltip.Content>
 					</Tooltip.Root>
 				{/if}
 
@@ -455,7 +455,7 @@
 				<ContextMenu.SubContent>
 					<ContextMenu.CheckboxItem checked={clockCount === 0} closeOnSelect={false} onCheckedChange={() => setClockCount(0)}>{m.status_bar_clocks_none()}</ContextMenu.CheckboxItem>
 					{#each [1, 2, 3] as count (count)}
-						<ContextMenu.CheckboxItem checked={clockCount === count} closeOnSelect={false} onCheckedChange={() => setClockCount(count)}>{count} Clocks</ContextMenu.CheckboxItem>
+						<ContextMenu.CheckboxItem checked={clockCount === count} closeOnSelect={false} onCheckedChange={() => setClockCount(count)}>{count} {m.status_bar_clocks_label()}</ContextMenu.CheckboxItem>
 					{/each}
 				</ContextMenu.SubContent>
 			</ContextMenu.Sub>
