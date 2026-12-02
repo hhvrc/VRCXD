@@ -122,13 +122,14 @@ public sealed class PhotonService(
         var photonSettings = new PhotonSettings(settings.ChatboxUserBlacklist, settings.ChatboxBlacklist);
         var now = _time.GetUtcNow();
         List<PhotonEffect> effects;
-        int before, timeouts;
+        long before;
+        int timeouts;
         PhotonFeedEntry? head;
         List<PhotonTimeout>? timeoutList;
         lock (pc.Lobby)
         {
             if (pc.Lobby.Location != session.CurrentInstanceLocation) pc.Lobby.Reset(session.CurrentInstanceLocation);
-            before = pc.Lobby.Events.Count + pc.Lobby.Current.Count * 1000 + pc.Lobby.Master * 7;
+            before = pc.Lobby.Version;
             head = pc.Lobby.Events.FirstOrDefault();
             effects = pc.Lobby.Apply(packet, photonSettings, now);
             timeoutList = type == "Event7List" ? pc.Lobby.Timeouts(now, settings.PhotonLobbyTimeoutThreshold, pc.Lobby.Current.Count) : null;
@@ -146,11 +147,11 @@ public sealed class PhotonService(
             }
         }
 
-        int after;
+        long after;
         List<PhotonFeedEntry> added;
         lock (pc.Lobby)
         {
-            after = pc.Lobby.Events.Count + pc.Lobby.Current.Count * 1000 + pc.Lobby.Master * 7;
+            after = pc.Lobby.Version;
             // Newest first; the original's HUD keeps ten.
             added = [.. pc.Lobby.Events.TakeWhile(e => !ReferenceEquals(e, head)).Take(10)];
         }
@@ -237,7 +238,7 @@ public sealed class PhotonService(
                     break;
                 }
             case PhotonNoty n:
-                notys.Add(new() { ["type"] = n.Type, ["created_at"] = n.At, ["userId"] = n.UserId, ["displayName"] = n.DisplayName, ["text"] = n.Text });
+                notys.Add(Noty(n.Type, n.At, n.UserId, n.DisplayName, withText: true, n.Text));
                 break;
             case PhotonPortalSpawn p:
                 await PortalSpawnAsync(session, pc, accountId, p, now, ct);
@@ -371,6 +372,18 @@ public sealed class PhotonService(
         bus.Publish(LiveEvents.GameLog(accountId, session.CurrentInstanceLocation, ["portal"]));
     }
 
+    /// <summary>The table's row for a moderation of the account, in the original's yellow.</summary>
+    private static PhotonFeedEntry ModerationEntry(PhotonModeration m, string text) =>
+        new() { PhotonId = m.PhotonId, Text = $"Moderation {text}", Type = "Moderation", Color = "yellow", CreatedAt = m.At };
+
+    /// <summary>One noty for the pages, with the keys the original's noty rows have; a moderation's has no text.</summary>
+    private static Dictionary<string, object?> Noty(string type, DateTimeOffset at, string? userId, string? displayName, bool withText = false, string? text = null)
+    {
+        var noty = new Dictionary<string, object?> { ["type"] = type, ["created_at"] = at, ["userId"] = userId, ["displayName"] = displayName };
+        if (withText) noty["text"] = text;
+        return noty;
+    }
+
     /// <summary>photonModerationUpdate against the stored row.</summary>
     private async Task ModerationAsync(Pc pc, string accountId, PhotonModeration m, List<Dictionary<string, object?>> notys, DateTimeOffset now, CancellationToken ct)
     {
@@ -387,8 +400,7 @@ public sealed class PhotonService(
             {
                 lock (pc.Lobby)
                 {
-                    if (type.Length > 0 && type != lastType)
-                        pc.Lobby.Add(new PhotonFeedEntry { PhotonId = m.PhotonId, Text = $"Moderation {text}", Type = "Moderation", Color = "yellow", CreatedAt = m.At });
+                    if (type.Length > 0 && type != lastType) pc.Lobby.Add(ModerationEntry(m, text));
                     pc.Lobby.LastModeration[m.PhotonId] = type;
                 }
                 return;
@@ -397,9 +409,9 @@ public sealed class PhotonService(
         lock (pc.Lobby)
         {
             pc.Lobby.LastModeration[m.PhotonId] = type;
-            if (type.Length > 0) pc.Lobby.Add(new PhotonFeedEntry { PhotonId = m.PhotonId, Text = $"Moderation {text}", Type = "Moderation", Color = "yellow", CreatedAt = m.At });
+            if (type.Length > 0) pc.Lobby.Add(ModerationEntry(m, text));
         }
-        if (type.Length > 0) notys.Add(new() { ["type"] = type, ["created_at"] = now, ["userId"] = m.UserId, ["displayName"] = m.DisplayName });
+        if (type.Length > 0) notys.Add(Noty(type, now, m.UserId, m.DisplayName));
         if (m.Block || m.Mute)
         {
             await store.EnsureUserAsync(db, m.UserId, m.DisplayName, now, ct);

@@ -130,6 +130,13 @@ public sealed class PhotonLobby
     public string? Location { get; private set; }
     public Dictionary<int, PhotonUser?> Lobby { get; } = new();
     public Dictionary<int, PhotonUser?> Current { get; } = new();
+
+    /// <summary>
+    /// Bumped whenever the table, the players now in the room or the master change: a packet that
+    /// leaves it as it was changed nothing a page shows. A sum of the counts could miss a change,
+    /// as when the table is full and one row replaces another.
+    /// </summary>
+    public long Version { get; private set; }
     public int Master { get; private set; }
     public int CurrentUser { get; private set; }
     public Dictionary<string, string> Avatars { get; } = new(StringComparer.Ordinal);
@@ -148,6 +155,7 @@ public sealed class PhotonLobby
         Lobby.Clear();
         Current.Clear();
         Master = 0;
+        Version++;
         CurrentUser = 0;
         _userData.Clear();
         Avatars.Clear();
@@ -275,6 +283,7 @@ public sealed class PhotonLobby
         }
         Events.Insert(0, entry);
         if (Events.Count > MaxEvents) Events.RemoveAt(Events.Count - 1);
+        Version++;
         return entry;
     }
 
@@ -405,7 +414,7 @@ public sealed class PhotonLobby
                 {
                     if (Int(Get(p, "254")) is not { } id) break;
                     UserLeave(id, at, now);
-                    Current.Remove(id);
+                    if (Current.Remove(id)) Version++;
                     LastModeration.Remove(id);
                     Joins.Remove(id);
                     Event7.Remove(id);
@@ -423,7 +432,7 @@ public sealed class PhotonLobby
                 {
                     if (Int(Get(p, "254")) is not { } id) break;
                     Lobby.TryAdd(id, null);
-                    Current.TryAdd(id, null);
+                    if (Current.TryAdd(id, null)) Version++;
                     if (Joins.TryGetValue(id, out var join)) join.HasInstantiated = true;
                     else Joins[id] = new PhotonJoin { JoinTime = at, HasInstantiated = true };
                     break;
@@ -607,13 +616,14 @@ public sealed class PhotonLobby
         foreach (var id in all)
         {
             Lobby.TryAdd(id, null);
-            Current.TryAdd(id, null);
+            if (Current.TryAdd(id, null)) Version++;
         }
         foreach (var id in Current.Keys.ToList())
             if (!all.Contains(id))
             {
                 Current.Remove(id);
                 Event7.Remove(id);
+                Version++;
             }
     }
 
@@ -622,6 +632,7 @@ public sealed class PhotonLobby
         if (Master == id) return;
         if (Master != 0) Add(new PhotonFeedEntry { PhotonId = id, Text = "Photon Master Migrate", Type = "MasterMigrate", CreatedAt = at });
         Master = id;
+        Version++;
     }
 
     private void ParseUser(int id, JsonElement user, DateTimeOffset at, List<PhotonEffect> effects)
@@ -642,6 +653,7 @@ public sealed class PhotonLobby
         };
         Lobby[id] = photonUser;
         Current[id] = photonUser;
+        Version++;
         // photonLobbyUserDataUpdate: a status change of someone else.
         if (_userData.TryGetValue(id, out var before) && id != CurrentUser && (photonUser.Status != before.Status || photonUser.StatusDescription != before.StatusDescription))
             Add(new PhotonFeedEntry

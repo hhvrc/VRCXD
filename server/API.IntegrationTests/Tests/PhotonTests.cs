@@ -122,6 +122,26 @@ public sealed class PhotonTests
         await Assert.That(lobby.Events[0].ImageUrl).IsEqualTo("https://api.vrchat.cloud/api/1/file/file_e/1/");
     }
 
+    // The service tells pages the lobby changed when its version moved. It once compared a sum of
+    // the counts, which stood still once the table was full and each new row pushed out the last.
+    [Test]
+    public async Task A_new_row_in_a_full_table_still_moves_the_lobbys_version()
+    {
+        var lobby = InInstance();
+        while (lobby.Events.Count < PhotonLobby.MaxEvents)
+            lobby.Add(new PhotonFeedEntry { Text = "filler", Type = "Event", CreatedAt = T0 });
+        var full = lobby.Version;
+
+        lobby.Add(new PhotonFeedEntry { Text = "one more", Type = "Event", CreatedAt = T0 });
+
+        await Assert.That(lobby.Events.Count).IsEqualTo(PhotonLobby.MaxEvents);
+        await Assert.That(lobby.Version).IsGreaterThan(full);
+        // Reading the lobby leaves it.
+        var settled = lobby.Version;
+        lobby.Timeouts(T0, 6000, 2);
+        await Assert.That(lobby.Version).IsEqualTo(settled);
+    }
+
     [Test]
     public async Task Players_still_for_too_long_time_out()
     {
