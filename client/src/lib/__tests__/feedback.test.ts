@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(() => 'progress'), dismiss: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast }));
 
-const { copyOrSayFailed, copyText } = await import('../helpers/feedback.js');
+const { copyOrSayFailed, copyText, runBatch } = await import('../helpers/feedback.js');
 
 const clipboard = (writeText: (text: string) => Promise<void>) => vi.stubGlobal('navigator', { clipboard: { writeText } });
 
@@ -59,5 +59,30 @@ describe('copying to the clipboard', () => {
 		expect(await copyOrSayFailed('text')).toBe(false);
 		expect(toast.success).not.toHaveBeenCalled();
 		expect(toast.error).toHaveBeenCalledTimes(1);
+	});
+});
+
+// The original's batch metadata removal and print cropping: a warning while it runs, then the outcome.
+describe('a batch job on the PC', () => {
+	beforeEach(() => {
+		for (const fn of Object.values(toast)) fn.mockClear();
+	});
+
+	test('says it is running, then that it is complete', async () => {
+		await runBatch('Batch print cropping', async () => {});
+
+		expect(toast.warning).toHaveBeenCalledWith('Batch print cropping in progress...', { duration: Infinity, position: 'bottom-right' });
+		expect(toast.success).toHaveBeenCalledWith('Batch print cropping complete');
+		expect(toast.dismiss).toHaveBeenCalledWith('progress');
+	});
+
+	test('says why it failed, and takes the running warning away', async () => {
+		await runBatch('Batch metadata removal', async () => {
+			throw new Error('The agent is not connected');
+		});
+
+		expect(toast.error).toHaveBeenCalledWith('Batch metadata removal failed: The agent is not connected');
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(toast.dismiss).toHaveBeenCalledWith('progress');
 	});
 });

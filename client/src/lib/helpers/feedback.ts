@@ -30,3 +30,19 @@ export async function copyText(text: string, message = 'Copied successfully!'): 
 	if (copied) toast.success(message);
 	return copied;
 }
+
+/**
+ * A long job on the PC, as the original's batch screenshot and print jobs report it: a warning
+ * that stays while it runs, then "<label> complete" or "<label> failed: <why>".
+ */
+export async function runBatch(label: string, work: () => Promise<unknown>): Promise<void> {
+	const progress = toast.warning(`${label} in progress...`, { duration: Infinity, position: 'bottom-right' });
+	try {
+		await work();
+		toast.success(`${label} complete`);
+	} catch (err) {
+		toast.error(`${label} failed: ${ApiError.from(err).message}`);
+	} finally {
+		toast.dismiss(progress);
+	}
+}
