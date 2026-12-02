@@ -57,7 +57,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     private readonly List<IAsyncDisposable> _sockets = [];
     private TestDatabase _database = null!;
     private TestRedis _redis = null!;
-    private ScenarioHost _host = null!;
+    private ScenarioHost? _host;
     private string _imageDirectory = null!;
     private PipelineService? _pipelineService;
     private HttpClient? _api;
@@ -94,6 +94,9 @@ public sealed class VrcxScenario : IAsyncDisposable
         }
         return scenario;
     }
+
+    // A stopped scenario has let go of its host; using it afterwards should say so.
+    private ScenarioHost Host => _host ?? throw new ObjectDisposedException(nameof(VrcxScenario));
 
     private async Task StartHostAsync()
     {
@@ -140,10 +143,10 @@ public sealed class VrcxScenario : IAsyncDisposable
     /// <summary>What the server logged.</summary>
     public CapturedLogs Logs { get; } = new();
 
-    public IServiceProvider Services => _host.Services;
+    public IServiceProvider Services => Host.Services;
 
     /// <summary>The in-memory test server (not available with Kestrel).</summary>
-    public Microsoft.AspNetCore.TestHost.TestServer Server => _host.Server;
+    public Microsoft.AspNetCore.TestHost.TestServer Server => Host.Server;
 
     public TestDatabase Database => _database;
 
@@ -151,7 +154,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     public string? AccountId { get; private set; }
 
     /// <summary>Kestrel's address when <see cref="ScenarioOptions.KestrelPort"/> was set.</summary>
-    public Uri BaseAddress => _host.ClientOptions.BaseAddress;
+    public Uri BaseAddress => Host.ClientOptions.BaseAddress;
 
     /// <summary>An HTTP client with the server's API token, as the web UI calls the API.</summary>
     public HttpClient Api => _api ??= CreateClient();
@@ -160,7 +163,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     {
         // No redirect or cookie handling, as a browser's fetch to the API sees it; a login returns
         // only once the full sync it starts in the background is done (see SyncTracker).
-        var client = _host.CreateDefaultClient(_host.ClientOptions.BaseAddress, new SettleAfterLoginHandler(Syncs));
+        var client = Host.CreateDefaultClient(Host.ClientOptions.BaseAddress, new SettleAfterLoginHandler(Syncs));
         if (authenticated) client.DefaultRequestHeaders.Add(Common.Constants.AuthConstants.ApiTokenHeaderName, ApiToken);
         return client;
     }
@@ -297,9 +300,9 @@ public sealed class VrcxScenario : IAsyncDisposable
             await socket.ConnectAsync(uri, CancellationToken.None);
             return socket;
         }
-        var client = _host.Server.CreateWebSocketClient();
+        var client = Host.Server.CreateWebSocketClient();
         client.ConfigureRequest = request => request.Headers[Common.Constants.AuthConstants.ApiTokenHeaderName] = ApiToken;
-        return await client.ConnectAsync(new Uri(_host.Server.BaseAddress, "/1/ws"), CancellationToken.None);
+        return await client.ConnectAsync(new Uri(Host.Server.BaseAddress, "/1/ws"), CancellationToken.None);
     }
 
     /// <summary>
@@ -309,7 +312,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     public async Task RestartAsync()
     {
         await CloseSocketsAsync();
-        await _host.DisposeAsync();
+        await Host.DisposeAsync();
         await StartHostAsync();
     }
 
@@ -331,6 +334,18 @@ public sealed class VrcxScenario : IAsyncDisposable
         if (_host is not null) await _host.DisposeAsync();
         if (_redis is not null) await _redis.DisposeAsync();
         if (_database is not null) await _database.DisposeAsync();
+        // A test class, and through an IsolatedHost its scenario, stays with the runner until the run
+        // ends. Let go of the host and of what was recorded, or every test's server and its requests,
+        // log lines and SQL text stay in memory for as long.
+        _api = null;
+        _pipelineService = null;
+        _host = null;
+        _redis = null!;
+        _database = null!;
+        Vrchat.ClearRequests();
+        Logs.Clear();
+        Sql.Reset();
+        Webhooks.Clear();
         try
         {
             if (_imageDirectory is not null && Directory.Exists(_imageDirectory)) Directory.Delete(_imageDirectory, recursive: true);

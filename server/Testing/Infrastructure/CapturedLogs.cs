@@ -37,5 +37,11 @@ public sealed class CapturedLogs : ILogEventSink
 
     public IReadOnlyList<CapturedLog> Warnings => All.Where(e => e.Level == LogEventLevel.Warning).ToList();
 
+    /// <summary>Forgets everything captured so far.</summary>
+    public void Clear()
+    {
+        lock (_gate) _entries.Clear();
+    }
+
     public override string ToString() => string.Join("\n", All);
 }

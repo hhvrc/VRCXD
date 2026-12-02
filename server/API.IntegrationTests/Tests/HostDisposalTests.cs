@@ -40,4 +40,26 @@ public sealed class HostDisposalTests
 
         await Assert.That(async () => await database.OpenConnectionAsync()).Throws<ObjectDisposedException>();
     }
+
+    // A test class outlives its test: the runner holds it, and through an IsolatedHost its scenario,
+    // until the run ends. A stopped scenario that still points at its host, and still holds every
+    // request, log line and SQL command it recorded, keeps all of that alive for as long.
+    [Test]
+    public async Task A_stopped_scenario_lets_go_of_its_host_and_of_what_it_recorded()
+    {
+        var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await Assert.That(app.Vrchat.Requests.Count).IsGreaterThan(0);
+        await Assert.That(app.Sql.Count).IsGreaterThan(0);
+
+        await app.DisposeAsync();
+
+        await Assert.That(app.Vrchat.Requests.Count).IsEqualTo(0);
+        await Assert.That(app.Logs.All.Count).IsEqualTo(0);
+        await Assert.That(app.Sql.Count).IsEqualTo(0);
+        await Assert.That(app.Webhooks.Received.Count).IsEqualTo(0);
+        await Assert.That(() => app.Services).Throws<ObjectDisposedException>();
+        // Stopping twice is fine: a scenario that failed to start is stopped by StartAsync already.
+        await app.DisposeAsync();
+    }
 }

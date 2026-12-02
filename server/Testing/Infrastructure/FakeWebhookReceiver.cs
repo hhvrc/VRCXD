@@ -40,6 +40,16 @@ public sealed class FakeWebhookReceiver : HttpMessageHandler, IWebhookHostResolv
         get { lock (_gate) return _resolved.ToList(); }
     }
 
+    /// <summary>Forgets every POST and lookup recorded so far.</summary>
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _received.Clear();
+            _resolved.Clear();
+        }
+    }
+
     /// <summary>Answers the next POSTs with these, one each, before going back to 204.</summary>
     public void AnswerNext(params Func<ReceivedWebhook, HttpResponseMessage>[] answers)
     {
