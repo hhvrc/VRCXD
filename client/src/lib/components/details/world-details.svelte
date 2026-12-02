@@ -55,7 +55,7 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
-	import { formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
+	import { commaNumber, formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { userHref, vrchatUrl } from '#lib/api/links.js';
 	import type { Friend, World } from '#lib/api/types.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -179,7 +179,6 @@
 		return [...byLocation.values()].filter(visible).sort(compareRooms);
 	});
 
-	const commaNumber = (value: number | undefined | null) => (value ?? 0).toLocaleString('en-US');
 	const hasDate = (value: string | undefined) => !!value && value !== 'none';
 
 	// The original's fileAnalysis: each platform's bundle size, shown on its badge.

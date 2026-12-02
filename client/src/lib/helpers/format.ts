@@ -93,6 +93,13 @@ export function replaceBioSymbols(text: unknown): string {
 	return out.replace(/ {1,}/g, ' ').trimEnd();
 }
 
+/** The original's commaNumber (string.js): a whole number with commas between thousands, 0 for none. */
+export function commaNumber(value: number | string | undefined | null): string {
+	const number = Number(value);
+	if (!value || Number.isNaN(number)) return '0';
+	return String(number).replace(/(\d)(?=(\d{3})+(?!\d))/g, '$1,');
+}
+
 /** The original's sanitizeEntityJson: a copy with each set field passed through replaceBioSymbols. */
 export function sanitizeEntity<T extends object>(json: T, fields: (keyof T)[]): T {
 	const out = { ...json };

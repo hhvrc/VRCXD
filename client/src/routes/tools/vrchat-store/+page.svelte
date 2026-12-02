@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { toast } from 'svelte-sonner';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import X from '@lucide/svelte/icons/x';
@@ -13,7 +12,9 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import { replaceBioSymbols } from '#lib/helpers/format.js';
+	import { commaNumber, replaceBioSymbols } from '#lib/helpers/format.js';
+	import { effectivePrice, type Listing } from '#lib/content/store-checks.js';
+	import { listingImageUrl, ownership, purchaseConfirming, type StorePurchase } from '#lib/content/store-purchase.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { onLiveEvent } from '#lib/api/live.svelte.js';
@@ -24,7 +25,7 @@
 
 	let searchText = $state('');
 	let shelves = $state.raw<Json[]>([]);
-	let purchases = $state.raw<Json[]>([]);
+	let purchases = $state.raw<StorePurchase[]>([]);
 	let credits = $state<number | null>(null);
 	let loading = $state(false);
 	let purchasing = $state('');
@@ -34,9 +35,7 @@
 	const account = $derived(vrchatAuth.ownerUserId);
 	const path = (rest: string) => accountPath(account, `/search${rest}`);
 
-	const activePurchases = $derived(purchases.filter((p) => p.purchaseActive && p.buyerId === account));
-	const ownedListings = $derived(new Set(activePurchases.map((p) => p.listingId)));
-	const ownedProducts = $derived(new Set(activePurchases.flatMap((p) => (p.products ?? []).map((product: Json) => product.id))));
+	const isOwned = $derived(ownership(purchases, account ?? ''));
 	const shownShelves = $derived.by((): Json[] => {
 		const query = searchText.trim().toLowerCase();
 		if (!query) return shelves;
@@ -52,7 +51,7 @@
 		if (!account) return;
 		loading = true;
 		try {
-			const data = await api.get<{ shelves: Json[]; purchases: Json[]; balance: number | null }>(path('/store'));
+			const data = await api.get<{ shelves: Json[]; purchases: StorePurchase[]; balance: number | null }>(path('/store'));
 			shelves = data.shelves.map((shelf) => ({
 				...shelf,
 				bannerImageId: shelf.shelfClientBannerImageId || shelf.shelfBackgroundImageId || '',
@@ -97,9 +96,7 @@
 		};
 	});
 
-	const commaNumber = (value: number) => value.toLocaleString();
 	const fileImage = (fileId: string) => imageSrc(`https://api.vrchat.cloud/api/1/file/${fileId}/1/`);
-	const listingImage = (listing: Json) => listing.imageUrl || (listing.imageId ? `https://api.vrchat.cloud/api/1/file/${listing.imageId}/1/` : '');
 
 	function daysLeft(listing: Json): number | null {
 		const expireTime = Date.parse(listing.whenToExpire);
@@ -114,34 +111,20 @@
 		return `${base} · ${m.view_tools_marketplace_vrc_plus_price({ price: `${commaNumber(listing.vrcPlusDiscountPrice)}V` })}`;
 	}
 
-	function isOwned(listing: Json): boolean {
-		if (ownedListings.has(listing.id)) return true;
-		const ids: string[] = listing.productIds ?? [];
-		return ids.length > 0 && ids.every((id) => ownedProducts.has(id));
-	}
+	const payable = (listing: Listing): number => effectivePrice(listing, isSupporter);
+	const canBuy = (listing: Listing) => !purchasing && credits !== null && credits >= payable(listing);
 
-	const payable = (listing: Json): number =>
-		isSupporter && listing.vrcPlusDiscountPrice != null ? listing.vrcPlusDiscountPrice : (listing.priceTokens ?? 0);
-	const canBuy = (listing: Json) => !purchasing && credits !== null && credits >= payable(listing);
-
-	function buy(listing: Json) {
-		const total = payable(listing);
-		confirming = {
-			description: m.dialog_avatar_info_purchase_confirm({ name: listing.displayName, price: commaNumber(total) }),
-			run: async () => {
-				confirming = undefined;
-				purchasing = listing.id;
-				try {
-					await api.post(path('/store/purchase'), { listingId: listing.id, totalPrice: total, quantity: 1 });
-					toast.success(m.dialog_avatar_info_purchase_success());
-				} catch (err) {
-					toastError(err);
-				} finally {
-					purchasing = '';
-					await loadStore();
-				}
+	function buy(listing: Listing) {
+		confirming = purchaseConfirming(listing, payable(listing), {
+			path: path('/store/purchase'),
+			close: () => (confirming = undefined),
+			start: () => (purchasing = listing.id),
+			onError: toastError,
+			settle: () => {
+				purchasing = '';
+				return loadStore();
 			}
-		};
+		});
 	}
 </script>
 
@@ -208,7 +191,7 @@
 							{#if shelf.listings.length > 0}
 								<div class="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
 									{#each shelf.listings as listing (listing.id)}
-										{@const image = listingImage(listing)}
+										{@const image = listingImageUrl(listing)}
 										{@const days = daysLeft(listing)}
 										<div class="overflow-hidden rounded-lg border p-3">
 											<div class="relative">

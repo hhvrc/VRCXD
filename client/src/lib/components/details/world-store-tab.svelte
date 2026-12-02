@@ -1,14 +1,3 @@
-<script lang="ts" module>
-	/** A listing's picture: its own URL, or the file its imageId names. */
-	export function listingImageUrl(listing: { imageUrl?: string | null; imageId?: string | null }): string {
-		if (listing.imageUrl) return listing.imageUrl;
-		if (listing.imageId) return `https://api.vrchat.cloud/api/1/file/${listing.imageId}/1/`;
-		return '';
-	}
-
-	export const commaNumber = (value: number | undefined | null) => (value ?? 0).toLocaleString('en-US');
-</script>
-
 <script lang="ts">
 	import { TAB_PANE } from '#lib/details.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -20,8 +9,8 @@
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import { credits } from '#lib/content/credits.svelte.js';
 	import { ensureOwnedPurchases, ownedPurchases, refreshOwnedPurchases } from '#lib/content/owned-purchases.svelte.js';
-	import { listingCanBePurchased, listingIsOwned } from '#lib/content/store-purchase.js';
-	import { toast } from 'svelte-sonner';
+	import { listingCanBePurchased, listingImageUrl, listingIsOwned, purchaseConfirming } from '#lib/content/store-purchase.js';
+	import { commaNumber } from '#lib/helpers/format.js';
 
 	// The original's WorldDialogStoreTab: the listings in the world's store.
 	let { path, storeId, accountPath, buyerId }: { path: string; storeId: string; accountPath: string; buyerId: string } = $props();
@@ -48,20 +37,12 @@
 	}
 
 	function purchaseListing(listing: Listing) {
-		confirming = {
-			description: m.dialog_avatar_info_purchase_confirm({ name: listing.displayName ?? '', price: commaNumber(listing.priceTokens) }),
-			run: async () => {
-				confirming = undefined;
-				try {
-					await api.post(`${accountPath}/search/store/purchase`, { listingId: listing.id, totalPrice: listing.priceTokens ?? 0, quantity: 1 });
-					toast.success(m.dialog_avatar_info_purchase_success());
-				} catch (err) {
-					console.error('Failed to purchase listing', err);
-				} finally {
-					await refreshOwnedPurchases(buyerId);
-				}
-			}
-		};
+		confirming = purchaseConfirming(listing, listing.priceTokens ?? 0, {
+			path: `${accountPath}/search/store/purchase`,
+			close: () => (confirming = undefined),
+			onError: (err) => console.error('Failed to purchase listing', err),
+			settle: () => refreshOwnedPurchases(buyerId)
+		});
 	}
 
 	// The original fetches whenever the tab is opened; the tab's content mounts each time it is.

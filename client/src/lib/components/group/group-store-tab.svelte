@@ -7,6 +7,8 @@
 	import { imageSrc } from '#lib/api/links.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
+	import { listingImageUrl } from '#lib/content/store-purchase.js';
+	import { commaNumber } from '#lib/helpers/format.js';
 
 	// The original's GroupDialogStoreTab: the group store's listings, with price and duration.
 	let { groupId, storeId, listings = $bindable([]) }: { groupId: string; storeId: string; listings?: Listing[] } = $props();
@@ -15,8 +17,6 @@
 
 	let loading = $state(false);
 
-	const imageOf = (l: Listing) => l.imageUrl || (l.imageId ? `https://api.vrchat.cloud/api/1/file/${l.imageId}/1/` : '');
-	const commaNumber = (n: number | undefined) => String(Number(n) || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 	/** getGroupListings. */
 	export async function reload() {
@@ -44,7 +44,7 @@
 	<div class="flex items-center gap-1">
 		<TabRefreshButton label={m.dialog_group_actions_refresh()} {loading} onclick={reload} />
 	</div>
-	<StoreListings {listings} {loading} {imageOf} price={commaNumber}>
+	<StoreListings {listings} {loading} imageOf={listingImageUrl} price={commaNumber}>
 		{#snippet image(src)}
 			<button type="button" class="size-full" onclick={() => imageViewer.show(src)}>
 				<img class="size-full cursor-pointer rounded-lg object-cover" src={imageSrc(src)} alt="" loading="lazy" />

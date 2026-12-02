@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { newBundles, newFreeListings, ownership } from '../content/store-checks.js';
+import { newBundles, newFreeListings } from '../content/store-checks.js';
+import { ownership } from '../content/store-purchase.js';
 
 describe('newBundles', () => {
 	it('keeps unseen bundles and skips the ignored template', () => {

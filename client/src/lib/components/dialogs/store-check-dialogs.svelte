@@ -10,7 +10,8 @@
 	import { replaceBioSymbols } from '#lib/helpers/format.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { storeCheckSettings } from '#lib/content/store-checks.svelte.js';
-	import { failedFreeListingsKey, newBundles, newFreeListings, ownership, STORE_CHECK_INTERVAL_MS, type Bundle, type Listing, type Purchase } from '#lib/content/store-checks.js';
+	import { failedFreeListingsKey, newBundles, newFreeListings, STORE_CHECK_INTERVAL_MS, type Bundle, type Listing } from '#lib/content/store-checks.js';
+	import { ownership, type StorePurchase } from '#lib/content/store-purchase.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's InventoryBundleDialog and FreeStoreItemDialog with the checks that open them:
@@ -47,7 +48,7 @@
 
 	async function checkListings(accountId: string) {
 		if (!storeCheckSettings.freeStoreItems) return;
-		let store: { shelves: { listings?: Listing[] | null }[]; purchases: Purchase[] };
+		let store: { shelves: { listings?: Listing[] | null }[]; purchases: StorePurchase[] };
 		let supporter = false;
 		try {
 			const [result, me] = await Promise.all([

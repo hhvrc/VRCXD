@@ -29,8 +29,6 @@ export type Listing = {
 	productIds?: string[];
 };
 
-export type Purchase = { listingId?: string; buyerId?: string; purchaseActive?: boolean; products?: { id: string }[] };
-
 /** Bundles not shown yet in this session, newest first as the inventory sends them. */
 export function newBundles(items: Bundle[], shown: Set<string>): Bundle[] {
 	return items.filter((item) => item.itemType === 'bundle' && !shown.has(item.id) && !IGNORED_BUNDLE_TEMPLATE_IDS.has(item.templateId ?? ''));
@@ -40,18 +38,6 @@ export function newBundles(items: Bundle[], shown: Set<string>): Bundle[] {
 export function effectivePrice(listing: Listing, supporter: boolean): number {
 	if (supporter && listing.vrcPlusDiscountPrice != null) return listing.vrcPlusDiscountPrice;
 	return listing.priceTokens ?? 0;
-}
-
-/** isListingOwned, from the account's active purchases. */
-export function ownership(purchases: Purchase[], buyerId: string) {
-	const active = purchases.filter((p) => p.purchaseActive && p.buyerId === buyerId);
-	const listings = new Set(active.map((p) => p.listingId).filter((id): id is string => !!id));
-	const products = new Set(active.flatMap((p) => (p.products ?? []).map((product) => product.id)));
-	return (listing: Listing) => {
-		if (listings.has(listing.id)) return true;
-		const ids = listing.productIds ?? [];
-		return ids.length > 0 && ids.every((id) => products.has(id));
-	};
 }
 
 /** isListingInBundle: another free listing carries all of this one's products and more. */
