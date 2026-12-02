@@ -104,7 +104,7 @@
 </svelte:head>
 
 {#if !vrchatAuth.ownerUserId}
-	<LoginRequired>Log in to VRChat to see hot worlds.</LoginRequired>
+	<LoginRequired>{m.view_charts_hot_worlds_login()}</LoginRequired>
 {:else}
 	<div class="pt-4">
 		<div class="mt-0 flex items-center justify-between">

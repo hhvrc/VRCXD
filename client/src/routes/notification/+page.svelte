@@ -367,7 +367,7 @@
 <Tooltip.Provider>
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !account}
-			<LoginRequired>Log in to VRChat to see your notifications.</LoginRequired>
+			<LoginRequired>{m.view_notification_login()}</LoginRequired>
 		{:else}
 			<DataTable rows={shown} {columns} {loading} rowKey={(row) => row.id} persistKey="notifications" filtered={rows.length > 0} initialSort={{ id: 'created_at', desc: true }}>
 				{#snippet toolbar()}

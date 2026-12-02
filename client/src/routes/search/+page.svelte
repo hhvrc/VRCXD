@@ -394,7 +394,7 @@
 
 <Tooltip.Provider>
 	{#if !account}
-		<LoginRequired>Log in to VRChat to search.</LoginRequired>
+		<LoginRequired>{m.view_search_login()}</LoginRequired>
 	{:else}
 		<Tabs.Root bind:value={tab} class="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
 			<div class="mx-0 mt-0 mb-2 flex items-center gap-5">

@@ -277,7 +277,7 @@
 <Tooltip.Provider>
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !vrchatAuth.ownerUserId}
-			<LoginRequired>Log in to VRChat to see your game log.</LoginRequired>
+			<LoginRequired>{m.view_game_log_login()}</LoginRequired>
 		{:else if viewMode === 'sessions'}
 			<GameLogSessions leading={viewToggle} onpreviousinstances={showPrevious} />
 		{:else}

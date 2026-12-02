@@ -223,7 +223,7 @@
 <Tooltip.Provider>
 	<div class="feed flex min-h-0 w-full flex-1 flex-col">
 		{#if !vrchatAuth.ownerUserId}
-			<LoginRequired>Log in to VRChat to see the feed.</LoginRequired>
+			<LoginRequired>{m.view_feed_login()}</LoginRequired>
 		{:else}
 			<!-- toolbar -->
 			<div class="mx-0 mt-0 mb-2 flex items-center">

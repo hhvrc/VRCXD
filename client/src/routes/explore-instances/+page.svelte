@@ -37,7 +37,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<LoginRequired>Log in to VRChat to explore instances.</LoginRequired>
+		<LoginRequired>{m.view_explore_instances_login()}</LoginRequired>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col overflow-hidden">
 			<div class="mb-2 flex min-w-0 shrink-0 items-start gap-2 px-0.5 pt-2">

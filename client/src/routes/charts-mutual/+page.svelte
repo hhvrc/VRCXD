@@ -671,7 +671,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<LoginRequired>Log in to VRChat to see the mutual friend network.</LoginRequired>
+		<LoginRequired>{m.view_charts_mutual_friend_login()}</LoginRequired>
 	{:else}
 		<div class="mt-0 flex min-h-[calc(100vh-140px)] flex-col items-center">
 			<div class="flex w-full items-center">

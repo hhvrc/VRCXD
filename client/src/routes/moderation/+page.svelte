@@ -133,7 +133,7 @@
 <Tooltip.Provider>
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !vrchatAuth.ownerUserId}
-			<LoginRequired>Log in to VRChat to see your moderations.</LoginRequired>
+			<LoginRequired>{m.view_moderation_login()}</LoginRequired>
 		{:else}
 			<div class="mb-4 flex items-center">
 				<MultiSelect class="w-full flex-1" values={table.types} options={TYPES} placeholder={m.view_my_avatars_filter()} onchange={table.setTypes} />

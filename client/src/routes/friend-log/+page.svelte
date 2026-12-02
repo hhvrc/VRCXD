@@ -102,7 +102,7 @@
 <Tooltip.Provider>
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !vrchatAuth.ownerUserId}
-			<LoginRequired>Log in to VRChat to see your friend log.</LoginRequired>
+			<LoginRequired>{m.view_friend_log_login()}</LoginRequired>
 		{:else}
 			<DataTable
 				rows={table.shown}

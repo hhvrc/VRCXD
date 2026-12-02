@@ -312,7 +312,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<LoginRequired>Log in to VRChat to see your avatars.</LoginRequired>
+		<LoginRequired>{m.view_my_avatars_login()}</LoginRequired>
 	{:else}
 		<div class="grid h-full min-h-0 grid-rows-[auto_1fr] gap-4 overflow-hidden">
 			<div class="flex items-center gap-2 px-0.5 pt-1.5">

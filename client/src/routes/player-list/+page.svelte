@@ -275,7 +275,7 @@
 
 <Tooltip.Provider>
 	{#if !account}
-		<LoginRequired>Log in to VRChat to see who is in your instance.</LoginRequired>
+		<LoginRequired>{m.view_player_list_login()}</LoginRequired>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto">
 			{#if view.waiting}<p class="mb-2 text-sm text-muted-foreground">{m.player_list_waiting_for_live()}</p>{/if}

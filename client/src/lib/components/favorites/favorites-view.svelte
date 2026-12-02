@@ -676,7 +676,7 @@
 
 <Tooltip.Provider>
 	{#if !account}
-		<LoginRequired>Log in to VRChat to see your favorites.</LoginRequired>
+		<LoginRequired>{m.view_favorite_login()}</LoginRequired>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col pb-0">
 			<div class="mb-3 flex flex-wrap items-center justify-between gap-3">

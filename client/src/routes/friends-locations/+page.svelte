@@ -209,7 +209,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<LoginRequired>Log in to VRChat to see where your friends are.</LoginRequired>
+		<LoginRequired>{m.view_friends_locations_login()}</LoginRequired>
 	{:else}
 		<div class="grid h-full min-h-0 grid-rows-[auto_1fr] gap-4 overflow-hidden">
 			<div class="flex items-center gap-5 px-0.5 pt-2">
