@@ -91,7 +91,7 @@
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { announceUserDialog, customTag } from '#lib/people/custom-tags.svelte.js';
 	import { tagStyle } from '#lib/people/custom-tags.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { AVATAR_HIDE, AVATAR_SHOW, readLocalModerations, setLocalModeration } from '#lib/agent/agent.js';
 
 	// The original's user dialog (UserDialog.vue and its tabs), class for class: a summary column

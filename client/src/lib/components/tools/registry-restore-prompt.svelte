@@ -3,7 +3,7 @@
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import RegistryBackupDialog from '#lib/components/tools/registry-backup-dialog.svelte';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { checkRegistryBackups } from '#lib/agent/agent.js';
 
 	// The original's checkAutoBackupRestoreVrcRegistry at start: once per session with the PC's

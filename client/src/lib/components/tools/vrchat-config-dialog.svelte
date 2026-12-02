@@ -13,7 +13,7 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { externalLink } from '#lib/nav/external-link.svelte.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { pickPath, readVrchatConfig, writeVrchatConfig } from '#lib/agent/agent.js';
 	import { configToSave, DEFAULT_RESOLUTION_KEY, parseConfig, RESOLUTION_FIELDS, resolutionKey, resolutionLabel, type VrchatConfig } from '#lib/agent/vrchat-config.js';
 

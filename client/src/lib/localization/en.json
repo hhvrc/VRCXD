@@ -2784,6 +2784,8 @@
 	"message_group_transfer_requested": "Group transfer request sent",
 	"message_group_transfer_cancelled": "Group transfer cancelled",
 	"message_invite_self_sent": "Self invite sent",
+	"message_instance_opened_in_game": "Opened in VRChat",
+	"message_instance_open_failed_self_invite": "Could not open it in VRChat, self invite sent",
 	"message_invite_sent": "Invite sent",
 	"message_invite_message_update_failed": "VRChat API didn't update message, try again",
 	"message_invite_message_updated": "Invite message updated",

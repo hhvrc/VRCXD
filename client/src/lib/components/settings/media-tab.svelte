@@ -9,7 +9,7 @@
 	import { cropAllPrints, deleteAllScreenshotMetadata, openFolder, pickPath } from '#lib/agent/agent.js';
 	import type { AccountSettings } from '#lib/api/types.js';
 	import { runBatch, toastError } from '#lib/helpers/feedback.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 
 	// The settings page's Media tab: the screenshot helper, prints, stickers, emoji and the

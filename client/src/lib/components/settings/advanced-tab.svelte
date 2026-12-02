@@ -21,7 +21,7 @@
 	import { ownPath, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { SWITCH_AVATAR_CONFIRM_KEY } from '#lib/instances/launch-command.js';
-	import { agentCan, desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan, desktop } from '#lib/agent/desktop.svelte.js';
 	import { HUD_FILTERS, hudFilterLabel } from '#lib/notifications/noty.js';
 	import { PHOTON_EVENT_TYPES } from '#lib/photon/photon.svelte.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';

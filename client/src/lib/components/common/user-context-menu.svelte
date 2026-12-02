@@ -14,7 +14,8 @@
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import { api } from '#lib/api/client.js';
 	import type { Instance } from '#lib/api/types.js';
-	import { canInvite, canInviteSelf, desktop, instanceDialogs, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { canInvite, canInviteSelf, instanceDialogs, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { isRealInstance } from '#lib/instances/location.js';
 	import { requestInvite as sendRequestInvite, sendBoop, sendInvite } from '#lib/people/invites-api.js';
 	import { recentActions } from '#lib/api/recent-actions.svelte.js';
@@ -96,7 +97,7 @@
 				<LogIn class="size-4" />
 				{m.dialog_user_info_launch_invite_tooltip()}
 			</ContextMenu.Item>
-			<ContextMenu.Item disabled={!canJoin} onSelect={() => run(() => selfInvite(location), 'Self invite sent')}>
+			<ContextMenu.Item disabled={!canJoin} onSelect={() => run(() => selfInvite(location), m.message_invite_self_sent())}>
 				<Mail class="size-4" />
 				{m.dialog_user_info_self_invite_tooltip()}
 			</ContextMenu.Item>

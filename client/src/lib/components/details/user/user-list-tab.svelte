@@ -3,7 +3,7 @@
 	import Download from '@lucide/svelte/icons/download';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import PersonAvatar from '#lib/components/common/person-avatar.svelte';
 	import DataTableEmpty from '#lib/components/common/data-table-empty.svelte';
 	import { m } from '#lib/paraglide/messages.js';

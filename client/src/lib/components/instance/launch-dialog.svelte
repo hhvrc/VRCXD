@@ -11,7 +11,8 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
-	import { canInvite, canOpenInGame, checkClosed, desktop, gameLaunchLink, getShortNames, instanceDialogs, launchGame, launchUrl, loadLaunchAsDesktop, openInGame, refreshDesktop, saveLaunchAsDesktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { canInvite, canOpenInGame, checkClosed, gameLaunchLink, getShortNames, instanceDialogs, launchGame, launchUrl, loadLaunchAsDesktop, openInGame, saveLaunchAsDesktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop, refreshDesktop } from '#lib/agent/desktop.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -83,7 +84,7 @@
 		error = '';
 		try {
 			await selfInvite(location, shortName);
-			notice = 'Self invite sent';
+			notice = m.message_invite_self_sent();
 		} catch (err) {
 			error = ApiError.from(err).message;
 		}

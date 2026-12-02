@@ -29,7 +29,8 @@
 	import { groupHref, imageSrc, userHref } from '#lib/api/links.js';
 	import type { Notification } from '#lib/api/types.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
-	import { canInvite, desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { canInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';

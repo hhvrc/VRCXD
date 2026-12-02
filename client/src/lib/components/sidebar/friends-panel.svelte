@@ -12,7 +12,8 @@
 	import type { Friend } from '#lib/api/types.js';
 	import { iconSrc } from '#lib/api/links.js';
 	import { friendComparator } from '#lib/people/friend-sort.js';
-	import { canInvite, canInviteSelf, desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { canInvite, canInviteSelf } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { PanelNotice } from '#lib/people/panel-notice.svelte.js';
 	import PanelNoticeBox from './panel-notice.svelte';
 	import SelfInviteItems from './self-invite-items.svelte';

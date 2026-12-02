@@ -9,7 +9,7 @@ import { readSetting } from '#lib/settings/settings-storage.js';
 import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 import { translation } from '#lib/settings/translation.svelte.js';
 import { toast } from 'svelte-sonner';
-import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+import { agentCan } from '#lib/agent/desktop.svelte.js';
 import { readRegistryKey, setRegistryKey } from '#lib/agent/agent.js';
 import { compareInGame, groupOrderKey, moveGroupInOrder, normalizeGroupOrder, parseGroupOrder } from '#lib/groups/group-order.js';
 

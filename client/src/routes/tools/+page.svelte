@@ -19,7 +19,7 @@
 	import SetAvatarTagsDialog from '#lib/components/tools/set-avatar-tags-dialog.svelte';
 	import { setAvatarTagsDialog } from '#lib/content/set-avatar-tags.svelte.js';
 	import VrchatConfigDialog from '#lib/components/tools/vrchat-config-dialog.svelte';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { openFolder } from '#lib/agent/agent.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { toast } from 'svelte-sonner';

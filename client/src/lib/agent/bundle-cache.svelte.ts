@@ -2,7 +2,7 @@
 // updateVRChatAvatarCache): whether VRChat on the PC has the bundle, its size, and deleting it.
 import { formatFileSize } from '#lib/helpers/format.js';
 import { toastError } from '#lib/helpers/feedback.js';
-import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+import { agentCan } from '#lib/agent/desktop.svelte.js';
 import { openFolder } from '#lib/agent/agent.js';
 import { checkCache, deleteCache, type CacheRef } from '#lib/agent/cache.js';
 

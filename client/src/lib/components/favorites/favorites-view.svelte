@@ -6,7 +6,8 @@
 	import UserContextMenu from '#lib/components/common/user-context-menu.svelte';
 	import { inviteToLocation, requestInvite, sendBoop } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
-	import { instanceDialogs, canOpenInGame, createAndSelfInvite, canInvite, desktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { instanceDialogs, canOpenInGame, createAndSelfInvite, canInvite, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import { goto } from '$app/navigation';
@@ -493,7 +494,7 @@
 		{#if f.state === 'online' && realLocation}
 			<M.Separator />
 			<M.Item disabled={!canInvite(L, account, currentLocation)} onclick={() => (instanceDialogs.launch = { location: L })}>{m.dialog_launch_header()}</M.Item>
-			<M.Item disabled={!canInvite(L, account, currentLocation)} onclick={() => friendAction(() => selfInvite(L), 'Self invite sent')}>{m.dialog_user_info_self_invite_tooltip()}</M.Item>
+			<M.Item disabled={!canInvite(L, account, currentLocation)} onclick={() => friendAction(() => selfInvite(L), m.message_invite_self_sent())}>{m.dialog_user_info_self_invite_tooltip()}</M.Item>
 		{/if}
 	{/if}
 	<!-- The original's canSelectAvatar: local favorites always, else not deleted and not private; never the one worn. -->

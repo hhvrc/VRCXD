@@ -1,6 +1,6 @@
 import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 import { m } from '#lib/paraglide/messages.js';
-import type { AgentCapability } from '#lib/instances/instance-launch.svelte.js';
+import type { AgentCapability } from '#lib/agent/desktop.svelte.js';
 import type { AgentFolder } from '#lib/agent/agent.js';
 // The original's tool list (src/shared/constants/tools.js): same keys, icons, categories and
 // wording. `kind` says how this client runs each one: a dialog here, a job the PC's agent does

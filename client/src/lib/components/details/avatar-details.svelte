@@ -45,7 +45,7 @@
 	import type { Avatar } from '#lib/api/types.js';
 	import { sdkUnityVersion } from '#lib/content/sdk-unity-version.svelte.js';
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
-	import { desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { authorTagsText, contentLabel, contentTagsOf, NONE, openPackage, platformPackage, platformText, SECTION, TAB_CONTENT, TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER, CARD, HEADER_CARD, RAIL, TITLE_BUTTON } from '#lib/details.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';

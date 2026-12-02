@@ -28,7 +28,7 @@
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
 	import { sdkUnityVersion } from '#lib/content/sdk-unity-version.svelte.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import type { CacheRef } from '#lib/agent/cache.js';
 	import type { AccountSettings } from '#lib/api/types.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';

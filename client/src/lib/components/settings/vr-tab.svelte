@@ -11,7 +11,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import type { AccountSettings } from '#lib/api/types.js';
-	import { agentCan, desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan, desktop } from '#lib/agent/desktop.svelte.js';
 	import { VR_CONDITIONS } from '#lib/notifications/noty.js';
 	import { notySettings } from '#lib/notifications/noty.svelte.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';

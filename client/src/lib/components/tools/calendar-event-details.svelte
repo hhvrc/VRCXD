@@ -5,7 +5,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { api, ApiError, getServerToken } from '#lib/api/client.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { formatDateFilter, fromNow } from '#lib/helpers/format.js';
 	import type { CalendarEvent } from '#lib/nav/tools.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';

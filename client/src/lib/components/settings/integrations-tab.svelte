@@ -10,7 +10,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import type { AccountSettings } from '#lib/api/types.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 	import { translation } from '#lib/settings/translation.svelte.js';
 

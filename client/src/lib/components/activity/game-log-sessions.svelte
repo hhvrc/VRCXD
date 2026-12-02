@@ -34,7 +34,7 @@
 	import { userHref } from '#lib/api/links.js';
 	import { formatDateFilter, timeToText } from '#lib/helpers/format.js';
 	import { buildGameLogSessions, isGroup, searchSessions, type GameLogRow, type SessionMember, type SessionEvent, type SessionSegment } from '#lib/activity/game-log-sessions.js';
-	import { desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 

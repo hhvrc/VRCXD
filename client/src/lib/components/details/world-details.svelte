@@ -16,7 +16,7 @@
 	import PreviousInstancesDialog from '#lib/components/instance/previous-instances-dialog.svelte';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
-	import { desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
 	import Apple from '@lucide/svelte/icons/apple';
 	import Eye from '@lucide/svelte/icons/eye';
@@ -319,7 +319,7 @@
 								<ShareMenu kind="world" url={vrchatUrl('world', worldId)} name={world.name} id={worldId} {actions} />
 								<DropdownMenu.Separator />
 								<DropdownMenu.Item onSelect={() => (instanceDialogs.newInstance = { worldId })}><Flag class="size-4" /> {m.dialog_world_actions_new_instance()}</DropdownMenu.Item>
-								<DropdownMenu.Item onSelect={() => actions.act(() => createAndSelfInvite(worldId), canOpenInGame() ? 'Opened in VRChat' : 'Self invite sent', false)}><MessageSquare class="size-4" /> {canOpenInGame() ? 'New Instance and Open In-game' : 'New Instance and Self Invite'}</DropdownMenu.Item>
+								<DropdownMenu.Item onSelect={() => actions.act(() => createAndSelfInvite(worldId), canOpenInGame() ? m.message_instance_opened_in_game() : m.message_invite_self_sent(), false)}><MessageSquare class="size-4" /> {canOpenInGame() ? 'New Instance and Open In-game' : 'New Instance and Self Invite'}</DropdownMenu.Item>
 								<DropdownMenu.Item onSelect={() => (previousOpen = true)}><LineChart class="size-4" /> {m.dialog_world_actions_show_previous_instances()}</DropdownMenu.Item>
 								<DropdownMenu.Separator />
 								{#if isHome}

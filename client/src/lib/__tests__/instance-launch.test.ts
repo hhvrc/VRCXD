@@ -4,7 +4,8 @@ const get = vi.hoisted(() => vi.fn());
 vi.mock('../api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post: vi.fn() } }));
 
 import { disabledContent } from '../components/instance/instance-info.svelte';
-import { buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, desktop, gameLaunchLink, instanceActionBar, isOpeningInstance, openInGame, refreshDesktop } from '../instances/instance-launch.svelte.js';
+import { buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, gameLaunchLink, instanceActionBar, isOpeningInstance, openInGame } from '../instances/instance-launch.svelte.js';
+import { desktop, refreshDesktop } from '../agent/desktop.svelte.js';
 import { vrchatAuth } from '../api/vrchat-auth.svelte.js';
 
 beforeEach(() => {

@@ -30,7 +30,8 @@
 	import { groupHref, iconSrc } from '#lib/api/links.js';
 	import type { Notification } from '#lib/api/types.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
-	import { canInvite, desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { canInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { FRIEND_NOTIFICATION_TYPES, canDecline, canOpenModeration, detailsOf, fromNow, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
 	import { acceptNotification, deleteNotification, hideNotification, inviteAndHide, respondToNotification } from '#lib/notifications/notifications-api.js';
