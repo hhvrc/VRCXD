@@ -1,11 +1,11 @@
 using System.Net.Mime;
-using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.API.Models.Response;
 using VRCX.Common.Errors;
+using VRCX.Common.Features.Desktop;
 using VRCX.Common.Live;
 using VRCX.Common.Services.Live;
 
@@ -22,9 +22,6 @@ public sealed record GameInstanceResponse(string? Location, IReadOnlyList<string
 // so these ask that app to do it over its live socket.
 public sealed partial class AccountDesktopController
 {
-    [GeneratedRegex(@"^vrchat://launch\?ref=vrcx\.app&id=[A-Za-z0-9_:~().\-]+(&shortName=[A-Za-z0-9_\-]+)?$")]
-    private static partial Regex LaunchUrlPattern();
-
     /// <summary>
     /// The game's current instance by the desktop app's game log, and everyone in it. The sidebar puts
     /// friends whose location VRChat hides under Same Instance with it, as the original does (upstream PR 1138).
@@ -81,7 +78,7 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status504GatewayTimeout, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public async Task<IActionResult> LaunchGame([FromRoute] string accountId, [FromBody] LaunchGameBody body, CancellationToken cancellationToken) =>
-        !LaunchUrlPattern().IsMatch(body.Url) ? Problem(DesktopError.InvalidLaunchUrl)
+        !LaunchUrl.IsValid(body.Url) ? Problem(DesktopError.InvalidLaunchUrl)
         : Desktop(await desktop.RequestAsync(accountId, Capability.Launch,
             new ClientAction { LaunchVrchat = new LaunchVrchat { LaunchUrl = body.Url, DesktopMode = body.DesktopMode, AllowSecondInstance = body.AllowSecondInstance } }, cancellationToken));
 
@@ -98,6 +95,6 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status504GatewayTimeout, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public async Task<IActionResult> OpenInGame([FromRoute] string accountId, [FromBody] OpenInGameBody body, CancellationToken cancellationToken) =>
-        !LaunchUrlPattern().IsMatch(body.Url) ? Problem(DesktopError.InvalidLaunchUrl)
+        !LaunchUrl.IsValid(body.Url) ? Problem(DesktopError.InvalidLaunchUrl)
         : Desktop(await desktop.RequestAsync(accountId, Capability.OpenInstance, new ClientAction { OpenInstance = new OpenInstanceInGame { LaunchUrl = body.Url } }, cancellationToken));
 }

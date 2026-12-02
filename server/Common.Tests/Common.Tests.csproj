@@ -3,9 +3,10 @@
     <ProjectReference Include="..\Common\Common.csproj" />
   </ItemGroup>
 
-  <!-- The location cases the client's parser is held to as well; VrchatLocationTests reads them. -->
+  <!-- The tables the client or the agent is held to as well (location cases, launch links); their tests read them. -->
   <ItemGroup>
     <None Include="..\Common\Protos\location-cases.json" Link="location-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Common\Protos\launch-url-cases.json" Link="launch-url-cases.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Common\Protos\notification-kinds.json" Link="notification-kinds.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -434,18 +434,16 @@ mod tests {
         assert_eq!(wine_prefixes(&config).first().map(PathBuf::as_path), Some(pfx));
     }
 
+    /// The table the server's `LaunchUrl.IsValid` is held to as well.
     #[test]
-    fn only_vrchat_launch_links_are_valid() {
-        for (url, valid) in [
-            ("vrchat://launch?ref=vrcx.app&id=wrld_1:123~private(usr_1)~region(eu)", true),
-            ("vrchat://launch?ref=vrcx.app&id=wrld_1:1&shortName=abc_D-1", true),
-            ("vrchat://launch?ref=vrcx.app&id=wrld_1:1&shortName=a b", false),
-            ("vrchat://launch?ref=vrcx.app&id=wrld 1", false),
-            ("vrchat://launch?id=wrld_1:1", false),
-            ("https://vrchat.com/home/launch?worldId=wrld_1", false),
-            ("vrchat://launch?ref=vrcx.app&id=wrld_1:1\" --evil", false),
-        ] {
-            assert_eq!(is_valid_launch_url(url), valid, "{url}");
+    fn every_case_of_the_shared_launch_link_table_is_judged_as_the_server_judges_it() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../server/Common/Protos/launch-url-cases.json")).unwrap();
+        let cases = table["cases"].as_array().unwrap();
+        assert!(cases.len() > 10);
+        for case in cases {
+            let url = case["url"].as_str().unwrap();
+            assert_eq!(is_valid_launch_url(url), case["valid"].as_bool().unwrap(), "{url:?}");
         }
     }
 
