@@ -248,11 +248,11 @@ public sealed class MediaSaver(
     }
 
     private static string Str(JsonElement item, string key) =>
-        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        item.StringOrNull(key) ?? "";
 
     private static bool IsUgc(JsonElement item, string type) =>
         Str(item, "itemType") == type
-        && item.TryGetProperty("flags", out var flags) && flags.ValueKind == JsonValueKind.Array
+        && item.TryGetArray("flags", out var flags)
         && flags.EnumerateArray().Any(f => f.ValueKind == JsonValueKind.String && f.GetString() == "ugc");
 
     /// <summary>metadata.imageUrl, else imageUrl.</summary>

@@ -66,7 +66,7 @@ public sealed partial class AccountToolsController
         });
 
     private static string? SdkUnityVersionOf(JsonElement config) =>
-        config.ValueKind == JsonValueKind.Object && config.TryGetProperty("sdkUnityVersion", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        config.StringOrNull("sdkUnityVersion");
 
     /// <summary>Newest package first, one per platform: standard or security variants the SDK's Unity can open.</summary>
     internal static IEnumerable<(string Platform, string FileId, int Version, string Variant)> PickAnalysedBundles(IReadOnlyList<UnityPackage> packages, string? sdkUnityVersion)

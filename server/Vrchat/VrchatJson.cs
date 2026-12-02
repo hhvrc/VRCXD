@@ -32,6 +32,27 @@ public static class VrchatJson
     public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Options);
 }
 
+/// <summary>
+/// Reads of loosely shaped VRChat JSON that answer nothing when the shape is not the one expected:
+/// the element is not an object, the property is missing, or it holds another kind of value.
+/// </summary>
+public static class JsonElementReads
+{
+    /// <summary>The property's text when it is a string, else null.</summary>
+    public static string? StringOrNull(this JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    /// <summary>The property when it is an array.</summary>
+    public static bool TryGetArray(this JsonElement element, string name, out JsonElement array)
+    {
+        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out array) && array.ValueKind == JsonValueKind.Array) return true;
+        array = default;
+        return false;
+    }
+}
+
 // VRChat sends "" (and occasionally "none") where a timestamp is unknown -
 // last_login for users who hide it, date_joined on some legacy accounts.
 // The stock converter throws on that; these read it as null.

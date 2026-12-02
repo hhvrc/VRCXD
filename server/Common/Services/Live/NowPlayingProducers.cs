@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using VRCX.Vrchat;
 
 namespace VRCX.Common.Services.Live;
 
@@ -74,7 +75,7 @@ public sealed class NowPlayingProducers
         {
             return effects;
         }
-        if (e.ValueKind != JsonValueKind.Object || Str(e, "id") is not { Length: > 0 } id || Str(e, "type") is not { } type) return effects;
+        if (e.ValueKind != JsonValueKind.Object || e.StringOrNull("id") is not { Length: > 0 } id || e.StringOrNull("type") is not { } type) return effects;
         var now = dt.ToUnixTimeMilliseconds() / 1000.0;
         if (!producers.TryGetValue(id, out var producer)) producers[id] = producer = new Producer(id);
 
@@ -82,12 +83,12 @@ public sealed class NowPlayingProducers
         {
             case "mediaChange":
                 {
-                    var url = Str(e, "mediaUrl") is { } u ? DecodeUri(u) : "";
+                    var url = e.StringOrNull("mediaUrl") is { } u ? DecodeUri(u) : "";
                     producer.HasMedia = true;
                     producer.Url = url;
-                    producer.Name = Str(e, "mediaName") ?? "";
-                    producer.Image = MediaImage(Str(e, "mediaImage"), url);
-                    producer.OwnerName = Str(e, "mediaOwnerName") ?? "";
+                    producer.Name = e.StringOrNull("mediaName") ?? "";
+                    producer.Image = MediaImage(e.StringOrNull("mediaImage"), url);
+                    producer.OwnerName = e.StringOrNull("mediaOwnerName") ?? "";
                     producer.MediaId = MediaId(e);
                     producer.Length = Num(e, "mediaLength") is > 0 and var l ? l : 0;
                     producer.Speed = Num(e, "mediaSpeed") is > 0 and var s ? s : 1;
@@ -106,9 +107,9 @@ public sealed class NowPlayingProducers
                     SetAnchor(producer, now, null);
                     producer.Speed = speed;
                 }
-                var name = Str(e, "mediaName");
+                var name = e.StringOrNull("mediaName");
                 if (name is not null) producer.Name = name;
-                var image = Str(e, "mediaImage");
+                var image = e.StringOrNull("mediaImage");
                 if (image is not null) producer.Image = MediaImage(image, producer.Url);
                 var (hasName, hasImage) = (name is not null, image is not null);
                 if (producer.Id != followedId) return effects;
@@ -253,9 +254,6 @@ public sealed class NowPlayingProducers
         }
         if (switched || followed == changed || isMediaChange) ApplyTiming(followed, now, effects);
     }
-
-    private static string? Str(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     private static double? Num(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) && double.IsFinite(d) ? d : null;

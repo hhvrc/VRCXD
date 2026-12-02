@@ -149,7 +149,7 @@ public sealed partial class AccountGroupsController
         ReadLiveAsync(accountId, async client =>
         {
             var page = await client.GetGroupCalendarAfterAsync(groupId, DateTimeOffset.UtcNow.AddDays(-1), 100, cancellationToken);
-            return page.ValueKind == JsonValueKind.Object && page.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array
+            return page.TryGetArray("results", out var results)
                 ? (IReadOnlyList<JsonElement>)results.EnumerateArray().Select(e => e.Clone()).ToList()
                 : [];
         });

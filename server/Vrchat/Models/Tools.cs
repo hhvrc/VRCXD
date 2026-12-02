@@ -149,8 +149,7 @@ public sealed class ReportOptions
         if (!config.TryGetProperty(property, out var section) || section.ValueKind != JsonValueKind.Object) return labels;
         foreach (var entry in section.EnumerateObject())
         {
-            if (entry.Value.ValueKind == JsonValueKind.Object && entry.Value.TryGetProperty(field, out var text) && text.ValueKind == JsonValueKind.String)
-                labels[entry.Name] = text.GetString()!;
+            if (entry.Value.StringOrNull(field) is { } text) labels[entry.Name] = text;
         }
         return labels;
     }

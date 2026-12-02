@@ -165,25 +165,24 @@ public sealed partial class AccountToolsController
 
     private static List<CosmeticResponse> ReadCosmetics(JsonElement index)
     {
-        static string? Text(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var found = new List<CosmeticResponse>();
         if (index.ValueKind != JsonValueKind.Array) return found;
         foreach (var item in index.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.Object || Text(item, "id") is not { } id) continue;
+            if (item.ValueKind != JsonValueKind.Object || item.StringOrNull("id") is not { } id) continue;
             var assets = new List<CosmeticAsset>();
             var hasMetadata = item.TryGetProperty("metadata", out var metadata) && metadata.ValueKind == JsonValueKind.Object;
-            if (hasMetadata && metadata.TryGetProperty("assets", out var list) && list.ValueKind == JsonValueKind.Array)
+            if (hasMetadata && metadata.TryGetArray("assets", out var list))
             {
                 foreach (var asset in list.EnumerateArray())
                 {
-                    if (asset.ValueKind != JsonValueKind.Object || Text(asset, "type") is not { } type || Text(asset, "url") is not { Length: > 0 } url) continue;
+                    if (asset.ValueKind != JsonValueKind.Object || asset.StringOrNull("type") is not { } type || asset.StringOrNull("url") is not { Length: > 0 } url) continue;
                     int? duration = asset.TryGetProperty("totalDurationMs", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetInt32(out var ms) ? ms : null;
                     assets.Add(new CosmeticAsset(type, url, duration));
                 }
             }
-            found.Add(new CosmeticResponse(id, Text(item, "name"), assets,
-                hasMetadata ? Text(metadata, "gradientStart") : null, hasMetadata ? Text(metadata, "gradientEnd") : null));
+            found.Add(new CosmeticResponse(id, item.StringOrNull("name"), assets,
+                hasMetadata ? metadata.StringOrNull("gradientStart") : null, hasMetadata ? metadata.StringOrNull("gradientEnd") : null));
         }
         return found;
     }

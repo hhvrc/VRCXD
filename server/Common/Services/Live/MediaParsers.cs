@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using VRCX.Vrchat;
 
 namespace VRCX.Common.Services.Live;
 
@@ -118,10 +119,10 @@ public static partial class MediaParsers
         {
             using var json = JsonDocument.Parse(data[brace..]);
             var root = json.RootElement;
-            var name = root.TryGetProperty("videoName", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+            var name = root.StringOrNull("videoName");
             // An empty name means playback stopped: nothing to store.
             if (string.IsNullOrEmpty(name)) return null;
-            var who = root.TryGetProperty("displayName", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+            var who = root.StringOrNull("displayName");
             double? Read(string key) => root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
             return new MediaPlay(name, "PopcornPalace", name, Blank(who), Read("videoPos"), Read("videoLength"));
         }

@@ -158,7 +158,7 @@ public sealed partial class AccountWorldsController
         ReadLiveAsync(accountId, async client =>
         {
             var store = await client.GetStoreAsync(storeId, cancellationToken);
-            return store.ValueKind == JsonValueKind.Object && store.TryGetProperty("listings", out var listings) && listings.ValueKind == JsonValueKind.Array
+            return store.TryGetArray("listings", out var listings)
                 ? listings
                 : JsonSerializer.SerializeToElement(Array.Empty<object>());
         });

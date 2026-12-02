@@ -394,8 +394,7 @@ public sealed class NotificationRouter : IDisposable
                     var n = e.Notification;
                     if (!accounts.TryGetValue(n.OwnerUserId, out var account)) break;
                     var stored = notifications.GetValueOrDefault((n.OwnerUserId, n.NotificationId));
-                    string? Detail(string name) =>
-                        stored?.Details?.RootElement is { ValueKind: JsonValueKind.Object } details && details.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                    string? Detail(string name) => stored?.Details?.RootElement.StringOrNull(name);
                     candidates.Add(new(account.Id, new NotificationEvent
                     {
                         Kind = n.Type,
@@ -641,7 +640,7 @@ public sealed class NotificationRouter : IDisposable
         }
         foreach (var noty in notys)
         {
-            string? Text(string name) => noty.ValueKind == JsonValueKind.Object && noty.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            string? Text(string name) => noty.StringOrNull(name);
             if (Text("type") is not { Length: > 0 } kind) continue;
             var at = Text("created_at") is { } text && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed) ? parsed : e.At.ToDateTimeOffset();
             yield return new NotificationEvent { Kind = kind, CreatedAt = at, UserId = Text("userId") is { Length: > 0 } id ? id : null, DisplayName = Text("displayName"), Text = Text("text") };

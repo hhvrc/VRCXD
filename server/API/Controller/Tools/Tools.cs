@@ -107,7 +107,7 @@ public sealed partial class AccountToolsController
         {
             var member = await client.JoinGroupAsync(groupId, cancellationToken);
             // The original toasts from this: "member" joined, "requested" sent a request.
-            var status = member.ValueKind == JsonValueKind.Object && member.TryGetProperty("membershipStatus", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+            var status = member.StringOrNull("membershipStatus");
             return new GroupJoinResponse(status);
         });
 
