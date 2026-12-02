@@ -64,10 +64,6 @@ export function endOfDay(date: Date): Date {
 	return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
 }
 
-export function isSameDay(a: Date, b: Date): boolean {
-	return dayKey(a) === dayKey(b);
-}
-
 function escapeHtml(s: string): string {
 	return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }

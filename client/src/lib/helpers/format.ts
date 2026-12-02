@@ -267,16 +267,6 @@ export function formatDate(iso: string | undefined | null): string {
 	return iso ? new Date(iso).toLocaleString() : '';
 }
 
-export function formatSince(iso: string | undefined | null): string {
-	if (!iso) return NONE;
-	const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
-	if (minutes < 1) return 'just now';
-	if (minutes < 60) return `${minutes}m`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 48) return `${hours}h ${minutes % 60}m`;
-	return `${Math.floor(hours / 24)}d`;
-}
-
 export function formatDuration(from: string, to: string | undefined | null): string {
 	const end = to ? new Date(to).getTime() : Date.now();
 	const minutes = Math.floor((end - new Date(from).getTime()) / 60000);
