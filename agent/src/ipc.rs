@@ -3,6 +3,9 @@
 //! packets read here are relayed to the server as `IpcPacket`s, `SendIpc` actions are written to
 //! every connected program, and a `LaunchCommand` opens the web client's launch page.
 
+// Packets are read on the Windows pipe only, so the reading half has no caller elsewhere.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use serde_json::Value;
 
 use crate::proto::ipc_packet::Packet;
@@ -17,7 +20,6 @@ pub enum Incoming {
     LaunchCommand(String),
 }
 
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 fn string(v: &Value, key: &str) -> String {
     match v.get(key) {
         Some(Value::String(s)) => s.clone(),
@@ -28,7 +30,6 @@ fn string(v: &Value, key: &str) -> String {
 
 /// Maps one packet's JSON (keys case-sensitive, as the original read them). The Photon stream goes
 /// on as it was read; packets with no case (`VRCXLaunch`, anything else) give `None`.
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 pub fn parse_packet(json: &[u8]) -> Option<Incoming> {
     let v: Value = serde_json::from_slice(json).ok()?;
     let packet = match v.get("type")?.as_str()? {
@@ -78,17 +79,14 @@ pub fn frame(packet: &SendIpc) -> Vec<u8> {
 
 /// Splits what a program writes into packets: each one ends at a 0x00 byte, a read may hold part
 /// of one or several, and empty pieces are skipped.
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 #[derive(Default)]
 pub struct Framer {
     buffer: Vec<u8>,
 }
 
 /// More than this without a separator is not a packet; the buffer is dropped.
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 const MAX_PACKET: usize = 1 << 20;
 
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 impl Framer {
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         let mut packets = Vec::new();

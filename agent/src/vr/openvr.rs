@@ -108,9 +108,8 @@ impl Library {
 
     #[cfg(windows)]
     unsafe fn open(path: &Path) -> Option<Self> {
-        use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let wide = crate::platform::wide(path);
         let module = unsafe { LoadLibraryW(wide.as_ptr()) };
         if module.is_null() {
             return None;

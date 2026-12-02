@@ -253,7 +253,6 @@ pub async fn run(mut game: watch::Receiver<GameStatus>) {
 mod proc {
     use std::path::Path;
 
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -266,6 +265,7 @@ mod proc {
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     pub use super::Entry;
+    use crate::platform::wide;
 
     /// When the process was created, as the FILETIME's 64 bits; 0 when Windows does not say.
     ///
@@ -358,8 +358,7 @@ mod proc {
     /// Process.Start with UseShellExecute: the started process's id and start time, when the shell
     /// gives one.
     pub fn start(path: &Path) -> Option<(u32, u64)> {
-        let file: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        let verb: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+        let (file, verb) = (wide(path), wide("open"));
         // SAFETY: the strings are NUL-terminated and outlive the call; the process handle is closed.
         unsafe {
             let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();

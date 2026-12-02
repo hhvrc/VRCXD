@@ -56,8 +56,21 @@ mod imp {
 
     pub const GAME_URL_PIPE: &str = r"\\.\pipe\VRChatURLLaunchPipe";
 
-    fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+    /// A string as the NUL-terminated UTF-16 the Windows API takes.
+    pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
         s.as_ref().encode_wide().chain(Some(0)).collect()
+    }
+
+    /// The string at a NUL-terminated UTF-16 pointer the Windows API gave.
+    ///
+    /// # Safety
+    /// `text` must point at UTF-16 that ends with a NUL.
+    unsafe fn from_wide(text: *const u16) -> String {
+        // SAFETY: the caller's; the string is read up to its NUL and no further.
+        unsafe {
+            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+        }
     }
 
     /// The process ids of every process with this executable name.
@@ -139,19 +152,12 @@ mod imp {
             if argv.is_null() {
                 return None;
             }
-            let args = (0..usize::try_from(count).unwrap_or(0))
-                .map(|i| {
-                    let arg = *argv.add(i);
-                    let n = (0..).take_while(|&j| *arg.add(j) != 0).count();
-                    String::from_utf16_lossy(std::slice::from_raw_parts(arg, n))
-                })
-                .collect();
+            let args = (0..usize::try_from(count).unwrap_or(0)).map(|i| from_wide(*argv.add(i))).collect();
             LocalFree(argv.cast());
             Some(args)
         }
     }
 
-    /// Blocks until the process ends (at once when it is already gone). No polling.
     /// Waits for the process to end, at most `timeout`; whether it ended (or was not there).
     pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> bool {
         // SAFETY: the handle is checked and closed.
@@ -320,10 +326,7 @@ mod imp {
         unsafe {
             let ok =
                 SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT as u32, std::ptr::null_mut(), &mut raw) == 0;
-            let path = ok.then(|| {
-                let len = (0..).take_while(|&i| *raw.add(i) != 0).count();
-                PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(raw, len)))
-            });
+            let path = ok.then(|| PathBuf::from(from_wide(raw)));
             CoTaskMemFree(raw.cast());
             path
         }
@@ -419,7 +422,7 @@ mod imp {
         (!args.is_empty()).then_some(args)
     }
 
-    /// Waits for the process to end, checking every five seconds.
+    /// Waits for the process to end, at most `timeout`, checking every second; whether it ended.
     pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> bool {
         let until = std::time::Instant::now() + timeout;
         while Path::new(&format!("/proc/{pid}")).exists() {

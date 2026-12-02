@@ -111,11 +111,9 @@ mod win {
         RegDeleteTreeW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     };
 
-    const PATH: &str = r"SOFTWARE\VRChat\VRChat";
+    use crate::platform::wide;
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
+    const PATH: &str = r"SOFTWARE\VRChat\VRChat";
 
     pub struct Key(HKEY);
 
