@@ -63,6 +63,42 @@ public sealed class GroupModerationTests
         await Assert.That(gone.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
     }
 
+    // The group lists take n and offset as VrchatPageQuery: a value VRChat would not take is
+    // clamped to what it takes (1 to 100 rows, offset 0 on), never refused with a 400.
+    [Test]
+    public async Task Paging_values_out_of_range_are_clamped_not_refused()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat
+            .Json($"groups/{Group}/posts", """{"posts":[]}""")
+            .Json($"groups/{Group}/members", "[]")
+            .Json($"groups/{Group}/members/search", """{"results":[]}""")
+            .Json($"groups/{Group}/bans", "[]")
+            .Json($"groups/{Group}/invites", "[]")
+            .Json($"groups/{Group}/requests", "[]")
+            .Json($"groups/{Group}/auditLogs", """{"results":[],"totalCount":0,"hasNext":false}""");
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+
+        (string Ours, string Theirs)[] lists =
+        [
+            ("posts", "posts"), ("members", "members"), ("members/search?query=a", "members/search"), ("bans", "bans"),
+            ("invites", "invites"), ("requests", "requests"), ("audit-logs", "auditLogs"),
+        ];
+        foreach (var (ours, theirs) in lists)
+        {
+            var join = ours.Contains('?') ? '&' : '?';
+            foreach (var (query, n, offset) in new[] { ("n=500&offset=-3", 100, 0), ("n=0", 1, 0), ("n=-1&offset=40", 1, 40), ("", 100, 0) })
+            {
+                app.Vrchat.ClearRequests();
+                var response = await app.Api.GetAsync(app.AccountPath($"groups/{Group}/{ours}{join}{query}"));
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK).Because($"{ours} {query}");
+                var sent = app.Vrchat.AssertCalled("GET", $"groups/{Group}/{theirs}").Query;
+                await Assert.That(sent).Contains($"n={n}&offset={offset}").Because($"{ours} {query}: {sent}");
+            }
+        }
+    }
+
     [Test]
     public async Task Search_asks_vrchat_with_the_query()
     {

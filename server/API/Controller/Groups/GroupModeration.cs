@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Vrchat.Models;
+using VRCX.Common.Utils.Pagination;
 
 namespace VRCX.API.Controller.Groups;
 
@@ -34,8 +35,8 @@ public sealed partial class AccountGroupsController
     [ProducesResponseType<GroupMemberSearchResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> SearchGroupMembers([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] string query, CancellationToken cancellationToken, [FromQuery] int offset = 0, [FromQuery] int n = 100) =>
-        ReadLiveAsync(accountId, client => client.SearchGroupMembersAsync(groupId, query, Math.Clamp(n, 1, 100), Math.Max(offset, 0), cancellationToken));
+    public Task<IActionResult> SearchGroupMembers([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, [FromQuery] string query, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.SearchGroupMembersAsync(groupId, query, page.N, page.Offset, cancellationToken));
 
     /// <summary>Change a member: the manager note, visibility or announcement subscriptions. Fields left out are kept.</summary>
     /// <response code="200">The member after</response>
@@ -85,8 +86,8 @@ public sealed partial class AccountGroupsController
     [ProducesResponseType<IReadOnlyList<GroupMember>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetGroupBans([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken, [FromQuery] int offset = 0, [FromQuery] int n = 100) =>
-        ReadLiveAsync(accountId, client => client.GetGroupBansAsync(groupId, Math.Clamp(n, 1, 100), Math.Max(offset, 0), cancellationToken));
+    public Task<IActionResult> GetGroupBans([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.GetGroupBansAsync(groupId, page.N, page.Offset, cancellationToken));
 
     /// <summary>Ban a user from a group.</summary>
     /// <response code="200">The banned membership</response>
@@ -115,8 +116,8 @@ public sealed partial class AccountGroupsController
     [ProducesResponseType<IReadOnlyList<GroupMember>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetGroupInvites([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken, [FromQuery] int offset = 0, [FromQuery] int n = 100) =>
-        ReadLiveAsync(accountId, client => client.GetGroupInvitesAsync(groupId, Math.Clamp(n, 1, 100), Math.Max(offset, 0), cancellationToken));
+    public Task<IActionResult> GetGroupInvites([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.GetGroupInvitesAsync(groupId, page.N, page.Offset, cancellationToken));
 
     /// <summary>Take back an invite the group sent.</summary>
     /// <response code="204">Deleted</response>
@@ -135,8 +136,8 @@ public sealed partial class AccountGroupsController
     [ProducesResponseType<IReadOnlyList<GroupMember>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetGroupJoinRequests([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken, [FromQuery] bool blocked = false, [FromQuery] int offset = 0, [FromQuery] int n = 100) =>
-        ReadLiveAsync(accountId, client => client.GetGroupJoinRequestsAsync(groupId, blocked, Math.Clamp(n, 1, 100), Math.Max(offset, 0), cancellationToken));
+    public Task<IActionResult> GetGroupJoinRequests([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken, [FromQuery] bool blocked = false) =>
+        ReadLiveAsync(accountId, client => client.GetGroupJoinRequestsAsync(groupId, blocked, page.N, page.Offset, cancellationToken));
 
     /// <summary>Answer a join request: accept, reject, or reject and block.</summary>
     /// <response code="204">Answered</response>
@@ -178,6 +179,6 @@ public sealed partial class AccountGroupsController
     [ProducesResponseType<GroupAuditLogPage>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetGroupAuditLogs([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken, [FromQuery] string? eventTypes = null, [FromQuery] string? startDate = null, [FromQuery] string? endDate = null, [FromQuery] string? targetIds = null, [FromQuery] int offset = 0, [FromQuery] int n = 100) =>
-        ReadLiveAsync(accountId, client => client.GetGroupAuditLogsAsync(groupId, Math.Clamp(n, 1, 100), Math.Max(offset, 0), eventTypes, startDate, endDate, targetIds, cancellationToken));
+    public Task<IActionResult> GetGroupAuditLogs([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken, [FromQuery] string? eventTypes = null, [FromQuery] string? startDate = null, [FromQuery] string? endDate = null, [FromQuery] string? targetIds = null) =>
+        ReadLiveAsync(accountId, client => client.GetGroupAuditLogsAsync(groupId, page.N, page.Offset, eventTypes, startDate, endDate, targetIds, cancellationToken));
 }

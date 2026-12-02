@@ -9,6 +9,7 @@ using VRCX.API.Models.Response;
 using VRCX.Common.Errors;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Vrchat;
+using VRCX.Common.Utils.Pagination;
 
 namespace VRCX.API.Controller.Groups;
 
@@ -54,8 +55,8 @@ public sealed partial class AccountGroupsController
     [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetGroupPosts([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken, [FromQuery] int offset = 0, [FromQuery] int n = 100) =>
-        ReadLiveAsync(accountId, client => client.GetGroupPostsAsync(groupId, Math.Clamp(n, 1, 100), Math.Max(offset, 0), cancellationToken));
+    public Task<IActionResult> GetGroupPosts([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.GetGroupPostsAsync(groupId, page.N, page.Offset, cancellationToken));
 
     /// <summary>A page of a group's members, newest first unless sort says otherwise, optionally only one role's.</summary>
     /// <response code="200">The members</response>
@@ -64,8 +65,8 @@ public sealed partial class AccountGroupsController
     [ProducesResponseType<IReadOnlyList<VRCX.Vrchat.Models.GroupMember>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetGroupMembers([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken, [FromQuery] int offset = 0, [FromQuery] int n = 100, [FromQuery] string? sort = null, [FromQuery] string? roleId = null) =>
-        ReadLiveAsync(accountId, client => client.GetGroupMembersAsync(groupId, Math.Clamp(n, 1, 100), Math.Max(offset, 0), string.IsNullOrEmpty(sort) ? null : sort, string.IsNullOrEmpty(roleId) ? null : roleId, cancellationToken));
+    public Task<IActionResult> GetGroupMembers([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken, [FromQuery] string? sort = null, [FromQuery] string? roleId = null) =>
+        ReadLiveAsync(accountId, client => client.GetGroupMembersAsync(groupId, page.N, page.Offset, string.IsNullOrEmpty(sort) ? null : sort, string.IsNullOrEmpty(roleId) ? null : roleId, cancellationToken));
 
     /// <summary>Invite a user to a group, the original's InviteGroupDialog sends one of these per user.</summary>
     /// <response code="204">Invited</response>
