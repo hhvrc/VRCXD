@@ -231,7 +231,6 @@
 
 	function deleteRole(role: GroupRole) {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			description: `Delete role "${role.name}"? This cannot be undone.`,
 			destructive: true,
 			run: async () => {

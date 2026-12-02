@@ -122,7 +122,6 @@
 
 	function deleteGallery(gallery: GroupGallery) {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			description: `Are you sure you want to delete the gallery ${gallery.name} and all of its images?`,
 			destructive: true,
 			run: async () => {
@@ -158,7 +157,6 @@
 
 	function deleteImage(image: GalleryImage) {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			get description() { return m.confirm_delete_gallery_image(); },
 			destructive: true,
 			run: async () => {

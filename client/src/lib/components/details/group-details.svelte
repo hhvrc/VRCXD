@@ -223,7 +223,6 @@
 		if (!group) return;
 		const deleting = isSoleGroupOwner(group, owner);
 		actions.confirming = {
-			get title() { return m.confirm_title(); },
 			description: deleting ? `Continue? Delete Group ${group.name}` : 'Are you sure you want to leave this group?',
 			destructive: true,
 			run: () =>
@@ -236,18 +235,17 @@
 	/** The original's Cancel Group Transfer command: confirm, DELETE the transfer, say so. The reload shows the group without its target. */
 	function cancelTransfer() {
 		actions.confirming = {
-			get title() { return m.confirm_title(); },
 			get description() { return m.confirm_cancel_group_transfer(); },
 			run: () => actions.act(() => api.delete(`${base}/transfer`), m.message_group_transfer_cancelled())
 		};
 	}
 
 	function block() {
-		actions.confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_block_group(); }, destructive: true, run: () => actions.act(() => api.post(`${base}/block`)) };
+		actions.confirming = { get description() { return m.confirm_block_group(); }, destructive: true, run: () => actions.act(() => api.post(`${base}/block`)) };
 	}
 
 	function unblock() {
-		actions.confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_unblock_group(); }, run: () => actions.act(() => api.delete(`${base}/membership`)) };
+		actions.confirming = { get description() { return m.confirm_unblock_group(); }, run: () => actions.act(() => api.delete(`${base}/membership`)) };
 	}
 
 	async function followEvent(event: GroupEvent) {
@@ -276,7 +274,6 @@
 	/** confirmDeleteGroupPost. */
 	function deletePost(post: GroupPost) {
 		actions.confirming = {
-			get title() { return m.confirm_title(); },
 			get description() { return m.confirm_delete_post(); },
 			destructive: true,
 			run: () =>

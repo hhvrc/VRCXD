@@ -291,7 +291,7 @@
 		act(() => api.put(`${base}/groups/${slot.type}/${slot.name}`, { visibility }), 'Group visibility updated');
 
 	function clearRemote(slot: Slot) {
-		confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_clear_group(); }, destructive: true, run: () => act(() => api.delete(`${base}/groups/${slot.type}/${slot.name}`)) };
+		confirming = { get description() { return m.confirm_clear_group(); }, destructive: true, run: () => act(() => api.delete(`${base}/groups/${slot.type}/${slot.name}`)) };
 	}
 
 	function renameLocal(name: string) {
@@ -307,7 +307,6 @@
 
 	function deleteLocal(name: string) {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			description: `Continue? Delete Group ${name}`,
 			destructive: true,
 			run: () => {
@@ -319,7 +318,6 @@
 
 	function clearHistory() {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			get description() { return m.confirm_clear_avatar_history(); },
 			destructive: true,
 			run: () => act(() => api.delete(accountPath(account, '/avatar-history')))
@@ -575,7 +573,7 @@
 	{#if type === 'avatar' && f && (card.local || card.history || (!f.missing && f.releaseStatus !== 'private'))}
 		<M.Item
 			disabled={card.history?.isCurrent || (!!sidebarData.me?.currentAvatar && sidebarData.me.currentAvatar === card.id)}
-			onclick={() => (confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_select_avatar(); }, run: () => act(() => api.post(accountPath(account, `/avatars/${encodeURIComponent(card.id)}/select`), {}), 'Avatar changed') })}
+			onclick={() => (confirming = { get description() { return m.confirm_select_avatar(); }, run: () => act(() => api.post(accountPath(account, `/avatars/${encodeURIComponent(card.id)}/select`), {}), 'Avatar changed') })}
 			>{m.view_favorite_select_avatar_tooltip()}</M.Item
 		>
 	{/if}

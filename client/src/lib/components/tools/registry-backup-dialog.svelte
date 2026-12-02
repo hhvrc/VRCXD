@@ -64,7 +64,6 @@
 
 	function restore(backup: RegistryBackup) {
 		confirming = {
-			title: m.confirm_title(),
 			description: m.confirm_restore_backup(),
 			run: async () => {
 				confirming = undefined;
@@ -89,7 +88,6 @@
 
 	function reset() {
 		confirming = {
-			title: m.confirm_title(),
 			description: m.confirm_delete_vrc_registry(),
 			destructive: true,
 			run: async () => {

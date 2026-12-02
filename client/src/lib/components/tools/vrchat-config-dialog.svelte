@@ -46,7 +46,6 @@
 
 	function askClearCache() {
 		confirming = {
-			title: m.confirm_title(),
 			description: m.confirm_clear_cache(),
 			destructive: true,
 			run: async () => {

@@ -253,7 +253,7 @@
 				class="cursor-pointer"
 				label={m.view_notification_actions_delete_log()}
 				remove={() => remove(row)}
-				confirm={() => (confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_delete_log(); }, run: () => remove(row) })}
+				confirm={() => (confirming = { get description() { return m.confirm_delete_log(); }, run: () => remove(row) })}
 			/>
 		{/if}
 		{#if row.type === 'Location'}

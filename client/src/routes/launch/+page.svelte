@@ -76,7 +76,7 @@
 			}
 			case 'switch-avatar':
 				if (readSetting(SWITCH_AVATAR_CONFIRM_KEY, false)) {
-					confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_select_avatar(); }, run: () => selectAvatar(account, command.avatarId) };
+					confirming = { get description() { return m.confirm_select_avatar(); }, run: () => selectAvatar(account, command.avatarId) };
 					return;
 				}
 				await goto('/', { replaceState: true });

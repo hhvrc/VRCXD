@@ -127,7 +127,6 @@
 	function buy(listing: Json) {
 		const total = payable(listing);
 		confirming = {
-			get title() { return m.confirm_title(); },
 			description: m.dialog_avatar_info_purchase_confirm({ name: listing.displayName, price: commaNumber(total) }),
 			run: async () => {
 				confirming = undefined;

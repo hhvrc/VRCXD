@@ -231,7 +231,6 @@
 
 	function closeInstance() {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			get description() { return m.confirm_close_instance(); },
 			run: async () => {
 				try {

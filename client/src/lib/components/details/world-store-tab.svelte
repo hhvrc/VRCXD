@@ -49,7 +49,6 @@
 
 	function purchaseListing(listing: Listing) {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			description: m.dialog_avatar_info_purchase_confirm({ name: listing.displayName ?? '', price: commaNumber(listing.priceTokens) }),
 			run: async () => {
 				confirming = undefined;
