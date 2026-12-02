@@ -21,6 +21,8 @@ app.Vrchat.SetMe("usr_e2e_me", "E2E Tester");
 var alice = app.Vrchat.Friend("usr_e2e_alice", "Alice Example", u => u.OnlineAt($"{world.Id}:1001~region(eu)").Status("join me", "around"));
 var bob = app.Vrchat.Friend("usr_e2e_bob", "Bob Example", u => u.Offline());
 var carol = app.Vrchat.Friend("usr_e2e_carol", "Carol Example", u => u.Active());
+// The account's own avatar, so its pop-up offers the owner's actions (Rename and the like).
+app.Vrchat.Avatar("avtr_e2e_mine", "E2E Avatar", a => a.Author("usr_e2e_me", "E2E Tester"));
 await app.LoginAsync();
 
 var friends = new Dictionary<string, FakeUser>(StringComparer.Ordinal) { [alice.Id] = alice, [bob.Id] = bob, [carol.Id] = carol };
