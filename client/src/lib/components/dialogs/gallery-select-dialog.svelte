@@ -10,7 +10,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import { fitImage } from '#lib/content/image-upload.js';
+	import { fitImage, imageFileProblem, MAX_GALLERY_SELECT_BYTES } from '#lib/content/image-upload.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's GallerySelectDialog: pick one of the account's gallery photos, or with icon set
@@ -57,12 +57,9 @@
 		const file = target.files?.[0];
 		target.value = '';
 		if (!file) return;
-		if (file.size >= 100000000) {
-			toast.error(m.message_file_too_large());
-			return;
-		}
-		if (!file.type.match(/image.*/)) {
-			toast.error("File isn't an image");
+		const problem = imageFileProblem(file, MAX_GALLERY_SELECT_BYTES);
+		if (problem) {
+			toast.error(problem);
 			return;
 		}
 		const uploadTag = tag;

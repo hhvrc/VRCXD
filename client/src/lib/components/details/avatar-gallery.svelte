@@ -13,7 +13,7 @@
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { SECTION, PANEL } from '#lib/details.js';
-	import { fitImage, MAX_INPUT_BYTES } from '#lib/content/image-upload.js';
+	import { fitImage, imageFileProblem } from '#lib/content/image-upload.js';
 
 	// The original's avatar gallery (AvatarDialog.vue and avatarStore.getAvatarGallery): the images,
 	// and for the avatar's author upload, move left or right, and delete.
@@ -64,12 +64,9 @@
 		const file = target.files?.[0];
 		target.value = '';
 		if (!file) return;
-		if (file.size >= MAX_INPUT_BYTES) {
-			toast.error(m.message_file_too_large());
-			return;
-		}
-		if (!/image.*/.test(file.type)) {
-			toast.error("File isn't an image");
+		const problem = imageFileProblem(file);
+		if (problem) {
+			toast.error(problem);
 			return;
 		}
 		cropFile = file;

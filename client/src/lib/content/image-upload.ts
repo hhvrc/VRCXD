@@ -6,6 +6,23 @@ import { m } from '#lib/paraglide/messages.js';
 const MAX_SIDE = 2000;
 const MAX_BYTES = 10_000_000;
 export const MAX_INPUT_BYTES = 20_000_000;
+/** The group gallery's picker takes up to 100 MB, as the original's GallerySelectDialog. */
+export const MAX_GALLERY_SELECT_BYTES = 100_000_000;
+
+/** The original's image type check (handleImageUploadInput's acceptPattern). */
+export function isImageType(type: string): boolean {
+	return /image.*/.test(type);
+}
+
+/**
+ * The original's handleImageUploadInput: why a chosen file can't be uploaded, or null when it can.
+ * Too large is MAX_INPUT_BYTES or more unless the picker allows another limit.
+ */
+export function imageFileProblem(file: { size: number; type: string }, maxBytes = MAX_INPUT_BYTES): string | null {
+	if (file.size >= maxBytes) return m.message_file_too_large();
+	if (!isImageType(file.type)) return m.message_file_not_image();
+	return null;
+}
 
 function loadBitmap(blob: Blob): Promise<HTMLImageElement> {
 	return new Promise((resolve, reject) => {

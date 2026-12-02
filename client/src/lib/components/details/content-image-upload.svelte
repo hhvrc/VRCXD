@@ -3,7 +3,7 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.js';
 	import ImageCropDialog from '#lib/components/tools/image-crop-dialog.svelte';
-	import { fitImage, MAX_INPUT_BYTES } from '#lib/content/image-upload.js';
+	import { fitImage, imageFileProblem } from '#lib/content/image-upload.js';
 
 	// The original's Change Image for avatars and worlds: pick a file, crop it to 4:3, fit it to
 	// VRChat's limits, and the server runs the file and signature upload (uploadImageLegacy).
@@ -22,12 +22,9 @@
 		const next = target.files?.[0];
 		target.value = '';
 		if (!next) return;
-		if (next.size >= MAX_INPUT_BYTES) {
-			toast.error(m.message_file_too_large());
-			return;
-		}
-		if (!/image.*/.test(next.type)) {
-			toast.error("File isn't an image");
+		const problem = imageFileProblem(next);
+		if (problem) {
+			toast.error(problem);
 			return;
 		}
 		file = next;

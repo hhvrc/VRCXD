@@ -8,7 +8,7 @@
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
 	import { timeToText } from '#lib/helpers/format.js';
-	import { fitImage, MAX_INPUT_BYTES } from '#lib/content/image-upload.js';
+	import { fitImage, imageFileProblem } from '#lib/content/image-upload.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import type { InviteMessage } from '#lib/nav/tools.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
@@ -93,14 +93,10 @@
 		const file = (event.currentTarget as HTMLInputElement).files?.[0];
 		error = '';
 		if (!file) return clearPhoto();
-		if (file.size >= MAX_INPUT_BYTES) {
+		const problem = imageFileProblem(file);
+		if (problem) {
 			clearPhoto();
-			error = 'File size too large';
-			return;
-		}
-		if (!file.type.match(/image.*/)) {
-			clearPhoto();
-			error = "File isn't an image";
+			error = problem;
 			return;
 		}
 		try {

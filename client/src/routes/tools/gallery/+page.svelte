@@ -23,7 +23,7 @@
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
-	import { EMOJI_STYLE_URL, EMOJI_STYLES, fitImage, fitPrint, MAX_INPUT_BYTES } from '#lib/content/image-upload.js';
+	import { EMOJI_STYLE_URL, EMOJI_STYLES, fitImage, fitPrint, imageFileProblem, isImageType } from '#lib/content/image-upload.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's Gallery.vue: photos, icons, emojis, stickers, prints and inventory.
@@ -205,12 +205,9 @@
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
-		if (file.size > MAX_INPUT_BYTES) {
-			message = 'File size too large';
-			return;
-		}
-		if (!file.type.startsWith('image/')) {
-			message = "File isn't an image";
+		const problem = imageFileProblem(file);
+		if (problem) {
+			message = problem;
 			return;
 		}
 		before?.(file);
@@ -224,8 +221,8 @@
 	async function onDrop(e: DragEvent, upload: (file: File) => Promise<void>) {
 		e.preventDefault();
 		for (const file of e.dataTransfer?.files ?? []) {
-			if (!file.type.startsWith('image/')) {
-				message = "File isn't an image";
+			if (!isImageType(file.type)) {
+				message = m.message_file_not_image();
 				continue;
 			}
 			await runUpload(() => upload(file)).catch(() => {});
