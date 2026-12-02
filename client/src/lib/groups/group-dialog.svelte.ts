@@ -157,7 +157,7 @@ export function canCancelGroupTransfer(group: Group | undefined, userId: string)
  * The original's mergeGroupMemberSearchResults: VRChat's search index lags behind recent joins, so
  * loaded members whose name matches are added to its results.
  */
-export function mergeGroupMemberSearchResults(results: GroupMember[], members: GroupMember[], search: string): GroupMember[] {
+export function mergeGroupMemberSearchResults<T extends { userId: string; user?: { displayName: string } | null }>(results: T[], members: T[], search: string): T[] {
 	const merged = [...results];
 	const seen = new Set(merged.map((item) => item.userId));
 	const query = search.toLowerCase();

@@ -6,6 +6,7 @@ import { userDialog } from '#lib/people/user-dialog.svelte.js';
 import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { formatDateFilter } from '#lib/helpers/format.js';
+import { mergeGroupMemberSearchResults } from '#lib/groups/group-dialog.svelte.js';
 import { MemberLoadAll } from '#lib/groups/member-load-all.svelte.js';
 
 // The original's group member moderation state (groupStore.groupMemberModeration with
@@ -178,21 +179,6 @@ export function userImage(user: ModUser | null | undefined): string {
 export function userImageFull(user: ModUser | null | undefined): string {
 	if (!user) return '';
 	return user.iconUrl || user.userIcon || user.profilePicOverride || user.currentAvatarImageUrl || '';
-}
-
-
-/** Names that contain the search but VRChat's lagging search index left out, as the original merges them. */
-function mergeSearchResults(results: ModMember[], members: ModMember[], search: string): ModMember[] {
-	const merged = [...results];
-	const seen = new Set(merged.map((item) => item.userId));
-	const query = search.toLowerCase();
-	for (const member of members) {
-		if (!seen.has(member.userId) && (member.user?.displayName ?? '').toLowerCase().includes(query)) {
-			merged.push(member);
-			seen.add(member.userId);
-		}
-	}
-	return merged;
 }
 
 const USER_ID = /usr_[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}/g;
@@ -436,7 +422,7 @@ class GroupModeration {
 		try {
 			const found = await api.get<{ results: ModMember[] }>(this.#path('/members/search'), { query: search, n: 100, offset: 0 });
 			if (requestId !== this.#searchRequest || groupId !== this.id || search !== this.memberSearch) return;
-			this.members = mergeSearchResults(found.results, this.#loaded, search);
+			this.members = mergeGroupMemberSearchResults(found.results, this.#loaded, search);
 			await this.#searchLoadRemaining(requestId, search);
 		} catch {
 			// The original leaves search errors to its request layer.
@@ -461,7 +447,7 @@ class GroupModeration {
 				return;
 			}
 			if (requestId !== this.#searchRequest || search !== this.memberSearch) return;
-			this.members = mergeSearchResults(this.members, this.#loaded, search);
+			this.members = mergeGroupMemberSearchResults(this.members, this.#loaded, search);
 		}
 	}
 
