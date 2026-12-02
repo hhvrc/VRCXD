@@ -85,6 +85,18 @@ export function hasModerationPermission(permissions: readonly string[] | null | 
 	return MODERATION_PERMISSIONS.some((p) => hasPermission(permissions, p));
 }
 
+/**
+ * Moderate Group's Group History button (upstream #1966): there is a user to look up and the first
+ * picked group lets the account read its audit log.
+ */
+export function canViewGroupHistory(
+	userId: string | null | undefined,
+	groups: readonly { id: string; permissions?: readonly string[] | null }[],
+	pickedIds: readonly string[]
+): boolean {
+	return !!userId && hasPermission(groups.find((g) => g.id === pickedIds[0])?.permissions, 'group-audit-view');
+}
+
 /** 'group.member.ban' to 'Member Ban'. */
 export function auditLogTypeName(type: string): string {
 	if (!type) return '';

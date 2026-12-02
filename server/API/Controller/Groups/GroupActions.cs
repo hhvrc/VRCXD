@@ -41,7 +41,7 @@ public sealed partial class AccountGroupsController
                 // As the original's getGroupDialogGroup since upstream #1964: an account that manages the
                 // group's instances asks the moderation endpoint, which lists every one of them. It answers
                 // a bare array; it is handed on in the shape of the other, { instances }, which the page reads.
-                instances = GroupInstanceManager(group)
+                instances = group.MyMember?.Holds("group-instance-manage") == true
                     ? JsonSerializer.SerializeToElement(new { instances = await client.GetGroupModerationInstancesAsync(groupId, cancellationToken) })
                     : await client.GetGroupInstancesAsync(accountId, groupId, cancellationToken);
             }
@@ -52,10 +52,6 @@ public sealed partial class AccountGroupsController
             return new GroupDetailsResponse { Group = group, Instances = instances, JoinCount = joinCount, LastVisit = lastVisit };
         });
     }
-
-    /// <summary>The original's hasGroupPermission(ref, 'group-instance-manage'): the permission, or all of them.</summary>
-    private static bool GroupInstanceManager(VRCX.Vrchat.Models.Group group) =>
-        group.MyMember?.Permissions is { } held && (held.Contains("*") || held.Contains("group-instance-manage"));
 
     /// <summary>A page of a group's posts, newest first.</summary>
     /// <response code="200">VRChat's answer, unchanged</response>

@@ -66,6 +66,10 @@ public sealed record GroupMyMember
     public IReadOnlyList<string> RoleIds { get; init; } = [];
     public IReadOnlyList<string> MRoleIds { get; init; } = [];
     public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    /// <summary>The original's hasGroupPermission: the account holds the permission, or all of them ("*").</summary>
+    public bool Holds(string permission) => Permissions.Contains("*") || Permissions.Contains(permission);
+
     public string? MembershipStatus { get; init; }
     public string? Visibility { get; init; }
     public bool IsRepresenting { get; init; }

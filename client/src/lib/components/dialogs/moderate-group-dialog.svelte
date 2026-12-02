@@ -13,8 +13,7 @@
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import { hasPermission } from '#lib/groups/group-dialog.svelte.js';
-	import { hasModerationPermission, showGroupMemberModeration, type ModUser } from '#lib/groups/group-moderation.svelte.js';
+	import { canViewGroupHistory, hasModerationPermission, showGroupMemberModeration, type ModUser } from '#lib/groups/group-moderation.svelte.js';
 	import { userImage } from '#lib/people/user-display.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -33,7 +32,7 @@
 	const open = $derived(!!userId);
 	const groupOptions = $derived<PickerOption[]>(groups.map((g) => ({ value: g.id, label: g.name, image: g.iconUrl ?? null, section: 'Moderate Group Member' })));
 	const shownName = $derived(user?.displayName || userName || '');
-	const canViewHistory = $derived(!!userId && hasPermission(groups.find((g) => g.id === groupIds[0])?.permissions, 'group-audit-view'));
+	const canViewHistory = $derived(canViewGroupHistory(userId, groups, groupIds));
 
 	$effect(() => {
 		const target = userId;

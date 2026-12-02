@@ -19,6 +19,7 @@ import {
 	auditLogRangeText,
 	auditLogTypeName,
 	calendarDayOf,
+	canViewGroupHistory,
 	FILTER_EVERYONE,
 	groupModeration as M,
 	memberDisplayName,
@@ -836,6 +837,20 @@ describe('upstream #1965 moderator filter on the audit logs', () => {
 });
 
 describe('upstream #1966 group history from Moderate Group', () => {
+	test('the button needs a user and audit-log rights in the first picked group', () => {
+		const groups = [
+			{ id: 'grp_a', permissions: ['group-audit-view'] },
+			{ id: 'grp_b', permissions: ['group-bans-manage'] },
+			{ id: 'grp_c', permissions: ['*'] }
+		];
+		expect(canViewGroupHistory('usr_x', groups, ['grp_a', 'grp_b'])).toBe(true);
+		expect(canViewGroupHistory('usr_x', groups, ['grp_c'])).toBe(true);
+		expect(canViewGroupHistory('usr_x', groups, ['grp_b', 'grp_a'])).toBe(false);
+		expect(canViewGroupHistory('usr_x', groups, [])).toBe(false);
+		expect(canViewGroupHistory('', groups, ['grp_a'])).toBe(false);
+		expect(canViewGroupHistory('usr_x', [{ id: 'grp_a', permissions: null }], ['grp_a'])).toBe(false);
+	});
+
 	const routes = (permissions: string[]) => ({
 		[`${base}/details`]: () => details(permissions),
 		[`${base}/audit-log-types`]: () => [],
