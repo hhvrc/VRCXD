@@ -1,6 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { accountPath, api } from '#lib/api/client.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+import { LoadOnce } from '#lib/helpers/load-once.js';
 
 // The original's getCosmetics: VRChat's icon frame, profile effect and nameplate effect templates,
 // read once per account, so the ids on users can be drawn.
@@ -10,7 +11,7 @@ export type Cosmetic = { id: string; name?: string; assets: CosmeticAsset[]; gra
 
 class Cosmetics {
 	#templates = new SvelteMap<string, Cosmetic>();
-	#loaded = new Set<string>();
+	#loaded = new LoadOnce();
 	/** Whether the window has focus: the original only animates cosmetics then. */
 	focused = $state(typeof document === 'undefined' ? true : document.hasFocus());
 	/** The account's Reduced Profile Animations (VRChat's clientConfig accessReduceDecorAnim). */
@@ -54,12 +55,9 @@ class Cosmetics {
 
 	#load(kind: CosmeticKind) {
 		const account = vrchatAuth.ownerUserId;
-		const key = `${account}:${kind}`;
-		if (!account || this.#loaded.has(key)) return;
-		this.#loaded.add(key);
-		api.get<Cosmetic[]>(accountPath(account, `/cosmetics/${kind}`)).then(
-			(list) => list.forEach((item) => this.#templates.set(item.id, item)),
-			() => this.#loaded.delete(key)
+		if (!account) return;
+		this.#loaded.start(`${account}:${kind}`, () =>
+			api.get<Cosmetic[]>(accountPath(account, `/cosmetics/${kind}`)).then((list) => list.forEach((item) => this.#templates.set(item.id, item)))
 		);
 	}
 }
