@@ -29,22 +29,12 @@ public sealed class AccountSessionRunner(IAccountSessionManager sessions)
     /// </summary>
     public async Task<VrcxProblem?> RunAsync(string accountId, Func<VrchatApiClient, Task> action, CancellationToken ct)
     {
-        var client = sessions.Get(accountId);
-        if (client is null) return AccountError.NoLiveSession;
-        try
+        var ran = await ReadAsync(accountId, async client =>
         {
             await action(client);
-        }
-        catch (VrchatUnauthorizedException)
-        {
-            await sessions.InvalidateAsync(accountId, ct);
-            return VrchatError.SessionExpired;
-        }
-        catch (VrchatApiException ex)
-        {
-            return VrchatError.Upstream(ex.Message);
-        }
-        return null;
+            return true;
+        }, ct);
+        return ran is VrcxProblem problem ? problem : null;
     }
 
     /// <summary>

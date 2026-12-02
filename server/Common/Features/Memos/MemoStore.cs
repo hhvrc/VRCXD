@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Features.Friends;
 using VRCX.Common.VrcxDb;
@@ -48,44 +49,37 @@ public sealed class MemoStore(VrcxContext db, FriendWriter friends)
         friends.DeleteMemoAsync(db, userId, cancellationToken);
 
     /// <summary>Write the memo on a world. An empty memo removes it, whether or not the world was seen.</summary>
-    public async Task<MemoWriteResult> SetWorldMemoAsync(string worldId, string text, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            await db.WorldMemos.Where(m => m.WorldId == worldId).ExecuteDeleteAsync(cancellationToken);
-            return new MemoWriteResult(true, "", null);
-        }
-        if (!await db.Worlds.AnyAsync(w => w.Id == worldId, cancellationToken)) return new MemoWriteResult(false, "", null);
-        var memo = await db.WorldMemos.FirstOrDefaultAsync(m => m.WorldId == worldId, cancellationToken);
-        if (memo is null)
-        {
-            memo = new WorldMemo { WorldId = worldId, Memo = text };
-            db.WorldMemos.Add(memo);
-        }
-        memo.Memo = text;
-        memo.UpdatedAt = DateTimeOffset.UtcNow;
-        await db.SaveChangesAsync(cancellationToken);
-        return new MemoWriteResult(true, memo.Memo, memo.UpdatedAt);
-    }
+    public Task<MemoWriteResult> SetWorldMemoAsync(string worldId, string text, CancellationToken cancellationToken) =>
+        SetAsync(db.WorldMemos, m => m.WorldId == worldId, db.Worlds.Where(w => w.Id == worldId),
+            () => new WorldMemo { WorldId = worldId, Memo = text }, (m, at) => (m.Memo, m.UpdatedAt) = (text, at), text, cancellationToken);
 
     /// <summary>Write the memo on an avatar. An empty memo removes it, whether or not the avatar was seen.</summary>
-    public async Task<MemoWriteResult> SetAvatarMemoAsync(string avatarId, string text, CancellationToken cancellationToken)
+    public Task<MemoWriteResult> SetAvatarMemoAsync(string avatarId, string text, CancellationToken cancellationToken) =>
+        SetAsync(db.AvatarMemos, m => m.AvatarId == avatarId, db.Avatars.Where(a => a.Id == avatarId),
+            () => new AvatarMemo { AvatarId = avatarId, Memo = text }, (m, at) => (m.Memo, m.UpdatedAt) = (text, at), text, cancellationToken);
+
+    /// <summary>
+    /// A world's or an avatar's memo, which differ only in their tables: <paramref name="ofIt"/> picks the
+    /// memo's row, <paramref name="content"/> is the world or avatar it is on.
+    /// </summary>
+    private async Task<MemoWriteResult> SetAsync<TMemo, TContent>(DbSet<TMemo> memos, Expression<Func<TMemo, bool>> ofIt, IQueryable<TContent> content,
+        Func<TMemo> create, Action<TMemo, DateTimeOffset> write, string text, CancellationToken cancellationToken) where TMemo : class
     {
         if (string.IsNullOrWhiteSpace(text))
         {
-            await db.AvatarMemos.Where(m => m.AvatarId == avatarId).ExecuteDeleteAsync(cancellationToken);
+            await memos.Where(ofIt).ExecuteDeleteAsync(cancellationToken);
             return new MemoWriteResult(true, "", null);
         }
-        if (!await db.Avatars.AnyAsync(a => a.Id == avatarId, cancellationToken)) return new MemoWriteResult(false, "", null);
-        var memo = await db.AvatarMemos.FirstOrDefaultAsync(m => m.AvatarId == avatarId, cancellationToken);
+        if (!await content.AnyAsync(cancellationToken)) return new MemoWriteResult(false, "", null);
+        var memo = await memos.FirstOrDefaultAsync(ofIt, cancellationToken);
         if (memo is null)
         {
-            memo = new AvatarMemo { AvatarId = avatarId, Memo = text };
-            db.AvatarMemos.Add(memo);
+            memo = create();
+            memos.Add(memo);
         }
-        memo.Memo = text;
-        memo.UpdatedAt = DateTimeOffset.UtcNow;
+        var now = DateTimeOffset.UtcNow;
+        write(memo, now);
         await db.SaveChangesAsync(cancellationToken);
-        return new MemoWriteResult(true, memo.Memo, memo.UpdatedAt);
+        return new MemoWriteResult(true, text, now);
     }
 }

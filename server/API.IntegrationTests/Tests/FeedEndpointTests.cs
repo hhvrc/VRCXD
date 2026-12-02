@@ -49,6 +49,25 @@ public sealed class FeedEndpointTests
     }
 
     [Test]
+    public async Task A_move_names_the_world_the_friend_came_from()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var club = app.Vrchat.World("wrld_feed_club", "Club");
+        var lounge = app.Vrchat.World("wrld_feed_lounge", "Lounge");
+        var alice = app.Vrchat.Friend("usr_feed_mover", "Alice");
+        await app.LoginAsync();
+        await app.Pipeline.FriendOnlineAsync(alice, "wrld_feed_club:1~region(eu)", club);
+        await app.Pipeline.FriendLocationAsync(alice, "wrld_feed_lounge:2~region(eu)", lounge);
+
+        var feed = await app.GetJsonAsync(app.AccountPath("feed?types=GPS"));
+
+        var move = feed.EnumerateArray().Single(r => r.GetProperty("userId").GetString() == alice.Id);
+        await Assert.That(move.GetProperty("worldName").GetString()).IsEqualTo("Lounge");
+        await Assert.That(move.GetProperty("previousLocation").GetString()).IsEqualTo("wrld_feed_club:1~region(eu)");
+        await Assert.That(move.GetProperty("previousWorldName").GetString()).IsEqualTo("Club");
+    }
+
+    [Test]
     public async Task Feed_types_are_parsed_as_the_endpoint_takes_them()
     {
         await Assert.That(FeedService.ParseTypes(null)).IsEmpty();

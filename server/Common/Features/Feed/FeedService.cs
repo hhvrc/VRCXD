@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Locations;
 using VRCX.Common.Services;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
@@ -175,18 +176,13 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
                 .ToListAsync(ct);
 
             // Offline rows show where they were; GPS rows show both sides. Name the previous worlds in one go.
-            var previousWorldIds = presence.Select(p => VrchatLocation.Parse(p.PreviousLocation).WorldId).Where(w => w.Length > 0).Distinct().ToList();
-            var previousWorldNames = previousWorldIds.Count == 0 ? new Dictionary<string, string>() :
-                await db.Worlds.AsNoTracking().Where(w => previousWorldIds.Contains(w.Id)).ToDictionaryAsync(w => w.Id, w => w.Name, ct);
-            var previousGroupIds = presence.Select(p => VrchatLocation.Parse(p.PreviousLocation).GroupId).OfType<string>().Distinct().ToList();
-            var previousGroupNames = previousGroupIds.Count == 0 ? new Dictionary<string, string>() :
-                await db.Groups.AsNoTracking().Where(g => previousGroupIds.Contains(g.Id)).ToDictionaryAsync(g => g.Id, g => g.Name, ct);
+            var previousNames = await LocationQueries.NamesAsync(db, presence.Select(p => p.PreviousLocation), ct);
 
             foreach (var p in presence)
             {
                 var previous = VrchatLocation.Parse(p.PreviousLocation);
-                var previousWorld = previous.WorldId.Length > 0 ? previousWorldNames.GetValueOrDefault(previous.WorldId) : null;
-                var previousGroup = previous.GroupId is not null ? previousGroupNames.GetValueOrDefault(previous.GroupId) : null;
+                var previousWorld = previous.WorldId.Length > 0 ? previousNames.Worlds.GetValueOrDefault(previous.WorldId) : null;
+                var previousGroup = previous.GroupId is not null ? previousNames.Groups.GetValueOrDefault(previous.GroupId) : null;
                 if (p.Kind == PresenceKind.Location)
                 {
                     rows.Add(new FeedEntry

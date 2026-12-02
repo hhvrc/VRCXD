@@ -17,7 +17,10 @@ public sealed class LocationQueries(VrcxContext db)
     /// World and group names for location tags, from the stored worlds and groups: one query for the
     /// worlds and one for the groups however many tags there are, and none for a kind no tag has.
     /// </summary>
-    public async Task<LocationNames> NamesAsync(IEnumerable<string?> tags, CancellationToken cancellationToken)
+    public Task<LocationNames> NamesAsync(IEnumerable<string?> tags, CancellationToken cancellationToken) => NamesAsync(db, tags, cancellationToken);
+
+    /// <summary>The same on the caller's own context, for a service that opens one per call.</summary>
+    public static async Task<LocationNames> NamesAsync(VrcxContext db, IEnumerable<string?> tags, CancellationToken cancellationToken)
     {
         var parsed = tags.OfType<string>().Distinct().Select(VrchatLocation.Parse).ToList();
         var worldIds = parsed.Select(l => l.WorldId).Where(id => id.Length > 0).Distinct().ToList();
