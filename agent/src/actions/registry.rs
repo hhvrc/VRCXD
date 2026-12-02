@@ -115,6 +115,11 @@ mod win {
 
     const PATH: &str = r"SOFTWARE\VRChat\VRChat";
 
+    /// A registry call's status as a result.
+    pub(super) fn check(status: u32) -> std::io::Result<()> {
+        if status == ERROR_SUCCESS { Ok(()) } else { Err(std::io::Error::from_raw_os_error(status as i32)) }
+    }
+
     pub struct Key(HKEY);
 
     impl Drop for Key {
@@ -130,11 +135,11 @@ mod win {
         let access = if write { KEY_READ | KEY_WRITE } else { KEY_READ };
         // SAFETY: the path is NUL-terminated; the handle is closed by Key.
         let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide(PATH).as_ptr(), 0, access, &mut key) };
-        match status {
-            ERROR_SUCCESS => Ok(Some(Key(key))),
-            ERROR_FILE_NOT_FOUND => Ok(None),
-            e => Err(std::io::Error::from_raw_os_error(e as i32)),
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
         }
+        check(status)?;
+        Ok(Some(Key(key)))
     }
 
     /// CreateVRChatRegistryFolder, then the key open for writing.
@@ -154,7 +159,8 @@ mod win {
                 std::ptr::null_mut(),
             )
         };
-        if status == ERROR_SUCCESS { Ok(Key(key)) } else { Err(std::io::Error::from_raw_os_error(status as i32)) }
+        check(status)?;
+        Ok(Key(key))
     }
 
     /// DeleteVRChatRegistryFolder; true when there was one.
@@ -164,7 +170,8 @@ mod win {
         }
         // SAFETY: the path is NUL-terminated.
         let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(PATH).as_ptr()) };
-        if status == ERROR_SUCCESS { Ok(true) } else { Err(std::io::Error::from_raw_os_error(status as i32)) }
+        check(status)?;
+        Ok(true)
     }
 
     impl Key {
@@ -203,7 +210,8 @@ mod win {
                         name.resize(name.len() * 2, 0);
                     }
                     ERROR_NO_MORE_ITEMS => return Ok(out),
-                    e => return Err(std::io::Error::from_raw_os_error(e as i32)),
+                    // Only failures are left here.
+                    e => check(e)?,
                 }
             }
         }
@@ -218,16 +226,12 @@ mod win {
             if status == ERROR_FILE_NOT_FOUND {
                 return Ok(None);
             }
-            if status != ERROR_SUCCESS {
-                return Err(std::io::Error::from_raw_os_error(status as i32));
-            }
+            check(status)?;
             let mut data = vec![0u8; len as usize];
             let status = unsafe {
                 RegQueryValueExW(self.0, wname.as_ptr(), std::ptr::null(), &mut kind, data.as_mut_ptr(), &mut len)
             };
-            if status != ERROR_SUCCESS {
-                return Err(std::io::Error::from_raw_os_error(status as i32));
-            }
+            check(status)?;
             data.truncate(len as usize);
             Ok(Some((kind, data)))
         }
@@ -241,7 +245,7 @@ mod win {
             // SAFETY: the name is NUL-terminated and the data as long as passed.
             let status =
                 unsafe { RegSetValueExW(self.0, wide(name).as_ptr(), 0, kind, bytes.as_ptr(), bytes.len() as u32) };
-            if status == ERROR_SUCCESS { Ok(()) } else { Err(std::io::Error::from_raw_os_error(status as i32)) }
+            check(status)
         }
     }
 }
@@ -642,6 +646,13 @@ mod tests {
         assert_eq!(encode(4, &json!("1")).unwrap(), (REG_DWORD, 1i32.to_le_bytes().to_vec()));
         assert!(encode(4, &json!("x")).is_err());
         assert!(encode(7, &json!(1)).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_registry_status_becomes_the_os_error() {
+        assert!(win::check(0).is_ok());
+        assert_eq!(win::check(5).unwrap_err().raw_os_error(), Some(5), "ERROR_ACCESS_DENIED");
     }
 
     #[test]
