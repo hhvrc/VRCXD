@@ -1329,18 +1329,32 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         await PreloadUsersAsync(db, moderations.Select(m => m.TargetUserId), ct);
         foreach (var m in moderations)
         {
-            await EnsureUserAsync(db, m.TargetUserId, m.TargetDisplayName, now, ct);
-            if (!existing.Remove(m.Id, out var row))
-            {
-                row = new PlayerModeration { Id = m.Id, OwnerUserId = ownerId, TargetUserId = m.TargetUserId, Type = m.Type };
-                db.PlayerModerations.Add(row);
-            }
-            row.TargetUserId = m.TargetUserId;
-            row.Type = m.Type;
-            row.CreatedAt = m.Created;
-            row.FetchedAt = now;
+            existing.Remove(m.Id, out var row);
+            await StorePlayerModerationAsync(db, ownerId, m, row, now, ct);
         }
         db.PlayerModerations.RemoveRange(existing.Values);
+    }
+
+    /// <summary>
+    /// Stores one moderation VRChat just accepted, without waiting for the next full sync: the
+    /// original's applyPlayerModeration, which handleSendPlayerModeration runs on the answer. The
+    /// moderated user gets a row by reference when the server has never stored them, as in the sync.
+    /// </summary>
+    public async Task UpsertPlayerModerationAsync(VrcxContext db, string ownerId, Vrc.PlayerModeration moderation, DateTimeOffset now, CancellationToken ct) =>
+        await StorePlayerModerationAsync(db, ownerId, moderation, await db.PlayerModerations.FirstOrDefaultAsync(m => m.Id == moderation.Id, ct), now, ct);
+
+    private async Task StorePlayerModerationAsync(VrcxContext db, string ownerId, Vrc.PlayerModeration moderation, PlayerModeration? row, DateTimeOffset now, CancellationToken ct)
+    {
+        await EnsureUserAsync(db, moderation.TargetUserId, moderation.TargetDisplayName, now, ct);
+        if (row is null)
+        {
+            row = new PlayerModeration { Id = moderation.Id, OwnerUserId = ownerId, TargetUserId = moderation.TargetUserId, Type = moderation.Type };
+            db.PlayerModerations.Add(row);
+        }
+        row.TargetUserId = moderation.TargetUserId;
+        row.Type = moderation.Type;
+        row.CreatedAt = moderation.Created;
+        row.FetchedAt = now;
     }
 
     /// <summary>

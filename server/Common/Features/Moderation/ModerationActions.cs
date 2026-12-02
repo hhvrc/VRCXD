@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.GameLog;
@@ -19,16 +18,7 @@ public sealed class ModerationActions(VrcxContext db, AccountSessionRunner runne
         runner.RunAsync(accountId, async client =>
         {
             var sent = await client.SendPlayerModerationAsync(userId, type, ct);
-            var row = await db.PlayerModerations.FirstOrDefaultAsync(m => m.Id == sent.Id, ct);
-            if (row is null)
-            {
-                // A user the server has never stored can't be a row yet; the next sync adds them both.
-                if (!await db.Users.AnyAsync(u => u.Id == userId, ct)) return;
-                row = new PlayerModeration { Id = sent.Id, OwnerUserId = accountId, TargetUserId = userId, Type = type };
-                db.PlayerModerations.Add(row);
-            }
-            row.CreatedAt = sent.Created;
-            row.FetchedAt = DateTimeOffset.UtcNow;
+            await store.UpsertPlayerModerationAsync(db, accountId, sent, DateTimeOffset.UtcNow, ct);
             await db.SaveChangesAsync(ct);
         }, ct);
 
