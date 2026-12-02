@@ -1,0 +1,56 @@
+name: Build and push a GHCR image
+description: >
+  Builds one Dockerfile and pushes it to ghcr.io/<owner>/<name> with the given tags, cached in the
+  Actions cache. The calling job checks the repository out first and needs `packages: write`.
+
+inputs:
+  name:
+    description: The image name under the owner, such as pgvrcx-api.
+    required: true
+  context:
+    description: The build context.
+    required: true
+  file:
+    description: The Dockerfile.
+    required: true
+  tags:
+    description: The tags, in docker/metadata-action's form, one to a line.
+    required: true
+  build-args:
+    description: Build arguments, one NAME=value to a line.
+    required: false
+    default: ''
+  token:
+    description: The token that logs in to ghcr.io.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - id: name
+      shell: bash
+      env:
+        IMAGE_NAME: ${{ inputs.name }}
+      run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.token }}
+    - id: meta
+      uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+      with:
+        images: ${{ steps.name.outputs.image }}
+        tags: ${{ inputs.tags }}
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.file }}
+        build-args: ${{ inputs.build-args }}
+        push: true
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
