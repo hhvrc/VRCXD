@@ -124,7 +124,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
         // The client's Search Limit Returns setting goes up to 100000 (the original's SEARCH_LIMIT_MAX).
         var limit = Math.Clamp(query.Limit, 1, 100_000);
         var search = query.Search.Trim();
-        var like = $"%{EscapeLike(search)}%";
+        var like = LikePattern.Containing(search);
         var locationSearch = search.StartsWith("wrld_", StringComparison.Ordinal) || search.StartsWith("grp_", StringComparison.Ordinal);
 
         var friendIds = db.Friendships.Where(f => f.OwnerUserId == accountId).Select(f => f.FriendUserId);
@@ -161,10 +161,10 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
             if (search.Length > 0)
             {
                 q = locationSearch
-                    ? q.Where(e => (e.Location != null && EF.Functions.ILike(e.Location, like)) || (e.PreviousLocation != null && EF.Functions.ILike(e.PreviousLocation, like)))
-                    : q.Where(e => EF.Functions.ILike(e.User.DisplayName, like)
-                                   || (e.Instance != null && EF.Functions.ILike(e.Instance.World.Name, like))
-                                   || (e.Instance != null && e.Instance.Group != null && EF.Functions.ILike(e.Instance.Group.Name, like)));
+                    ? q.Where(e => (e.Location != null && EF.Functions.ILike(e.Location, like, LikePattern.Escape)) || (e.PreviousLocation != null && EF.Functions.ILike(e.PreviousLocation, like, LikePattern.Escape)))
+                    : q.Where(e => EF.Functions.ILike(e.User.DisplayName, like, LikePattern.Escape)
+                                   || (e.Instance != null && EF.Functions.ILike(e.Instance.World.Name, like, LikePattern.Escape))
+                                   || (e.Instance != null && e.Instance.Group != null && EF.Functions.ILike(e.Instance.Group.Name, like, LikePattern.Escape)));
             }
             var presence = await q.OrderByDescending(e => e.At).ThenByDescending(e => e.Id).Take(limit)
                 .Select(e => new
@@ -224,7 +224,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
                 q = q.Where(c => c.ChangedAt < at || (c.ChangedAt == at && c.Id < below));
             }
             if (search.Length > 0)
-                q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like) || EF.Functions.ILike(c.Status, like) || (c.StatusDescription != null && EF.Functions.ILike(c.StatusDescription, like)));
+                q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || EF.Functions.ILike(c.Status, like, LikePattern.Escape) || (c.StatusDescription != null && EF.Functions.ILike(c.StatusDescription, like, LikePattern.Escape)));
             rows.AddRange(await q.OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id).Take(limit)
                 .Select(c => new FeedEntry
                 {
@@ -244,7 +244,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
                 q = q.Where(c => c.ChangedAt < at || (c.ChangedAt == at && c.Id < below));
             }
             if (search.Length > 0)
-                q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like) || (c.Bio != null && EF.Functions.ILike(c.Bio, like)) || (c.PreviousBio != null && EF.Functions.ILike(c.PreviousBio, like)) || c.BioLinks.Any(l => EF.Functions.ILike(l, like)));
+                q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || (c.Bio != null && EF.Functions.ILike(c.Bio, like, LikePattern.Escape)) || (c.PreviousBio != null && EF.Functions.ILike(c.PreviousBio, like, LikePattern.Escape)) || c.BioLinks.Any(l => EF.Functions.ILike(l, like, LikePattern.Escape)));
             rows.AddRange(await q.OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id).Take(limit)
                 .Select(c => new FeedEntry
                 {
@@ -267,9 +267,9 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
             {
                 // The original's "public"/"private" words filter own vs other people's avatars.
                 var lower = search.ToLowerInvariant();
-                if (lower.Contains("private")) q = q.Where(c => c.AvatarOwnerId == c.UserId || EF.Functions.ILike(c.User.DisplayName, like) || (c.AvatarName != null && EF.Functions.ILike(c.AvatarName, like)));
-                else if (lower.Contains("public")) q = q.Where(c => c.AvatarOwnerId != c.UserId || EF.Functions.ILike(c.User.DisplayName, like) || (c.AvatarName != null && EF.Functions.ILike(c.AvatarName, like)));
-                else q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like) || (c.AvatarName != null && EF.Functions.ILike(c.AvatarName, like)));
+                if (lower.Contains("private")) q = q.Where(c => c.AvatarOwnerId == c.UserId || EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || (c.AvatarName != null && EF.Functions.ILike(c.AvatarName, like, LikePattern.Escape)));
+                else if (lower.Contains("public")) q = q.Where(c => c.AvatarOwnerId != c.UserId || EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || (c.AvatarName != null && EF.Functions.ILike(c.AvatarName, like, LikePattern.Escape)));
+                else q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || (c.AvatarName != null && EF.Functions.ILike(c.AvatarName, like, LikePattern.Escape)));
             }
             rows.AddRange(await q.OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id).Take(limit)
                 .Select(c => new FeedEntry
@@ -305,6 +305,4 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
     {
         public override System.Linq.Expressions.Expression? Visit(System.Linq.Expressions.Expression? node) => node == from ? to : base.Visit(node);
     }
-
-    private static string EscapeLike(string s) => s.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal);
 }

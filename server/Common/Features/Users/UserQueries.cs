@@ -93,7 +93,7 @@ public sealed class UserQueries(VrcxContext db)
     /// </summary>
     public async Task<UserSearchResult> FindAsync(string accountId, string text, int limit, CancellationToken cancellationToken)
     {
-        var like = $"%{EscapeLike(text)}%";
+        var like = LikePattern.Containing(text);
         var friendIds = db.Friendships.Where(f => f.OwnerUserId == accountId && f.EndedAt == null).Select(f => f.FriendUserId);
 
         var friendRows = await db.Friendships.AsNoTracking()
@@ -104,15 +104,15 @@ public sealed class UserQueries(VrcxContext db)
                 Memo = db.UserMemos.Where(m => m.UserId == f.FriendUserId).Select(m => m.Memo).FirstOrDefault(),
                 Note = db.UserNotes.Where(n => n.OwnerUserId == accountId && n.TargetUserId == f.FriendUserId).Select(n => n.Note).FirstOrDefault(),
             })
-            .Where(f => f.Id == text || EF.Functions.ILike(f.DisplayName, like) || (f.Memo != null && EF.Functions.ILike(f.Memo, like)) || (f.Note != null && EF.Functions.ILike(f.Note, like)))
+            .Where(f => f.Id == text || EF.Functions.ILike(f.DisplayName, like, LikePattern.Escape) || (f.Memo != null && EF.Functions.ILike(f.Memo, like, LikePattern.Escape)) || (f.Note != null && EF.Functions.ILike(f.Note, like, LikePattern.Escape)))
             .ToListAsync(cancellationToken);
         var others = await db.Users.AsNoTracking()
-            .Where(u => !friendIds.Contains(u.Id) && (u.Id == text || EF.Functions.ILike(u.DisplayName, like)))
+            .Where(u => !friendIds.Contains(u.Id) && (u.Id == text || EF.Functions.ILike(u.DisplayName, like, LikePattern.Escape)))
             .OrderByDescending(u => u.UpdatedAt).Take(500)
             .Select(u => new { u.Id, u.DisplayName, u.UpdatedAt })
             .ToListAsync(cancellationToken);
         var renamed = await db.UserDisplayNameChanges.AsNoTracking()
-            .Where(c => EF.Functions.ILike(c.PreviousDisplayName, like))
+            .Where(c => EF.Functions.ILike(c.PreviousDisplayName, like, LikePattern.Escape))
             .OrderByDescending(c => c.ChangedAt).Take(500)
             .Select(c => new { c.UserId, c.User.DisplayName, c.User.UpdatedAt, c.PreviousDisplayName, IsFriend = friendIds.Contains(c.UserId) })
             .ToListAsync(cancellationToken);
@@ -140,8 +140,6 @@ public sealed class UserQueries(VrcxContext db)
         : name.StartsWith(text, StringComparison.OrdinalIgnoreCase) ? (1, "namePrefix")
         : name.Contains(text, StringComparison.OrdinalIgnoreCase) ? (2, "nameContains")
         : null;
-
-    private static string EscapeLike(string s) => s.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal);
 
     /// <summary>
     /// The id of the stored user with exactly this display name: a friend of the account first, else

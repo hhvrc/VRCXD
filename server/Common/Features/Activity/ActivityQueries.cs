@@ -305,7 +305,7 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
         world = world?.Trim() ?? "";
         var worldIsId = world.StartsWith("wrld_", StringComparison.Ordinal);
         var rows = await RowsAsync<RecallSqlRow>(RecallSql, accountId, window, ct,
-            name.Length == 0 ? "" : Like(name), worldIsId ? world : "", worldIsId || world.Length == 0 ? "" : Like(world), withUserId?.Trim() ?? "", Limit(limit));
+            name.Length == 0 ? "" : LikePattern.Containing(name), worldIsId ? world : "", worldIsId || world.Length == 0 ? "" : LikePattern.Containing(world), withUserId?.Trim() ?? "", Limit(limit));
         var coverage = await CoverageAsync(accountId, window, ct);
 
         var people = rows.GroupBy(r => r.UserId).Select(g =>
@@ -398,10 +398,6 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
         var rows = await RowsAsync<EncounterSqlRow>(EncountersSql, accountId, ever, ct, (object)userIds.ToArray());
         return rows.ToDictionary(r => r.UserId, r => new EncounterCount(r.UserId, r.Encounters, r.LastSeen));
     }
-
-    /// <summary>The text as an ILIKE pattern that matches it anywhere.</summary>
-    private static string Like(string text) =>
-        "%" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
 
     /// <summary>
     /// A period in one answer, for a recap: the account's own activity, who it spent the most time
