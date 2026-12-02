@@ -1,27 +1,35 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Errors;
+using VRCX.Common.Features.Desktop;
 using VRCX.Common.Features.Feed;
+using VRCX.Common.Services.Live;
+using VRCX.Common.Services.Live.Photon;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Accounts;
 
 /// <summary>
 /// The per-account app settings the original kept in its config: what the server should ask the
-/// desktop app to do with screenshots and a quitting game, and what to log.
+/// desktop app to do with screenshots and a quitting game, and what to log. A save reaches what
+/// follows them: the agent on the account's PC, and the Discord presence and Photon services,
+/// which keep a copy.
 /// </summary>
-public sealed class AccountSettingsStore(VrcxContext db)
+public sealed class AccountSettingsStore(
+    VrcxContext db, AccountDesktop desktop, AgentSettingsPush agentSettings, DiscordPresenceService discordPresence, PhotonService photon)
 {
-    /// <summary>The account's app settings, or null when there is no such account.</summary>
-    public async Task<AccountSettings?> GetAsync(string accountId, CancellationToken cancellationToken) =>
-        (await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.UserId == accountId, cancellationToken))?.Settings;
+    /// <summary>The account's app settings.</summary>
+    public async Task<Result<AccountSettings>> GetAsync(string accountId, CancellationToken cancellationToken) =>
+        await db.SettingsOfAsync(accountId, cancellationToken) is { } settings ? settings : AccountError.AccountNotFound;
 
     /// <summary>
     /// Replaces the account's app settings with <paramref name="body"/>, brought within what the
-    /// server accepts, and answers them as stored. Null when there is no such account.
+    /// server accepts, and answers them as stored. The agent on the account's PC is sent them, and
+    /// the services that keep a copy drop it.
     /// </summary>
-    public async Task<AccountSettings?> SaveAsync(string accountId, AccountSettings body, CancellationToken cancellationToken)
+    public async Task<Result<AccountSettings>> SaveAsync(string accountId, AccountSettings body, CancellationToken cancellationToken)
     {
         var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, cancellationToken);
-        if (account is null) return null;
+        if (account is null) return AccountError.AccountNotFound;
         account.Settings = body with
         {
             YoutubeApiKey = body.YoutubeApiKey?.Trim() ?? "",
@@ -36,6 +44,9 @@ public sealed class AccountSettingsStore(VrcxContext db)
             UgcFolderPath = body.UgcFolderPath?.Trim() ?? "",
         };
         await db.SaveChangesAsync(cancellationToken);
+        await agentSettings.SendAsync(await desktop.FindAsync(accountId, cancellationToken), account.Settings, cancellationToken);
+        discordPresence.SettingsChanged(accountId);
+        photon.SettingsChanged(accountId);
         return account.Settings;
 
         static string Clip(string? text) => text is { Length: > 32 } ? text[..32] : text ?? "";

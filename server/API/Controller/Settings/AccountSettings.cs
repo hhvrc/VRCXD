@@ -2,7 +2,6 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Problems;
-using VRCX.Common.Errors;
 using VRCX.Common.Features.Feed;
 using VRCX.Common.VrcxDb;
 
@@ -22,10 +21,8 @@ public sealed partial class AccountSettingsController
     [ProducesResponseType<AccountSettings>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> GetSettings([FromRoute] string accountId, CancellationToken cancellationToken)
-    {
-        return await settings.GetAsync(accountId, cancellationToken) is { } stored ? Ok(stored) : Problem(AccountError.AccountNotFound);
-    }
+    public async Task<IActionResult> GetSettings([FromRoute] string accountId, CancellationToken cancellationToken) =>
+        Answer(await settings.GetAsync(accountId, cancellationToken));
 
     /// <summary>
     /// The original's YouTube API dialog test: looks up one known video with the key, whether or not
@@ -50,13 +47,6 @@ public sealed partial class AccountSettingsController
     [ProducesResponseType<AccountSettings>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> PutSettings([FromRoute] string accountId, [FromBody] AccountSettings body, [FromServices] VRCX.Common.Services.Live.AgentSettingsPush agentSettings, [FromServices] VRCX.Common.Services.Live.DiscordPresenceService discordPresence, [FromServices] VRCX.Common.Services.Live.Photon.PhotonService photon, CancellationToken cancellationToken)
-    {
-        var saved = await settings.SaveAsync(accountId, body, cancellationToken);
-        if (saved is null) return Problem(AccountError.AccountNotFound);
-        await agentSettings.SendAsync(await desktop.FindAsync(accountId, cancellationToken), saved, cancellationToken);
-        discordPresence.SettingsChanged(accountId);
-        photon.SettingsChanged(accountId);
-        return Ok(saved);
-    }
+    public async Task<IActionResult> PutSettings([FromRoute] string accountId, [FromBody] AccountSettings body, CancellationToken cancellationToken) =>
+        Answer(await settings.SaveAsync(accountId, body, cancellationToken));
 }

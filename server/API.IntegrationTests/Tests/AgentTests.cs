@@ -152,6 +152,21 @@ public sealed class AgentSettingsPushTests
     }
 
     [Test]
+    public async Task The_settings_of_an_account_this_server_does_not_have_are_a_404()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var settings = await app.GetJsonAsync(app.AccountPath("settings"));
+
+        var read = await app.Api.GetAsync("/1/accounts/usr_nobody/settings");
+        var saved = await app.Api.PutAsync("/1/accounts/usr_nobody/settings", new StringContent(settings.GetRawText(), System.Text.Encoding.UTF8, "application/json"));
+
+        await Assert.That(read.StatusCode).IsEqualTo(System.Net.HttpStatusCode.NotFound);
+        await Assert.That(saved.StatusCode).IsEqualTo(System.Net.HttpStatusCode.NotFound);
+        await Assert.That((await saved.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("type").GetString()).IsEqualTo("Account.NotFound");
+    }
+
+    [Test]
     public async Task OpenVR_settings_reach_the_pc_and_its_hmd_afk_reaches_the_status()
     {
         await using var app = await VrcxScenario.StartAsync();

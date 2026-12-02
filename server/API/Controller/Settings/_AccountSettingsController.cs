@@ -1,7 +1,6 @@
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Features.Accounts;
-using VRCX.Common.Features.Desktop;
 
 namespace VRCX.API.Controller.Settings;
 
@@ -12,4 +11,4 @@ namespace VRCX.API.Controller.Settings;
 /// </summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed partial class AccountSettingsController(AccountSettingsStore settings, AccountDesktop desktop) : AccountControllerBase;
+public sealed partial class AccountSettingsController(AccountSettingsStore settings) : AccountControllerBase;
