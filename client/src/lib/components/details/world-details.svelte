@@ -54,6 +54,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
 	import { commaNumber, formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { userHref, vrchatUrl } from '#lib/api/links.js';
 	import type { Friend, World } from '#lib/api/types.js';
@@ -196,10 +197,7 @@
 		loadError = '';
 		try {
 			// The stored row is what the memo hangs off, so make sure there is one.
-			const stored = await api.get<World>(`/1/worlds/${encodeURIComponent(id)}`).catch((err) => {
-				if (ApiError.from(err).status === 404) return api.get<World>(`/1/worlds/${encodeURIComponent(id)}`, { refresh: true, account: owner });
-				throw err;
-			});
+			const stored = await getStoredOrFresh<World>(`/1/worlds/${encodeURIComponent(id)}`, owner, { onlyWhenMissing: true });
 			const path = `${accountPath(owner)}/worlds/${encodeURIComponent(id)}`;
 			const [live, nextStats, nextFriends, accounts, persist] = await Promise.all([
 				api.get<LiveWorld | null>(`${path}/live`).catch(() => null),

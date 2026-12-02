@@ -2,6 +2,7 @@ import { m } from '#lib/paraglide/messages.js';
 import { SvelteMap } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import { api } from '#lib/api/client.js';
+import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
 import { userDialog } from '#lib/people/user-dialog.svelte.js';
 import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
@@ -494,7 +495,7 @@ class GroupModeration {
 		}
 		const account = vrchatAuth.ownerUserId;
 		const path = `/1/users/${encodeURIComponent(userId)}`;
-		const user = await api.get<ModUser>(path, { account }).catch(() => api.get<ModUser>(path, { account, refresh: true }));
+		const user = await getStoredOrFresh<ModUser>(path, account, { storedWithAccount: true });
 		member = { ...(member ?? {}), userId: user.id, user };
 		this.selected.set(member.userId, member);
 	}

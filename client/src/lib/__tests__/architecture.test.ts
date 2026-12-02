@@ -206,7 +206,7 @@ const stillSwallowed: Record<string, number> = {
 	// ones to look at next: some hide a failure the user would want to know about.
 	'lib/components/activity/game-log-sessions.svelte': 1,
 	'lib/components/common/user-context-menu.svelte': 1,
-	'lib/components/details/avatar-details.svelte': 2,
+	'lib/components/details/avatar-details.svelte': 1,
 	'lib/components/details/user-details.svelte': 9,
 	'lib/components/details/world-details.svelte': 4,
 	'lib/components/dialogs/store-check-dialogs.svelte': 1,

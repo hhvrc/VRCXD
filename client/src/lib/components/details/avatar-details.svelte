@@ -39,6 +39,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
 	import { formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { userHref, vrchatUrl } from '#lib/api/links.js';
 	import type { Avatar } from '#lib/api/types.js';
@@ -126,10 +127,7 @@
 		loadError = '';
 		try {
 			// The stored row is what the memo hangs off, and what shows when VRChat hides the avatar.
-			const stored = await api.get<Avatar>(`/1/avatars/${encodeURIComponent(id)}`).catch((err) => {
-				if (ApiError.from(err).status === 404) return api.get<Avatar>(`/1/avatars/${encodeURIComponent(id)}`, { refresh: true, account: owner }).catch(() => undefined);
-				throw err;
-			});
+			const stored = await getStoredOrFresh<Avatar | undefined>(`/1/avatars/${encodeURIComponent(id)}`, owner, { onlyWhenMissing: true, freshMayFail: true });
 			const path = `${accountPath(owner)}/avatars/${encodeURIComponent(id)}`;
 			const [details] = await Promise.all([
 				api.get<Details>(`${path}/details`).catch(() => undefined),

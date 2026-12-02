@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { api } from '#lib/api/client.js';
+import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 // World, group and user names for anything that only has an id, like the original's getWorldName and
@@ -52,7 +52,7 @@ class NameCache {
 	async #fetch(id: string) {
 		const url = `/1/${this.path}/${encodeURIComponent(id)}`;
 		try {
-			const found = await api.get<Record<string, string>>(url).catch(() => api.get<Record<string, string>>(url, { refresh: true, account: vrchatAuth.ownerUserId }));
+			const found = await getStoredOrFresh<Record<string, string>>(url, vrchatAuth.ownerUserId);
 			if (found[this.field]) this.#names.set(id, found[this.field]);
 			const image = this.imageFields.map((field) => found[field]).find(Boolean);
 			if (image) this.#images.set(id, image);
