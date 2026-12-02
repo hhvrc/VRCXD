@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common.Errors;
+using VRCX.Common.Features.Search;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Vrchat;
 using VRCX.Vrchat.Models;
@@ -24,16 +25,6 @@ public sealed partial class AccountSearchController
         "esto_00000000-0000-0000-0000-000000000002",
     ];
     private static readonly HashSet<string> WorldOptions = ["active", "recent", "favorites"];
-    private static readonly HttpClient AvatarProviders = CreateAvatarProviderClient();
-
-    // The original identifies itself to avatar databases as "VRCX <version>" with its install id.
-    private static HttpClient CreateAvatarProviderClient()
-    {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        var version = typeof(AccountSearchController).Assembly.GetName().Version;
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"VRCX {version?.ToString(3) ?? "2.0.0"}");
-        return client;
-    }
 
     /// <summary>Search VRChat users, 60 at a time.</summary>
     /// <response code="200">VRChat's results</response>
@@ -219,28 +210,7 @@ public sealed partial class AccountSearchController
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> SearchRemoteAvatars([FromRoute] string accountId, [FromQuery] string provider, CancellationToken cancellationToken, [FromQuery] string? search = null, [FromQuery] string? authorId = null)
-    {
-        if (!Uri.TryCreate(provider, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
-            return Problem(SearchError.BadProvider);
-        var separator = string.IsNullOrEmpty(uri.Query) ? "?" : "&";
-        // The original's lookupAvatars: a name search asks for up to 5000; an author's avatars, for the
-        // user page's Avatars tab, are asked for by authorId alone.
-        var query = !string.IsNullOrEmpty(authorId) ? $"authorId={Uri.EscapeDataString(authorId)}" : $"search={Uri.EscapeDataString(search ?? "")}&n=5000";
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{uri}{separator}{query}");
-        request.Headers.Referrer = new Uri("https://vrcx.app");
-        request.Headers.TryAddWithoutValidation("VRCX-ID", await searchStore.VrcxIdAsync(cancellationToken));
-        try
-        {
-            using var response = await AvatarProviders.SendAsync(request, cancellationToken);
-            var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (!response.IsSuccessStatusCode) return Problem(SearchError.ProviderFailed($"{(int)response.StatusCode} {body[..Math.Min(body.Length, 200)]}"));
-            var json = JsonDocument.Parse(body).RootElement;
-            return Ok(json.ValueKind == JsonValueKind.Array ? json : JsonDocument.Parse("[]").RootElement);
-        }
-        catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException)
-        {
-            return Problem(SearchError.ProviderFailed(e.Message));
-        }
-    }
+    public async Task<IActionResult> SearchRemoteAvatars([FromRoute] string accountId, [FromQuery] string provider, [FromServices] AvatarDatabaseSearch avatarDatabase,
+        CancellationToken cancellationToken, [FromQuery] string? search = null, [FromQuery] string? authorId = null) =>
+        Answer(await avatarDatabase.SearchAsync(provider, search, authorId, cancellationToken));
 }
