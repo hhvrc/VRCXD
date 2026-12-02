@@ -129,14 +129,6 @@ public sealed class TestDatabase(string name, string connectionString) : IAsyncD
     public string Name { get; } = name;
     public string ConnectionString { get; } = connectionString;
 
-    /// <summary>A context on this database for arranging or asserting rows directly.</summary>
-    public VrcxContext CreateContext()
-    {
-        var builder = new DbContextOptionsBuilder<VrcxContext>();
-        VrcxContext.ConfigureOptionsBuilder(builder, ConnectionString, debug: false);
-        return new VrcxContext(builder.Options);
-    }
-
     public async ValueTask DisposeAsync()
     {
         try

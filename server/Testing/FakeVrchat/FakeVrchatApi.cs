@@ -423,19 +423,6 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
             throw new FakeVrchatAssertionException($"Expected no {method} {path}, but it was called {calls.Count} time(s):\n  {string.Join("\n  ", calls)}");
     }
 
-    /// <summary>Waits for a request the server sends in the background (a reaction to the pipeline, say).</summary>
-    public async Task<RecordedRequest> WaitForCallAsync(string method, string path, TimeSpan? timeout = null)
-    {
-        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(10));
-        while (DateTime.UtcNow < deadline)
-        {
-            var calls = RequestsTo(method, path);
-            if (calls.Count > 0) return calls[^1];
-            await Task.Delay(20);
-        }
-        return AssertCalled(method, path);
-    }
-
     public void ClearRequests()
     {
         lock (_gate) _requests.Clear();

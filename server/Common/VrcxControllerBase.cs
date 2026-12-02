@@ -1,8 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Problems;
-using VRCX.Common.Errors;
-using VRCX.Common.Services.Sessions;
-using VRCX.Vrchat;
 
 namespace VRCX.Common;
 
@@ -12,15 +9,6 @@ public abstract class VrcxControllerBase : ControllerBase
     /// <summary>The problem as the response, with its status.</summary>
     [NonAction]
     public ObjectResult Problem(VrcxProblem problem) => problem.ToObjectResult(HttpContext);
-
-    /// <summary>
-    /// Picks the VRChat session a read-through should use: the requested account when it has a
-    /// live session, otherwise any live account, otherwise null (the caller answers with
-    /// <see cref="AccountError.NoAccounts"/>).
-    /// </summary>
-    [NonAction]
-    protected static string? PickAccount(string? requested, IAccountSessionManager sessions) =>
-        requested is not null && sessions.Get(requested) is not null ? requested : sessions.ActiveAccountIds.FirstOrDefault();
 
     /// <summary>What a feature handed back, as the response: 200 with the value, 204 for a read that found nothing, else the problem.</summary>
     [NonAction]
@@ -38,9 +26,4 @@ public abstract class VrcxControllerBase : ControllerBase
         VrcxProblem problem => Problem(problem),
         T value => found(value),
     };
-
-    /// <summary>Maps a failed VRChat call onto a problem response.</summary>
-    [NonAction]
-    protected ObjectResult VrchatProblem(VrchatApiException exception) =>
-        Problem(exception is VrchatUnauthorizedException ? VrchatError.SessionExpired : VrchatError.Upstream(exception.Message));
 }

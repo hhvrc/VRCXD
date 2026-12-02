@@ -72,9 +72,6 @@ public sealed class SyncTracker
             await Task.WhenAny(changed, Task.Delay(left));
         }
     }
-
-    /// <summary>Waits until no sync is running.</summary>
-    public Task WaitIdleAsync(TimeSpan? timeout = null) => WaitAsync(-1, timeout ?? TimeSpan.FromSeconds(30));
 }
 
 /// <summary>The server's <see cref="IAccountSyncService"/> with its syncs counted by a <see cref="SyncTracker"/>.</summary>
