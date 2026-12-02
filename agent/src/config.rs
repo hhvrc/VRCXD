@@ -122,7 +122,8 @@ impl Config {
     }
 
     /// `vrchat_log_dir` if set, else `%LocalAppData%Low\VRChat\VRChat` (where the original's
-    /// GetVRChatAppDataLocation looks); on Linux the Steam Proton prefix.
+    /// GetVRChatAppDataLocation looks); on Linux VRChat's Proton prefix, in whichever Steam library
+    /// holds it.
     pub fn log_dir(&self) -> Option<PathBuf> {
         if !self.vrchat_log_dir.trim().is_empty() {
             return Some(self.vrchat_log_dir.trim().into());
@@ -131,9 +132,9 @@ impl Config {
             env("LOCALAPPDATA").map(|local| PathBuf::from(format!("{local}Low")).join("VRChat/VRChat"))
         } else {
             let data = env("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
-            let dir = data
-                .join("Steam/steamapps/compatdata/438100/pfx/drive_c/users/steamuser/AppData/LocalLow/VRChat/VRChat");
-            dir.exists().then_some(dir)
+            let roots: Vec<_> =
+                std::iter::once(data.join("Steam")).chain(crate::platform::steam_install_dir()).collect();
+            proton_log_dir(&roots)
         }
     }
 
@@ -142,6 +143,24 @@ impl Config {
         let web = if self.web_address.trim().is_empty() { &self.server_address } else { &self.web_address };
         web.trim().trim_end_matches('/').to_owned()
     }
+}
+
+/// VRChat's log folder inside its Proton prefix, looked for under each of the given Steam folders:
+/// a folder's own `steamapps` first, which is where it was always looked for, then every library
+/// its `libraryfolders.vdf` lists, as the registry and screenshot lookups search them
+/// (`game::wine_prefixes`). VRChat installed to a second library has its prefix there.
+pub fn proton_log_dir(steam_roots: &[PathBuf]) -> Option<PathBuf> {
+    let libraries = steam_roots
+        .iter()
+        .flat_map(|steam| std::iter::once(steam.join("steamapps")).chain(crate::launcher::steam_libraries(steam)));
+    libraries
+        .map(|library| {
+            library
+                .join("compatdata")
+                .join(crate::game::VRCHAT_STEAM_APP_ID)
+                .join("pfx/drive_c/users/steamuser/AppData/LocalLow/VRChat/VRChat")
+        })
+        .find(|dir| dir.exists())
 }
 
 /// A JSON file's value, or `None` when the file is missing or does not parse.
@@ -187,6 +206,68 @@ mod tests {
         assert_eq!(config.log_dir(), Some(PathBuf::from("D:/logs")));
         assert_eq!(config.launch_arguments, "--fps=144");
         assert_eq!(config.web_base(), "http://server:5280");
+    }
+
+    /// A Steam folder whose `libraryfolders.vdf` lists itself and then `extra`, as Steam writes it.
+    fn steam_with_libraries(steam: &Path, extra: &[&Path]) {
+        let entries: String = std::iter::once(steam)
+            .chain(extra.iter().copied())
+            .enumerate()
+            .map(|(i, library)| {
+                std::fs::create_dir_all(library.join("steamapps")).unwrap();
+                let escaped = library.display().to_string().replace('\\', "\\\\");
+                format!("\t\"{i}\"\n\t{{\n\t\t\"path\"\t\t\"{escaped}\"\n\t}}\n")
+            })
+            .collect();
+        std::fs::create_dir_all(steam.join("config")).unwrap();
+        let vdf = format!("\"libraryfolders\"\n{{\n{entries}}}\n");
+        std::fs::write(steam.join("config/libraryfolders.vdf"), vdf).unwrap();
+    }
+
+    /// Makes VRChat's log folder in a library's Proton prefix and returns it.
+    fn proton_logs(library: &Path) -> PathBuf {
+        let logs =
+            library.join("steamapps/compatdata/438100/pfx/drive_c/users/steamuser/AppData/LocalLow/VRChat/VRChat");
+        std::fs::create_dir_all(&logs).unwrap();
+        logs
+    }
+
+    #[test]
+    fn the_log_folder_is_found_in_a_second_steam_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let (steam, second) = (dir.path().join("Steam"), dir.path().join("games"));
+        steam_with_libraries(&steam, &[&second]);
+        assert_eq!(proton_log_dir(std::slice::from_ref(&steam)), None);
+        let logs = proton_logs(&second);
+        assert_eq!(proton_log_dir(&[steam]), Some(logs));
+    }
+
+    #[test]
+    fn the_main_librarys_log_folder_is_preferred() {
+        let dir = tempfile::tempdir().unwrap();
+        let (steam, second) = (dir.path().join("Steam"), dir.path().join("games"));
+        steam_with_libraries(&steam, &[&second]);
+        proton_logs(&second);
+        let logs = proton_logs(&steam);
+        assert_eq!(proton_log_dir(&[steam]), Some(logs));
+    }
+
+    #[test]
+    fn the_main_librarys_log_folder_needs_no_library_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let steam = dir.path().join("Steam");
+        let logs = proton_logs(&steam);
+        assert_eq!(proton_log_dir(&[dir.path().join("missing"), steam]), Some(logs));
+    }
+
+    #[test]
+    fn a_set_log_folder_wins_over_any_steam_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let steam = dir.path().join("Steam");
+        steam_with_libraries(&steam, &[]);
+        proton_logs(&steam);
+        let config = Config { vrchat_log_dir: " /somewhere/else ".into(), ..Default::default() };
+        assert_eq!(config.log_dir(), Some(PathBuf::from("/somewhere/else")));
     }
 
     #[test]
