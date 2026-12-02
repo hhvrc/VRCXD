@@ -20,8 +20,8 @@
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { imageSrc, userHref } from '#lib/api/links.js';
 	import { ROW, PERSON_NAME, TAB_PANE } from '#lib/details.js';
-	import { downloadJson, hasGroupPermission, mergeGroupMemberSearchResults, type Group, type GroupMember } from '#lib/groups/group-dialog.svelte.js';
-	import { MemberLoadAll } from '#lib/groups/member-load-all.svelte.js';
+	import { downloadJson, hasGroupPermission, type Group, type GroupMember } from '#lib/groups/group-dialog.svelte.js';
+	import { GroupMemberPager } from '#lib/groups/group-member-pager.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -36,21 +36,13 @@
 		members = $bindable<GroupMember[]>([])
 	}: { group: Group; inGroup: boolean; sort?: string; filter?: string | null; members?: GroupMember[] } = $props();
 
-	const PAGE = 100;
-	const SEARCH_MAX_PAGES = 10;
 	const SORTS = [
 		{ value: 'joinedAt:desc', get label() { return m.dialog_group_members_sorting_joined_at_desc(); } },
 		{ value: 'joinedAt:asc', get label() { return m.dialog_group_members_sorting_joined_at_asc(); } }
 	];
 
 	let loading = $state(false);
-	let done = $state(false);
 	let error = $state('');
-	let search = $state('');
-	let results = $state<GroupMember[]>([]);
-	let offset = 0;
-	let searchRequest = 0;
-	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	let alive = true;
 
 	const owner = $derived(vrchatAuth.ownerUserId);
@@ -64,28 +56,32 @@
 	]);
 	const roleNames = $derived(new Map((group.roles ?? []).map((r) => [r.id, r.name])));
 
-	const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 	const memberImage = (m: GroupMember) => m.user?.iconUrl || m.user?.thumbnailUrl || m.user?.currentAvatarThumbnailImageUrl || m.user?.currentAvatarImageUrl; // The original's userImage order.
 	const roleText = (ids: string[] = []) => ids.map((id) => roleNames.get(id)).filter((name) => !!name).join(', ');
 
-	// loadAllGroupMembers and its Pause: every page a second apart, the refresh button a pause
-	// while it runs, and the next press going on from the page it stopped at.
-	const loadAll = new MemberLoadAll({
+	// The paging and search; loadAllGroupMembers and its Pause run every page a second apart, the
+	// refresh button a pause while they run, and the next press going on from the page it stopped at.
+	const pager = new GroupMemberPager<GroupMember>({
+		base: () => base,
+		groupId: () => group.id,
+		ownerId: () => owner,
+		isOpen: () => alive,
 		isLoading: () => loading,
 		setLoading: (value) => (loading = value),
-		isDone: () => done,
-		isOpen: () => alive,
 		restart: () => reload(),
-		loadMore: () => loadMore()
+		onError: (err) => (error = ApiError.from(err).message)
+	});
+	const loadAll = pager.loadAll;
+
+	// The loaded members outlive the tab with the pop-up.
+	$effect(() => {
+		members = pager.loaded;
 	});
 
 	/** getGroupDialogGroupMembers: start over, the account first when it is a member and no role is picked. */
 	export async function reload() {
 		// Starting over (a sort, a filter, a refresh) ends a running load of every page.
-		loadAll.reset();
-		members = [];
-		done = false;
-		offset = 0;
+		pager.restart(sort, filter);
 		error = '';
 		const groupId = group.id;
 		if (inGroup) {
@@ -95,35 +91,13 @@
 				// When filtered by a role the account is left out, as in the original.
 				if (me && filter === null) {
 					const self = sidebarData.me;
-					members = [{ ...me, user: self ? { id: self.id, displayName: self.displayName, thumbnailUrl: self.imageUrl } : me.user }];
+					pager.loaded = [{ ...me, user: self ? { id: self.id, displayName: self.displayName, thumbnailUrl: self.imageUrl } : me.user }];
 				}
 			} catch (err) {
 				error = ApiError.from(err).message;
 			}
 		}
-		await loadMore();
-	}
-
-	async function loadMore(preserveSearch = false) {
-		if (done || loading) return;
-		const groupId = group.id;
-		if (!preserveSearch) search = '';
-		loading = true;
-		try {
-			// "Users With No Role" sends no roleId, as the original drops an empty one.
-			const page = await api.get<GroupMember[]>(`${base}/members`, { n: PAGE, offset, sort, ...(filter ? { roleId: filter } : {}) });
-			if (groupId !== group.id) return;
-			let current = members;
-			if (page.some((item) => item.userId === owner) && current[0]?.userId === owner) current = current.slice(1);
-			if (page.length < PAGE) done = true;
-			members = [...current, ...page];
-			offset += PAGE;
-		} catch (err) {
-			done = true;
-			error = ApiError.from(err).message;
-		} finally {
-			loading = false;
-		}
+		await pager.loadMore();
 	}
 
 	function setSort(value: string) {
@@ -139,55 +113,11 @@
 		reload();
 	}
 
-	function onSearch() {
-		searchRequest += 1;
-		clearTimeout(searchTimer);
-		if (search.length < 3) {
-			results = [];
-			loading = false;
-			return;
-		}
-		searchTimer = setTimeout(runSearch, 200);
-	}
-
-	async function runSearch() {
-		const query = search;
-		const request = searchRequest;
-		results = [];
-		if (query.length < 3) return;
-		loading = true;
-		try {
-			const found = await api.get<{ results: GroupMember[] }>(`${base}/members/search`, { query, n: PAGE, offset: 0 });
-			if (request !== searchRequest || query !== search) return;
-			results = mergeGroupMemberSearchResults(found.results, members, query);
-			await loadRemaining(request, query);
-		} catch {
-			// The original ignores search errors.
-		} finally {
-			if (request === searchRequest) loading = false;
-		}
-	}
-
-	/** The search index can miss recent joins: page through the members until one turns up. */
-	async function loadRemaining(request: number, query: string) {
-		for (let page = 0; page < SEARCH_MAX_PAGES; ++page) {
-			if (results.length || !alive || request !== searchRequest || query !== search || done) return;
-			loading = true;
-			await wait(1000);
-			loading = false;
-			if (!alive || request !== searchRequest || query !== search || done) return;
-			await loadMore(true);
-			if (request !== searchRequest || query !== search) return;
-			results = mergeGroupMemberSearchResults(results, members, query);
-		}
-	}
-
 	onMount(() => {
 		reload();
 		return () => {
 			alive = false;
-			loadAll.reset();
-			clearTimeout(searchTimer);
+			pager.stop();
 		};
 	});
 </script>
@@ -228,11 +158,11 @@
 				{#if loadAll.active}<Pause class="size-4" />{:else if loading}<Spinner />{:else}<RefreshCcw />{/if}
 			</Button>
 			<Button class="ml-1.5 size-6 rounded-full" variant="ghost" size="icon-sm" aria-label="Download members" onclick={() => downloadJson(`${group.id}_members`, members)}><Download class="size-4" /></Button>
-			<span class="mx-1.5 text-sm">{search.length ? results.length : members.length}/{group.memberCount ?? ''}</span>
+			<span class="mx-1.5 text-sm">{pager.search.length ? pager.results.length : pager.loaded.length}/{group.memberCount ?? ''}</span>
 			{#if canManage}
 				<div class="ml-auto flex items-center">
 					<span class="mr-1.5 text-sm">{m.dialog_group_members_sort_by()}</span>
-					<Select.Root type="single" value={sort} disabled={loading || search.length > 0} onValueChange={setSort}>
+					<Select.Root type="single" value={sort} disabled={loading || pager.search.length > 0} onValueChange={setSort}>
 						<Select.Trigger size="sm" class="mr-1 w-45">{SORTS.find((s) => s.value === sort)?.label ?? 'Sort By:'}</Select.Trigger>
 						<Select.Content>
 							{#each SORTS as option (option.value)}<Select.Item value={option.value} label={option.label} />{/each}
@@ -244,25 +174,25 @@
 						<OptionPicker
 							options={filterOptions}
 							bind:values={() => [filterKey], (picked) => { if (picked[0]) setFilter(picked[0]); }}
-							disabled={loading || search.length > 0}
+							disabled={loading || pager.search.length > 0}
 							placeholder={m.dialog_group_members_filter()}
 						/>
 					</div>
 				</div>
 			{/if}
 		</div>
-		<ClearableInput bind:value={search} disabled={!canManage} placeholder={m.dialog_group_members_search()} class="mt-2 flex-1" oninput={onSearch} />
+		<ClearableInput bind:value={pager.search} disabled={!canManage} placeholder={m.dialog_group_members_search()} class="mt-2 flex-1" oninput={() => pager.onSearch()} />
 		{#if error}<p class="mt-1 text-xs text-destructive">{error}</p>{/if}
 	</div>
-	{#if search.length}
+	{#if pager.search.length}
 		<div class="flex min-h-0 min-w-[130px] flex-1 flex-wrap items-start overflow-x-hidden overflow-y-auto pt-2">
-			{#each results as member (member.id)}{@render memberRow(member)}{/each}
+			{#each pager.results as member (member.id)}{@render memberRow(member)}{/each}
 		</div>
-	{:else if members.length}
+	{:else if pager.loaded.length}
 		<div class="flex min-h-0 min-w-[130px] flex-1 flex-wrap items-start overflow-x-hidden overflow-y-auto pt-2">
-			{#each members as member (member.id)}{@render memberRow(member)}{/each}
-			{#if !done}
-				<button type="button" class="box-border flex h-[45px] w-full cursor-pointer items-center p-1.5 text-center text-compact" onclick={() => loadMore()}>
+			{#each pager.loaded as member (member.id)}{@render memberRow(member)}{/each}
+			{#if !pager.done}
+				<button type="button" class="box-border flex h-[45px] w-full cursor-pointer items-center p-1.5 text-center text-compact" onclick={() => pager.loadMore()}>
 					{#if !loading}<span class="block flex-1 truncate leading-4.5 font-medium">{m.dialog_group_members_load_more()}</span>{/if}
 				</button>
 			{/if}

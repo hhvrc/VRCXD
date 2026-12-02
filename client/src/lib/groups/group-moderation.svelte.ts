@@ -6,8 +6,8 @@ import { userDialog } from '#lib/people/user-dialog.svelte.js';
 import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { formatDateFilter } from '#lib/helpers/format.js';
-import { hasPermission, mergeGroupMemberSearchResults, type GroupMemberUser, type GroupRole } from '#lib/groups/group-dialog.svelte.js';
-import { MemberLoadAll } from '#lib/groups/member-load-all.svelte.js';
+import { hasPermission, type GroupMemberUser, type GroupRole } from '#lib/groups/group-dialog.svelte.js';
+import { GroupMemberPager } from '#lib/groups/group-member-pager.svelte.js';
 
 // The original's group member moderation state (groupStore.groupMemberModeration with
 // useGroupModerationData, useGroupModerationSelection and useGroupBatchOperations). It lives outside
@@ -158,8 +158,6 @@ export function memberDisplayName(member: ModMember): string {
 
 const USER_ID = /usr_[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}/g;
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 type BatchOptions = {
 	action: (user: ModMember, groupId: string) => Promise<unknown>;
 	successMessage: string;
@@ -183,7 +181,6 @@ class GroupModeration {
 	inviteTabOnOpen = '';
 
 	selected = new SvelteMap<string, ModMember>();
-	members = $state<ModMember[]>([]);
 	bans = $state<ModMember[]>([]);
 	invites = $state<ModMember[]>([]);
 	joinRequests = $state<ModMember[]>([]);
@@ -202,15 +199,9 @@ class GroupModeration {
 	loading = $state(false);
 	memberFilter = $state<MemberFilter>(FILTER_EVERYONE);
 	memberSortOrder = $state<MemberSort>(SORTING_OPTIONS[0]);
-	memberSearch = $state('');
 	progressCurrent = $state(0);
 	progressTotal = $state(0);
 
-	#loaded: ModMember[] = [];
-	#done = false;
-	#params = { n: 100, offset: 0, groupId: '', sort: 'joinedAt:desc', roleId: '' as string | undefined };
-	#searchRequest = 0;
-	#searchTimer: ReturnType<typeof setTimeout> | undefined;
 	#openRequest = 0;
 	// Two counters, as the original's requestId and logsLoadId: reset() ends a running logs load
 	// through the first, and only a load moves the second, so a reset mid-load can't leave the
@@ -218,15 +209,43 @@ class GroupModeration {
 	#logsRequest = 0;
 	#logsLoad = 0;
 
+	// The Members table is the pager's results: every page read sets it to the loaded members, and
+	// a search to what it found.
+	readonly #members = new GroupMemberPager<ModMember>(
+		{
+			base: () => this.#path(''),
+			groupId: () => this.id,
+			ownerId: () => vrchatAuth.ownerUserId,
+			isOpen: () => this.visible,
+			isLoading: () => this.loading,
+			setLoading: (loading) => (this.loading = loading),
+			restart: () => this.getGroupMembers(),
+			// A page the search reads fails quietly, as in the original.
+			onError: (err, searching) => {
+				if (!searching) toastError(err);
+			}
+		},
+		{ pagesAreResults: true }
+	);
+
+	get members(): ModMember[] {
+		return this.#members.results;
+	}
+	set members(value: ModMember[]) {
+		this.#members.results = value;
+	}
+
+	get memberSearch(): string {
+		return this.#members.search;
+	}
+	set memberSearch(value: string) {
+		this.#members.search = value;
+	}
+
 	/** Load all members and its Pause; `loadAll.active` turns the refresh button into the pause. */
-	readonly loadAll = new MemberLoadAll({
-		isLoading: () => this.loading,
-		setLoading: (loading) => (this.loading = loading),
-		isDone: () => this.#done,
-		isOpen: () => this.visible,
-		restart: () => this.getGroupMembers(),
-		loadMore: () => this.loadMoreGroupMembers()
-	});
+	get loadAll() {
+		return this.#members.loadAll;
+	}
 
 	get permissions(): string[] {
 		return this.groupRef.myMember?.permissions ?? [];
@@ -246,16 +265,12 @@ class GroupModeration {
 
 	/** The original's clearGroupMemberModerationDialog, plus what a different group must not keep. */
 	reset() {
-		this.members = [];
+		this.#members.clear();
 		this.bans = [];
 		this.invites = [];
 		this.joinRequests = [];
 		this.blocked = [];
 		this.logs = [];
-		this.#loaded = [];
-		this.#done = false;
-		this.memberSearch = '';
-		this.loadAll.reset();
 		this.selectedAuditLogTypes = [];
 		this.logsStartDate = '';
 		this.logsEndDate = '';
@@ -303,44 +318,11 @@ class GroupModeration {
 
 	async getGroupMembers() {
 		// Starting the list over (a sort, a filter, a refresh) ends a running load of every page.
-		this.loadAll.reset();
-		this.#loaded = [];
-		this.#done = false;
-		this.#params = {
-			sort: this.memberSortOrder.value || 'joinedAt:desc',
-			roleId: this.memberFilter.id !== null ? this.memberFilter.id : '',
-			n: 100,
-			offset: 0,
-			groupId: this.id
-		};
+		this.#members.restart(this.memberSortOrder.value || 'joinedAt:desc', this.memberFilter.id);
 		const me = vrchatAuth.ownerUserId;
 		const self = await api.get<ModMember | undefined>(this.#path(`/members/${encodeURIComponent(me)}`));
-		if (self && this.memberFilter.id === null) this.#loaded.push(self);
-		await this.loadMoreGroupMembers();
-	}
-
-	async loadMoreGroupMembers(preserveSearch = false) {
-		if (this.#done || this.loading) return;
-		const params = this.#params;
-		if (params.roleId === '') params.roleId = undefined;
-		if (!preserveSearch) this.memberSearch = '';
-		this.loading = true;
-		let page: ModMember[];
-		try {
-			page = await api.get<ModMember[]>(this.#path('/members'), { n: params.n, offset: params.offset, sort: params.sort, roleId: params.roleId });
-		} catch (err) {
-			this.#done = true;
-			throw err;
-		} finally {
-			this.loading = false;
-		}
-		if (params.groupId !== this.id) return;
-		const me = vrchatAuth.ownerUserId;
-		if (page.some((item) => item.userId === me) && this.#loaded[0]?.userId === me) this.#loaded.splice(0, 1);
-		if (page.length < params.n) this.#done = true;
-		this.#loaded = [...this.#loaded, ...page];
-		if (!preserveSearch) this.members = [...this.#loaded];
-		params.offset += params.n;
+		if (self && this.memberFilter.id === null) this.#members.loaded = [self];
+		await this.#members.loadMore();
 	}
 
 	/**
@@ -374,56 +356,7 @@ class GroupModeration {
 
 	/** Typing in the members search: under three characters shows nothing, otherwise searches after 200 ms. */
 	search() {
-		this.#searchRequest += 1;
-		clearTimeout(this.#searchTimer);
-		if (this.memberSearch.length < 3) {
-			this.members = [];
-			this.loading = false;
-			return;
-		}
-		this.#searchTimer = setTimeout(() => this.#searchNow(), 200);
-	}
-
-	async #searchNow() {
-		const groupId = this.id;
-		const search = this.memberSearch;
-		const requestId = this.#searchRequest;
-		this.members = [];
-		if (!search || search.length < 3) {
-			this.loading = false;
-			return;
-		}
-		this.loading = true;
-		try {
-			const found = await api.get<{ results: ModMember[] }>(this.#path('/members/search'), { query: search, n: 100, offset: 0 });
-			if (requestId !== this.#searchRequest || groupId !== this.id || search !== this.memberSearch) return;
-			this.members = mergeGroupMemberSearchResults(found.results, this.#loaded, search);
-			await this.#searchLoadRemaining(requestId, search);
-		} catch {
-			// The original leaves search errors to its request layer.
-		} finally {
-			if (requestId === this.#searchRequest) this.loading = false;
-		}
-	}
-
-	// Nothing matched yet: keep loading member pages (up to ten) and match them locally.
-	async #searchLoadRemaining(requestId: number, search: string) {
-		const groupId = this.id;
-		for (let page = 0; page < 10; page++) {
-			const stale = () => !this.visible || requestId !== this.#searchRequest || search !== this.memberSearch || this.#done;
-			if (this.members.length || this.#params.groupId !== groupId || stale()) return;
-			this.loading = true;
-			await sleep(1000);
-			this.loading = false;
-			if (stale()) return;
-			try {
-				await this.loadMoreGroupMembers(true);
-			} catch {
-				return;
-			}
-			if (requestId !== this.#searchRequest || search !== this.memberSearch) return;
-			this.members = mergeGroupMemberSearchResults(this.members, this.#loaded, search);
-		}
+		this.#members.onSearch();
 	}
 
 	// ── Bans, invites, join requests, blocked, logs ──────────────

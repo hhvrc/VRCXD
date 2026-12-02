@@ -196,9 +196,7 @@ const stillSwallowed: Record<string, number> = {
 	'lib/people/custom-tags.svelte.ts': 1,
 
 	// Searches whose errors the original ignores too.
-	'lib/components/group/group-members-tab.svelte': 1,
 	'lib/components/group/group-store-tab.svelte': 1,
-	'lib/groups/group-moderation.svelte.ts': 1,
 
 	// The gallery's dropped files: `runUpload` has already put the failure on the page.
 	'routes/tools/gallery/+page.svelte': 1,
