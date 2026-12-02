@@ -443,7 +443,8 @@ public sealed class McpTests
         await Assert.That(restWorld.GetProperty("memo").GetString()).IsEqualTo("Good mirrors");
         await Assert.That(restAvatar.GetProperty("memo").GetString()).IsEqualTo("Quest ok");
         await Assert.That(cleared.GetProperty("removed").GetBoolean()).IsTrue();
-        await Assert.That(restCleared.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That(restCleared.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await restCleared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("memo").GetString()).IsEqualTo("");
         await Assert.That(unseen).Contains("never seen");
         // Memos are VRCXD's own: nothing goes to VRChat.
         await Assert.That(app.Vrchat.Calls).IsEmpty();

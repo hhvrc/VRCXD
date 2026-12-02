@@ -43,7 +43,6 @@ public static class WebhookError
 public static class UserError
 {
     public static VrcxProblem UserNotFound => new("User.NotFound", "User not found", HttpStatusCode.NotFound);
-    public static VrcxProblem MemoNotFound => new("User.MemoNotFound", "No memo on this user", HttpStatusCode.NotFound);
 }
 
 public static class WorldError

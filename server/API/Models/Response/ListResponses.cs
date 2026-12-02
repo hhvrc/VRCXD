@@ -4,7 +4,7 @@ public sealed class MemoResponse
 {
     public required string UserId { get; init; }
     public required string Memo { get; init; }
-    public required DateTimeOffset UpdatedAt { get; init; }
+    public DateTimeOffset? UpdatedAt { get; init; }
 }
 
 public sealed class UserRelationshipResponse

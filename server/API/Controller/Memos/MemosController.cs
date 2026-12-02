@@ -27,22 +27,19 @@ public sealed record AvatarMemoRequest(string Memo);
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
 public sealed class MemosController(MemoStore memos) : VrcxControllerBase
 {
-    /// <summary>The memo kept on this user, if any.</summary>
+    /// <summary>The memo kept on this user. Empty when there is none.</summary>
     /// <response code="200">The memo</response>
-    /// <response code="404">No memo (or no such user)</response>
     [HttpGet("users/{userId}/memo")]
     [Tags("Users")]
     [ProducesResponseType<MemoResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetUserMemo([FromRoute] string userId, CancellationToken cancellationToken)
     {
         var memo = await memos.GetUserMemoAsync(userId, cancellationToken);
-        if (memo is null) return Problem(UserError.MemoNotFound);
-        return Ok(new MemoResponse { UserId = userId, Memo = memo.Memo, UpdatedAt = memo.UpdatedAt });
+        return Ok(new MemoResponse { UserId = userId, Memo = memo?.Memo ?? "", UpdatedAt = memo?.UpdatedAt });
     }
 
-    /// <summary>Write (or replace) the memo on this user.</summary>
+    /// <summary>Write (or replace) the memo on this user. An empty memo removes it.</summary>
     /// <response code="200">The memo as stored</response>
     /// <response code="404">Never seen this user</response>
     [HttpPut("users/{userId}/memo")]
@@ -51,12 +48,9 @@ public sealed class MemosController(MemoStore memos) : VrcxControllerBase
     [ProducesResponseType<MemoResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> SetUserMemo([FromRoute] string userId, [FromBody] MemoRequest body, CancellationToken cancellationToken)
-    {
-        var memo = await memos.SetUserMemoAsync(userId, body.Memo, cancellationToken);
-        if (!memo.Found) return Problem(UserError.UserNotFound);
-        return Ok(new MemoResponse { UserId = userId, Memo = memo.Memo, UpdatedAt = memo.UpdatedAt!.Value });
-    }
+    public async Task<IActionResult> SetUserMemo([FromRoute] string userId, [FromBody] MemoRequest body, CancellationToken cancellationToken) =>
+        Written(await memos.SetUserMemoAsync(userId, body.Memo ?? "", cancellationToken),
+            memo => new MemoResponse { UserId = userId, Memo = memo?.Memo ?? "", UpdatedAt = memo?.UpdatedAt });
 
     /// <summary>Remove the memo on this user.</summary>
     /// <response code="204">Removed (or there was none)</response>
@@ -91,12 +85,9 @@ public sealed class MemosController(MemoStore memos) : VrcxControllerBase
     [ProducesResponseType<WorldMemoResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> SetWorldMemo([FromRoute] string worldId, [FromBody] WorldMemoRequest body, CancellationToken cancellationToken)
-    {
-        var memo = await memos.SetWorldMemoAsync(worldId, body.Memo, cancellationToken);
-        if (!memo.Found) return Problem(WorldError.WorldNotFound);
-        return Ok(new WorldMemoResponse { WorldId = worldId, Memo = memo.Memo, UpdatedAt = memo.UpdatedAt });
-    }
+    public async Task<IActionResult> SetWorldMemo([FromRoute] string worldId, [FromBody] WorldMemoRequest body, CancellationToken cancellationToken) =>
+        Written(await memos.SetWorldMemoAsync(worldId, body.Memo ?? "", cancellationToken),
+            memo => new WorldMemoResponse { WorldId = worldId, Memo = memo?.Memo ?? "", UpdatedAt = memo?.UpdatedAt });
 
     /// <summary>The memo kept on this avatar. Empty when there is none.</summary>
     /// <response code="200">The memo</response>
@@ -119,10 +110,15 @@ public sealed class MemosController(MemoStore memos) : VrcxControllerBase
     [ProducesResponseType<AvatarMemoResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> SetAvatarMemo([FromRoute] string avatarId, [FromBody] AvatarMemoRequest body, CancellationToken cancellationToken)
+    public async Task<IActionResult> SetAvatarMemo([FromRoute] string avatarId, [FromBody] AvatarMemoRequest body, CancellationToken cancellationToken) =>
+        Written(await memos.SetAvatarMemoAsync(avatarId, body.Memo ?? "", cancellationToken),
+            memo => new AvatarMemoResponse { AvatarId = avatarId, Memo = memo?.Memo ?? "", UpdatedAt = memo?.UpdatedAt });
+
+    /// <summary>A write's answer: the memo as stored (empty when it was removed), or the problem.</summary>
+    private IActionResult Written<TResponse>(Result<StoredMemo?> result, Func<StoredMemo?, TResponse> shape) => result switch
     {
-        var memo = await memos.SetAvatarMemoAsync(avatarId, body.Memo, cancellationToken);
-        if (!memo.Found) return Problem(AvatarError.AvatarNotFound);
-        return Ok(new AvatarMemoResponse { AvatarId = avatarId, Memo = memo.Memo, UpdatedAt = memo.UpdatedAt });
-    }
+        VrcxProblem problem => Problem(problem),
+        StoredMemo memo => Ok(shape(memo)),
+        null => Ok(shape(null)),
+    };
 }

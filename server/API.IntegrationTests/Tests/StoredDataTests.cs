@@ -108,7 +108,7 @@ public sealed class StoredDataTests
         app.Vrchat.Friend("usr_memo", "Memo");
         await app.LoginAsync();
 
-        await Assert.That((await app.Api.GetAsync("/1/users/usr_memo/memo")).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await app.GetJsonAsync("/1/users/usr_memo/memo")).GetProperty("memo").GetString()).IsEqualTo("");
         var put = await app.Api.PutAsJsonAsync("/1/users/usr_memo/memo", new { memo = "met at the meetup" });
         await VrcxScenario.EnsureSuccessAsync(put, "put memo");
 
@@ -118,7 +118,7 @@ public sealed class StoredDataTests
         await Assert.That(read.GetProperty("updatedAt").ValueKind).IsEqualTo(JsonValueKind.String);
 
         await VrcxScenario.EnsureSuccessAsync(await app.Api.DeleteAsync("/1/users/usr_memo/memo"), "delete memo");
-        await Assert.That((await app.Api.GetAsync("/1/users/usr_memo/memo")).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await app.GetJsonAsync("/1/users/usr_memo/memo")).GetProperty("memo").GetString()).IsEqualTo("");
     }
 
     [Test]

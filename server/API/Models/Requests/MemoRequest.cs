@@ -4,7 +4,8 @@ namespace VRCX.API.Models.Requests;
 
 public sealed class MemoRequest
 {
-    [Required(AllowEmptyStrings = false)]
-    [StringLength(16384, MinimumLength = 1)]
+    // Empty removes the memo, as it does on a world or an avatar.
+    [Required(AllowEmptyStrings = true)]
+    [StringLength(16384)]
     public required string Memo { get; set; }
 }

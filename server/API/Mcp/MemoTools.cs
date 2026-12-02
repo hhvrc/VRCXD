@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using VRCX.Common;
 using VRCX.Common.Features.Memos;
+using VRCX.Common.Problems;
 
 namespace VRCX.API.Mcp;
 
@@ -23,14 +25,7 @@ public sealed class MemoTools(MemoStore memos)
         CancellationToken cancellationToken = default)
     {
         var id = McpLocations.RequireId(userId, "usr_", "userId", "Use find_user to turn a name into an id.");
-        if (string.IsNullOrWhiteSpace(memo))
-        {
-            await memos.DeleteUserMemoAsync(id, cancellationToken);
-            return new McpMemo(id, "", true, null);
-        }
-        var stored = await memos.SetUserMemoAsync(id, memo, cancellationToken);
-        if (!stored.Found) throw new McpException($"This server has never seen {id}, so it cannot hold a memo on it.");
-        return new McpMemo(id, stored.Memo, false, stored.UpdatedAt);
+        return Stored(id, await memos.SetUserMemoAsync(id, memo ?? "", cancellationToken));
     }
 
     [McpServerTool(Name = "set_world_memo", Title = "Set a world memo", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -41,9 +36,7 @@ public sealed class MemoTools(MemoStore memos)
         CancellationToken cancellationToken = default)
     {
         var id = McpLocations.RequireId(worldId, "wrld_", "worldId", "A location tag starts with the world id (the part before the colon).");
-        var stored = await memos.SetWorldMemoAsync(id, memo ?? "", cancellationToken);
-        if (!stored.Found) throw new McpException($"This server has never seen {id}, so it cannot hold a memo on it.");
-        return new McpMemo(id, stored.Memo, stored.UpdatedAt is null, stored.UpdatedAt);
+        return Stored(id, await memos.SetWorldMemoAsync(id, memo ?? "", cancellationToken));
     }
 
     [McpServerTool(Name = "set_avatar_memo", Title = "Set an avatar memo", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -54,8 +47,13 @@ public sealed class MemoTools(MemoStore memos)
         CancellationToken cancellationToken = default)
     {
         var id = McpLocations.RequireId(avatarId, "avtr_", "avatarId", "Avatar ids come from get_user_history (avatar changes) or get_favorites.");
-        var stored = await memos.SetAvatarMemoAsync(id, memo ?? "", cancellationToken);
-        if (!stored.Found) throw new McpException($"This server has never seen {id}, so it cannot hold a memo on it.");
-        return new McpMemo(id, stored.Memo, stored.UpdatedAt is null, stored.UpdatedAt);
+        return Stored(id, await memos.SetAvatarMemoAsync(id, memo ?? "", cancellationToken));
     }
+
+    private static McpMemo Stored(string id, Result<StoredMemo?> result) => result switch
+    {
+        VrcxProblem => throw new McpException($"This server has never seen {id}, so it cannot hold a memo on it."),
+        StoredMemo stored => new McpMemo(id, stored.Memo, false, stored.UpdatedAt),
+        null => new McpMemo(id, "", true, null),
+    };
 }
