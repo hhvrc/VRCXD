@@ -4,16 +4,35 @@ using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Users;
 
+// The history is answered as these rows, not the stored entities: an entity carries its
+// navigations (User, Avatar, Instance and theirs), which the GET never loads but whose schemas
+// nest the OpenAPI document past System.Text.Json's 64 levels, so /openapi/1.json failed.
 public sealed class UserHistoryResponse
 {
-    public required IReadOnlyList<UserDisplayNameChange> DisplayNames { get; init; }
-    public required IReadOnlyList<UserTrustChange> Trust { get; init; }
-    public required IReadOnlyList<UserStatusChange> Status { get; init; }
-    public required IReadOnlyList<UserBioChange> Bio { get; init; }
-    public required IReadOnlyList<UserAvatarChange> Avatars { get; init; }
-    public required IReadOnlyList<PresenceEvent> Presence { get; init; }
+    public required IReadOnlyList<DisplayNameChangeRow> DisplayNames { get; init; }
+    public required IReadOnlyList<TrustChangeRow> Trust { get; init; }
+    public required IReadOnlyList<StatusChangeRow> Status { get; init; }
+    public required IReadOnlyList<BioChangeRow> Bio { get; init; }
+    public required IReadOnlyList<AvatarChangeRow> Avatars { get; init; }
+    public required IReadOnlyList<PresenceRow> Presence { get; init; }
     public required IReadOnlyList<VisitResponse> Visits { get; init; }
 }
+
+public sealed record DisplayNameChangeRow(long Id, string UserId, DateTimeOffset ChangedAt, string PreviousDisplayName, string DisplayName);
+
+public sealed record TrustChangeRow(long Id, string UserId, DateTimeOffset ChangedAt, string PreviousTrustLevel, string TrustLevel, string? DisplayName);
+
+public sealed record StatusChangeRow(long Id, string UserId, DateTimeOffset ChangedAt, string Status, string? StatusDescription, string PreviousStatus, string? PreviousStatusDescription, string? DisplayName);
+
+public sealed record BioChangeRow(long Id, string UserId, DateTimeOffset ChangedAt, string? Bio, string[] BioLinks, string? PreviousBio, string[] PreviousBioLinks, string? DisplayName);
+
+public sealed record AvatarChangeRow(
+    long Id, string UserId, DateTimeOffset ChangedAt, string? ImageUrl, string? ThumbnailImageUrl, string? PreviousImageUrl, string? PreviousThumbnailImageUrl,
+    string? AvatarName, string? AvatarOwnerId, string? PreviousAvatarName, string? PreviousAvatarOwnerId, string? AvatarId, string? DisplayName);
+
+public sealed record PresenceRow(
+    long Id, string UserId, DateTimeOffset At, PresenceKind Kind, string? Location, string? PreviousLocation, string? TravelingToLocation, string? InstanceLocation,
+    string? Platform, UserState? PreviousState, TimeSpan? DurationAtPrevious, string? DisplayName, string? WorldName, string? GroupName);
 
 public sealed class VisitResponse
 {
@@ -48,12 +67,20 @@ public sealed class UserQueries(VrcxContext db)
     {
         return new UserHistoryResponse
         {
-            DisplayNames = await db.UserDisplayNameChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap).ToListAsync(cancellationToken),
-            Trust = await db.UserTrustChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap).ToListAsync(cancellationToken),
-            Status = await db.UserStatusChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap).ToListAsync(cancellationToken),
-            Bio = await db.UserBioChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap).ToListAsync(cancellationToken),
-            Avatars = await db.UserAvatarChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap).ToListAsync(cancellationToken),
-            Presence = await db.PresenceEvents.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.At < before)).OrderByDescending(c => c.At).Take(cap).ToListAsync(cancellationToken),
+            DisplayNames = await db.UserDisplayNameChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap)
+                .Select(c => new DisplayNameChangeRow(c.Id, c.UserId, c.ChangedAt, c.PreviousDisplayName, c.DisplayName)).ToListAsync(cancellationToken),
+            Trust = await db.UserTrustChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap)
+                .Select(c => new TrustChangeRow(c.Id, c.UserId, c.ChangedAt, c.PreviousTrustLevel, c.TrustLevel, c.DisplayName)).ToListAsync(cancellationToken),
+            Status = await db.UserStatusChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap)
+                .Select(c => new StatusChangeRow(c.Id, c.UserId, c.ChangedAt, c.Status, c.StatusDescription, c.PreviousStatus, c.PreviousStatusDescription, c.DisplayName)).ToListAsync(cancellationToken),
+            Bio = await db.UserBioChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap)
+                .Select(c => new BioChangeRow(c.Id, c.UserId, c.ChangedAt, c.Bio, c.BioLinks, c.PreviousBio, c.PreviousBioLinks, c.DisplayName)).ToListAsync(cancellationToken),
+            Avatars = await db.UserAvatarChanges.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.ChangedAt < before)).OrderByDescending(c => c.ChangedAt).Take(cap)
+                .Select(c => new AvatarChangeRow(c.Id, c.UserId, c.ChangedAt, c.ImageUrl, c.ThumbnailImageUrl, c.PreviousImageUrl, c.PreviousThumbnailImageUrl,
+                    c.AvatarName, c.AvatarOwnerId, c.PreviousAvatarName, c.PreviousAvatarOwnerId, c.AvatarId, c.DisplayName)).ToListAsync(cancellationToken),
+            Presence = await db.PresenceEvents.AsNoTracking().Where(c => c.UserId == userId && (before == null || c.At < before)).OrderByDescending(c => c.At).Take(cap)
+                .Select(c => new PresenceRow(c.Id, c.UserId, c.At, c.Kind, c.Location, c.PreviousLocation, c.TravelingToLocation, c.InstanceLocation,
+                    c.Platform, c.PreviousState, c.DurationAtPrevious, c.DisplayName, c.WorldName, c.GroupName)).ToListAsync(cancellationToken),
             Visits = await db.InstanceVisits.AsNoTracking().Where(v => v.UserId == userId && (before == null || v.JoinedAt < before)).OrderByDescending(v => v.JoinedAt).Take(cap)
                 .Select(v => new VisitResponse { InstanceLocation = v.InstanceLocation, WorldName = v.Instance.World.Name, JoinedAt = v.JoinedAt, LeftAt = v.LeftAt, Source = v.Source })
                 .ToListAsync(cancellationToken),
