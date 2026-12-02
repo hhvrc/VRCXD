@@ -71,7 +71,8 @@ public sealed record NotificationKind(string Key, string[] Scopes, NotificationS
 /// sharedFeedFiltersDefaults (the noty and wrist defaults). The original has two columns, noty for
 /// everything that pops up or speaks and wrist for the wrist feed; here every channel has a column
 /// of its own, and each takes the noty column's options and defaults except the wrist's. The
-/// alarm column is the original's third: the noty column's options, and Off for every kind.
+/// alarm column is the original's third: the noty column's options, and Off for every kind. The
+/// kinds and scopes are held to Common/Protos/notification-kinds.json, as the client's dialogs are.
 /// </summary>
 public static class NotificationKinds
 {

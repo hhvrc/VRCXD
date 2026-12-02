@@ -6,6 +6,7 @@
   <!-- The location cases the client's parser is held to as well; VrchatLocationTests reads them. -->
   <ItemGroup>
     <None Include="..\Common\Protos\location-cases.json" Link="location-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Common\Protos\notification-kinds.json" Link="notification-kinds.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Props -->

@@ -6,7 +6,8 @@ import { m } from '#lib/paraglide/messages.js';
 // shared/constants/feedFilters.js, notificationMessage.js and the notification store's playNoty);
 // nothing here decides that, the notification alarm included. What is left of the original in
 // this file is its filter table, for the settings dialog to draw, and its config keys, for the
-// one-time import.
+// one-time import. Its kinds and scopes are held to server/Common/Protos/notification-kinds.json,
+// as the server's NotificationKinds is (notification-kinds.test.ts).
 
 export type FilterValue = 'Off' | 'On' | 'VIP' | 'Friends' | 'Everyone';
 export type FilterOption = { key: string; name: string; options: FilterValue[]; tooltip?: string; tooltipWarning?: boolean };
