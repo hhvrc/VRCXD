@@ -121,6 +121,10 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
             // The owner's webhooks end at the scenario's receiver, and their host names are not looked up.
             services.Replace(ServiceDescriptor.Singleton<VRCX.Common.Features.Notifications.Webhooks.IWebhookHostResolver>(settings.Webhooks));
             services.AddHttpClient(VRCX.Common.Features.Notifications.Webhooks.WebhookSender.ClientName).ConfigurePrimaryHttpMessageHandler(() => settings.Webhooks);
+            // IHttpClientFactory starts a timer for the lifetime of each handler it makes, and the runtime
+            // holds a timer until it fires: two minutes in which a stopped host, and all it held, could
+            // not be collected. A scenario lives for one test, so its handlers never need renewing.
+            services.ConfigureHttpClientDefaults(client => client.SetHandlerLifetime(Timeout.InfiniteTimeSpan));
             services.AddSingleton<AccountSyncService>();
             services.Replace(ServiceDescriptor.Singleton<IAccountSyncService>(sp => new TrackedAccountSyncService(sp.GetRequiredService<AccountSyncService>(), settings.Syncs)));
 

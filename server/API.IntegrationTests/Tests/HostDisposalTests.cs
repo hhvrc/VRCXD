@@ -62,4 +62,33 @@ public sealed class HostDisposalTests
         // Stopping twice is fine: a scenario that failed to start is stopped by StartAsync already.
         await app.DisposeAsync();
     }
+
+    // IHttpClientFactory gives each handler it makes a timer for its lifetime (two minutes by
+    // default), and a timer is held by the runtime until it fires: a stopped host that had sent a
+    // webhook or asked VRChat's status page stayed in memory that long with all it held. Late in a
+    // run, where most tests send through one, that was tens of hosts and gigabytes at once.
+    [Test]
+    public async Task A_stopped_host_that_made_an_http_client_can_be_collected()
+    {
+        var services = await StartAndStopAsync();
+
+        // What the host's stopping left running ends within moments; the handler's timer would not
+        // for two minutes.
+        for (var i = 0; i < 50 && services.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            if (services.IsAlive) await Task.Delay(200);
+        }
+
+        await Assert.That(services.IsAlive).IsFalse();
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> StartAndStopAsync()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient(VRCX.Common.Features.Notifications.Webhooks.WebhookSender.ClientName);
+        return new WeakReference(app.Services);
+    }
 }
