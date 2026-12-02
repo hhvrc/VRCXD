@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using VRCX.Common.Live;
 using VRCX.Testing;
 using VRCX.Testing.Desktop;
@@ -117,6 +119,31 @@ public sealed class HarnessTests
         await Assert.That((await second.GetJsonAsync(second.AccountPath("friends"))).GetArrayLength()).IsEqualTo(0);
         var missing = await second.Api.GetAsync("/1/users/usr_only_first");
         await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    // Each server logs to its own scenario, whatever other scenarios start or stop beside it. They
+    // used to share Serilog's process-wide logger, which the newest server replaced and a stopping
+    // one silenced: a line logged by one test's server was captured by another test, or by none.
+    [Test]
+    public async Task What_a_server_logs_is_captured_by_its_own_scenario_only()
+    {
+        await using var first = await VrcxScenario.StartAsync();
+        await using var second = await VrcxScenario.StartAsync();
+
+        Log(first, "Harness.AfterAnotherStarted", "probe one");
+        await using (await VrcxScenario.StartAsync())
+        {
+        }
+        Log(first, "Harness.AfterAnotherStopped", "probe two");
+
+        await Assert.That(Probes(first)).IsEquivalentTo(new[] { "probe one", "probe two" });
+        await Assert.That(Probes(second)).IsEmpty();
+
+        // A category no code of the server has logged to yet, so its logger is made now.
+        static void Log(VrcxScenario app, string category, string message) =>
+            app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(category).LogWarning("Logged {Probe:l}", message);
+        static string[] Probes(VrcxScenario app) =>
+            app.Logs.All.Where(l => l.Message.StartsWith("Logged probe", StringComparison.Ordinal)).Select(l => l.Message["Logged ".Length..]).ToArray();
     }
 
     [Test]

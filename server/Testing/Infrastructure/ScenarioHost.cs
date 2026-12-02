@@ -99,12 +99,16 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
     {
         builder.ConfigureServices(services =>
         {
+            // The static logger stays out of it. Left to its default, Serilog makes this host's logger
+            // the process-wide Log.Logger and has every category logger pick up whichever one is
+            // there when it is first used: with scenarios side by side that is another scenario's, or,
+            // once any host has stopped and closed it, none.
             services.AddSerilog(configuration => configuration
                 .MinimumLevel.Information()
                 .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
                 .MinimumLevel.Override("System", LogEventLevel.Warning)
                 .MinimumLevel.Override("Hangfire", LogEventLevel.Warning)
-                .WriteTo.Sink(settings.Logs));
+                .WriteTo.Sink(settings.Logs), preserveStaticLogger: true);
         });
 
         builder.ConfigureTestServices(services =>
