@@ -22,16 +22,9 @@ fn is_vrchat_screenshot(path: &Path) -> bool {
         && path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("VRChat_"))
 }
 
-/// The `drive_c` of the Wine prefix VRChat runs in: the one the log folder is in, else VRChat's
-/// compatdata in any Steam library (where `registry.rs` finds the prefix's `user.reg`).
+/// The `drive_c` of the Wine prefix VRChat runs in.
 fn drive_c(config: &Config) -> Option<PathBuf> {
-    let from_logs = config
-        .log_dir()
-        .and_then(|dir| dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "drive_c")).map(Path::to_owned));
-    let steam = crate::platform::steam_install_dir();
-    let libraries = steam.iter().flat_map(|s| crate::launcher::steam_libraries(s));
-    let from_steam = libraries.map(|l| l.join("compatdata").join(crate::game::VRCHAT_STEAM_APP_ID).join("pfx/drive_c"));
-    from_logs.into_iter().chain(from_steam).find(|p| p.is_dir())
+    crate::game::wine_prefixes(config).into_iter().map(|p| p.join("drive_c")).find(|p| p.is_dir())
 }
 
 /// Where a path VRChat logged is on this PC when VRChat runs under Proton. It logs the Windows path

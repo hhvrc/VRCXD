@@ -17,6 +17,19 @@ use crate::proto::{ActionStatus, LaunchVrchat};
 pub const VRCHAT_STEAM_APP_ID: &str = "438100";
 pub const GAME_PROCESS: &str = "VRChat.exe";
 
+/// The Wine prefixes VRChat may run in under Proton, the likeliest first: the one the log folder
+/// is in, then VRChat's compatdata in every Steam library.
+pub fn wine_prefixes(config: &Config) -> Vec<PathBuf> {
+    let from_logs = config.log_dir().and_then(|dir| {
+        let drive_c = dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "drive_c"))?;
+        Some(drive_c.parent()?.to_owned())
+    });
+    let steam = platform::steam_install_dir();
+    let libraries = steam.iter().flat_map(|s| crate::launcher::steam_libraries(s));
+    let from_steam = libraries.map(|l| l.join("compatdata").join(VRCHAT_STEAM_APP_ID).join("pfx"));
+    from_logs.into_iter().chain(from_steam).collect()
+}
+
 /// A `vrchat://launch` link and nothing else. The server checks this too, but the agent is what
 /// runs the process, so it does not take the server's word for it.
 pub fn is_valid_launch_url(url: &str) -> bool {
@@ -412,6 +425,14 @@ pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
 mod tests {
     //! The Qt app's `test_game_launcher.cpp`.
     use super::*;
+
+    #[test]
+    fn the_log_folders_wine_prefix_comes_first() {
+        let pfx = Path::new("/games/compatdata/438100/pfx");
+        let logs = pfx.join("drive_c/users/steamuser/AppData/LocalLow/VRChat/VRChat");
+        let config = Config { vrchat_log_dir: logs.display().to_string(), ..Default::default() };
+        assert_eq!(wine_prefixes(&config).first().map(PathBuf::as_path), Some(pfx));
+    }
 
     #[test]
     fn only_vrchat_launch_links_are_valid() {

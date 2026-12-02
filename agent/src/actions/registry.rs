@@ -260,18 +260,10 @@ mod wine {
     /// The section's name as `user.reg` writes it, backslashes escaped.
     const SECTION: &str = r"Software\\VRChat\\VRChat";
 
-    /// The prefix's `user.reg`: beside the configured log folder's `drive_c`, else VRChat's
-    /// compatdata in any Steam library.
+    /// The `user.reg` of the Wine prefix VRChat runs in.
     fn user_reg() -> Option<PathBuf> {
-        let from_logs = crate::config::Config::load().log_dir().and_then(|dir| {
-            let drive_c = dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "drive_c"))?;
-            Some(drive_c.parent()?.join("user.reg"))
-        });
-        let steam = crate::platform::steam_install_dir();
-        let libraries = steam.iter().flat_map(|s| crate::launcher::steam_libraries(s));
-        let from_steam =
-            libraries.map(|l| l.join("compatdata").join(crate::game::VRCHAT_STEAM_APP_ID).join("pfx/user.reg"));
-        from_logs.into_iter().chain(from_steam).find(|p| p.is_file())
+        let prefixes = crate::game::wine_prefixes(&crate::config::Config::load());
+        prefixes.into_iter().map(|p| p.join("user.reg")).find(|p| p.is_file())
     }
 
     pub struct Key {
