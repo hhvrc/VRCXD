@@ -180,6 +180,28 @@ export function avatarInfoImage(isSelf: boolean, currentAvatarImageUrl: string |
 	return iconIsAvatar && profileIcon ? profileIcon : '';
 }
 
+/** The picture fields of a VRChat user that {@link userImage} and {@link userImageFull} choose between. */
+export type UserPictures = {
+	iconUrl?: string | null;
+	userIcon?: string | null;
+	thumbnailUrl?: string | null;
+	profilePicOverride?: string | null;
+	currentAvatarThumbnailImageUrl?: string | null;
+	currentAvatarImageUrl?: string | null;
+};
+
+/** The original's userImage: the icon, the thumbnail, then the avatar picture. */
+export function userImage(user: UserPictures | null | undefined): string {
+	if (!user) return '';
+	return user.iconUrl || user.userIcon || user.thumbnailUrl || user.currentAvatarThumbnailImageUrl || user.currentAvatarImageUrl || '';
+}
+
+/** The original's userImageFull. */
+export function userImageFull(user: UserPictures | null | undefined): string {
+	if (!user) return '';
+	return user.iconUrl || user.userIcon || user.profilePicOverride || user.currentAvatarImageUrl || '';
+}
+
 /** A Friend or Unfriend row of the account's friend log, as GET .../users/{id}/together sends them, newest first. */
 export type FriendLogDate = { type: string; createdAt: string };
 

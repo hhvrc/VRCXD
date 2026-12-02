@@ -13,7 +13,8 @@
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import { hasModerationPermission, showGroupMemberModeration, userImage, type ModUser } from '#lib/groups/group-moderation.svelte.js';
+	import { hasModerationPermission, showGroupMemberModeration, type ModUser } from '#lib/groups/group-moderation.svelte.js';
+	import { userImage } from '#lib/people/user-display.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's ModerateGroupDialog, the user page's "Group Moderation": the user, one of the

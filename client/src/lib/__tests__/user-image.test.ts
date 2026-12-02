@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { vrchatImageAt } from '../api/links.js';
-import { userImage, userImageFull } from '../groups/group-moderation.svelte.js';
+import { userImage, userImageFull } from '../people/user-display.js';
 
 // The original's userImage and userImageFull: which of a user's pictures to show.
 describe('user picture', () => {
@@ -10,20 +10,20 @@ describe('user picture', () => {
 	});
 
 	test('the icon comes first, then the thumbnail', () => {
-		expect(userImage({ id: 'u', displayName: 'U', iconUrl: 'icon', thumbnailUrl: 'thumb' })).toBe('icon');
-		expect(userImage({ id: 'u', displayName: 'U', thumbnailUrl: 'thumb', currentAvatarThumbnailImageUrl: 'avatar-thumb' })).toBe('thumb');
+		expect(userImage({ iconUrl: 'icon', thumbnailUrl: 'thumb' })).toBe('icon');
+		expect(userImage({ thumbnailUrl: 'thumb', currentAvatarThumbnailImageUrl: 'avatar-thumb' })).toBe('thumb');
 	});
 
 	test('without those, the avatar thumbnail', () => {
-		expect(userImage({ id: 'u', displayName: 'U', currentAvatarThumbnailImageUrl: 'avatar-thumb', currentAvatarImageUrl: 'avatar' })).toBe('avatar-thumb');
+		expect(userImage({ currentAvatarThumbnailImageUrl: 'avatar-thumb', currentAvatarImageUrl: 'avatar' })).toBe('avatar-thumb');
 	});
 
 	test('the avatar picture is the last resort', () => {
-		expect(userImage({ id: 'u', displayName: 'U', currentAvatarImageUrl: 'avatar' })).toBe('avatar');
+		expect(userImage({ currentAvatarImageUrl: 'avatar' })).toBe('avatar');
 	});
 
 	test('a user with no picture fields has none', () => {
-		expect(userImage({ id: 'u', displayName: 'U' })).toBe('');
+		expect(userImage({})).toBe('');
 	});
 });
 
@@ -33,11 +33,11 @@ describe('full size user picture', () => {
 	});
 
 	test('the profile picture override comes before the avatar picture', () => {
-		expect(userImageFull({ id: 'u', displayName: 'U', profilePicOverride: 'full', currentAvatarImageUrl: 'avatar' })).toBe('full');
+		expect(userImageFull({ profilePicOverride: 'full', currentAvatarImageUrl: 'avatar' })).toBe('full');
 	});
 
 	test('the avatar picture is the fallback', () => {
-		expect(userImageFull({ id: 'u', displayName: 'U', currentAvatarImageUrl: 'avatar' })).toBe('avatar');
+		expect(userImageFull({ currentAvatarImageUrl: 'avatar' })).toBe('avatar');
 	});
 });
 

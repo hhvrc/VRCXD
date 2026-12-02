@@ -11,7 +11,8 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { imageSrc } from '#lib/api/links.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
-	import { groupModeration, memberDisplayName, resolveRoleNames, userImage, userImageFull, type ModMember } from '#lib/groups/group-moderation.svelte.js';
+	import { groupModeration, memberDisplayName, resolveRoleNames, type ModMember } from '#lib/groups/group-moderation.svelte.js';
+	import { userImage, userImageFull } from '#lib/people/user-display.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 

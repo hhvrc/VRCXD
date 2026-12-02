@@ -156,18 +156,6 @@ export function memberDisplayName(member: ModMember): string {
 	return member.user?.displayName ?? '';
 }
 
-/** The original's userImage: the icon, the thumbnail, then the avatar picture. */
-export function userImage(user: ModUser | null | undefined): string {
-	if (!user) return '';
-	return user.iconUrl || user.userIcon || user.thumbnailUrl || user.currentAvatarThumbnailImageUrl || user.currentAvatarImageUrl || '';
-}
-
-/** The original's userImageFull. */
-export function userImageFull(user: ModUser | null | undefined): string {
-	if (!user) return '';
-	return user.iconUrl || user.userIcon || user.profilePicOverride || user.currentAvatarImageUrl || '';
-}
-
 const USER_ID = /usr_[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}/g;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
