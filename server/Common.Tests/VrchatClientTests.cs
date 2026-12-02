@@ -151,4 +151,50 @@ public class VrchatClientTests
         await Assert.That(friends.Count).IsEqualTo(113);
         await Assert.That(fake.Calls.Count).IsEqualTo(3);
     }
+
+    // The lists read until a short page share one loop; these are the requests each makes, as VRChat is sent them.
+    [Test]
+    public async Task Lists_read_until_a_short_page_ask_for_exactly_these_pages()
+    {
+        static HttpResponseMessage Rows(HttpRequestMessage request, int size, string prefix, bool wrapped = false)
+        {
+            var first = request.RequestUri!.Query.Contains("offset=0");
+            var rows = "[" + string.Join(",", Enumerable.Range(first ? 0 : size, first ? size : 1).Select(i => $$"""{"id":"{{prefix}}_{{i}}","displayName":"N","name":"N","authorId":"usr_x","type":"world","favoriteId":"wrld_{{i}}"}""")) + "]";
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(wrapped ? $$"""{"results":{{rows}}}""" : rows, System.Text.Encoding.UTF8, "application/json") };
+        }
+        var fake = new FakeVrchat()
+            .Handle("users/usr_a%2Fb/mutuals/friends", r => Rows(r, 100, "usr"))
+            .Handle("avatars/licensed", r => Rows(r, 100, "avtr"))
+            .Handle("worlds", r => Rows(r, 50, "wrld"))
+            .Handle("favorites", r => Rows(r, 100, "fvrt"))
+            .Handle("calendar/featured", r => Rows(r, 100, "cal", wrapped: true))
+            .Handle("economy/purchases", r => Rows(r, 50, "prod"));
+        using var client = fake.Client();
+
+        await Assert.That((await client.GetAllMutualFriendsAsync("usr_a/b")).Count).IsEqualTo(101);
+        await Assert.That((await client.GetLicensedAvatarsAsync()).Count).IsEqualTo(101);
+        await Assert.That((await client.GetWorldsByAuthorAsync("usr_a/b", isSelf: false)).Count).IsEqualTo(51);
+        await Assert.That((await client.GetWorldsByAuthorAsync("usr_me", isSelf: true)).Count).IsEqualTo(51);
+        await Assert.That((await client.GetAllFavoritesAsync()).Count).IsEqualTo(101);
+        await Assert.That((await client.GetAllCalendarEventsAsync("calendar/featured", "2026-12-01T00:00:00Z")).Count).IsEqualTo(101);
+        await Assert.That((await client.GetAllProductPurchasesAsync("usr_a/b")).Count).IsEqualTo(51);
+
+        await Assert.That(fake.Calls).IsEquivalentTo(new[]
+        {
+            "GET users/usr_a%2Fb/mutuals/friends?n=100&offset=0",
+            "GET users/usr_a%2Fb/mutuals/friends?n=100&offset=100",
+            "GET avatars/licensed?n=100&offset=0",
+            "GET avatars/licensed?n=100&offset=100",
+            "GET worlds?n=50&offset=0&sort=updated&order=descending&userId=usr_a%2Fb&releaseStatus=public",
+            "GET worlds?n=50&offset=50&sort=updated&order=descending&userId=usr_a%2Fb&releaseStatus=public",
+            "GET worlds?n=50&offset=0&sort=updated&order=descending&userId=usr_me&releaseStatus=all&user=me",
+            "GET worlds?n=50&offset=50&sort=updated&order=descending&userId=usr_me&releaseStatus=all&user=me",
+            "GET favorites?n=100&offset=0",
+            "GET favorites?n=100&offset=100",
+            "GET calendar/featured?n=100&offset=0&date=2026-12-01T00%3A00%3A00Z",
+            "GET calendar/featured?n=100&offset=100&date=2026-12-01T00%3A00%3A00Z",
+            "GET economy/purchases?buyerId=usr_a%2Fb&order=desc&sort=purchaseDate&n=50&offset=0",
+            "GET economy/purchases?buyerId=usr_a%2Fb&order=desc&sort=purchaseDate&n=50&offset=50",
+        });
+    }
 }

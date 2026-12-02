@@ -230,16 +230,22 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<IReadOnlyList<LimitedUserSearch>> GetMutualFriendsAsync(string userId, int n = 100, int offset = 0, CancellationToken ct = default) =>
         await GetRequiredAsync<List<LimitedUserSearch>>($"users/{Escape(userId)}/mutuals/friends?n={n}&offset={offset}", ct);
 
-    public async Task<IReadOnlyList<LimitedUserSearch>> GetAllMutualFriendsAsync(string userId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<LimitedUserSearch>> GetAllMutualFriendsAsync(string userId, CancellationToken ct = default) =>
+        await UntilShortPageAsync(100, offset => GetMutualFriendsAsync(userId, 100, offset, ct));
+
+    /// <summary>
+    /// Every row of a paged list: pages of <paramref name="size"/>, asked one after the other from
+    /// offset 0, until one comes back with fewer rows than that.
+    /// </summary>
+    private static async Task<List<T>> UntilShortPageAsync<T>(int size, Func<int, Task<IReadOnlyList<T>>> page)
     {
-        var all = new List<LimitedUserSearch>();
-        for (var offset = 0; ; offset += 100)
+        var all = new List<T>();
+        for (var offset = 0; ; offset += size)
         {
-            var page = await GetMutualFriendsAsync(userId, 100, offset, ct);
-            all.AddRange(page);
-            if (page.Count < 100) break;
+            var rows = await page(offset);
+            all.AddRange(rows);
+            if (rows.Count < size) return all;
         }
-        return all;
     }
 
     public async Task<IReadOnlyList<LimitedUserSearch>> SearchUsersAsync(string query, int n = 20, int offset = 0, CancellationToken ct = default, bool? fuzzy = null) =>
@@ -360,12 +366,8 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<IReadOnlyList<Avatar>> GetLicensedAvatarsAsync(CancellationToken ct = default)
     {
         var all = new Dictionary<string, Avatar>();
-        for (var offset = 0; ; offset += 100)
-        {
-            var page = await GetRequiredAsync<List<Avatar>>($"avatars/licensed?n=100&offset={offset}", ct);
-            foreach (var a in page) all[a.Id] = a;
-            if (page.Count < 100) break;
-        }
+        foreach (var a in await UntilShortPageAsync<Avatar>(100, async offset => await GetRequiredAsync<List<Avatar>>($"avatars/licensed?n=100&offset={offset}", ct)))
+            all[a.Id] = a;
         return all.Values.ToList();
     }
 
@@ -599,13 +601,7 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<IReadOnlyList<World>> GetWorldsByAuthorAsync(string userId, bool isSelf, CancellationToken ct = default)
     {
         var scope = isSelf ? $"userId={Escape(userId)}&releaseStatus=all&user=me" : $"userId={Escape(userId)}&releaseStatus=public";
-        var worlds = new List<World>();
-        for (var offset = 0; ; offset += 50)
-        {
-            var page = await GetRequiredAsync<List<World>>($"worlds?n=50&offset={offset}&sort=updated&order=descending&{scope}", ct);
-            worlds.AddRange(page);
-            if (page.Count < 50) return worlds;
-        }
+        return await UntilShortPageAsync<World>(50, async offset => await GetRequiredAsync<List<World>>($"worlds?n=50&offset={offset}&sort=updated&order=descending&{scope}", ct));
     }
 
     /// <summary>GET users/{id}/groups - the groups a user is in (as visible to this account).</summary>
@@ -678,17 +674,8 @@ public sealed class VrchatApiClient : IDisposable
     }
 
     /// <summary>Every favorite of every kind, including VRC+ world groups. No type filter, as the original asks.</summary>
-    public async Task<IReadOnlyList<Favorite>> GetAllFavoritesAsync(CancellationToken ct = default)
-    {
-        var all = new List<Favorite>();
-        for (var offset = 0; ; offset += 100)
-        {
-            var page = await GetFavoritesAsync(100, offset, ct);
-            all.AddRange(page);
-            if (page.Count < 100) break;
-        }
-        return all;
-    }
+    public async Task<IReadOnlyList<Favorite>> GetAllFavoritesAsync(CancellationToken ct = default) =>
+        await UntilShortPageAsync(100, offset => GetFavoritesAsync(100, offset, ct));
 
     /// <summary>A user's public favorite world lists. A list VRChat refuses is left out, as the original does.</summary>
     public async Task<IReadOnlyList<(FavoriteGroup Group, IReadOnlyList<World> Worlds)>> GetUserFavoriteWorldsAsync(string userId, CancellationToken ct = default)
@@ -960,17 +947,8 @@ public sealed class VrchatApiClient : IDisposable
 
     // --- Tools page ---
 
-    public async Task<IReadOnlyList<CalendarEvent>> GetAllCalendarEventsAsync(string path, string date, CancellationToken ct = default)
-    {
-        const int pageSize = 100;
-        var all = new List<CalendarEvent>();
-        for (var offset = 0; ; offset += pageSize)
-        {
-            var page = await GetRequiredAsync<CalendarEventPage>($"{path}?n={pageSize}&offset={offset}&date={Escape(date)}", ct);
-            all.AddRange(page.Results);
-            if (page.Results.Count < pageSize) return all;
-        }
-    }
+    public async Task<IReadOnlyList<CalendarEvent>> GetAllCalendarEventsAsync(string path, string date, CancellationToken ct = default) =>
+        await UntilShortPageAsync<CalendarEvent>(100, async offset => (await GetRequiredAsync<CalendarEventPage>($"{path}?n=100&offset={offset}&date={Escape(date)}", ct)).Results);
 
     public Task<CalendarEvent> FollowCalendarEventAsync(string groupId, string eventId, bool isFollowing, CancellationToken ct = default) =>
         SendJsonAsync<CalendarEvent>(HttpMethod.Post, $"calendar/{Escape(groupId)}/{Escape(eventId)}/follow", new { isFollowing }, ct);
@@ -1187,17 +1165,8 @@ public sealed class VrchatApiClient : IDisposable
     public Task<JsonElement> GetConfigAsync(CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>("config", ct);
 
-    public async Task<IReadOnlyList<ProductPurchase>> GetAllProductPurchasesAsync(string buyerId, CancellationToken ct = default)
-    {
-        const int pageSize = 50;
-        var all = new List<ProductPurchase>();
-        for (var offset = 0; ; offset += pageSize)
-        {
-            var page = await GetRequiredAsync<List<ProductPurchase>>($"economy/purchases?buyerId={Escape(buyerId)}&order=desc&sort=purchaseDate&n={pageSize}&offset={offset}", ct);
-            all.AddRange(page);
-            if (page.Count < pageSize) return all;
-        }
-    }
+    public async Task<IReadOnlyList<ProductPurchase>> GetAllProductPurchasesAsync(string buyerId, CancellationToken ct = default) =>
+        await UntilShortPageAsync<ProductPurchase>(50, async offset => await GetRequiredAsync<List<ProductPurchase>>($"economy/purchases?buyerId={Escape(buyerId)}&order=desc&sort=purchaseDate&n=50&offset={offset}", ct));
 
     public Task<EconomyTransactionPage> GetEconomyTransactionsAsync(string userId, int n, CancellationToken ct = default) =>
         GetRequiredAsync<EconomyTransactionPage>($"user/{Escape(userId)}/economy/transactions?n={n}", ct);
