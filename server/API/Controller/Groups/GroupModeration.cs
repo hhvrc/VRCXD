@@ -170,8 +170,8 @@ public sealed partial class AccountGroupsController
         ReadLiveAsync(accountId, client => client.GetGroupAuditLogTypesAsync(groupId, cancellationToken));
 
     /// <summary>
-    /// A page of a group's audit log, optionally only some event types and target users (both comma
-    /// separated) and only between two moments (ISO 8601).
+    /// A page of a group's audit log, optionally only some event types, target users and moderators
+    /// (each comma separated) and only between two moments (ISO 8601).
     /// </summary>
     /// <response code="200">The page, with whether there is a next one</response>
     /// <response code="409">No live session</response>
@@ -179,6 +179,6 @@ public sealed partial class AccountGroupsController
     [ProducesResponseType<GroupAuditLogPage>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetGroupAuditLogs([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken, [FromQuery] string? eventTypes = null, [FromQuery] string? startDate = null, [FromQuery] string? endDate = null, [FromQuery] string? targetIds = null) =>
-        ReadLiveAsync(accountId, client => client.GetGroupAuditLogsAsync(groupId, page.N, page.Offset, eventTypes, startDate, endDate, targetIds, cancellationToken));
+    public Task<IActionResult> GetGroupAuditLogs([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken, [FromQuery] string? eventTypes = null, [FromQuery] string? startDate = null, [FromQuery] string? endDate = null, [FromQuery] string? targetIds = null, [FromQuery] string? actorIds = null) =>
+        ReadLiveAsync(accountId, client => client.GetGroupAuditLogsAsync(groupId, page.N, page.Offset, eventTypes, startDate, endDate, targetIds, actorIds, cancellationToken));
 }

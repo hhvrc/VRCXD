@@ -37,6 +37,44 @@ public sealed class GroupActionsTests
         await Assert.That(details.GetProperty("joinCount").GetInt32()).IsEqualTo(0);
     }
 
+    // A group's instance managers saw only the instances their own list showed them. With
+    // group-instance-manage (or every permission) the pop-up asks the moderation endpoint instead,
+    // once, and hands its bare array on in the usual { instances } shape.
+    [Test, Regressions.Issue(1964), Regressions.Pr(1967)]
+    [Arguments("group-instance-manage")]
+    [Arguments("*")]
+    public async Task Issue_1964_an_instance_manager_lists_the_instances_from_the_moderation_endpoint(string permission)
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string group = "grp_managed";
+        app.Vrchat
+            .Json($"groups/{group}", $$$"""{"id":"grp_managed","name":"Managed","myMember":{"permissions":["{{{permission}}}"]}}""")
+            .Json($"groups/{group}/instances", """[{"location":"wrld_a:1~group(grp_managed)"},{"location":"wrld_b:2~group(grp_managed)"}]""");
+        using var client = await LoginAsync(app);
+
+        var details = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/groups/{group}/details");
+
+        await Assert.That(details.GetProperty("instances").GetProperty("instances").GetArrayLength()).IsEqualTo(2);
+        await Assert.That(app.Vrchat.CountOf("GET", $"groups/{group}/instances")).IsEqualTo(1);
+        app.Vrchat.AssertNotCalled("GET", $"users/{Account}/instances/groups/{group}");
+    }
+
+    [Test, Regressions.Issue(1964)]
+    public async Task Issue_1964_a_member_without_instance_management_keeps_their_own_list()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string group = "grp_plain";
+        app.Vrchat
+            .Json($"groups/{group}", """{"id":"grp_plain","name":"Plain","myMember":{"permissions":["group-audit-view"]}}""")
+            .Json($"users/{Account}/instances/groups/{group}", """{"instances":[{"location":"wrld_a:1~group(grp_plain)"}]}""");
+        using var client = await LoginAsync(app);
+
+        var details = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/groups/{group}/details");
+
+        await Assert.That(details.GetProperty("instances").GetProperty("instances").GetArrayLength()).IsEqualTo(1);
+        app.Vrchat.AssertNotCalled("GET", $"groups/{group}/instances");
+    }
+
     [Test]
     public async Task Hidden_instances_still_give_the_group()
     {

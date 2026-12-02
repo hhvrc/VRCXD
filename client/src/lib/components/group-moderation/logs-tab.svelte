@@ -5,7 +5,9 @@
 	import { CalendarDate, getLocalTimeZone, today } from '@internationalized/date';
 	import type { DateRange } from 'bits-ui';
 	import CalendarRange from '@lucide/svelte/icons/calendar-range';
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import Info from '@lucide/svelte/icons/info';
+	import UserSearch from '@lucide/svelte/icons/user-search';
 	import X from '@lucide/svelte/icons/x';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import ClearableInput from '#lib/components/common/clearable-input.svelte';
@@ -13,17 +15,20 @@
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
-	import { AUDIT_LOG_MAX_DAYS, auditLogRangeText, auditLogTypeName, calendarDayOf, groupModeration as M, type AuditLog, type CalendarDay } from '#lib/groups/group-moderation.svelte.js';
+	import { AUDIT_LOG_MAX_DAYS, auditLogActors, auditLogRangeText, auditLogTypeName, calendarDayOf, groupModeration as M, type AuditLog, type CalendarDay } from '#lib/groups/group-moderation.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 
 	// The original's GroupModerationLogsTab: the type filter applies on refresh, the date range and
-	// the user filter (set by a row's Group History) reload at once, and the search narrows the
-	// loaded entries by description.
+	// the user filter (set by a row's Group History) and the moderator filter reload at once, and the
+	// search narrows the loaded entries by description. The moderator choices are the actors in the
+	// loaded rows, as the original's, so they cost no request.
 	let { onexport }: { onexport: () => void } = $props();
 
 	const todayDate = today(getLocalTimeZone());
@@ -54,6 +59,7 @@
 		M.clearLogsDateRange();
 	}
 
+	const actors = $derived(auditLogActors(M.logs));
 	const typeOptions = $derived(M.auditLogTypes.map((type) => ({ value: type, label: auditLogTypeName(type) })));
 	const shown = $derived.by(() => {
 		const q = M.logsSearch.trim().toLowerCase();
@@ -92,6 +98,15 @@
 	</span>
 {/snippet}
 
+{#snippet rowMenu(row: AuditLog)}
+	<ContextMenu.Content>
+		<ContextMenu.Item disabled={!row.actorId} onSelect={() => row.actorId && M.setLogsActor(row.actorId, row.actorDisplayName ?? row.actorId)}>
+			<UserSearch class="size-4" />
+			{m.dialog_group_member_moderation_show_moderator_actions()}
+		</ContextMenu.Item>
+	</ContextMenu.Content>
+{/snippet}
+
 {#snippet dataCell(row: AuditLog)}
 	<span>{hasData(row.data) ? JSON.stringify(row.data) : ''}</span>
 {/snippet}
@@ -124,6 +139,23 @@
 				</div>
 			</Popover.Content>
 		</Popover.Root>
+		{#if !M.logsActorIds.length}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger disabled={M.loading || !actors.length}>
+					{#snippet child({ props })}
+						<Button {...props} size="sm" variant="outline" class="h-8 shrink-0" disabled={M.loading || !actors.length}>
+							{m.dialog_group_member_moderation_moderator()}
+							<ArrowDown />
+						</Button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content>
+					{#each actors as actor (actor.actorId)}
+						<DropdownMenu.Item onSelect={() => M.setLogsActor(actor.actorId, actor.actorDisplayName)}>{actor.actorDisplayName}</DropdownMenu.Item>
+					{/each}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+		{/if}
 		{#if M.logsTargetIds.length}
 			<Badge variant="secondary" class="h-8 shrink-0 gap-1">
 				{M.logsTargetDisplayName}
@@ -132,8 +164,16 @@
 				</button>
 			</Badge>
 		{/if}
+		{#if M.logsActorIds.length}
+			<Badge variant="secondary" class="h-8 shrink-0 gap-1">
+				{m.dialog_group_member_moderation_moderator_filter({ name: M.logsActorDisplayName })}
+				<button type="button" class="cursor-pointer disabled:cursor-not-allowed" disabled={M.loading} aria-label={m.dialog_group_member_moderation_clear_moderator_filter()} onclick={() => M.clearLogsActor()}>
+					<X class="size-3" />
+				</button>
+			</Badge>
+		{/if}
 		<ClearableInput bind:value={M.logsSearch} class="flex-1" placeholder={m.view_favorite_worlds_search()} />
 		<Button size="sm" variant="outline" onclick={onexport}>{m.dialog_group_member_moderation_export_logs()}</Button>
 	</div>
-	<DataTable rows={shown} {columns} loading={M.loading} persistKey="group-moderation:logs" pageSize={15} rowKey={(row) => String(row.id ?? `${row.created_at ?? ''}:${row.eventType ?? ''}`)} />
+	<DataTable rows={shown} {columns} loading={M.loading} persistKey="group-moderation:logs" pageSize={15} rowKey={(row) => String(row.id ?? `${row.created_at ?? ''}:${row.eventType ?? ''}`)} {rowMenu} />
 </div>

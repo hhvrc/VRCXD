@@ -79,6 +79,31 @@ public sealed class FriendRegressions
         await Assert.That(names["usr_qs_oldfriend"]).IsEqualTo("Old Friend");
     }
 
+    // A friend removed (by VRChat's friend-delete, or by unfriending from the Friend List) stayed in
+    // the friends list, the friend log missed the unfriend and Quick Search still found them, unless
+    // their user dialog was open. The server has no dialog to wait for: both ways end the friendship
+    // at once everywhere.
+    [Test, Issue(1972), Pr(1973)]
+    public async Task Issue_1972_a_removed_friend_leaves_the_friends_list_and_quick_search_and_is_logged()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var dave = app.Vrchat.Friend("usr_dave", "Dave");
+        app.Vrchat.Friend("usr_erin", "Erin");
+        app.Vrchat.Friend("usr_kept", "Kept");
+        await app.LoginAsync();
+
+        await app.Pipeline.FriendDeleteAsync(dave);
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.DeleteAsync(app.AccountPath("friends/usr_erin")), "unfriend");
+
+        app.Vrchat.AssertCalled("DELETE", "auth/user/friends/usr_erin");
+        var friends = await app.GetJsonAsync(app.AccountPath("friends"));
+        await Assert.That(friends.EnumerateArray().Select(f => f.GetProperty("userId").GetString()!)).IsEquivalentTo(["usr_kept"]);
+        var index = await app.GetJsonAsync(app.AccountPath("quick-search"));
+        await Assert.That(index.GetProperty("friends").EnumerateArray().Select(f => f.GetProperty("id").GetString()!)).IsEquivalentTo(["usr_kept"]);
+        var unfriended = (await FriendLogAsync(app)).Where(e => e.GetProperty("type").GetString() == "Unfriend").Select(e => e.GetProperty("userId").GetString()!);
+        await Assert.That(unfriended).IsEquivalentTo(["usr_dave", "usr_erin"]);
+    }
+
     // Friend requests did not appear in the Friend Log. The original logs the ones the account
     // sends (and withdraws) through VRCX; so does the server.
     [Test, Issue(1046)]

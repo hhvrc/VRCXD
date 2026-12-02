@@ -564,6 +564,9 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
                 }
             case ["groups", var id, "roles"] when _groups.ContainsKey(id):
                 return Ok(new JsonArray());
+            case ["groups", var id, "instances"] when _groups.ContainsKey(id):
+                // The moderation list, a bare array as VRChat sends it.
+                return Ok(new JsonArray());
             case ["instances", var location]:
                 {
                     var key = VrchatLocation.Parse(location).InstanceLocation;

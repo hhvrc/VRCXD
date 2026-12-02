@@ -152,6 +152,19 @@ export function auditLogRangeText(
 	return `${text(start)} \u2013 ${text(end)}`;
 }
 
+/**
+ * The Moderator filter's choices, as the original's GroupModerationLogsTab lists them: each actor in
+ * the loaded rows once, in the order they first appear. No request is made for it, so the other
+ * filters narrow it.
+ */
+export function auditLogActors(rows: readonly AuditLog[]): { actorId: string; actorDisplayName: string }[] {
+	const byId = new Map<string, { actorId: string; actorDisplayName: string }>();
+	for (const row of rows) {
+		if (row?.actorId && !byId.has(row.actorId)) byId.set(row.actorId, { actorId: row.actorId, actorDisplayName: row.actorDisplayName ?? row.actorId });
+	}
+	return [...byId.values()];
+}
+
 /** The name the row menu passes on: the member's user, as the original's GroupModerationRowMenu. */
 export function memberDisplayName(member: ModMember): string {
 	return member.user?.displayName ?? '';
@@ -180,6 +193,8 @@ class GroupModeration {
 	loadInvitesOnOpen = false;
 	/** The invite sub-tab to open on once the group's permissions are known. */
 	inviteTabOnOpen = '';
+	/** The user whose Group History to show once the group's permissions are known, as the original's openWithHistoryUser. */
+	historyUserOnOpen: { id: string; displayName: string } | null = null;
 
 	selected = new SvelteMap<string, ModMember>();
 	bans = $state<ModMember[]>([]);
@@ -196,6 +211,8 @@ class GroupModeration {
 	logsEndDate = $state('');
 	logsTargetIds = $state<string[]>([]);
 	logsTargetDisplayName = $state('');
+	logsActorIds = $state<string[]>([]);
+	logsActorDisplayName = $state('');
 
 	loading = $state(false);
 	memberFilter = $state<MemberFilter>(FILTER_EVERYONE);
@@ -277,6 +294,8 @@ class GroupModeration {
 		this.logsEndDate = '';
 		this.logsTargetIds = [];
 		this.logsTargetDisplayName = '';
+		this.logsActorIds = [];
+		this.logsActorDisplayName = '';
 		this.#logsRequest++;
 		// Another group may not let this account see invites; Members is the tab every group has.
 		if (this.activeTab === 'invites') this.activeTab = 'members';
@@ -305,6 +324,10 @@ class GroupModeration {
 			this.inviteTabOnOpen = '';
 			if (this.loadInvitesOnOpen && this.activeTab === 'invites') void this.getAllGroupInvitesAndJoinRequests(groupId);
 			this.loadInvitesOnOpen = false;
+			// Group History from Moderate Group, which needs the audit view permission the group just told.
+			const historyUser = this.historyUserOnOpen;
+			this.historyUserOnOpen = null;
+			if (historyUser && this.can('group-audit-view')) void this.showHistory(historyUser.id, historyUser.displayName);
 			userDialog.setLabel(groupId, details.group.name || groupId);
 			if (this.can('group-audit-view')) {
 				const types = await api.get<string[]>(this.#path('/audit-log-types'));
@@ -409,6 +432,7 @@ class GroupModeration {
 		const startDate = this.logsStartDate;
 		const endDate = this.logsEndDate;
 		const targetIds = this.logsTargetIds;
+		const actorIds = this.logsActorIds;
 		this.logs = [];
 		const fetched: AuditLog[] = [];
 		let offset = 0;
@@ -421,7 +445,8 @@ class GroupModeration {
 					eventTypes: eventTypes.length ? eventTypes.join(',') : undefined,
 					startDate: startDate || undefined,
 					endDate: endDate || undefined,
-					targetIds: targetIds.length ? targetIds.join(',') : undefined
+					targetIds: targetIds.length ? targetIds.join(',') : undefined,
+					actorIds: actorIds.length ? actorIds.join(',') : undefined
 				});
 				// A newer load (another filter, say) or a reset replaced this one.
 				if (request !== this.#logsRequest) return;
@@ -458,6 +483,19 @@ class GroupModeration {
 		return this.getAllGroupLogs();
 	}
 
+	/** The Moderator filter and the row menu's Show Moderator Actions: only what this moderator did. */
+	setLogsActor(actorId: string, displayName: string) {
+		this.logsActorIds = [actorId];
+		this.logsActorDisplayName = displayName;
+		return this.getAllGroupLogs();
+	}
+
+	clearLogsActor() {
+		this.logsActorIds = [];
+		this.logsActorDisplayName = '';
+		return this.getAllGroupLogs();
+	}
+
 	/**
 	 * The row menu's Group History, the original's handleShowHistory: the Logs tab, narrowed to what
 	 * was done to this user, over as far back as the audit log reaches.
@@ -466,6 +504,8 @@ class GroupModeration {
 		this.activeTab = 'logs';
 		this.logsTargetIds = [userId];
 		this.logsTargetDisplayName = displayName;
+		this.logsActorIds = [];
+		this.logsActorDisplayName = '';
 		const range = auditLogHistoryRange();
 		this.logsStartDate = range.startDate;
 		this.logsEndDate = range.endDate;
@@ -659,9 +699,11 @@ export const groupModeration = new GroupModeration();
  * The original's showGroupMemberModerationDialog: opens the tool in the main pop-up, starting over
  * unless the pop-up already had this group's tool, and selects the user it was opened for.
  * `inviteTab` ('sent', 'join' or 'blocked') opens it on that part of the Invites tab and loads the
- * lists, which is how the Tools count and a join request notification come in.
+ * lists, which is how the Tools count and a join request notification come in. `historyUser` opens
+ * it on that user's Group History, as Moderate Group's Group History does, when the account may
+ * view the audit log.
  */
-export function showGroupMemberModeration(groupId: string, userId = '', inviteTab = '') {
+export function showGroupMemberModeration(groupId: string, userId = '', inviteTab = '', historyUser: { id: string; displayName: string } | null = null) {
 	if (!groupId) return;
 	const M = groupModeration;
 	// The original keeps the selection across groups; a selection made for another group is dropped
@@ -675,6 +717,7 @@ export function showGroupMemberModeration(groupId: string, userId = '', inviteTa
 	M.inviteTabOnOpen = inviteTab || (M.id === groupId && M.activeTab === 'invites' ? M.activeInviteTab : '');
 	M.id = groupId;
 	M.openWithUserId = userId;
+	M.historyUserOnOpen = historyUser;
 	// Only an explicit invite open loads the lists; coming back keeps the rows there were.
 	M.loadInvitesOnOpen = Boolean(inviteTab);
 	if (M.activeTab === 'invites') M.activeTab = 'members';

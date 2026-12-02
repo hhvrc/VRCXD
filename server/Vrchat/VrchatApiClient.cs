@@ -574,17 +574,18 @@ public sealed class VrchatApiClient : IDisposable
         await GetRequiredAsync<List<string>>($"groups/{Escape(groupId)}/auditLogTypes", ct);
 
     /// <summary>
-    /// GET groups/{id}/auditLogs. eventTypes and targetIds are comma separated lists and the dates ISO
-    /// 8601 moments, as the original's getGroupLogs sends them; a filter left out is not sent.
+    /// GET groups/{id}/auditLogs. eventTypes, targetIds and actorIds are comma separated lists and the
+    /// dates ISO 8601 moments, as the original's getGroupLogs sends them; a filter left out is not sent.
     /// </summary>
-    public Task<GroupAuditLogPage> GetGroupAuditLogsAsync(string groupId, int n, int offset, string? eventTypes, string? startDate = null, string? endDate = null, string? targetIds = null, CancellationToken ct = default) =>
+    public Task<GroupAuditLogPage> GetGroupAuditLogsAsync(string groupId, int n, int offset, string? eventTypes, string? startDate = null, string? endDate = null, string? targetIds = null, string? actorIds = null, CancellationToken ct = default) =>
         GetRequiredAsync<GroupAuditLogPage>($"groups/{Escape(groupId)}/auditLogs" + QueryString([
             new("n", n.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new("offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new("eventTypes", string.IsNullOrEmpty(eventTypes) ? null : eventTypes),
             new("startDate", string.IsNullOrEmpty(startDate) ? null : startDate),
             new("endDate", string.IsNullOrEmpty(endDate) ? null : endDate),
-            new("targetIds", string.IsNullOrEmpty(targetIds) ? null : targetIds)]), ct);
+            new("targetIds", string.IsNullOrEmpty(targetIds) ? null : targetIds),
+            new("actorIds", string.IsNullOrEmpty(actorIds) ? null : actorIds)]), ct);
 
     /// <summary>
     /// GET worlds - a user's public worlds, or all of them for the account itself. The parameters are
@@ -982,6 +983,14 @@ public sealed class VrchatApiClient : IDisposable
     /// <summary>GET users/{id}/instances/groups/{groupId}, kept as VRChat sends it.</summary>
     public Task<JsonElement> GetGroupInstancesAsync(string userId, string groupId, CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>($"users/{Escape(userId)}/instances/groups/{Escape(groupId)}", ct);
+
+    /// <summary>
+    /// GET groups/{id}/instances, the moderation endpoint: every open instance of the group, as an
+    /// array, kept as VRChat sends it. The original's getGroupModerationInstances, which it asks
+    /// instead of the account's own list when it holds group-instance-manage.
+    /// </summary>
+    public Task<JsonElement> GetGroupModerationInstancesAsync(string groupId, CancellationToken ct = default) =>
+        GetRequiredAsync<JsonElement>($"groups/{Escape(groupId)}/instances", ct);
 
     /// <summary>POST groups/{groupId}/invites - invite a user to a group.</summary>
     public Task SendGroupInviteAsync(string groupId, string userId, CancellationToken ct = default) =>

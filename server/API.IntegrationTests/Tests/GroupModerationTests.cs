@@ -171,6 +171,21 @@ public sealed class GroupModerationTests
         await Assert.That(app.Vrchat.AssertCalled("GET", $"groups/{Group}/auditLogs").Query).IsEqualTo("?n=100&offset=0");
     }
 
+    // The Logs tab could not show what one moderator did. The moderators picked reach VRChat as
+    // actorIds, beside the other filters, as the original's getGroupLogs sends them.
+    [Test, Regressions.Issue(1965), Regressions.Pr(1967)]
+    public async Task Issue_1965_Logs_send_the_moderators_as_actorIds()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json($"groups/{Group}/auditLogs", """{"results":[{"id":"gaud_1","actorId":"usr_mod","actorDisplayName":"Mod","targetId":"usr_target","eventType":"group.member.ban"}],"hasNext":false}""");
+        await app.LoginAsync();
+
+        var logs = await app.GetJsonAsync(app.AccountPath($"groups/{Group}/audit-logs?n=100&offset=0&targetIds={Target}&actorIds=usr_mod"));
+
+        await Assert.That(app.Vrchat.AssertCalled("GET", $"groups/{Group}/auditLogs").Query).IsEqualTo($"?n=100&offset=0&targetIds={Target}&actorIds=usr_mod");
+        await Assert.That(logs.GetProperty("results")[0].GetProperty("actorId").GetString()).IsEqualTo("usr_mod");
+    }
+
     // The Logs tab had no date range and no way to see one user's history: every load paged through
     // the whole audit log. The range and the target users must reach VRChat as the original sends them.
     [Test, Regressions.Pr(1963)]

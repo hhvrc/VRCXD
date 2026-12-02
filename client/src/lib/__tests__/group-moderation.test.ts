@@ -12,6 +12,7 @@ vi.mock('svelte-sonner', () => ({ toast }));
 
 import {
 	AUDIT_LOG_MAX_DAYS,
+	auditLogActors,
 	auditLogDateRange,
 	auditLogHistoryRange,
 	auditLogMinDay,
@@ -55,6 +56,7 @@ beforeEach(() => {
 	M.activeTab = 'members';
 	M.activeInviteTab = 'sent';
 	M.inviteTabOnOpen = '';
+	M.historyUserOnOpen = null;
 	M.loadInvitesOnOpen = false;
 	M.groupRef = { id: 'grp_1', name: '' };
 	M.reset();
@@ -780,5 +782,88 @@ describe('pausing the moderation member load', () => {
 		expect(offsets()).toEqual([0, 100, 0]);
 		M.stopLoadAllGroupMembers();
 		await again;
+	});
+});
+
+describe('upstream #1965 moderator filter on the audit logs', () => {
+	test('the chosen moderator is sent as actorIds with the other filters', async () => {
+		answer({ [`${base}/audit-logs`]: noLogs });
+		M.logsTargetIds = [ALICE];
+		await M.setLogsActor(BOB, 'Bob');
+		expect([M.logsActorIds, M.logsActorDisplayName]).toEqual([[BOB], 'Bob']);
+		expect(get.mock.calls[0][1]).toMatchObject({ targetIds: ALICE, actorIds: BOB });
+	});
+
+	test('clearing the moderator keeps the other filters and loads again', async () => {
+		answer({ [`${base}/audit-logs`]: noLogs });
+		M.logsTargetIds = [ALICE];
+		M.logsActorIds = [BOB];
+		M.logsActorDisplayName = 'Bob';
+		await M.clearLogsActor();
+		expect([M.logsActorIds, M.logsActorDisplayName]).toEqual([[], '']);
+		expect(get.mock.calls[0][1]).toMatchObject({ targetIds: ALICE, actorIds: undefined });
+	});
+
+	test('the choices are the actors in the loaded rows, each once, in the order they appear', () => {
+		expect(
+			auditLogActors([
+				{ id: 'log_1', actorId: BOB, actorDisplayName: 'Bob' },
+				{ id: 'log_2', actorId: null },
+				{ id: 'log_3', actorId: ALICE, actorDisplayName: 'Alice' },
+				{ id: 'log_4', actorId: BOB, actorDisplayName: 'Bob again' }
+			])
+		).toEqual([
+			{ actorId: BOB, actorDisplayName: 'Bob' },
+			{ actorId: ALICE, actorDisplayName: 'Alice' }
+		]);
+	});
+
+	test("a row's Group History drops the moderator filter, as the original", async () => {
+		answer({ [`${base}/audit-logs`]: noLogs });
+		M.logsActorIds = [BOB];
+		M.logsActorDisplayName = 'Bob';
+		await M.showHistory(ALICE, 'Alice');
+		expect([M.logsActorIds, M.logsActorDisplayName]).toEqual([[], '']);
+		expect(get.mock.calls[0][1].actorIds).toBeUndefined();
+	});
+
+	test('switching group clears the moderator filter', () => {
+		M.logsActorIds = [BOB];
+		M.logsActorDisplayName = 'Bob';
+		M.reset();
+		expect([M.logsActorIds, M.logsActorDisplayName]).toEqual([[], '']);
+	});
+});
+
+describe('upstream #1966 group history from Moderate Group', () => {
+	const routes = (permissions: string[]) => ({
+		[`${base}/details`]: () => details(permissions),
+		[`${base}/audit-log-types`]: () => [],
+		[`${base}/audit-logs`]: () => ({ results: [{ id: 'log_1', targetId: ALICE }], hasNext: false })
+	});
+
+	test('opens on the Logs tab filtered to the user once the audit view permission is known', async () => {
+		answer(routes(['group-audit-view']));
+		M.visible = false;
+		showGroupMemberModeration('grp_1', '', '', { id: ALICE, displayName: 'Alice' });
+		expect(M.activeTab).toBe('members');
+		await M.loadGroup();
+		expect(M.activeTab).toBe('logs');
+		expect([M.logsTargetIds, M.logsTargetDisplayName]).toEqual([[ALICE], 'Alice']);
+		await vi.waitFor(() => expect(M.logs.map((l) => l.id)).toEqual(['log_1']));
+		expect(get.mock.calls.find((c) => c[0] === `${base}/audit-logs`)?.[1].targetIds).toBe(ALICE);
+		expect(M.historyUserOnOpen).toBeNull();
+		// Group History selects nobody, unlike Moderation Tools.
+		expect(M.openWithUserId).toBe('');
+	});
+
+	test('without the audit view permission it stays on Members and reads no logs', async () => {
+		answer(routes(['group-bans-manage']));
+		M.visible = false;
+		showGroupMemberModeration('grp_1', '', '', { id: ALICE, displayName: 'Alice' });
+		await M.loadGroup();
+		expect(M.activeTab).toBe('members');
+		expect(get.mock.calls.some((c) => c[0] === `${base}/audit-logs`)).toBe(false);
+		expect(M.historyUserOnOpen).toBeNull();
 	});
 });
