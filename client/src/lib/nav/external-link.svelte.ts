@@ -30,3 +30,14 @@ class ExternalLink {
 export const externalLink = new ExternalLink();
 
 export const openExternalLink = (link: string) => externalLink.open(link);
+
+/**
+ * The click handler of a link shown inside a table row, as the bio link icons of the original's
+ * Friend List and Player List columns: the row behind it is not clicked, and the link goes
+ * through openExternalLink instead of the browser following it.
+ */
+export const externalLinkClick = (link: string) => (event: Pick<Event, 'preventDefault' | 'stopPropagation'>) => {
+	event.preventDefault();
+	event.stopPropagation();
+	openExternalLink(link);
+};

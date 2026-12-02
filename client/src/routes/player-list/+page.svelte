@@ -14,6 +14,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+	import { externalLinkClick } from '#lib/nav/external-link.svelte.js';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc, userHref, worldHref } from '#lib/api/links.js';
 	import { formatDateFilter, getFaviconUrl, statusClass, timeToText } from '#lib/helpers/format.js';
@@ -239,10 +240,7 @@
 							type="button"
 							class="cursor-pointer"
 							aria-label={link}
-							onclick={(event) => {
-								event.stopPropagation();
-								window.open(link, '_blank', 'noopener,noreferrer');
-							}}
+							onclick={externalLinkClick(link)}
 						>
 							<img src={getFaviconUrl(link)} alt="" class="mr-1 h-4 w-4 align-middle" loading="lazy" />
 						</button>

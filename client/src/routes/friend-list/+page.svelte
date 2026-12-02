@@ -19,6 +19,7 @@
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+	import { externalLinkClick } from '#lib/nav/external-link.svelte.js';
 	import { ApiError } from '#lib/api/client.js';
 	import { loadFriendDetails, loadFriendProfile, unfriend as unfriendOnVrchat } from '#lib/people/friends-api.js';
 	import { imageSrc } from '#lib/api/links.js';
@@ -287,7 +288,7 @@
 			<Tooltip.Root>
 				<Tooltip.Trigger>
 					{#snippet child({ props })}
-						<a {...props} href={link} target="_blank" rel="noopener noreferrer" onclick={(event) => event.stopPropagation()}>
+						<a {...props} href={link} target="_blank" rel="noopener noreferrer" onclick={externalLinkClick(link)}>
 							<img src={getFaviconUrl(link)} alt="" class="mr-1 size-4 cursor-pointer align-middle" loading="lazy" />
 						</a>
 					{/snippet}

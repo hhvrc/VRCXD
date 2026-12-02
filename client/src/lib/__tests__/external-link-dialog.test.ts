@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { externalLink, vrcdnPreviewUrl } from '../nav/external-link.svelte.js';
+import { externalLink, externalLinkClick, vrcdnPreviewUrl } from '../nav/external-link.svelte.js';
 
 // The original's Open External Link dialog: another site's link is shown first and opens only on Open.
 describe('external link dialog', () => {
@@ -30,6 +30,20 @@ describe('external link dialog', () => {
 		externalLink.open('rtspt://stream.vrcdn.live/live/abc');
 		externalLink.confirm();
 		expect(open).toHaveBeenCalledWith('https://panel.vrcdn.live/preview/abc', '_blank', 'noopener,noreferrer');
+	});
+
+	// The Friend List's and Player List's bio link icons opened the site at once.
+	test('a link clicked in a table row asks first, and neither follows the link nor clicks the row', () => {
+		const open = vi.fn();
+		vi.stubGlobal('window', { open });
+		externalLink.link = undefined;
+		const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
+		externalLinkClick('https://example.com/bio')(event);
+		expect(event.preventDefault).toHaveBeenCalledOnce();
+		expect(event.stopPropagation).toHaveBeenCalledOnce();
+		expect(externalLink.link).toBe('https://example.com/bio');
+		expect(open).not.toHaveBeenCalled();
+		externalLink.link = undefined;
 	});
 
 	test('an empty link shows nothing', () => {
