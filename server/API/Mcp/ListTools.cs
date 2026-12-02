@@ -28,11 +28,11 @@ public sealed class ListTools(McpAccountResolver accounts, NotificationQueries n
         notification that arrived since may be missing.
         """)]
     public async Task<McpPage<McpNotification>> GetNotifications(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only this VRChat notification type, e.g. friendRequest, invite, requestInvite.")] string? type = null,
         [Description("Include notifications that were answered or dismissed.")] bool includeHidden = false,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
@@ -52,9 +52,9 @@ public sealed class ListTools(McpAccountResolver accounts, NotificationQueries n
         """)]
     public async Task<McpFavorites> GetFavorites(
         [Description("friend, world or avatar.")] string type,
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Account)] string? account = null,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var kind = (type ?? "").Trim().ToLowerInvariant() switch
@@ -78,10 +78,10 @@ public sealed class ListTools(McpAccountResolver accounts, NotificationQueries n
         block, mute, hideAvatar, showAvatar, interactOff and so on, by target name.
         """)]
     public async Task<McpPage<McpModeration>> GetModerations(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only this moderation type, e.g. block or mute.")] string? type = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);

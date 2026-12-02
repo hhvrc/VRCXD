@@ -48,13 +48,13 @@ public sealed class FeedTools(McpAccountResolver accounts, McpUserResolver resol
         paging through this.
         """)]
     public async Task<McpFeedPage> SearchFeed(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only these types, comma separated: GPS, Online, Offline, Status, Bio, Avatar. Default all.")] string? types = null,
         [Description("Text to search for (case-insensitive), or a wrld_/grp_ id.")] string? search = null,
         [Description("Only the account's favorite friends.")] bool favoritesOnly = false,
         [Description("Only rows at or after this instant (ISO 8601).")] DateTimeOffset? from = null,
         [Description("Only rows at or before this instant (ISO 8601).")] DateTimeOffset? to = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
         [Description("Rows to skip, from a previous result's nextOffset. Prefer cursor: every page by offset re-reads the pages before it.")] int offset = 0,
         [Description("Only this friend's rows. " + McpArgs.User)] string? user = null,
         [Description(McpArgs.TimeWindow)] string? timeWindow = null,
@@ -114,7 +114,7 @@ public sealed class FeedTools(McpAccountResolver accounts, McpUserResolver resol
         the server observed while it was running.
         """)]
     public async Task<McpHotWorlds> GetHotWorlds(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("How many days back to look, 1-365 (default 30).")] int days = 30,
         [Description("Worlds to return, 1-200 (default 20).")] int limit = 20,
         [Description("The period instead of days, when it ends now: 7d, 30d, 2w, today, this week, this month, this year. Calendar periods follow utcOffsetMinutes.")] string? timeWindow = null,

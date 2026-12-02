@@ -86,7 +86,7 @@ public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resol
         """)]
     public async Task<McpUser> GetUser(
         [Description(McpArgs.User)] string userId,
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
@@ -124,7 +124,7 @@ public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resol
         [Description(McpArgs.User)] string userId,
         [Description("Only these kinds, comma separated: displayName, trust, status, bio, avatar, presence, visit. Default all.")] string? kinds = null,
         [Description("Only changes before this instant (ISO 8601), from a previous result's nextBefore.")] DateTimeOffset? before = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
         [Description("Only needed when userId is a name: the logged-in account (usr_ id or display name) whose friends and game log tell people with one name apart; optional when only one account exists.")] string? account = null,
         CancellationToken cancellationToken = default)
     {

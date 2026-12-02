@@ -33,10 +33,10 @@ public sealed class FriendTools(McpAccountResolver accounts, McpUserResolver res
         friends are not offline in all.
         """)]
     public async Task<McpPage<McpOnlineFriend>> GetOnlineFriends(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Also list friends who are only active (website or app), not in the game. Default true.")] bool includeActive = true,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
@@ -59,11 +59,11 @@ public sealed class FriendTools(McpAccountResolver accounts, McpUserResolver res
         first sync have no Friend row, and an unfriend is noticed at the next friend sync.
         """)]
     public async Task<McpPage<McpFriendLogRow>> GetFriendLog(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only rows about this usr_ id.")] string? userId = null,
         [Description("Only these types, comma separated: Friend, Unfriend, FriendRequest, CancelFriendRequest, DisplayName, TrustLevel.")] string? types = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
@@ -88,9 +88,9 @@ public sealed class FriendTools(McpAccountResolver accounts, McpUserResolver res
         """)]
     public async Task<McpMutualFriends> GetMutualFriends(
         [Description("The friend. " + McpArgs.User)] string userId,
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Account)] string? account = null,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);

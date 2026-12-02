@@ -33,6 +33,8 @@ public sealed record McpAggregate<T>(
 public static class McpArgs
 {
     public const string Account = "usr_ id or display name of the logged-in account; optional when only one account exists.";
+    public const string Limit = "Rows to return, 1-200 (default 50).";
+    public const string Offset = "Rows to skip, from a previous result's nextOffset.";
     public const string TimeWindow = "The period, instead of from/to: 7d, 30d, 24h, 2w, 6m, today, yesterday, this week, last week, this month, last month, this year, last year, 2026, 2026-10, 2026-10-05, or all. Calendar periods follow utcOffsetMinutes.";
     public const string From = "Start of the period as an instant (ISO 8601), instead of timeWindow.";
     public const string To = "End of the period as an instant (ISO 8601); now when only `from` is given.";

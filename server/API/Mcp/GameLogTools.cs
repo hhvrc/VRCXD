@@ -45,11 +45,11 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         the account did not play.
         """)]
     public async Task<McpPage<McpGameLogRow>> GetGameLog(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only these types, comma separated: Location, OnPlayerJoined, OnPlayerLeft, VideoPlay, PortalSpawn, Event, External, StringLoad, ImageLoad. Default all.")] string? types = null,
         [Description("Text to search for (case-insensitive).")] string? search = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
@@ -75,7 +75,7 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         use get_copresence_summary or get_my_activity instead of adding these up.
         """)]
     public async Task<McpGameSessions> GetGameSessions(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only sessions that started at or after this instant (ISO 8601).")] DateTimeOffset? from = null,
         [Description("Only sessions that started at or before this instant (ISO 8601).")] DateTimeOffset? to = null,
         [Description("Continue after this session, from a previous result's nextBeforeSessionId.")] long? beforeSessionId = null,
@@ -113,7 +113,7 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         whether the account blocked or muted them.
         """)]
     public async Task<McpCurrentInstance> GetCurrentInstance(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Players to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
         [Description("Players to skip, from a previous result's nextOffset.")] int offset = 0,
         CancellationToken cancellationToken = default)
@@ -139,9 +139,9 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         [Description("usr_ id of a user.")] string? userId = null,
         [Description("wrld_ id of a world.")] string? worldId = null,
         [Description("grp_ id of a group.")] string? groupId = null,
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Account)] string? account = null,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         if (new[] { userId, worldId, groupId }.Count(v => !string.IsNullOrWhiteSpace(v)) != 1)
@@ -165,9 +165,9 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         """)]
     public async Task<McpPage<McpPreviousPlayer>> GetInstancePlayers(
         [Description("The instance's full location tag.")] string location,
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Account)] string? account = null,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var tag = McpLocations.RequireId(location, "wrld_", "location", "Pass a full location tag from get_game_sessions or get_previous_instances.");
