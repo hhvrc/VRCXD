@@ -192,6 +192,43 @@ public sealed class QueryCountTests
 
     private const int MaxGameLogBatchTrips = 12;
 
+    // Events, portals, stickers and avatar changes have no natural key: a resent batch is told
+    // apart by counting the rows stored at the same time, which is read once for the batch's time
+    // span, not once per line.
+    [Test]
+    public async Task A_game_log_batch_of_40_events_and_spawns_takes_a_bounded_number_of_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-spawn-queries");
+        const string here = "wrld_q0:902~region(eu)";
+        var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds());
+        await pc.SendLogAsync(GameLog.Location(here, "World 0").At(start), GameLog.AvatarChange("Changer", "Avatar start").At(start));
+        var lines = new List<LogEntry>();
+        for (var i = 0; i < 10; i++)
+        {
+            var at = start.AddSeconds(1 + i);
+            lines.Add(GameLog.Event($"Event {i}").At(at));
+            lines.Add(GameLog.PortalSpawn().At(at));
+            lines.Add(GameLog.StickerSpawn("usr_qsticker", "Sticky", $"inv_00000000-0000-0000-0000-{i:D12}").At(at));
+            lines.Add(GameLog.AvatarChange("Changer", $"Avatar {i}").At(at));
+        }
+
+        var trips = await app.Sql.CountAsync(() => pc.SendLogAsync(lines.ToArray()));
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxGameLogSpawnBatchTrips).Because(app.Sql.Describe());
+
+        // The same batch again is a resend: it is checked against the rows read up front and stores nothing.
+        var again = await app.Sql.CountAsync(() => pc.SendLogAsync(lines.ToArray()));
+        await Assert.That(again).IsLessThanOrEqualTo(MaxGameLogSpawnBatchTrips).Because(app.Sql.Describe());
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.GameLogEvents.CountAsync(e => e.InstanceLocation == here && e.Kind == "Event")).IsEqualTo(10);
+        await Assert.That(await db.GameLogEvents.CountAsync(e => e.InstanceLocation == here && e.Kind == "AvatarChange")).IsEqualTo(10);
+        await Assert.That(await db.PortalSpawns.CountAsync(p => p.InstanceLocation == here)).IsEqualTo(10);
+        await Assert.That(await db.StickerSpawns.CountAsync(s => s.InstanceLocation == here)).IsEqualTo(10);
+    }
+
+    private const int MaxGameLogSpawnBatchTrips = 12;
+
     // The notification router decides every join of a burst, for the PC's toast, its wrist feed and
     // the webhook, from what it reads once for the whole batch: friends, favorites, moderations,
     // the users and the instance are each one statement, however many players came in.

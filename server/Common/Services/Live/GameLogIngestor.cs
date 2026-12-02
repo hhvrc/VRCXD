@@ -184,16 +184,22 @@ public sealed class GameLogIngestor(
     /// </summary>
     private sealed class Repeats
     {
-        private readonly Dictionary<(string, DateTimeOffset, string?, string?), int> _seen = [];
+        private readonly Dictionary<RowKey, int> _seen = [];
 
-        public int Next(string table, DateTimeOffset at, string? instance, string? content)
+        public int Next(RowKey key)
         {
-            var key = (table, at, instance, content);
             var n = _seen.GetValueOrDefault(key) + 1;
             _seen[key] = n;
             return n;
         }
     }
+
+    /// <summary>
+    /// What makes two rows without a natural key the same row: the table (also the live event's kind),
+    /// the time, the instance and up to two values of the row (an event's text; an avatar change's
+    /// player and avatar; a sticker's player and inventory id).
+    /// </summary>
+    private readonly record struct RowKey(string Table, DateTimeOffset At, string? Instance, string? First = null, string? Second = null);
 
     /// <summary>
     /// An error that may not happen on a second try: the database unreachable, restarting or timing out.
@@ -288,6 +294,8 @@ public sealed class GameLogIngestor(
         private DateTimeOffset _from = DateTimeOffset.MaxValue;
         private DateTimeOffset _to = DateTimeOffset.MinValue;
         private Dictionary<string, string?> _byName = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _storedTables = new(StringComparer.Ordinal);
+        private readonly Dictionary<RowKey, int> _stored = [];
         private readonly Dictionary<string, Dictionary<string, string>> _namesInInstance = new(StringComparer.Ordinal);
 
         /// <summary>Every open game-log stay of this user is tracked by the context.</summary>
@@ -297,6 +305,16 @@ public sealed class GameLogIngestor(
         public bool JoinsLoaded(string userId, DateTimeOffset at) =>
             // A time finer than Postgres keeps (microseconds) compares differently there; ask it.
             _visitsOf.Contains(userId) && at >= _from && at <= _to && at.UtcTicks % 10 == 0;
+
+        /// <summary>
+        /// How many rows like this one are stored already, from the rows of the batch's time span read
+        /// up front; null when they were not read, so the caller asks the database.
+        /// </summary>
+        public int? StoredCount(RowKey key) =>
+            // A time finer than Postgres keeps (microseconds) compares differently there; ask it.
+            _storedTables.Contains(key.Table) && key.At >= _from && key.At <= _to && key.At.UtcTicks % 10 == 0
+                ? _stored.GetValueOrDefault(key)
+                : null;
 
         /// <summary>The newest stored user with this name, when the batch named them; false when it did not.</summary>
         public bool TryGetByName(string name, out string? userId) => _byName.TryGetValue(name, out userId);
@@ -340,13 +358,13 @@ public sealed class GameLogIngestor(
                 }
             }
 
+            // Postgres keeps microseconds: widen the span so a time it rounds still falls inside.
+            var (from, to) = lookups._from <= lookups._to
+                ? (lookups._from.AddTicks(-10), lookups._to.AddTicks(10))
+                : (DateTimeOffset.MaxValue, DateTimeOffset.MinValue);
             if (ids.Count > 0)
             {
                 await VrchatStore.PreloadUsersAsync(db, ids, ct);
-                // Postgres keeps microseconds: widen the span so a time it rounds still falls inside.
-                var (from, to) = lookups._from <= lookups._to
-                    ? (lookups._from.AddTicks(-10), lookups._to.AddTicks(10))
-                    : (DateTimeOffset.MaxValue, DateTimeOffset.MinValue);
                 var list = ids.ToList();
                 await db.InstanceVisits
                     .Where(v => list.Contains(v.UserId) && v.Source == VisitSource.GameLog && (v.LeftAt == null || (v.JoinedAt >= from && v.JoinedAt <= to)))
@@ -360,7 +378,40 @@ public sealed class GameLogIngestor(
                     .Select(u => new { u.Id, u.DisplayName, u.UpdatedAt }).ToListAsync(ct);
                 lookups._byName = names.ToDictionary(n => n, n => rows.Where(r => r.DisplayName == n).MaxBy(r => r.UpdatedAt)?.Id, StringComparer.Ordinal);
             }
+            if (from <= to) await lookups.LoadStoredAsync(db, entries, from, to, ct);
             return lookups;
+        }
+
+        /// <summary>
+        /// The events, avatar changes, portals and stickers stored within the batch's time span, for the
+        /// resend check of the lines of those kinds: one read per table, not one per line.
+        /// </summary>
+        private async Task LoadStoredAsync(VrcxContext db, IReadOnlyList<LogEntry> entries, DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+        {
+            var kinds = entries.Select(e => e.EntryCase).ToHashSet();
+            void Count(RowKey key) => _stored[key] = _stored.GetValueOrDefault(key) + 1;
+            if (kinds.Contains(LogEntry.EntryOneofCase.Event) || kinds.Contains(LogEntry.EntryOneofCase.AvatarChange))
+            {
+                var events = await db.GameLogEvents.AsNoTracking()
+                    .Where(e => e.At >= from && e.At <= to && (e.Kind == "Event" || e.Kind == "AvatarChange"))
+                    .Select(e => new { e.At, e.InstanceLocation, e.Kind, e.Data, e.DisplayName })
+                    .ToListAsync(ct);
+                foreach (var e in events)
+                    Count(e.Kind == "Event" ? new RowKey("event", e.At, e.InstanceLocation, e.Data) : new RowKey("avatar", e.At, e.InstanceLocation, e.DisplayName, e.Data));
+                _storedTables.UnionWith(["event", "avatar"]);
+            }
+            if (kinds.Contains(LogEntry.EntryOneofCase.PortalSpawn))
+            {
+                foreach (var p in await db.PortalSpawns.AsNoTracking().Where(p => p.At >= from && p.At <= to).Select(p => new { p.At, p.InstanceLocation }).ToListAsync(ct))
+                    Count(new RowKey("portal", p.At, p.InstanceLocation));
+                _storedTables.Add("portal");
+            }
+            if (kinds.Contains(LogEntry.EntryOneofCase.StickerSpawn))
+            {
+                foreach (var s in await db.StickerSpawns.AsNoTracking().Where(s => s.At >= from && s.At <= to).Select(s => new { s.At, s.InstanceLocation, s.UserId, s.InventoryId }).ToListAsync(ct))
+                    Count(new RowKey("sticker", s.At, s.InstanceLocation, s.UserId, s.InventoryId));
+                _storedTables.Add("sticker");
+            }
         }
 
         /// <summary>The players open in an instance by name, read once per instance per batch.</summary>
@@ -402,6 +453,17 @@ public sealed class GameLogIngestor(
         DateTimeOffset? newest = session.LastEntryAt;
         // Rows other than stays this batch adds, for one live event once they are saved.
         HashSet<string> storedKinds = [with(StringComparer.Ordinal)];
+
+        // The resend check of a row without a natural key (see Repeats): the n-th identical row of the
+        // batch is new while fewer than n are stored. The count comes from the rows read up front, or
+        // from the database for a time those cannot answer.
+        async Task<bool> NewRowAsync(RowKey key, Func<Task<int>> countStored)
+        {
+            var n = repeats.Next(key);
+            if ((lookups.StoredCount(key) ?? await countStored()) >= n) return false;
+            storedKinds.Add(key.Table);
+            return true;
+        }
 
         var currentAt = DateTimeOffset.UtcNow;
         VideoPlay? lastSpecPlay = null;
@@ -505,12 +567,9 @@ public sealed class GameLogIngestor(
                     if (!string.IsNullOrEmpty(entry.Event.Text))
                     {
                         var (instance, text) = (session.CurrentInstanceLocation, entry.Event.Text);
-                        var n = repeats.Next("event", at, instance, text);
-                        if (await db.GameLogEvents.CountAsync(e => e.At == at && e.InstanceLocation == instance && e.Kind == "Event" && e.Data == text, ct) < n)
-                        {
+                        if (await NewRowAsync(new RowKey("event", at, instance, text),
+                                () => db.GameLogEvents.CountAsync(e => e.At == at && e.InstanceLocation == instance && e.Kind == "Event" && e.Data == text, ct)))
                             db.GameLogEvents.Add(new GameLogEvent { At = at, InstanceLocation = instance, Kind = "Event", Data = text });
-                            storedKinds.Add("event");
-                        }
                         if (text.StartsWith("VideoError: ", StringComparison.Ordinal) && text.Contains("Sign in to confirm", StringComparison.Ordinal) && DateTimeOffset.UtcNow - at < TimeSpan.FromMinutes(5))
                             published.Add(LiveEvents.YouTubeBotError(session.AccountId, text));
                     }
@@ -596,12 +655,9 @@ public sealed class GameLogIngestor(
                             if (known && previous != avatar)
                             {
                                 var userId = await ResolvePlayerAsync(db, session, lookups, name, ct);
-                                var n = repeats.Next("avatar", at, instance, name + "|" + avatar);
-                                if (await db.GameLogEvents.CountAsync(e => e.At == at && e.InstanceLocation == instance && e.Kind == "AvatarChange" && e.DisplayName == name && e.Data == avatar, ct) < n)
-                                {
+                                if (await NewRowAsync(new RowKey("avatar", at, instance, name, avatar),
+                                        () => db.GameLogEvents.CountAsync(e => e.At == at && e.InstanceLocation == instance && e.Kind == "AvatarChange" && e.DisplayName == name && e.Data == avatar, ct)))
                                     db.GameLogEvents.Add(new GameLogEvent { At = at, InstanceLocation = instance, Kind = "AvatarChange", Data = avatar, UserId = userId, DisplayName = name });
-                                    storedKinds.Add("avatar");
-                                }
                             }
                         }
                         accepted++;
@@ -611,13 +667,10 @@ public sealed class GameLogIngestor(
                 case LogEntry.EntryOneofCase.PortalSpawn:
                     {
                         var instance = session.CurrentInstanceLocation;
-                        var n = repeats.Next("portal", at, instance, null);
                         // The Photon stream names the portal's owner and target, so it stores the spawn.
-                        if (!(session.PhotonLogger && session.GameRunning == true) && await db.PortalSpawns.CountAsync(p => p.At == at && p.InstanceLocation == instance, ct) < n)
-                        {
+                        if (!(session.PhotonLogger && session.GameRunning == true)
+                            && await NewRowAsync(new RowKey("portal", at, instance), () => db.PortalSpawns.CountAsync(p => p.At == at && p.InstanceLocation == instance, ct)))
                             db.PortalSpawns.Add(new PortalSpawn { At = at, InstanceLocation = instance });
-                            storedKinds.Add("portal");
-                        }
                     }
                     accepted++;
                     break;
@@ -625,21 +678,12 @@ public sealed class GameLogIngestor(
                 case LogEntry.EntryOneofCase.StickerSpawn:
                     if (!string.IsNullOrEmpty(entry.StickerSpawn.InventoryId))
                     {
-                        string? userId = string.IsNullOrEmpty(entry.StickerSpawn.UserId) ? null : entry.StickerSpawn.UserId;
+                        var userId = Blank(entry.StickerSpawn.UserId);
                         if (userId is not null) await store.EnsureUserAsync(db, userId, entry.StickerSpawn.DisplayName, at, ct);
                         var (instance, inventoryId) = (session.CurrentInstanceLocation, entry.StickerSpawn.InventoryId);
-                        var n = repeats.Next("sticker", at, instance, userId + "|" + inventoryId);
-                        var addSticker = await db.StickerSpawns.CountAsync(s => s.At == at && s.InstanceLocation == instance && s.UserId == userId && s.InventoryId == inventoryId, ct) < n;
-                        if (addSticker) storedKinds.Add("sticker");
-                        if (addSticker)
-                        db.StickerSpawns.Add(new StickerSpawn
-                        {
-                            At = at,
-                            InstanceLocation = session.CurrentInstanceLocation,
-                            UserId = userId,
-                            DisplayName = string.IsNullOrEmpty(entry.StickerSpawn.DisplayName) ? null : entry.StickerSpawn.DisplayName,
-                            InventoryId = entry.StickerSpawn.InventoryId,
-                        });
+                        if (await NewRowAsync(new RowKey("sticker", at, instance, userId, inventoryId),
+                                () => db.StickerSpawns.CountAsync(s => s.At == at && s.InstanceLocation == instance && s.UserId == userId && s.InventoryId == inventoryId, ct)))
+                            db.StickerSpawns.Add(new StickerSpawn { At = at, InstanceLocation = instance, UserId = userId, DisplayName = Blank(entry.StickerSpawn.DisplayName), InventoryId = inventoryId });
                     }
                     accepted++;
                     break;
