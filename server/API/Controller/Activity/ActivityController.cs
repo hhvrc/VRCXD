@@ -59,7 +59,8 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
         [FromQuery] string? worldId = null, [FromQuery] string? orderBy = null, [FromQuery] int limit = 0, CancellationToken cancellationToken = default)
     {
         if (ActivityQueries.ParseAudience(audience) is not { } whom) return Problem(ActivityError.BadArgument("`audience` must be friends, nonFriends or everyone."));
-        return await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.CoPresenceAsync(accountId, window, whom, worldId, string.Equals(orderBy, "days", StringComparison.OrdinalIgnoreCase), limit, cancellationToken));
+        if (ActivityQueries.ParseOrderByDays(orderBy) is not { } byDays) return Problem(ActivityError.BadArgument("`orderBy` must be time or days."));
+        return await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.CoPresenceAsync(accountId, window, whom, worldId, byDays, limit, cancellationToken));
     }
 
     /// <summary>Friends whose time together dropped against the window of the same length before.</summary>

@@ -71,6 +71,7 @@ public sealed class FeedEndpointTests
     public async Task Feed_types_are_parsed_as_the_endpoint_takes_them()
     {
         await Assert.That(FeedService.ParseTypes(null)).IsEmpty();
-        await Assert.That(FeedService.ParseTypes("GPS, Online,,nope,gps")).IsEquivalentTo(new[] { "GPS", "Online" });
+        // Any case, by the type's own name, once; what is not a type is dropped.
+        await Assert.That(FeedService.ParseTypes("GPS, online,,nope,gps")).IsEquivalentTo(new[] { "GPS", "Online" });
     }
 }

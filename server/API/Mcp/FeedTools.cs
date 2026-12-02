@@ -83,9 +83,7 @@ public sealed class FeedTools(McpAccountResolver accounts, McpUserResolver resol
             if (target is not McpUserResolution.Found(var resolved)) return new McpFeedPage(who, [], offset, false, null, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
             only = resolved;
         }
-        var typeList = (types ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(t => FeedService.AllTypes.FirstOrDefault(a => string.Equals(a, t, StringComparison.OrdinalIgnoreCase)))
-            .OfType<string>().ToArray();
+        var typeList = FeedService.ParseTypes(types);
         // The feed reads its newest rows per source. After a cursor one page and a row is enough; by
         // offset every row up to the end of this page has to be read again.
         var rows = await feed.QueryAsync(who.Id, new FeedQuery

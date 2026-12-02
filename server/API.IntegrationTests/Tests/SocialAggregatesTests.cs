@@ -167,6 +167,10 @@ public sealed class SocialAggregatesTests
         var others = await app.GetJsonAsync(app.AccountPath("social/copresence?audience=nonFriends&orderBy=days&" + week));
         var inClub = await app.GetJsonAsync(app.AccountPath("social/copresence?worldId=wrld_club&" + week));
         var bad = await app.Api.GetAsync(app.AccountPath("social/copresence?audience=enemies&" + week));
+        // orderBy reads as get_copresence_summary reads it: sharedDays is days, and a name it does
+        // not know is refused rather than ranked by time.
+        var bySharedDays = await app.GetJsonAsync(app.AccountPath("social/copresence?orderBy=sharedDays&" + week));
+        var badOrder = await app.Api.GetAsync(app.AccountPath("social/copresence?orderBy=loudest&" + week));
 
         await Assert.That(Set(byTime)).IsEquivalentTo(["usr_pal", "usr_regular"]);
         await Assert.That(Ids(byTime)[0]).IsEqualTo("usr_pal");
@@ -178,6 +182,8 @@ public sealed class SocialAggregatesTests
         await Assert.That(Row(inClub, "usr_pal").GetProperty("timeMs").GetInt64()).IsEqualTo(Minutes(20));
         await Assert.That(Row(inClub, "usr_regular").GetProperty("timeMs").GetInt64()).IsEqualTo(Minutes(30));
         await Assert.That(bad.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(Ids(bySharedDays)[0]).IsEqualTo("usr_regular");
+        await Assert.That(badOrder.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
     }
 
     [Test]

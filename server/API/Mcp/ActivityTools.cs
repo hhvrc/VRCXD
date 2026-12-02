@@ -40,12 +40,7 @@ public sealed class ActivityTools(McpAccountResolver accounts, McpUserResolver r
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var window = McpArgs.Window(activity, timeWindow, from, to, utcOffsetMinutes);
         var whom = ActivityQueries.ParseAudience(audience) ?? throw new McpException("`audience` must be everyone, friends or nonFriends.");
-        var byDays = (orderBy ?? "").Trim().ToLowerInvariant() switch
-        {
-            "" or "time" => false,
-            "days" or "shareddays" => true,
-            _ => throw new McpException("`orderBy` must be time or days."),
-        };
+        var byDays = ActivityQueries.ParseOrderByDays(orderBy) ?? throw new McpException("`orderBy` must be time or days.");
         var world = string.IsNullOrWhiteSpace(worldId) ? null : McpLocations.RequireId(worldId, "wrld_", "worldId", "World ids come from get_game_sessions or get_my_activity.");
         return new McpAggregate<CoPresenceResult>(who, await activity.CoPresenceAsync(who.Id, window, whom, world, byDays, limit, cancellationToken));
     }

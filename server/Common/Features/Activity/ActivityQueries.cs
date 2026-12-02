@@ -60,6 +60,14 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
         _ => null,
     };
 
+    /// <summary>How co-presence is ranked, by name: true for shared days (days, sharedDays), false for time (the default); null when not understood.</summary>
+    public static bool? ParseOrderByDays(string? text) => (text ?? "").Trim().ToLowerInvariant() switch
+    {
+        "" or "time" => false,
+        "days" or "shareddays" => true,
+        _ => null,
+    };
+
     /// <summary>A duration as a person says it: 12 h 30 min, 45 min, 0 min.</summary>
     public static string Human(long ms)
     {

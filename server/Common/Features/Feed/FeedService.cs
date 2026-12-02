@@ -113,9 +113,14 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
     /// <summary>Which table a feed type's rows are in: what orders two rows with the same time and id.</summary>
     public static int SourceOf(string type) => type switch { "Status" => StatusSource, "Bio" => BioSource, "Avatar" => AvatarSource, _ => PresenceSource };
 
-    /// <summary>The feed types in a comma separated list, as GET feed takes them. Names that are not feed types are dropped; none means all.</summary>
+    /// <summary>
+    /// The feed types in a comma separated list, as GET feed and search_feed take them, in any case and
+    /// handed back by their own names. Names that are not feed types are dropped; none means all.
+    /// </summary>
     public static string[] ParseTypes(string? types) =>
-        (types ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(t => AllTypes.Contains(t)).ToArray();
+        (types ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(t => AllTypes.FirstOrDefault(a => string.Equals(a, t, StringComparison.OrdinalIgnoreCase)))
+            .OfType<string>().Distinct().ToArray();
 
     public async Task<IReadOnlyList<FeedEntry>> QueryAsync(string accountId, FeedQuery query, CancellationToken ct)
     {
