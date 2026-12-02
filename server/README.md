@@ -132,7 +132,8 @@ Table and column names are explicit snake_case in `VrcxContext`.
   TypeScript from the same `.proto` (protobuf-es / buf). Clients can also subscribe to live
   topics: independent snapshot-then-delta streams with per-subscription revisions. The friend list,
   the notification center and the Player List come only from the `friends`, `notifications` and
-  `current_instance` topics; see [`docs/live-topics.md`](../docs/live-topics.md).
+  `current_instance` topics, and the Game Log page and widget are kept current by the `game_log`
+  topic; see [`docs/live-topics.md`](../docs/live-topics.md).
 - Game-log lines become rows through `GameLogIngestor`: the PC's own instance visits
   (`source = game_log`), other players' visits from OnPlayerJoined/Left, video plays and portal
   spawns. Everything the ingestion writes is announced on `ILiveEventBus` after commit, so a

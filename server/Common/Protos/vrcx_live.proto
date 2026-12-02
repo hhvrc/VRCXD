@@ -325,6 +325,7 @@ message TopicSnapshot {
         NotificationsSnapshot notifications = 11;
         LegacyImportUpdate legacy_import = 12;
         CurrentInstanceSnapshot current_instance = 13;
+        GameLogSnapshot game_log = 14;
     }
 }
 
@@ -337,6 +338,7 @@ message TopicDelta {
         NotificationsDelta notifications = 11;
         LegacyImportUpdate legacy_import = 12;
         CurrentInstanceDelta current_instance = 13;
+        GameLogDelta game_log = 14;
     }
 }
 
@@ -368,6 +370,51 @@ message NotificationsSnapshot {
     // Newest first, at most the server's cap (500): the first page REST returns. Older ones are
     // only on REST.
     repeated NotificationEntry notifications = 1;
+}
+
+// The account's game log as GET game-log lists it with every type and no filter: the newest rows of
+// the server's cap (500), newest first. Older rows are only on REST.
+message GameLogSnapshot {
+    repeated GameLogRow rows = 1;
+}
+
+// Whole rows: an upsert replaces the row with its key (or adds it: a line the agent sent, a stay
+// that ended), a removal drops it (hidden from the view). Upserts newest first.
+message GameLogDelta {
+    repeated GameLogRow upserts = 1;
+    repeated string removed_keys = 2;
+}
+
+// One row of GET game-log. Which fields are set depends on type; strings are empty and the optional
+// numbers unset when the row has none.
+message GameLogRow {
+    // Type and id, "OnPlayerJoined:42": what a delete takes.
+    string key = 1;
+    int64 id = 2;
+    // Location, OnPlayerJoined, OnPlayerLeft, PortalSpawn, VideoPlay, Event, External, StringLoad or ImageLoad.
+    string type = 3;
+    google.protobuf.Timestamp created_at = 4;
+    string location = 5;
+    string world_id = 6;
+    string world_name = 7;
+    string group_name = 8;
+    string user_id = 9;
+    string display_name = 10;
+    // How long a stay lasted, for Location and OnPlayerLeft.
+    optional int64 time_ms = 11;
+    string video_url = 12;
+    string video_name = 13;
+    string video_id = 14;
+    // A VideoPlay's position when logged and its length, in seconds.
+    optional double video_pos = 15;
+    optional double video_length = 16;
+    string resource_url = 17;
+    string data = 18;
+    string message = 19;
+    // Where a portal leads.
+    string instance_id = 20;
+    bool is_friend = 21;
+    bool is_favorite = 22;
 }
 
 // Whole rows: an upsert replaces the notification's row (or adds it), a removal drops it (taken off

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { gameLogEventMatters } from '#lib/people/sidebar-events.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { copyText } from '#lib/helpers/feedback.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
@@ -25,17 +24,22 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { api, ApiError } from '#lib/api/client.js';
 	import { userHref, worldHref } from '#lib/api/links.js';
 	import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
 	import { GAME_LOG_TYPE_LABELS as LABELS } from '#lib/activity/type-labels.js';
-	import { watchLive } from '#lib/api/live.svelte.js';
+	import { loadGameLog } from '#lib/activity/game-log-api.js';
+	import { mergeGameLog } from '#lib/activity/game-log-view.js';
+	import { gameLogTopic } from '#lib/live/topics/game-log.svelte.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 
-	// The original's Game Log over GET /1/accounts/{id}/game-log. Deleting a row hides it from this
-	// view on the server; the log behind it stays in the database.
+	// The original's Game Log over GET /1/accounts/{id}/game-log, kept current by the game_log topic:
+	// REST is read when the filters or the search change and when the live connection comes back, and
+	// the topic's rows are laid over it (game-log-view.ts), so a row the agent sends shows up without
+	// reading the table again. Deleting a row hides it from this view on the server; the log behind it
+	// stays in the database.
 	const FILTER_TYPES = ['Location', 'OnPlayerJoined', 'OnPlayerLeft', 'VideoPlay', 'Event', 'External', 'StringLoad', 'ImageLoad'].map((value) => ({ value, get label() { return LABELS[value]; } }));
 	const UNACTIONABLE = new Set(['OnPlayerJoined', 'OnPlayerLeft', 'Location', 'PortalSpawn']);
 	const FILTERS_KEY = 'VRCX_gameLogTableFilters';
@@ -46,33 +50,35 @@
 	const SEARCH_LIMIT = $derived(appearance.searchLimit.value);
 
 	let viewMode = $state<'sessions' | 'table'>(readSetting<string>(VIEW_KEY, 'table') === 'sessions' ? 'sessions' : 'table');
-	let rows = $state<GameLogRow[]>([]);
+	let restRows = $state.raw<GameLogRow[]>([]);
+	let liveRows = $state.raw<GameLogRow[]>([]);
+	// Hidden here before the topic's removal arrives, so the row does not come back meanwhile.
+	let removed = $state.raw(new Set<string>());
 	let loading = $state(false);
 	let loadError = $state('');
 	let filters = $state<string[]>(readSetting<string[]>(FILTERS_KEY, []));
 	let vip = $state(readSetting(VIP_KEY, false));
 	let search = $state('');
-	let searched = '';
+	let searched = $state('');
 	let confirming = $state<Confirming | undefined>();
 	let infoLocation = $state<string | undefined>();
 	let generation = 0;
 
-	async function load() {
+	const query = $derived({ types: filters, vip, search: searched });
+	const limit = $derived(searched.trim() ? SEARCH_LIMIT : MAX_TABLE_SIZE);
+	const rows = $derived(mergeGameLog(liveRows, restRows, query, limit).filter((r) => !removed.has(r.key)));
+
+	/** Reads the table over REST. `quiet` when nothing the user did asked for it: the loading icon stays off. */
+	async function load(quiet = false) {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
 		const mine = ++generation;
-		loading = true;
+		if (!quiet) loading = true;
 		searched = search;
 		try {
-			const term = search.trim();
-			const found = await api.get<GameLogRow[]>(accountPath(account, '/game-log'), {
-				types: filters.join(','),
-				vip,
-				limit: term ? SEARCH_LIMIT : MAX_TABLE_SIZE,
-				...(term ? { search: term } : {})
-			});
+			const found = await loadGameLog(account, { types: filters, vip, search }, search.trim() ? SEARCH_LIMIT : MAX_TABLE_SIZE);
 			if (mine !== generation) return;
-			rows = found;
+			restRows = found;
 			loadError = '';
 		} catch (err) {
 			if (mine === generation) loadError = ApiError.from(err).message;
@@ -104,12 +110,13 @@
 	}
 
 	async function remove(row: GameLogRow) {
-		rows = rows.filter((r) => r.key !== row.key);
+		removed = new Set([...removed, row.key]);
 		confirming = undefined;
 		try {
 			await api.delete(ownPath(`/game-log/${encodeURIComponent(row.key)}`));
 		} catch (err) {
 			loadError = ApiError.from(err).message;
+			removed = new Set([...removed].filter((key) => key !== row.key));
 			load();
 		}
 	}
@@ -121,9 +128,23 @@
 	const showPrevious = (location: string) => (infoLocation = location);
 
 	$effect(() => {
-		if (!vrchatAuth.ownerUserId || viewMode !== 'table') return;
-		untrack(load);
-		return watchLive((event) => gameLogEventMatters(event, vrchatAuth.ownerUserId), load, 1000);
+		const account = vrchatAuth.ownerUserId;
+		if (!account || viewMode !== 'table') return;
+		untrack(() => load());
+		const topic = gameLogTopic(account);
+		// After the live connection was lost, what came meanwhile is in the new snapshot, but REST is
+		// read again too (quietly), for the older and filtered rows the topic does not carry.
+		let lost = false;
+		const stop = topic.listen((value, status) => {
+			liveRows = value ?? [];
+			if (status === 'live' && lost) untrack(() => load(true));
+			lost = status === 'connecting' && (lost || value !== undefined);
+		});
+		return () => {
+			stop();
+			topic.release();
+			liveRows = [];
+		};
 	});
 
 	const columns: Column<GameLogRow>[] = [

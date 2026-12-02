@@ -134,6 +134,44 @@ public sealed class QueryCountTests
         await Assert.That(trips).IsLessThanOrEqualTo(MaxCurrentInstanceSnapshotTrips).Because(app.Sql.Describe());
     }
 
+    [Test]
+    public async Task A_game_log_topic_snapshot_of_300_players_takes_a_bounded_number_of_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        // Stored as the game log stores it, without a desktop app connected, as above.
+        const string location = "wrld_q_log:1~region(eu)";
+        var at = DateTimeOffset.UtcNow.AddHours(-1);
+        await using (var db = app.CreateDbContext())
+        {
+            db.Worlds.Add(new World { Id = "wrld_q_log", Name = "Busy World", FirstSeenAt = at });
+            db.Instances.Add(new Instance { Location = location, WorldId = "wrld_q_log", InstanceId = "1~region(eu)", InstanceName = "1", Type = InstanceAccessType.Public, FirstSeenAt = at });
+            db.InstanceVisits.Add(new InstanceVisit { UserId = app.AccountId!, InstanceLocation = location, JoinedAt = at, Source = VisitSource.GameLog });
+            for (var i = 0; i < 300; i++)
+            {
+                db.Users.Add(new User { Id = $"usr_q_log{i:D3}", DisplayName = $"Player {i}" });
+                db.InstanceVisits.Add(new InstanceVisit { UserId = $"usr_q_log{i:D3}", InstanceLocation = location, JoinedAt = at.AddSeconds(i), LeftAt = i % 2 == 0 ? at.AddSeconds(i + 60) : null, Source = VisitSource.GameLog });
+                if (i % 10 == 0) db.Friendships.Add(new Friendship { OwnerUserId = app.AccountId!, FriendUserId = $"usr_q_log{i:D3}", FriendNumber = 2000 + i, StartedAt = at, LastConfirmedAt = at });
+            }
+            await db.SaveChangesAsync();
+        }
+        await using var live = await app.ConnectLiveAsync();
+
+        TopicSnapshot? snapshot = null;
+        var trips = await app.Sql.CountAsync(async () => snapshot = await live.SubscribeSnapshotAsync(1, VRCX.Common.Features.GameLog.GameLogTopic.TopicName, app.AccountId));
+
+        // The account's stay, the 300 joins and the 150 who left.
+        await Assert.That(snapshot!.GameLog.Rows.Count).IsEqualTo(451);
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxGameLogSnapshotTrips).Because(app.Sql.Describe());
+    }
+
+    /// <summary>
+    /// The account check, then what GET game-log reads: one query per kind of row (stays, joins,
+    /// leaves, videos, portals, events, resource loads), the friends, the favorite groups setting and
+    /// the favorites, and the hidden rows, each once however many rows there are.
+    /// </summary>
+    private const int MaxGameLogSnapshotTrips = 12;
+
     /// <summary>
     /// The account check, then what GET player-list reads: the account's stay, the world, the home,
     /// who is in the instance, which of them are friends, and the notes, memos and moderations of

@@ -78,6 +78,19 @@ memo, the account's note, moderations and friendships, its home, and the world's
 writes that no change tracker sees (removing moderations, setting the home, the Photon stream's
 avatar images, the import of a VRCX database) announce through the writer's methods.
 
+The `game_log` topic reads `GameLogQueries.ListAsync` with every type and no filter, so its
+snapshot is what `GET /1/accounts/{id}/game-log?limit=500` lists: the newest 500 rows, newest
+first, each keyed by its type and id (`OnPlayerJoined:42`). A delta reads only the rows that
+changed through `GameLogQueries.RowsAsync`, the same mapping narrowed to those keys. A new row is
+not known to be an account's until it is read through that account's scope (an instance it was in),
+so `GameLogWriter` announces the rows a unit of work adds or changes (stays, video plays, portal
+spawns, events, resource loads) to every subscribed account with `ChangedEverywhere`, and each
+account's read keeps its own. A row hidden from the view is a removal for its account. A row shows
+the user's name, whether they are a friend or a favorite, and the world's name, so those changing
+send the rows that show them again. The topic forgets, without a removal, the rows newer ones push
+past its cap (`Forget`), so its copy stays at 500 however long the game runs. The import of a VRCX
+database reads every subscribed account's rows again.
+
 The `legacy_import` topic is not an account's: it is subscribed without an `account_id`. Its state
 is the one VRCX database upload the server holds, as `GET /1/legacy-import` reports it
 (`LegacyImportRuns.Status`). The state is small, so its snapshot and every delta carry the whole
@@ -88,8 +101,10 @@ delta that would repeat the last one.
 `AccountRowsTopic<TRow>` is the base for a topic of this shape: rows per account with a key, one
 shared feed per subscribed account, coalescing, and whole-row upserts and removals. A new topic
 overrides the key, the read (everything, or just some keys) and the two payload builders, and its
-writer calls `Changed(accountId, keys)` after commit, or `ChangedWhere(match)` when what changed is
-not a row's key but something rows show (a sender's name). The friends topic predates it and does
+writer calls `Changed(accountId, keys)` after commit, `ChangedEverywhere(keys)` when which accounts
+a new row belongs to is only known by reading it, or `ChangedWhere(match)` when what changed is not
+a row's key but something rows show (a sender's name). A topic capped at its newest rows overrides
+`Forget` to drop the rows pushed past the cap from its copy. The friends topic predates it and does
 the same by hand, because a change to one user reaches every account that has them as a friend.
 
 ## Client
@@ -116,8 +131,14 @@ shows more than the topic carries, so it reads its pages over REST once when it 
 topic's rows over them (`notification-log.ts`): for the time the topic covers its rows are the
 truth, and older rows stay as read. It does not read again on an event.
 
+The Game Log page works the same way (`game-log-view.ts`). Its table is filtered and searched on
+the server, so it reads `GET game-log` when its filters or search change, and again, quietly, when
+the live connection comes back; the `game_log` topic's rows that its filters show are laid over
+that. While a search is typed the table is what REST found. The dashboard's Game Log widget shows
+the newest rows of every type, which is what the topic carries, and reads nothing else.
+
 The `ServerEvent`s for presence, users, friendships, notifications, instance visits and the game
-log are still sent and still used, but not to keep these lists: the nav badges, the feed, the Game Log page, the status bar's Now Playing, the
+log are still sent and still used, but not to keep these lists: the nav badges, the feed, the status bar's Now Playing, the
 sidebar's Same Instance group and the Friend List and Friend Log pages listen to them.
 
 Keep each feature's encoding and reduction in a plain module:

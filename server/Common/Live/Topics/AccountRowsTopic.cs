@@ -53,6 +53,13 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
     /// <summary>The delta for these changes; the upserts in the topic's order.</summary>
     protected abstract TopicDelta ToDelta(IReadOnlyCollection<TRow> upserts, IReadOnlyCollection<string> removedKeys);
 
+    /// <summary>
+    /// The rows the feed stops keeping, without a removal: for a topic whose state is the newest rows
+    /// up to a cap, what newer rows pushed past it. The clients keep them until they subscribe again;
+    /// a forgotten row that changes is read and sent again. None by default.
+    /// </summary>
+    protected virtual IEnumerable<string> Forget(IReadOnlyDictionary<string, TRow> rows) => [];
+
     public async Task<IDisposable> SubscribeAsync(string accountId, ITopicSink sink, CancellationToken ct)
     {
         Feed feed;
@@ -71,6 +78,7 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
                 if (feed.Rows is null)
                 {
                     feed.Rows = (await ReadAsync(accountId, null, ct)).ToDictionary(KeyOf, StringComparer.Ordinal);
+                    foreach (var key in Forget(feed.Rows).ToList()) feed.Rows.Remove(key);
                     lock (_gate) feed.Keys = feed.Rows.Keys.ToHashSet(StringComparer.Ordinal);
                 }
                 // Under the gate, and the sink joins only now: no delta can reach it before its
@@ -122,6 +130,19 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
             }
         }
         foreach (var (feed, own) in marks) Mark(feed, own);
+    }
+
+    /// <summary>
+    /// Rows with these keys were written (committed), and which accounts' they are is only known by
+    /// reading them: a new row, which no feed has sent yet. Every subscribed account reads them, and
+    /// the ones that are not its own come back as nothing.
+    /// </summary>
+    protected void ChangedEverywhere(IReadOnlyCollection<string> keys)
+    {
+        if (keys.Count == 0) return;
+        List<Feed> feeds;
+        lock (_gate) feeds = [.. _feeds.Values];
+        foreach (var feed in feeds) Mark(feed, keys);
     }
 
     /// <summary>Adds to what the feed's next delta reads again (everything when <paramref name="keys"/> is null), starting its window if none runs.</summary>
@@ -211,12 +232,15 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
             foreach (var key in all ? feed.Rows.Keys.ToList() : dirty.ToList())
                 if (!fresh.ContainsKey(key) && feed.Rows.Remove(key)) removed.Add(key);
             if (upserts.Count == 0 && removed.Count == 0) return;
+            var forgotten = Forget(feed.Rows).ToList();
+            foreach (var key in forgotten) feed.Rows.Remove(key);
 
             List<ITopicSink> sinks;
             lock (_gate)
             {
                 foreach (var row in upserts) feed.Keys?.Add(KeyOf(row));
                 foreach (var key in removed) feed.Keys?.Remove(key);
+                foreach (var key in forgotten) feed.Keys?.Remove(key);
                 sinks = [.. feed.Sinks];
             }
             var delta = ToDelta(upserts, removed);

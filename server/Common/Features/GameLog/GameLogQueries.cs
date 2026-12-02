@@ -140,7 +140,30 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         var wanted = (types ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Intersect([.. GameLogTypes, "AvatarChange"]).ToHashSet();
         if (wanted.Count == 0) wanted = GameLogTypes.ToHashSet();
 
-        var rows = await LoadRowsAsync(accountId, wanted, null, string.IsNullOrWhiteSpace(search) ? null : search.Trim(), limit, cancellationToken);
+        var rows = await LoadRowsAsync(accountId, wanted, null, string.IsNullOrWhiteSpace(search) ? null : search.Trim(), limit, null, cancellationToken);
+        return await ShownAsync(accountId, rows, vip, limit, cancellationToken);
+    }
+
+    /// <summary>
+    /// Just these rows of the account's game log, by <see cref="GameLogRowResponse.Key"/>, mapped as
+    /// <see cref="ListAsync"/> maps them with every type: what the game_log topic sends for rows that
+    /// changed. A key that is not one of the account's shown rows (another account's instance, hidden,
+    /// or no such row) is left out.
+    /// </summary>
+    public async Task<GameLogRowResponse[]> RowsAsync(string accountId, IReadOnlyCollection<string> keys, CancellationToken cancellationToken)
+    {
+        var ids = new Dictionary<string, List<long>>(StringComparer.Ordinal);
+        foreach (var key in keys)
+            if (key.Split(':') is [var type, var id] && GameLogTypes.Contains(type) && long.TryParse(id, out var value))
+                (ids.TryGetValue(type, out var list) ? list : ids[type] = []).Add(value);
+        if (ids.Count == 0) return [];
+        var rows = await LoadRowsAsync(accountId, ids.Keys.ToHashSet(), null, null, keys.Count, ids.ToDictionary(p => p.Key, p => p.Value.ToArray()), cancellationToken);
+        return await ShownAsync(accountId, rows, vip: false, keys.Count, cancellationToken);
+    }
+
+    /// <summary>What the game log view shows of these rows: not hidden, newest first, with whether each user is a friend or a favorite.</summary>
+    private async Task<GameLogRowResponse[]> ShownAsync(string accountId, List<GameLogRowResponse> rows, bool vip, int limit, CancellationToken cancellationToken)
+    {
         var (friends, favorites) = await FriendSetsAsync(accountId, cancellationToken);
         var hidden = (await db.GameLogHiddenEntries.AsNoTracking().Where(h => h.OwnerUserId == accountId).Select(h => h.EntryKey).ToListAsync(cancellationToken)).ToHashSet();
 
@@ -180,7 +203,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         if (locations.Count == 0) return new GameLogSessionsResponse { Locations = [], Events = [], HasMore = false };
 
         var scope = new GameLogRange(locations.Select(l => l.Location!).Distinct().ToArray(), locations.Min(l => l.CreatedAt).AddSeconds(-1));
-        var events = await LoadRowsAsync(accountId, SessionEventTypes.ToHashSet(), scope, null, 20000, cancellationToken);
+        var events = await LoadRowsAsync(accountId, SessionEventTypes.ToHashSet(), scope, null, 20000, null, cancellationToken);
         var (friends, favorites) = await FriendSetsAsync(accountId, cancellationToken);
         return new GameLogSessionsResponse
         {
@@ -266,9 +289,14 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         return (friends, favorites);
     }
 
-    private async Task<List<GameLogRowResponse>> LoadRowsAsync(string accountId, HashSet<string> types, GameLogRange? range, string? search, int limit, CancellationToken ct)
+    /// <summary>
+    /// The rows of these types, each table's newest <paramref name="limit"/>. <paramref name="only"/>,
+    /// when given, holds the ids wanted per type, and no other rows are read.
+    /// </summary>
+    private async Task<List<GameLogRowResponse>> LoadRowsAsync(string accountId, HashSet<string> types, GameLogRange? range, string? search, int limit, IReadOnlyDictionary<string, long[]>? only, CancellationToken ct)
     {
         var like = search is null ? null : LikePattern.Containing(search);
+        long[] Ids(string type) => only?.GetValueOrDefault(type) ?? [];
         // The tables hold what every PC reported: only what happened in an instance while this
         // account was in it is its own log (GameLogScope).
         var rows = new List<GameLogRowResponse>();
@@ -276,6 +304,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         if (types.Contains("Location"))
         {
             var q = db.InstanceVisits.AsNoTracking().Where(v => v.UserId == accountId && v.Source == VisitSource.GameLog);
+            if (only is not null) { var ids = Ids("Location"); q = q.Where(v => ids.Contains(v.Id)); }
             if (like is not null) q = q.Where(v => EF.Functions.ILike(v.Instance.World.Name, like, LikePattern.Escape) || EF.Functions.ILike(v.InstanceLocation, like, LikePattern.Escape));
             rows.AddRange(await q.OrderByDescending(v => v.JoinedAt).Take(limit).Select(v => new GameLogRowResponse
             {
@@ -290,13 +319,14 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
             var q = db.InstanceVisits.AsNoTracking().Where(v => v.UserId != accountId && v.Source == VisitSource.GameLog).SeenBy(db.InstanceVisits, accountId);
             if (range is not null) q = q.Where(v => range.Locations.Contains(v.InstanceLocation) && (v.JoinedAt >= range.Since || (v.LeftAt != null && v.LeftAt >= range.Since)));
             if (like is not null) q = q.Where(v => EF.Functions.ILike(v.User.DisplayName, like, LikePattern.Escape));
+            var (joinedIds, leftIds) = (Ids("OnPlayerJoined"), Ids("OnPlayerLeft"));
             if (types.Contains("OnPlayerJoined"))
-                rows.AddRange((await q.OrderByDescending(v => v.JoinedAt).Take(limit).Select(v => new GameLogRowResponse
+                rows.AddRange((await (only is null ? q : q.Where(v => joinedIds.Contains(v.Id))).OrderByDescending(v => v.JoinedAt).Take(limit).Select(v => new GameLogRowResponse
                 {
                     Key = $"OnPlayerJoined:{v.Id}", Id = v.Id, Type = "OnPlayerJoined", CreatedAt = v.JoinedAt, Location = v.InstanceLocation, UserId = v.UserId, DisplayName = v.User.DisplayName,
                 }).ToListAsync(ct)).DistinctBy(r => (r.UserId, r.Location, r.CreatedAt)));
             if (types.Contains("OnPlayerLeft"))
-                rows.AddRange((await q.Where(v => v.LeftAt != null).OrderByDescending(v => v.LeftAt).Take(limit).Select(v => new GameLogRowResponse
+                rows.AddRange((await (only is null ? q : q.Where(v => leftIds.Contains(v.Id))).Where(v => v.LeftAt != null).OrderByDescending(v => v.LeftAt).Take(limit).Select(v => new GameLogRowResponse
                 {
                     Key = $"OnPlayerLeft:{v.Id}", Id = v.Id, Type = "OnPlayerLeft", CreatedAt = v.LeftAt!.Value, Location = v.InstanceLocation, UserId = v.UserId, DisplayName = v.User.DisplayName,
                     TimeMs = (long)(v.LeftAt!.Value - v.JoinedAt).TotalMilliseconds,
@@ -306,6 +336,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         if (types.Contains("VideoPlay"))
         {
             var q = db.VideoPlays.AsNoTracking().WhileThere(db.InstanceVisits, accountId, v => v.InstanceLocation, v => v.At, v => v.At);
+            if (only is not null) { var ids = Ids("VideoPlay"); q = q.Where(v => ids.Contains(v.Id)); }
             if (range is not null) q = q.Where(v => range.Locations.Contains(v.InstanceLocation!) && v.At >= range.Since);
             if (like is not null) q = q.Where(v => EF.Functions.ILike(v.VideoUrl, like, LikePattern.Escape) || (v.VideoName != null && EF.Functions.ILike(v.VideoName, like, LikePattern.Escape)) || (v.DisplayName != null && EF.Functions.ILike(v.DisplayName, like, LikePattern.Escape)));
             rows.AddRange(await q.OrderByDescending(v => v.At).Take(limit).Select(v => new GameLogRowResponse
@@ -318,6 +349,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         if (types.Contains("PortalSpawn"))
         {
             var q = db.PortalSpawns.AsNoTracking().WhileThere(db.InstanceVisits, accountId, p => p.InstanceLocation, p => p.At, p => p.At);
+            if (only is not null) { var ids = Ids("PortalSpawn"); q = q.Where(p => ids.Contains(p.Id)); }
             if (like is not null) q = q.Where(p => (p.DisplayName != null && EF.Functions.ILike(p.DisplayName, like, LikePattern.Escape)) || (p.TargetWorldName != null && EF.Functions.ILike(p.TargetWorldName, like, LikePattern.Escape)));
             rows.AddRange(await q.OrderByDescending(p => p.At).Take(limit).Select(p => new GameLogRowResponse
             {
@@ -332,6 +364,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
             // be matched to and is everyone's, as before.
             var q = db.GameLogEvents.AsNoTracking().Where(e => types.Contains(e.Kind))
                 .WhileThere(db.InstanceVisits, accountId, e => e.InstanceLocation, e => e.At, e => e.At, or: e => e.InstanceLocation == null);
+            if (only is not null) { var ids = Ids("Event").Concat(Ids("External")).Concat(Ids("AvatarChange")).ToArray(); q = q.Where(e => ids.Contains(e.Id)); }
             if (like is not null) q = q.Where(e => EF.Functions.ILike(e.Data, like, LikePattern.Escape) || (e.DisplayName != null && EF.Functions.ILike(e.DisplayName, like, LikePattern.Escape)));
             rows.AddRange(await q.OrderByDescending(e => e.At).Take(limit).Select(e => new GameLogRowResponse
             {
@@ -344,6 +377,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         {
             var kinds = new[] { types.Contains("StringLoad") ? "string" : "", types.Contains("ImageLoad") ? "image" : "" };
             var q = db.ResourceLoads.AsNoTracking().Where(r => kinds.Contains(r.Kind)).WhileThere(db.InstanceVisits, accountId, r => r.InstanceLocation, r => r.At, r => r.At);
+            if (only is not null) { var ids = Ids("StringLoad").Concat(Ids("ImageLoad")).ToArray(); q = q.Where(r => ids.Contains(r.Id)); }
             if (like is not null) q = q.Where(r => EF.Functions.ILike(r.Url, like, LikePattern.Escape));
             rows.AddRange(await q.OrderByDescending(r => r.At).Take(limit).Select(r => new GameLogRowResponse
             {

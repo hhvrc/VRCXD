@@ -49,6 +49,15 @@ const storeFeatures: StoreFeature[] = [
 		name: 'current instance',
 		paths: /\/(player-list)(?=[/'"`?])/g,
 		elsewhere: /(\bhref=\{?["'`]|\bgoto\(\s*["'`]|\broutes)$/
+	},
+	{
+		// The game log list, which the game_log topic carries (gameLogTopic) and
+		// lib/activity/game-log-api.ts reads the filtered and older rows of. Only the list is the
+		// store's: the sessions view (`/game-log/sessions`) and hiding a row (`/game-log/{key}`) are
+		// not. The page has the same name as the path, so a link or a navigation to it is not a request.
+		name: 'game log',
+		paths: /\/(game-log)(?=['"`?])/g,
+		elsewhere: /(\bhref=\{?["'`]|\bgoto\(\s*["'`]|\broutes)$/
 	}
 ];
 
@@ -65,7 +74,7 @@ function storeRequests(feature: StoreFeature, source: string): string[] {
 	return found;
 }
 
-const [friends, notifications, currentInstance] = storeFeatures;
+const [friends, notifications, currentInstance, gameLog] = storeFeatures;
 
 /**
  * Violations that predate the rule, as "file: path segment". There are none left for any feature.
@@ -119,9 +128,18 @@ describe('architecture ratchet', () => {
 		expect(storeRequests(currentInstance, '// The topic replaces GET /1/accounts/{id}/player-list.')).toEqual([]);
 	});
 
+	test('the scan sees the game log list read and leaves the sessions view, hiding a row and the page alone', () => {
+		expect(storeRequests(gameLog, "rows = await api.get<GameLogRow[]>(accountPath(account, '/game-log'), { types: '', limit: 500 });")).toEqual(['game-log']);
+		expect(storeRequests(gameLog, 'const rows = await api.get(`${accountPath(account)}/game-log?limit=500`);')).toEqual(['game-log']);
+		expect(storeRequests(gameLog, "return api.get<SessionsPage>(ownPath('/game-log/sessions'), params);")).toEqual([]);
+		expect(storeRequests(gameLog, 'await api.delete(ownPath(`/game-log/${encodeURIComponent(row.key)}`));')).toEqual([]);
+		expect(storeRequests(gameLog, '<WidgetHeader title={m.dashboard_widget_game_log()} icon="ri-history-line" href="/game-log">')).toEqual([]);
+		expect(storeRequests(gameLog, "goto('/game-log');")).toEqual([]);
+	});
+
 	test('a request planted in a component is a violation of its feature only', () => {
 		const planted = "<script lang=\"ts\">\n\tonMount(async () => (players = await api.get(ownPath('/player-list'))));\n</script>\n<a href=\"/player-list\">Players</a>";
-		expect(storeFeatures.map((feature) => storeRequests(feature, planted))).toEqual([[], [], ['player-list']]);
+		expect(storeFeatures.map((feature) => storeRequests(feature, planted))).toEqual([[], [], ['player-list'], []]);
 	});
 
 	test('no component or page newly asks the REST client for a feature that has a store', () => {
