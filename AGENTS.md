@@ -19,7 +19,7 @@ apply only there.
 | `agent/` | Headless Rust agent for the PC that runs VRChat | `agent/README.md`, `agent/AGENTS.md` |
 | `docs/desktop-ipc.md` | The VRCX named pipe the agent runs | |
 | `legacy/` | The original VRCX sources, unchanged. Reference only | |
-| `.github/workflows/` | CI per part (`server.yml`, `client.yml`, `agent.yml`) and `repo.yml` | |
+| `.github/workflows/` | CI per part (`server.yml`, `client.yml`, `agent.yml`), `e2e.yml` and `repo.yml`; `audit.yml` and `stale.yml` on a schedule; `release.yml` and `publish.yml` for releases | |
 
 ## Commands
 

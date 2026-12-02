@@ -6,7 +6,7 @@
   Claude Code loads it once you read or edit a file there.
 - Skills in `.claude/skills/` hold the step-by-step workflows: `port-upstream`,
   `upstream-regression-test`, `add-mcp-tool`, `add-vrchat-endpoint`, `add-ef-migration`,
-  `client-i18n-string`, and `add-live-topic` (a placeholder until topics exist).
+  `client-i18n-string`, and `add-live-topic`.
 - Subagents in `.claude/agents/`: `upstream-auditor` (triages upstream commits or items, read-only),
   `test-writer` (writes tests for a change) and `reviewer` (checks a diff against these rules).
 - Shell `cd` does not persist between calls in subagents; use absolute paths or `cd dir && ...`.

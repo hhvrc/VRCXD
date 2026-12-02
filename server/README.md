@@ -452,8 +452,9 @@ dotnet ef migrations has-pending-model-changes --project Common --startup-projec
 ```
 
 `dotnet ef` 11 is pinned in `server/.config/dotnet-tools.json` (`dotnet tool restore`).
-Debug builds treat warnings as errors. CI builds with `-c Release`, which does not, so build in
-Debug before committing.
+Debug builds treat warnings as errors. CI builds with `-c Release` and turns the same rule on by a
+switch (`-p:TreatWarningsAsErrors=true` in `server.yml`); a plain local Release build does not, so
+build in Debug before committing.
 
 ## Not here yet
 

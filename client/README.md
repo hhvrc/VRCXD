@@ -56,7 +56,7 @@ pnpm exec playwright install chromium   # once
 pnpm run test:e2e                   # Playwright in e2e/ against server/Testing.E2EHost (needs Docker)
 ```
 
-CI runs `check`, `test` and `build`. The e2e setup is in `server/Testing/README.md`. UI text is
+CI runs `check`, `lint`, `test` and `build`. The e2e setup is in `server/Testing/README.md`. UI text is
 paraglide messages (`m.*`) from `src/lib/localization/en.json`; the other locale files are the
 original's translations.
 

@@ -68,8 +68,8 @@ for the older test classes; new tests just `await using` a scenario.
 ```sh
 cd server
 dotnet test VRCXBackend.slnx                      # everything (Docker must be running)
-dotnet test --project API.IntegrationTests -- --treenode-filter "/*/*/*/*[Category=Regression]"
-dotnet test --project API.IntegrationTests -- --treenode-filter "/*/*/*/*[Upstream=vrcx-team/VRCX#1228]"
+dotnet test --project API.IntegrationTests --treenode-filter "/*/*/*/*[Category=Regression]"
+dotnet test --project API.IntegrationTests --treenode-filter "/*/*/*/*[Upstream=vrcx-team/VRCX#1228]"
 dotnet test --project API.IntegrationTests --treenode-filter "/*/*/McpTests/*" --list-tests   # one class, listed
 ```
 
