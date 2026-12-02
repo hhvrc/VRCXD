@@ -312,6 +312,7 @@ public static class VrcxServiceHelper
         services.AddScoped<VRCX.Common.Features.Moderation.ModerationQueries>();
         services.AddScoped<VRCX.Common.Features.Moderation.ModerationActions>();
         services.AddScoped<VRCX.Common.Features.Locations.LocationQueries>();
+        services.AddScoped<VRCX.Common.Features.Locations.CurrentLocations>();
         services.AddScoped<FriendQueries>();
         services.AddScoped<FriendActions>();
         services.AddScoped<VRCX.Common.Features.GameLog.GameLogQueries>();

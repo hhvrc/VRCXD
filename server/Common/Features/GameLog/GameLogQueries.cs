@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Features.Friends;
+using VRCX.Common.Features.Locations;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
@@ -191,19 +192,11 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence)
     /// <summary>The account's current instance and who is in it; empty fields when it is not in one.</summary>
     public async Task<PlayerListResponse> PlayerListAsync(string accountId, CancellationToken cancellationToken)
     {
-        var stay = await db.InstanceVisits.AsNoTracking()
-            .Where(v => v.UserId == accountId && v.LeftAt == null && v.Source == VisitSource.GameLog)
-            .OrderByDescending(v => v.JoinedAt)
-            .Select(v => new { v.InstanceLocation, v.JoinedAt })
-            .FirstOrDefaultAsync(cancellationToken);
-        var own = (await presence.GetManyAsync([accountId], cancellationToken)).GetValueOrDefault(accountId);
-        var arrived = own?.LocationSince ?? own?.PresenceChangedAt;
-
-        // A stay stays open when the game exits without logging the leave. VRChat saying the account
-        // moved later wins over it: without this the page shows a room left hours ago.
-        var stayCurrent = stay is not null && (own?.CurrentInstanceLocation is null || own.CurrentInstanceLocation == stay.InstanceLocation || arrived is null || arrived <= stay.JoinedAt);
-        var location = stayCurrent ? stay!.InstanceLocation : own?.CurrentInstanceLocation;
-        if (location is null) return new PlayerListResponse { Players = [] };
+        // Where the account is, by the one rule GET me and the instance options follow too.
+        var current = await CurrentLocations.CurrentLocationAsync(db, presence, accountId, cancellationToken);
+        if (current is null) return new PlayerListResponse { Players = [] };
+        var location = current.Location;
+        var stayCurrent = current.FromGameLog;
 
         var world = await db.Instances.AsNoTracking().Where(i => i.Location == location).Select(i => i.World).FirstOrDefaultAsync(cancellationToken);
         var home = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.HomeLocation).FirstOrDefaultAsync(cancellationToken);
@@ -231,7 +224,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence)
         return new PlayerListResponse
         {
             Location = location,
-            JoinedAt = stayCurrent ? stay!.JoinedAt : arrived,
+            JoinedAt = current.Since,
             World = world is null ? null : new PlayerListWorld
             {
                 Id = world.Id, Name = world.Name, Description = world.Description, AuthorId = world.AuthorId, AuthorName = world.AuthorName,

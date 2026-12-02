@@ -60,10 +60,10 @@ public sealed partial class AccountInstancesController
     [ProducesResponseType<InstanceOptionsResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> GetInstanceOptions([FromRoute] string accountId, [FromServices] VRCX.Common.Services.Presence.IPresenceCache presence, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetInstanceOptions([FromRoute] string accountId, [FromServices] VRCX.Common.Features.Locations.CurrentLocations locations, CancellationToken cancellationToken)
     {
-        var own = await presence.GetManyAsync([accountId], cancellationToken);
-        var currentLocation = own.TryGetValue(accountId, out var mine) ? mine.CurrentInstanceLocation : null;
+        // Where the account is as GET me and the Player List have it: the game log while the game runs.
+        var currentLocation = (await locations.CurrentLocationAsync(accountId, cancellationToken))?.Location;
         return await ReadLiveAsync(accountId, async client =>
         {
             var me = await client.GetCurrentUserAsync(cancellationToken);

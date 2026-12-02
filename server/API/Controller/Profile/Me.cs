@@ -98,8 +98,7 @@ public sealed partial class AccountProfileController
     /// </summary>
     /// <param name="accountId">usr_…</param>
     /// <param name="refresh">Read auth/user from VRChat whatever the age of the stored copy</param>
-    /// <param name="presence">Where the account is</param>
-    /// <param name="automation">Where the account's game is</param>
+    /// <param name="locations">Where the account is</param>
     /// <param name="currentUsers">The stored copy</param>
     /// <param name="cancellationToken"></param>
     /// <response code="200">The profile</response>
@@ -108,16 +107,11 @@ public sealed partial class AccountProfileController
     [ProducesResponseType<MeResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> GetMe([FromRoute] string accountId, [FromQuery] bool refresh, [FromServices] VRCX.Common.Services.Presence.IPresenceCache presence, [FromServices] VRCX.Common.Services.Automation.AccountAutomation automation, [FromServices] VRCX.Common.Services.Sessions.CurrentUserCache currentUsers, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetMe([FromRoute] string accountId, [FromQuery] bool refresh, [FromServices] VRCX.Common.Features.Locations.CurrentLocations locations, [FromServices] VRCX.Common.Services.Sessions.CurrentUserCache currentUsers, CancellationToken cancellationToken)
     {
         // The original's runUpdateCurrentUserLocationFlow: while the game runs, its log says where the
         // account is, ahead of what VRChat reports.
-        async Task<string?> CurrentLocationAsync()
-        {
-            var game = await automation.GameLocationAsync(accountId, cancellationToken);
-            var own = await presence.GetManyAsync([accountId], cancellationToken);
-            return game ?? (own.TryGetValue(accountId, out var mine) ? mine.CurrentInstanceLocation : null);
-        }
+        async Task<string?> CurrentLocationAsync() => (await locations.CurrentLocationAsync(accountId, cancellationToken))?.Location;
 
         if (!refresh && Runner.HasSession(accountId) && currentUsers.Get(accountId) is { } stored)
             return Ok(MeResponse.From(stored, await CurrentLocationAsync()));
