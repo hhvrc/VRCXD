@@ -249,7 +249,9 @@ public sealed class SocialAggregatesTests
     [Test]
     public async Task A_stay_still_open_counts_up_to_now()
     {
-        await using var app = await VrcxScenario.StartAsync();
+        // Midday, so the half hour before now is the same UTC day: a stay that began yesterday and is
+        // still open is a streak of two days, which is what this found when it ran just after midnight.
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { StartTime = new DateTimeOffset(2026, 6, 10, 12, 0, 0, TimeSpan.Zero) });
         await app.LoginAsync();
         var now = app.Time.GetUtcNow();
         await using (var db = app.CreateDbContext())
