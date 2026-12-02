@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +11,7 @@ using VRCX.Common.Services.Sessions;
 using VRCX.Testing;
 using VRCX.Testing.FakeVrchat;
 using VRCX.Testing.Infrastructure;
+using static VRCX.API.IntegrationTests.Tests.SessionSteps;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -20,44 +20,11 @@ namespace VRCX.API.IntegrationTests.Tests;
 // receiver (app.Webhooks); nothing is resolved or sent anywhere.
 public sealed class SessionWebhookTests
 {
-    private const string Password = "test-saved-pass-1";
     private const string Secret = "s3cr3t-webhook-token-WxYz";
     private const string Url = "https://hooks.test/api/webhooks/123456789012345678/" + Secret;
     private const string Masked = "hooks.test/...WxYz";
 
-    private static async Task<string> LoginAsync(VrcxScenario app, bool save)
-    {
-        var me = app.Vrchat.Me ?? app.Vrchat.SetMe();
-        var syncs = app.Syncs.Started;
-        var response = await app.Api.PostAsJsonAsync("/1/accounts/login", new { username = (string?)me.Json["username"] ?? "me", password = Password, saveCredentials = save });
-        await VrcxScenario.EnsureSuccessAsync(response, "login");
-        // The sync a login starts must be done before a test ends the session.
-        await app.Syncs.WaitAsync(syncs, TimeSpan.FromSeconds(30));
-        return me.Id;
-    }
-
-    // VRChat with the session's cookies gone, as SavedCredentialsTests has it: auth/user without a
-    // password answers 401 until a password login works again; what that answers is up to the test.
-    private sealed class ExpiringSession
-    {
-        public bool Expired = true;
-        public int PasswordLogins;
-    }
-
-    private static ExpiringSession ExpireSession(VrcxScenario app, Func<FakeRequest, HttpResponseMessage?>? onPassword = null)
-    {
-        var session = new ExpiringSession();
-        app.Vrchat.On("GET", "auth/user", r =>
-        {
-            if (r.Message.Headers.Authorization is not { Scheme: "Basic" })
-                return session.Expired ? FakeVrchatApi.Error(HttpStatusCode.Unauthorized, "Missing Credentials") : FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
-            Interlocked.Increment(ref session.PasswordLogins);
-            if (onPassword?.Invoke(r) is { } answer) return answer;
-            session.Expired = false;
-            return FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
-        });
-        return session;
-    }
+    private static async Task<string> LoginAsync(VrcxScenario app, bool save) => (await LoginAndSyncAsync(app, save)).AccountId;
 
     private static readonly Func<FakeRequest, HttpResponseMessage?> Down = _ => FakeVrchatApi.Error(HttpStatusCode.ServiceUnavailable, "down");
     private static readonly Func<FakeRequest, HttpResponseMessage?> WantsCode = _ => FakeVrchatApi.Ok(new JsonObject { ["requiresTwoFactorAuth"] = new JsonArray("totp", "otp") });
@@ -80,11 +47,8 @@ public sealed class SessionWebhookTests
         return await response.Content.ReadFromJsonAsync<JsonElement>();
     }
 
-    private static async Task<JsonElement> SessionStatusAsync(VrcxScenario app, string accountId)
-    {
-        var accounts = await app.GetJsonAsync("/1/accounts");
-        return accounts.EnumerateArray().Single(a => a.GetProperty("userId").GetString() == accountId).GetProperty("session");
-    }
+    private static async Task<JsonElement> SessionStatusAsync(VrcxScenario app, string accountId) =>
+        (await AccountJsonAsync(app, accountId)).GetProperty("session");
 
     /// <summary>The account's session status once <paramref name="ready"/> holds; what is sent is recorded just after it arrives.</summary>
     private static Task<JsonElement> SessionStatusAsync(VrcxScenario app, string accountId, Func<JsonElement, bool> ready) =>
@@ -102,16 +66,6 @@ public sealed class SessionWebhookTests
     private static int Count(VrcxScenario app, string @event) => app.Webhooks.Received.Count(r => r.Event == @event);
 
     private static void NoWaits(VrcxScenario app) => app.Services.GetRequiredService<WebhookSender>().RetryDelays = [TimeSpan.Zero, TimeSpan.Zero];
-
-    private static AccountSessionManager Ladder(VrcxScenario app, TimeSpan step)
-    {
-        var sessions = (AccountSessionManager)app.Services.GetRequiredService<IAccountSessionManager>();
-        sessions.AutoLoginRetryLadder = [step];
-        return sessions;
-    }
-
-    private static bool Contains(byte[] haystack, string needle) =>
-        haystack.AsSpan().IndexOf(Encoding.UTF8.GetBytes(needle)) >= 0 || haystack.AsSpan().IndexOf(Encoding.Unicode.GetBytes(needle)) >= 0;
 
     // ---- the address is a secret -------------------------------------------
 

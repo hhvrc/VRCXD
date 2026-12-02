@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +9,7 @@ using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 using VRCX.Testing.FakeVrchat;
+using static VRCX.API.IntegrationTests.Tests.SessionSteps;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -18,69 +18,19 @@ namespace VRCX.API.IntegrationTests.Tests;
 // used to log in again when the session expires.
 public sealed class SavedCredentialsTests
 {
-    private const string Password = "test-saved-pass-1";
     private const string Primary = "test-primary-1";
-
-    private static object LoginBody(FakeUser me, bool save, string? primary = null) =>
-        new { username = (string?)me.Json["username"] ?? "me", password = Password, saveCredentials = save, primaryPassword = primary };
 
     private static async Task<string> LoginSavingAsync(VrcxScenario app)
     {
-        var me = app.Vrchat.Me ?? app.Vrchat.SetMe();
-        var syncs = app.Syncs.Started;
-        var response = await app.Api.PostAsJsonAsync("/1/accounts/login", LoginBody(me, true));
-        await VrcxScenario.EnsureSuccessAsync(response, "login");
-        // The sync a login starts must be done before a test ends the session.
-        await app.Syncs.WaitAsync(syncs, TimeSpan.FromSeconds(30));
-        var body = await response.Content.ReadAsStringAsync();
+        var (accountId, body) = await LoginAndSyncAsync(app, save: true);
         await Assert.That(body).DoesNotContain(Password);
-        return me.Id;
-    }
-
-    private static string? BasicPassword(FakeRequest r)
-    {
-        if (r.Message.Headers.Authorization is not { Scheme: "Basic" } auth || auth.Parameter is null) return null;
-        var pair = Encoding.UTF8.GetString(Convert.FromBase64String(auth.Parameter));
-        return Uri.UnescapeDataString(pair[(pair.IndexOf(':') + 1)..]);
-    }
-
-    // VRChat with the session's cookies gone: auth/user without a password answers 401 until a
-    // password login works again; what the password login answers is up to the test.
-    private sealed class ExpiringSession
-    {
-        public bool Expired;
-        public readonly List<string?> Passwords = [];
-    }
-
-    private static ExpiringSession ExpireSession(VrcxScenario app, Func<FakeRequest, HttpResponseMessage>? onPassword = null)
-    {
-        var session = new ExpiringSession { Expired = true };
-        app.Vrchat.On("GET", "auth/user", r =>
-        {
-            var password = BasicPassword(r);
-            if (password is null)
-                return session.Expired ? FakeVrchatApi.Error(HttpStatusCode.Unauthorized, "Missing Credentials") : FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
-            lock (session.Passwords) session.Passwords.Add(password);
-            if (onPassword is not null) return onPassword(r);
-            session.Expired = false;
-            return FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
-        });
-        return session;
+        return accountId;
     }
 
     private static List<string?> Used(ExpiringSession session)
     {
         lock (session.Passwords) return session.Passwords.Distinct().ToList();
     }
-
-    private static async Task<JsonElement> AccountJsonAsync(VrcxScenario app, string accountId)
-    {
-        var accounts = await app.GetJsonAsync("/1/accounts");
-        return accounts.EnumerateArray().Single(a => a.GetProperty("userId").GetString() == accountId);
-    }
-
-    private static bool Contains(byte[] haystack, string needle) =>
-        haystack.AsSpan().IndexOf(Encoding.UTF8.GetBytes(needle)) >= 0 || haystack.AsSpan().IndexOf(Encoding.Unicode.GetBytes(needle)) >= 0;
 
     [Test]
     public async Task Saving_credentials_stores_the_password_encrypted_and_never_returns_it()
@@ -221,12 +171,7 @@ public sealed class SavedCredentialsTests
         await Assert.That(relogin.GetProperty("status").GetString()).IsEqualTo("needsTwoFactor");
     }
 
-    private static AccountSessionManager QuickRetries(VrcxScenario app)
-    {
-        var sessions = (AccountSessionManager)app.Services.GetRequiredService<IAccountSessionManager>();
-        sessions.AutoLoginRetryLadder = [TimeSpan.FromMilliseconds(50)];
-        return sessions;
-    }
+    private static AccountSessionManager QuickRetries(VrcxScenario app) => Ladder(app, TimeSpan.FromMilliseconds(50));
 
     [Test]
     public async Task A_login_VRChat_could_not_answer_is_tried_again_until_it_works()
