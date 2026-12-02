@@ -4,7 +4,6 @@ using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Problems;
-using VRCX.Common.Services.Ingestion;
 
 namespace VRCX.API.Controller.Users;
 
@@ -78,7 +77,7 @@ public sealed partial class AccountUsersController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> SendInviteResponsePhoto([FromRoute] string accountId, [FromRoute] string notificationId, [FromForm] InviteResponsePhotoForm form, [FromServices] VrchatStore store, CancellationToken cancellationToken) =>
+    public Task<IActionResult> SendInviteResponsePhoto([FromRoute] string accountId, [FromRoute] string notificationId, [FromForm] InviteResponsePhotoForm form, CancellationToken cancellationToken) =>
         RunAsync(accountId, async client =>
         {
             await using (var image = form.Image.OpenReadStream())
