@@ -26,7 +26,5 @@ x86_64-pc-windows-gnu` if that target is installed).
   on the server; the agent carries them out.
 - Tests are `#[cfg(test)] mod tests` blocks at the bottom of the file they test. Ports of the
   original's tests say which file they come from (`//! The Qt app's test_log_parser.cpp`).
-- Upstream regression tests are named `upstream_<n>_<what must hold>`
-  (`upstream_1611_1758_...` for several), so `server/Testing/upstream-coverage.py` counts them.
 - Say in a comment which part of the original a module ports (`Dotnet/IPC/IPCServer.cs`,
   `AutoAppLaunchManager`) and why it differs.

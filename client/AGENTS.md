@@ -64,5 +64,3 @@ it is noise everywhere, with a one-line reason there.
 - Behaviour, wording and layout follow the original (`legacy/src`). Say in a comment which part of
   the original a module ports ("the original's `launchGame`") and why the port differs where it
   does, for example "there is no window to flash from a browser tab".
-- Upstream regression tests: a `describe`, `test` or `it` title starting `upstream #n`
-  (`upstream #1611 #1758 ...` for several).

@@ -14,8 +14,7 @@ commit, `git log -p <from>..<to>` for a range. Read the changed files around eac
 Check each of these and report only what is wrong or missing:
 
 1. **Tests.** Every behaviour change has a test in the same change. Upstream items are tagged and
-   named as `AGENTS.md` says (server `Issue_n_`/`Pr_n_` with `[Issue(n)]`, client `upstream #n`,
-   agent `upstream_<n>_`). Logic sits in a testable module, not in a component or controller.
+   named as `AGENTS.md` says. Logic sits in a testable module, not in a component or controller.
 2. **VRChat.** Calls go through `VrchatApiClient`; no per-item calls where a list or stored data
    answers; repeated calls are cached or pinned in `VrchatRequestBudgetTests`; MCP tools make no
    VRChat call.
