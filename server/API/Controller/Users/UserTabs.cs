@@ -2,7 +2,6 @@ using VRCX.Common.Errors;
 using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.API.Models.Response;
 using VRCX.API.Services;
@@ -68,9 +67,6 @@ public sealed partial class AccountUsersController
         ReadLiveAsync(accountId, client => cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, "mutual-counts", userId), VrchatReadCache.DialogTtl,
             () => client.GetMutualCountsAsync(userId, cancellationToken)));
 
-    /// <summary>The groups a user is in, as far as this account may see, live from VRChat.</summary>
-    /// <response code="200">The groups</response>
-    /// <response code="409">No live session</response>
     /// <summary>
     /// The original's lookupUser, for rows that only have a display name: a friend or stored user with
     /// exactly that name, else VRChat's exact-name search. A null id when nobody matches (upstream issues 110 and 519).
@@ -99,6 +95,9 @@ public sealed partial class AccountUsersController
         return Ok(new UserLookupResponse(found is string id ? id : null));
     }
 
+    /// <summary>The groups a user is in, as far as this account may see, live from VRChat.</summary>
+    /// <response code="200">The groups</response>
+    /// <response code="409">No live session</response>
     [HttpGet("{accountId}/users/{userId}/groups")]
     [ProducesResponseType<LimitedUserGroup[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]

@@ -59,10 +59,6 @@ public sealed class User
     public ICollection<InstanceVisit> Visits { get; set; } = [];
 }
 
-/// <summary>A VRChat account logged into this server. The owner side of every owner-scoped table.</summary>
-/// <summary>
-/// Per-account app settings (a jsonb column on accounts). Defaults match the original's.
-/// </summary>
 /// <summary>The original's values for answering invite requests.</summary>
 public static class AutoAcceptMode
 {
@@ -71,6 +67,9 @@ public static class AutoAcceptMode
     public const string SelectedFavorites = "Selected Favorites";
 }
 
+/// <summary>
+/// Per-account app settings (a jsonb column on accounts). Defaults match the original's.
+/// </summary>
 public sealed record AccountSettings
 {
     /// <summary>Embed world and instance data into VRChat screenshots as PNG metadata.</summary>
@@ -194,6 +193,7 @@ public sealed record AccountSettings
     public int AutoLoginDelaySeconds { get; init; }
 }
 
+/// <summary>A VRChat account logged into this server. The owner side of every owner-scoped table.</summary>
 public sealed class Account
 {
     public required string UserId { get; set; }

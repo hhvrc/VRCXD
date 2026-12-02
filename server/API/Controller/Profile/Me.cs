@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.API.Models.Response;
 using VRCX.API.Services;

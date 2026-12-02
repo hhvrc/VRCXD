@@ -1,7 +1,6 @@
 using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.Common.Errors;
 using VRCX.Common.Features.Desktop;

@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Problems;
 using VRCX.Common.Errors;
 using VRCX.Common.Live;
-using VRCX.Common.Services.Live;
 
 namespace VRCX.API.Controller.Desktop;
 

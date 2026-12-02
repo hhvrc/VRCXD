@@ -334,7 +334,6 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
         }
     }
 
-    /// <summary>A UserChanged event listing which change tables got a new row for this user in this unit of work.</summary>
     /// <summary>Visit open/close events for the pipeline-sourced visits this unit of work touched for the user.</summary>
     private static IEnumerable<ServerEvent> VisitEvents(VrcxContext db, User user, PresenceEvent presence)
     {

@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Problems;
 using VRCX.Common.Errors;
 using VRCX.Common.Services.Ingestion;
-using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
 using VRCX.Vrchat.Models;
 

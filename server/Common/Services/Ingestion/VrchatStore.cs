@@ -509,12 +509,6 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
 
     // ---- presence ---------------------------------------------------------
 
-    /// <summary>
-    /// Records where a user is now. Kind is online/active/offline/location;
-    /// repeated identical reports are ignored, so polling the friend list is
-    /// safe. Opens and closes pipeline-sourced instance visits as the
-    /// location changes.
-    /// </summary>
     /// <summary>Where a user is, including changes this unit of work has not saved yet.</summary>
     public async Task<UserPresence> GetPresenceAsync(VrcxContext db, string userId, CancellationToken ct)
     {
@@ -538,6 +532,12 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         if (after != current) db.Presence.Change(userId, current, after);
     }
 
+    /// <summary>
+    /// Records where a user is now. Kind is online/active/offline/location;
+    /// repeated identical reports are ignored, so polling the friend list is
+    /// safe. Opens and closes pipeline-sourced instance visits as the
+    /// location changes.
+    /// </summary>
     public async Task<PresenceEvent?> ApplyPresenceAsync(
         VrcxContext db, User user, PresenceKind kind, string? location, string? travelingToLocation, string? platform,
         DateTimeOffset now, CancellationToken ct)

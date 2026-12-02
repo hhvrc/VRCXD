@@ -3,12 +3,10 @@ using System.Net.Mime;
 using System.Text.Json;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.API.Models.Response;
 using VRCX.Common.Errors;
 using VRCX.Common.Features.Friends;
-using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
 using VRCX.Vrchat.Models;
 using VRCX.Common.Services;
@@ -17,7 +15,6 @@ namespace VRCX.API.Controller.Tools;
 
 public sealed record SubmitReportBody([Required] string Type, [Required] string Category, [Required] string Reason, [Required] string ContentId, string? Description = null, JsonElement? Details = null);
 
-/// <summary>One friend with what the export tools read: the VRCX memo, the VRChat note, bio and status text.</summary>
 public sealed class UpdateInviteMessageBody
 {
     [Required(AllowEmptyStrings = true)]
@@ -39,9 +36,6 @@ public sealed record OnlineUsersResponse(long Users, long? Instances);
 
 public sealed partial class AccountToolsController
 {
-    /// <summary>The account's friends with their memos, notes, bios and status text, for the export tools.</summary>
-    /// <response code="200">The friends</response>
-    /// <response code="404">No such account</response>
     /// <summary>The original's Online Users row in Settings, Advanced: VRChat's online user and active instance counts (upstream issue 122).</summary>
     /// <response code="200">The counts</response>
     /// <response code="409">No live session</response>
@@ -59,6 +53,9 @@ public sealed partial class AccountToolsController
             return new OnlineUsersResponse(visits, instances);
         });
 
+    /// <summary>The account's friends with their memos, notes, bios and status text, for the export tools.</summary>
+    /// <response code="200">The friends</response>
+    /// <response code="404">No such account</response>
     [HttpGet("{accountId}/tools/friends")]
     [ProducesResponseType<FriendExportRow[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
@@ -98,8 +95,8 @@ public sealed partial class AccountToolsController
     public Task<IActionResult> ListGroupsByStatus([FromRoute] string accountId, [FromRoute] string status, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, client => client.GetGroupsByStatusAsync(accountId, status, cancellationToken));
 
-    /// <summary>Accept a group invite.</summary>
-    /// <response code="204">Joined</response>
+    /// <summary>Accept a group invite, or join or ask to join a group.</summary>
+    /// <response code="200">VRChat's membership status: member when joined, requested when a request was sent</response>
     [HttpPost("{accountId}/groups/{groupId}/join")]
     [ProducesResponseType<GroupJoinResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]

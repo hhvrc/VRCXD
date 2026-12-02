@@ -159,7 +159,6 @@ public sealed record User
     public IReadOnlyList<Badge> Badges { get; init; } = [];
 }
 
-/// <summary>GET auth/user/friends - a friend as the list endpoint returns them (no date joined, no state).</summary>
 /// <summary>GET profile/{id}: the only place VRChat serves a user's bio from now.</summary>
 public sealed record PublicProfile
 {
@@ -209,6 +208,7 @@ public sealed record MutualCounts
     public int Groups { get; init; }
 }
 
+/// <summary>GET auth/user/friends - a friend as the list endpoint returns them (no date joined, no state).</summary>
 public sealed record LimitedUserFriend
 {
     public required string Id { get; init; }

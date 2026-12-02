@@ -2,7 +2,6 @@ using System.Net.Mime;
 using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.API.Models.Response;
 using VRCX.Common.Errors;
@@ -25,8 +24,6 @@ public sealed partial class AccountDesktopController
     [GeneratedRegex(@"^vrchat://launch\?ref=vrcx\.app&id=[A-Za-z0-9_:~().\-]+(&shortName=[A-Za-z0-9_\-]+)?$")]
     private static partial Regex LaunchUrlPattern();
 
-    /// <summary>Whether a desktop app for this account is connected, and whether VRChat is running there.</summary>
-    /// <response code="200">The state</response>
     /// <summary>
     /// The game's current instance by the desktop app's game log, and everyone in it. The sidebar puts
     /// friends whose location VRChat hides under Same Instance with it, as the original does (upstream PR 1138).
@@ -44,6 +41,8 @@ public sealed partial class AccountDesktopController
         return Ok(new GameInstanceResponse(location, players.PlayerIds, players.JoinedAt));
     }
 
+    /// <summary>Whether a desktop app for this account is connected, and whether VRChat is running there.</summary>
+    /// <response code="200">The state</response>
     [HttpGet("{accountId}/desktop")]
     [ProducesResponseType<DesktopStatusResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]

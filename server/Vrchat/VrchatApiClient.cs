@@ -373,7 +373,6 @@ public sealed class VrchatApiClient : IDisposable
     public Task<Avatar> SaveAvatarAsync(string avatarId, object changes, CancellationToken ct = default) =>
         SendJsonAsync<Avatar>(HttpMethod.Put, $"avatars/{Escape(avatarId)}", changes, ct);
 
-    /// <summary>PUT avatars/{id}/select - wear the avatar. Answers with the current user.</summary>
     /// <summary>PUT users/{id}: the original's saveCurrentUser, here for status, status text and pronouns.</summary>
     public Task<CurrentUser> SaveCurrentUserAsync(string userId, string? status, string? statusDescription, string? pronouns, CancellationToken ct = default)
     {
@@ -401,6 +400,7 @@ public sealed class VrchatApiClient : IDisposable
         public IReadOnlyList<Instance> Instances { get; init; } = [];
     }
 
+    /// <summary>PUT avatars/{id}/select - wear the avatar. Answers with the current user.</summary>
     public Task<CurrentUser> SelectAvatarAsync(string avatarId, CancellationToken ct = default) =>
         SendJsonAsync<CurrentUser>(HttpMethod.Put, $"avatars/{Escape(avatarId)}/select", null, ct);
 
@@ -647,7 +647,6 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<IReadOnlyList<Favorite>> GetFavoritesAsync(int n = 100, int offset = 0, CancellationToken ct = default) =>
         await GetRequiredAsync<List<Favorite>>($"favorites?n={n}&offset={offset}", ct);
 
-    /// <summary>Every favorite of every kind, including VRC+ world groups. No type filter, as the original asks.</summary>
     /// <summary>GET avatars/favorites, every page: the favorited avatars themselves, as the original loads them.</summary>
     public Task<IReadOnlyList<Avatar>> GetFavoriteAvatarsAsync(CancellationToken ct = default) =>
         PagesAsync<Avatar>(offset => $"avatars/favorites?n=50&offset={offset}", 50, ct);
@@ -678,6 +677,7 @@ public sealed class VrchatApiClient : IDisposable
         return all;
     }
 
+    /// <summary>Every favorite of every kind, including VRC+ world groups. No type filter, as the original asks.</summary>
     public async Task<IReadOnlyList<Favorite>> GetAllFavoritesAsync(CancellationToken ct = default)
     {
         var all = new List<Favorite>();
@@ -742,7 +742,6 @@ public sealed class VrchatApiClient : IDisposable
 
     // --- Inventory ---
 
-    /// <summary>GET cosmetics/index/{kind}: every icon frame, profile effect or nameplate effect template.</summary>
     /// <summary>GET analysis/{fileId}/{version}/{variant}: a content bundle's sizes and stats, or null when VRChat has none.</summary>
     public async Task<JsonElement?> GetFileAnalysisAsync(string fileId, int version, string variant, CancellationToken ct = default)
     {
@@ -750,6 +749,7 @@ public sealed class VrchatApiClient : IDisposable
         return doc?.RootElement.Clone();
     }
 
+    /// <summary>GET cosmetics/index/{kind}: every icon frame, profile effect or nameplate effect template.</summary>
     public Task<JsonElement> GetCosmeticsIndexAsync(string kind, CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>($"cosmetics/index/{Escape(kind)}", ct);
 

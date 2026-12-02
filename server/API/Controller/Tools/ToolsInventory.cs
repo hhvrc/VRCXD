@@ -3,10 +3,8 @@ using System.Net.Mime;
 using System.Text.Json;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.Common.Errors;
-using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
 using VRCX.Vrchat.Models;
 
@@ -83,9 +81,6 @@ public sealed record CosmeticResponse(string Id, string? Name, IReadOnlyList<Cos
 
 public sealed partial class AccountToolsController
 {
-    /// <summary>The account's upload limits, VRC+ state and current icon.</summary>
-    /// <response code="200">The info</response>
-    /// <response code="409">No live session</response>
     /// <summary>
     /// An emoji file's flipbook settings, so a boop's animated emoji can play as the original's Emoji
     /// component does. Frames are empty for a still emoji.
@@ -107,6 +102,9 @@ public sealed partial class AccountToolsController
         });
     }
 
+    /// <summary>The account's upload limits, VRC+ state and current icon.</summary>
+    /// <response code="200">The info</response>
+    /// <response code="409">No live session</response>
     [HttpGet("{accountId}/gallery/info")]
     [ProducesResponseType<GalleryInfo>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
