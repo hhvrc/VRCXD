@@ -158,7 +158,7 @@ public sealed partial class AccountWorldsController
     public Task<IActionResult> GetWorldStore([FromRoute] string accountId, [FromRoute] string worldId, [FromQuery] string storeId, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client =>
         {
-            var store = await client.GetJsonAsync("economy/store", [new("storeId", storeId), new("hydrateListings", "true"), new("hydrateContext", "false")], cancellationToken);
+            var store = await client.GetStoreAsync(storeId, cancellationToken);
             return store.ValueKind == JsonValueKind.Object && store.TryGetProperty("listings", out var listings) && listings.ValueKind == JsonValueKind.Array
                 ? listings
                 : JsonSerializer.SerializeToElement(Array.Empty<object>());

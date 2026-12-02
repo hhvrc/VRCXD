@@ -187,11 +187,6 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<PublicProfile?> GetPublicProfileAsync(string userId, CancellationToken ct = default) =>
         (await GetOrNullAsync<PublicProfile>($"profile/{Escape(userId)}", ct))?.WithSupporterBadge();
 
-    /// <summary>GET auth/user/friends - one page. VRChat caps n at 100.</summary>
-
-    public async Task<IReadOnlyList<LimitedUserFriend>> GetFriendsAsync(bool offline, int offset = 0, int n = 100, CancellationToken ct = default) =>
-        await GetRequiredAsync<List<LimitedUserFriend>>($"auth/user/friends?offline={(offline ? "true" : "false")}&n={n}&offset={offset}", ct);
-
     /// <summary>Every friend, online and offline, paged until a short page comes back.</summary>
     /// <remarks>
     /// A row that does not decode is left out and handed to <paramref name="onBadRow"/>, so one
@@ -380,9 +375,6 @@ public sealed class VrchatApiClient : IDisposable
 
     /// <summary>PUT avatars/{id}/select - wear the avatar. Answers with the current user.</summary>
     /// <summary>PUT users/{id}: the original's saveCurrentUser, here for status, status text and pronouns.</summary>
-    public Task<CurrentUser> SaveCurrentUserAsync(string userId, string? status, string? statusDescription, CancellationToken ct = default) =>
-        SaveCurrentUserAsync(userId, status, statusDescription, null, ct);
-
     public Task<CurrentUser> SaveCurrentUserAsync(string userId, string? status, string? statusDescription, string? pronouns, CancellationToken ct = default)
     {
         var body = new Dictionary<string, string>();
@@ -641,7 +633,7 @@ public sealed class VrchatApiClient : IDisposable
     }
 
     /// <summary>GET users/{id}/groups/represented - null fields (an empty object) when they represent none.</summary>
-    public Task<RepresentedGroup?> GetRepresentedGroupAsync(string userId, CancellationToken ct = default) =>
+    private Task<RepresentedGroup?> GetRepresentedGroupAsync(string userId, CancellationToken ct = default) =>
         GetOrNullAsync<RepresentedGroup>($"users/{Escape(userId)}/groups/represented", ct);
 
     // ---- notifications & favorites ---------------------------------------

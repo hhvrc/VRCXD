@@ -80,7 +80,7 @@ public sealed partial class AccountSearchController
     public Task<IActionResult> ListWorldRows([FromRoute] string accountId, CancellationToken cancellationToken) =>
         FetchAsync(accountId, async client =>
         {
-            var config = await client.GetJsonAsync("config", [], cancellationToken);
+            var config = await client.GetConfigAsync(cancellationToken);
             return config.TryGetProperty("dynamicWorldRows", out var rows) && rows.ValueKind == JsonValueKind.Array ? rows : JsonDocument.Parse("[]").RootElement;
         });
 
