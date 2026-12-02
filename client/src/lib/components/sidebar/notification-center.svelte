@@ -14,7 +14,7 @@
 	import Users from '@lucide/svelte/icons/users';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
-	import { sendBoop, sendInvite as postInvite } from '#lib/people/invites-api.js';
+	import { inviteToLocation, sendBoop } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import InviteResponseDialog from '#lib/components/invite/invite-response-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
@@ -31,7 +31,6 @@
 	import type { Notification } from '#lib/api/types.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { canInvite, desktop } from '#lib/instances/instance-launch.svelte.js';
-	import { parseLocation } from '#lib/instances/location.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { canDecline, canOpenModeration, detailsOf, fromNow, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
@@ -150,7 +149,7 @@
 			run: () =>
 				act(async () => {
 					if (!location || !n.senderUserId) return;
-					await postInvite(n.senderUserId, location, parseLocation(location).worldId);
+					await inviteToLocation(n.senderUserId, location);
 					await api.post(path(n, '/hide'), {});
 				})
 		};

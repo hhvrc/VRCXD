@@ -12,7 +12,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
-	import { sendBoop, sendInvite } from '#lib/people/invites-api.js';
+	import { inviteToLocation, sendBoop } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import DateCell from '#lib/components/common/date-cell.svelte';
@@ -31,8 +31,6 @@
 	import type { Notification } from '#lib/api/types.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { canInvite, desktop } from '#lib/instances/instance-launch.svelte.js';
-	import { parseLocation } from '#lib/instances/location.js';
-	import { worldNames } from '#lib/people/names.svelte.js';
 	import { readSetting, shiftKey, storeSetting } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
@@ -161,7 +159,7 @@
 				act(async () => {
 					const location = currentLocation;
 					if (!location || !row.senderUserId) return;
-					await sendInvite(row.senderUserId, location, worldNames.get(parseLocation(location).worldId) ?? '');
+					await inviteToLocation(row.senderUserId, location);
 					await api.post(path(row, '/hide'), {});
 				})
 		};

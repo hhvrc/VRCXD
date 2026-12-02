@@ -3,7 +3,7 @@
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
 	import IconFrame from '#lib/components/cosmetics/icon-frame.svelte';
 	import UserContextMenu from '#lib/components/common/user-context-menu.svelte';
-	import { requestInvite, sendBoop, sendInvite } from '#lib/people/invites-api.js';
+	import { inviteToLocation, requestInvite, sendBoop } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import { instanceDialogs, canOpenInGame, createAndSelfInvite, canInvite, desktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
@@ -41,7 +41,6 @@
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { avatarHref, imageSrc, worldHref } from '#lib/api/links.js';
 	import type { Favorites } from '#lib/api/types.js';
-	import { parseLocation } from '#lib/instances/location.js';
 	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -555,7 +554,7 @@
 				disabled={!currentLocation || !canInvite(currentLocation, account, currentLocation)}
 				onclick={() => {
 					const location = currentLocation;
-					if (location) friendAction(() => sendInvite(card.id, location, parseLocation(location).worldId), m.message_invite_sent());
+					if (location) friendAction(() => inviteToLocation(card.id, location), m.message_invite_sent());
 				}}
 				>{m.view_notification_actions_invite()}</M.Item
 			>

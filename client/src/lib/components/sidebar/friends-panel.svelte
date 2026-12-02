@@ -6,7 +6,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import BackToTop from '#lib/components/common/back-to-top.svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import { requestInvite, sendBoop, sendInvite } from '#lib/people/invites-api.js';
+	import { inviteToLocation, requestInvite, sendBoop } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
@@ -15,7 +15,7 @@
 	import { iconSrc } from '#lib/api/links.js';
 	import { friendComparator } from '#lib/people/friend-sort.js';
 	import { canInvite, canInviteSelf, desktop, instanceDialogs, selfInvite } from '#lib/instances/instance-launch.svelte.js';
-	import { isRealInstance, parseLocation } from '#lib/instances/location.js';
+	import { isRealInstance } from '#lib/instances/location.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
 	import { editProfile } from '#lib/content/edit-profile.svelte.js';
@@ -177,7 +177,7 @@
 		let location = sidebarData.currentLocation ?? '';
 		if (location === 'traveling') location = me?.travelingToLocation ?? '';
 		if (!location) return;
-		act(() => sendInvite(friend.userId, location, parseLocation(location).worldId), m.message_invite_sent());
+		act(() => inviteToLocation(friend.userId, location), m.message_invite_sent());
 	}
 
 	// The original's BackToTop for this list.

@@ -10,6 +10,9 @@ vi.mock('../api/client.js', async (original) => ({
 	}
 }));
 vi.mock('../api/vrchat-auth.svelte.js', () => ({ ownPath: (rest = '') => `/1/accounts/usr_me${rest}` }));
+// The world lookup the invite waits for: wrld_1 has a name, any other world cannot be fetched.
+const asked = vi.hoisted(() => [] as string[]);
+vi.mock('../people/names.svelte.js', () => ({ worldNames: { load: async (id: string) => (asked.push(id), id === 'wrld_1' ? 'The Black Cat' : undefined) } }));
 
 const invites = await import('../people/invites-api.js');
 
@@ -18,6 +21,7 @@ const photo = new Blob(['x'], { type: 'image/png' });
 
 beforeEach(() => {
 	calls.length = 0;
+	asked.length = 0;
 });
 
 // The routes and bodies are the server's contract (UserActions and InvitePhotos).
@@ -40,6 +44,26 @@ describe('invites requests', () => {
 			{ request: 'UPLOAD /1/accounts/usr_me/invites/usr_a/photo', body: { image: 'file', location, worldName: 'The Black Cat', messageSlot: '0' } },
 			{ request: 'UPLOAD /1/accounts/usr_me/invites/usr_a/photo', body: { image: 'file', location, worldName: 'The Black Cat' } }
 		]);
+	});
+
+	// The friends sidebar, a favorite friend's menu and the answer to an invite request sent the
+	// world id as the name. The original's friendInvite and handleInvite send `args.ref.name`.
+	test('an invite to a location looks the world up and sends its name, never its id', async () => {
+		await invites.inviteToLocation('usr_a', location);
+		await invites.inviteToLocation('usr_a', location, { messageSlot: 1 });
+
+		expect(asked).toEqual(['wrld_1', 'wrld_1']);
+		expect(calls).toEqual([
+			{ request: 'POST /1/accounts/usr_me/invites/usr_a', body: { location, worldName: 'The Black Cat', messageSlot: null } },
+			{ request: 'POST /1/accounts/usr_me/invites/usr_a', body: { location, worldName: 'The Black Cat', messageSlot: 1 } }
+		]);
+	});
+
+	test('an invite to a world whose name cannot be found goes without one', async () => {
+		await invites.inviteToLocation('usr_a', 'wrld_2:456');
+
+		expect(asked).toEqual(['wrld_2']);
+		expect(calls).toEqual([{ request: 'POST /1/accounts/usr_me/invites/usr_a', body: { location: 'wrld_2:456', worldName: '', messageSlot: null } }]);
 	});
 
 	test('an invite request is plain, with a message, or with a message and a picture', async () => {
