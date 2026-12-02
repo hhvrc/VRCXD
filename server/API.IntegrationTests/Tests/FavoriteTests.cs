@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -9,43 +10,33 @@ public sealed class FavoriteTests
 {
     private const string Account = "usr_favorites_account";
 
-    [ClassDataSource<IsolatedHost>(Shared = SharedType.None)]
-    public required IsolatedHost Factory { get; init; }
-
-    private async Task<HttpClient> LoginAsync()
+    private static async Task<HttpClient> LoginAsync(VrcxScenario app)
     {
-        Factory.Vrchat
+        app.Vrchat
             .Json("auth/user", $$"""{"id":"{{Account}}","displayName":"Favorites","username":"favorites","tags":["system_supporter"]}""")
             .Json("auth/user/favoritelimits", """{"maxFavoriteGroups":{"avatar":2,"friend":1,"world":1,"vrcPlusWorld":1},"maxFavoritesPerGroup":{"avatar":50,"friend":150,"world":100,"vrcPlusWorld":100}}""");
-        var client = Factory.CreateAuthenticatedClient();
-        var loggingIn = DateTimeOffset.UtcNow;
+        // The scenario's client returns from the login only once its background sync is done, so the
+        // sync cannot replace favorites a test adds after it.
+        var client = app.CreateClient();
         var login = await client.PostAsJsonAsync("/1/accounts/login", new { username = "favorites", password = "pw" });
         await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
-
-        // The login's background sync replaces the stored favorites with the fake's empty list, so a test has to act after it.
-        for (var i = 0; i < 100; i++)
-        {
-            var accounts = await client.GetFromJsonAsync<JsonElement>("/1/accounts");
-            var account = accounts.EnumerateArray().First(a => a.GetProperty("userId").GetString() == Account);
-            if (account.TryGetProperty("lastFullSyncAt", out var synced) && synced.ValueKind == JsonValueKind.String && synced.GetDateTimeOffset() >= loggingIn) return client;
-            await Task.Delay(50);
-        }
-        throw new TimeoutException("the login sync never finished");
+        return client;
     }
 
     [Test]
     public async Task Adding_shows_in_the_group_count_and_removing_clears_it()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_favorite_add";
-        Factory.Vrchat
+        app.Vrchat
             .Json("favorites", $$"""{"id":"fvrt_add","type":"world","favoriteId":"{{world}}","tags":["worlds1"]}""")
             .Json($"favorites/{world}", """{"success":{"message":"ok","status_code":200}}""");
-        using var client = await LoginAsync();
+        using var client = await LoginAsync(app);
 
         var added = await client.PostAsJsonAsync($"/1/accounts/{Account}/favorites", new { type = "world", targetId = world, group = "worlds1" });
         await Assert.That(added.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         // The group goes as the one entry of the tags array, as the original sends it.
-        var sent = JsonDocument.Parse(Factory.Vrchat.Requests.Last(r => r.Call == "POST favorites").Body!).RootElement;
+        var sent = JsonDocument.Parse(app.Vrchat.Requests.Last(r => r.Call == "POST favorites").Body!).RootElement;
         await Assert.That(sent.GetProperty("tags")[0].GetString()).IsEqualTo("worlds1");
 
         var picker = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/picker?type=world&targetId={world}");
@@ -60,16 +51,17 @@ public sealed class FavoriteTests
 
         var removed = await client.DeleteAsync($"/1/accounts/{Account}/favorites/{world}");
         await Assert.That(removed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-        await Assert.That(Factory.Vrchat.Calls).Contains($"DELETE favorites/{world}");
+        await Assert.That(app.Vrchat.Calls).Contains($"DELETE favorites/{world}");
         await Assert.That(await client.GetFromJsonAsync<bool>($"/1/accounts/{Account}/favorites/status?targetId={world}")).IsFalse();
     }
 
     [Test]
     public async Task A_vrc_plus_world_group_counts_as_a_world()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_favorite_plus";
-        Factory.Vrchat.Json("favorites", $$"""{"id":"fvrt_plus","type":"vrcPlusWorld","favoriteId":"{{world}}","tags":["vrcPlusWorlds1"]}""");
-        using var client = await LoginAsync();
+        app.Vrchat.Json("favorites", $$"""{"id":"fvrt_plus","type":"vrcPlusWorld","favoriteId":"{{world}}","tags":["vrcPlusWorlds1"]}""");
+        using var client = await LoginAsync(app);
 
         await client.PostAsJsonAsync($"/1/accounts/{Account}/favorites", new { type = "vrcPlusWorld", targetId = world, group = "vrcPlusWorlds1" });
 
@@ -80,9 +72,10 @@ public sealed class FavoriteTests
     [Test]
     public async Task A_refused_favorite_is_not_stored()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_favorite_refused";
-        Factory.Vrchat.Status("favorites", HttpStatusCode.BadRequest, """{"error":{"message":"Full","status_code":400}}""");
-        using var client = await LoginAsync();
+        app.Vrchat.Status("favorites", HttpStatusCode.BadRequest, """{"error":{"message":"Full","status_code":400}}""");
+        using var client = await LoginAsync(app);
 
         var added = await client.PostAsJsonAsync($"/1/accounts/{Account}/favorites", new { type = "world", targetId = world, group = "worlds1" });
 
@@ -93,8 +86,9 @@ public sealed class FavoriteTests
     [Test]
     public async Task Local_groups_need_no_vrchat_and_can_be_emptied()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string avatar = "avtr_favorite_local";
-        using var client = await LoginAsync();
+        using var client = await LoginAsync(app);
 
         var added = await client.PostAsJsonAsync($"/1/accounts/{Account}/favorites/local", new { type = "avatar", targetId = avatar, group = "Nice" });
         await Assert.That(added.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
