@@ -30,6 +30,9 @@ public sealed record CurrentUser
     public string StatusDescription { get; init; } = "";
     public string State { get; init; } = UserStateValues.Offline;
     public IReadOnlyList<string> Tags { get; init; } = [];
+    /// <summary>Whether the account has VRC+: the system_supporter tag, as the original's $isVRCPlus reads it.</summary>
+    [JsonIgnore]
+    public bool IsSupporter => Tags.Contains("system_supporter");
     public string DeveloperType { get; init; } = "none";
     public string? CurrentAvatar { get; init; }
     public string? FallbackAvatar { get; init; }

@@ -64,7 +64,7 @@ public sealed class MeResponse
         TravelingToLocation = u.TravelingToLocation,
         Platform = u.Presence?.Platform ?? u.LastPlatform,
         CurrentLocation = currentLocation,
-        IsVrcPlus = u.Tags.Contains("system_supporter"),
+        IsVrcPlus = u.IsSupporter,
         HasSharedConnectionsOptOut = u.HasSharedConnectionsOptOut,
         HasDiscordFriendsOptOut = u.HasDiscordFriendsOptOut,
         AllowAvatarCopying = u.AllowAvatarCopying,

@@ -55,7 +55,7 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
                 Groups = slots,
                 Current = isFavorite ? slots.FirstOrDefault(s => s.Name == currentGroup) ?? new FavoriteSlotResponse { Type = FavoriteTypeName(type), Name = currentGroup ?? "", DisplayName = currentGroup ?? "Favorites", Capacity = 0, Count = 0 } : null,
                 Local = locals,
-                IsSupporter = me.Tags.Contains("system_supporter"),
+                IsSupporter = me.IsSupporter,
             };
         }, ct);
     }

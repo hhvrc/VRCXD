@@ -125,7 +125,7 @@ public sealed partial class AccountToolsController
                     Stickers = PermissionMax(permissions, "permission-user-stickers") ?? defaults.Stickers,
                     Prints = PermissionMax(permissions, "permission-user-prints") ?? defaults.Prints,
                 },
-                IsSupporter = me.Tags.Contains("system_supporter"),
+                IsSupporter = me.IsSupporter,
                 UserIcon = me.UserIcon,
                 CurrentAvatarImageUrl = me.CurrentAvatarImageUrl,
             };

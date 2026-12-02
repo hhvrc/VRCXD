@@ -72,7 +72,7 @@ public sealed partial class AccountInstancesController
             return new InstanceOptionsResponse
             {
                 DisplayName = me.DisplayName,
-                IsSupporter = me.Tags.Contains("system_supporter"),
+                IsSupporter = me.IsSupporter,
                 AgeVerified = me.AgeVerificationStatus == "18+",
                 CurrentLocation = currentLocation,
                 Groups = groups.Select(g =>

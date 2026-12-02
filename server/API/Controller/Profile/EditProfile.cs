@@ -122,7 +122,7 @@ public sealed partial class AccountProfileController
                 BannerType = me.BannerType,
                 CurrentAvatarThumbnailImageUrl = me.CurrentAvatarThumbnailImageUrl,
                 IsModerator = (me.DeveloperType is { Length: > 0 } type && type != "none") || me.Tags.Contains("admin_moderator"),
-                IsVrcPlus = me.Tags.Contains("system_supporter"),
+                IsVrcPlus = me.IsSupporter,
                 Languages = LanguagesOf(me),
                 Profile = profile,
                 LanguageOptions = VrchatConfig.SpokenLanguages(config),
