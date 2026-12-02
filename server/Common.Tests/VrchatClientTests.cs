@@ -135,6 +135,34 @@ public class VrchatClientTests
         await Assert.That(await client.GetUserAsync("usr_gone", CancellationToken.None)).IsNull();
     }
 
+    // GETs and writes build their refused-request exception in one place (cd09b49d): a 401 is the
+    // unauthorized one that ends a session, anything else keeps its status, and the path loses its
+    // query. A write whose answer is read must answer JSON; one whose answer is not used need not.
+    [Test]
+    public async Task Gets_and_writes_fail_alike_and_only_a_read_answer_must_be_json()
+    {
+        var fake = new FakeVrchat()
+            .Status("users/usr_me", HttpStatusCode.Unauthorized, """{"error":{"message":"Missing Credentials","status_code":401}}""")
+            .Status("user/usr_refused/friendRequest", HttpStatusCode.BadRequest, """{"error":{"message":"nope","status_code":400}}""")
+            .Status("user/usr_text/friendRequest", HttpStatusCode.OK, "OK")
+            .Status("users/usr_null", HttpStatusCode.OK, "null")
+            .Status("profile/usr_me?asSelf=true", HttpStatusCode.InternalServerError, """{"error":{"message":"try again","status_code":500}}""");
+        using var client = fake.Client();
+
+        var unauthorized = await Assert.ThrowsAsync<VrchatUnauthorizedException>(async () => await client.UpdateCurrentUserAsync("usr_me", new Dictionary<string, bool> { ["isBoopingEnabled"] = true }, CancellationToken.None));
+        await Assert.That((unauthorized!.Method, unauthorized.Path, unauthorized.VrchatMessage)).IsEqualTo(("PUT", "users/usr_me", "Missing Credentials"));
+
+        var refused = await Assert.ThrowsAsync<VrchatApiException>(async () => await client.SendFriendRequestAsync("usr_refused", CancellationToken.None));
+        await Assert.That(refused).IsNotTypeOf<VrchatUnauthorizedException>();
+        await Assert.That((refused!.StatusCode, refused.Method, refused.VrchatMessage)).IsEqualTo((HttpStatusCode.BadRequest, "POST", "nope"));
+
+        var failedGet = await Assert.ThrowsAsync<VrchatApiException>(async () => await client.GetSelfProfileAsync("usr_me", CancellationToken.None));
+        await Assert.That((failedGet!.StatusCode, failedGet.Method, failedGet.Path, failedGet.VrchatMessage)).IsEqualTo((HttpStatusCode.InternalServerError, "GET", "profile/usr_me", "try again"));
+
+        await client.SendFriendRequestAsync("usr_text", CancellationToken.None);
+        await Assert.ThrowsAsync<System.Text.Json.JsonException>(async () => await client.UpdateCurrentUserAsync("usr_null", new Dictionary<string, bool> { ["isBoopingEnabled"] = true }, CancellationToken.None));
+    }
+
     [Test]
     public async Task All_friends_pages_both_lists_until_a_short_page()
     {

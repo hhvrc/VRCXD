@@ -193,6 +193,30 @@ public sealed class PhotonTests
         await Assert.That(await db.ModerationsAgainst.CountAsync(r => r.OwnerUserId == app.AccountId)).IsEqualTo(0);
     }
 
+    // The moderations the stream tells of are not stored as notifications: the router reads them
+    // from the update's notys and decides them as the original's photon feed entries.
+    [Test]
+    public async Task A_block_in_the_photon_stream_reaches_the_notification_router()
+    {
+        PhotonService.PublishDelay = TimeSpan.FromMilliseconds(20);
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var live = await app.ConnectLiveAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-photon-noty");
+        const string here = "wrld_4cf554b4-430c-4f8f-b53e-1f294eed230b:1";
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location(here, "Club"));
+        await pc.GameStateAsync(true);
+        await pc.SendIpcAsync(Ipc.Photon(Joined(0).GetRawText()));
+        await live.WaitForAsync<PhotonUpdated>(p => p.AccountId == app.AccountId);
+        await app.Jobs.NotificationsAsync();
+
+        await pc.SendIpcAsync(Ipc.Photon(Event(33, """ "245":{"0":21,"1":2,"10":true,"11":false} """, 1).GetRawText()));
+        await live.WaitForAsync<PhotonUpdated>(p => p.NotysJson.Contains("Blocked"));
+
+        var routed = await app.Jobs.NotificationsAsync();
+        await Assert.That(routed.Select(r => (r.AccountId, r.Kind))).Contains((app.AccountId!, "Blocked"));
+    }
+
     [Test]
     public async Task Hud_lines_read_as_the_original_drew_them()
     {

@@ -168,6 +168,25 @@ public sealed class McpTests
         }
     }
 
+    // The account and paging arguments most tools share publish McpArgs' texts, one wording for all.
+    [Test]
+    public async Task The_shared_account_and_paging_arguments_publish_one_text()
+    {
+        await using var app = await VrcxScenario.StartAsync(Enabled);
+        await using var mcp = await app.ConnectMcpAsync();
+
+        var tools = await mcp.ListToolsAsync();
+
+        int Publishing(string argument, string text) => tools.Count(t =>
+            t.ProtocolTool.InputSchema.TryGetProperty("properties", out var properties)
+            && properties.TryGetProperty(argument, out var property)
+            && property.TryGetProperty("description", out var description)
+            && description.GetString() == text);
+        await Assert.That(Publishing("account", McpArgs.Account)).IsGreaterThanOrEqualTo(14);
+        await Assert.That(Publishing("limit", McpArgs.Limit)).IsGreaterThanOrEqualTo(11);
+        await Assert.That(Publishing("offset", McpArgs.Offset)).IsGreaterThanOrEqualTo(9);
+    }
+
     [Test]
     public async Task Every_tool_states_ReadOnly_and_Destructive_explicitly_and_is_registered()
     {
