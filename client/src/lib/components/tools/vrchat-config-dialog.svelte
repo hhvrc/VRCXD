@@ -1,9 +1,8 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import { cacheInfo, clearCache, sweepCache } from '#lib/agent/cache.js';
 	import { untrack } from 'svelte';
@@ -160,9 +159,7 @@
 					<span class="font-medium">{m.dialog_config_json_cache_size()}</span>
 					<span class="flex items-center gap-2">
 						<span>{usedCache} / {totalCache} GB</span>
-						<Button class="rounded-full" variant="outline" size="icon-sm" title={m.dialog_config_json_refresh()} aria-label={m.dialog_config_json_refresh()} disabled={cacheLoading} onclick={refreshCacheSize}>
-							{#if cacheLoading}<Spinner />{:else}<RefreshCw />{/if}
-						</Button>
+						<RefreshButton label={m.dialog_config_json_refresh()} variant="outline" hint="title" loading={cacheLoading} onclick={refreshCacheSize} />
 					</span>
 				</div>
 				<div class="flex items-center justify-between gap-2 text-sm">

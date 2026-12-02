@@ -2,7 +2,7 @@
 	import { TAB_PANE } from '#lib/details.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import StoreListings, { type StoreListing } from '#lib/components/details/store-listings.svelte';
-	import TabRefreshButton from '#lib/components/details/tab-refresh-button.svelte';
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
@@ -42,7 +42,7 @@
 
 <div class={TAB_PANE}>
 	<div class="flex items-center gap-1">
-		<TabRefreshButton label={m.dialog_group_actions_refresh()} {loading} onclick={reload} />
+		<RefreshButton label={m.dialog_group_actions_refresh()} {loading} onclick={reload} />
 	</div>
 	<StoreListings {listings} {loading} imageOf={listingImageUrl} price={commaNumber}>
 		{#snippet image(src)}

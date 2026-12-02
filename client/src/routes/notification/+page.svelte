@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import Emoji from '#lib/components/common/emoji.svelte';
@@ -7,7 +8,6 @@
 	import Check from '@lucide/svelte/icons/check';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import ShieldUser from '@lucide/svelte/icons/shield-user';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
@@ -21,10 +21,8 @@
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { groupHref, imageSrc, userHref } from '#lib/api/links.js';
@@ -376,16 +374,7 @@
 						<MultiSelect class="max-w-1/2 min-w-50" values={types} options={FILTER_TYPES} placeholder={m.view_my_avatars_filter()} onchange={setTypes} />
 						<div class="flex flex-row justify-end">
 							<Input class="mx-2 my-0 h-8 min-w-50 flex-[0.4]" placeholder={m.view_favorite_worlds_search()} bind:value={search} />
-							<Tooltip.Root>
-								<Tooltip.Trigger>
-									{#snippet child({ props })}
-										<Button {...props} class="flex-none rounded-full" variant="ghost" size="icon-sm" disabled={refreshing} aria-label={m.dialog_note_export_refresh()} onclick={refresh}>
-											{#if refreshing}<Spinner />{:else}<RefreshCw />{/if}
-										</Button>
-									{/snippet}
-								</Tooltip.Trigger>
-								<Tooltip.Content side="bottom">{m.dialog_note_export_refresh()}</Tooltip.Content>
-							</Tooltip.Root>
+							<RefreshButton class="flex-none" label={m.dialog_note_export_refresh()} hint="tooltip" loading={refreshing} onclick={refresh} />
 						</div>
 					</div>
 					{#if loadError}<p class="mb-2 text-sm text-destructive">{loadError}</p>{/if}

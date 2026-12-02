@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { readText, storeText } from '#lib/settings/settings-storage.js';
 	import { TAB_PANE } from '#lib/details.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -6,9 +7,7 @@
 	import * as echarts from 'echarts';
 	import { toast } from 'svelte-sonner';
 	import ImageIcon from '@lucide/svelte/icons/image';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
@@ -288,9 +287,7 @@
 <div class="min-w-0 overflow-hidden {TAB_PANE}">
 	<div class="flex items-center justify-between">
 		<div class="flex items-center">
-			<Button class="rounded-full" variant="ghost" size="icon-sm" disabled={loading} title={m.dialog_user_activity_refresh_hint()} aria-label={m.dialog_user_activity_refresh_hint()} onclick={() => load(true)}>
-				{#if loading}<Spinner />{:else}<RefreshCw />{/if}
-			</Button>
+			<RefreshButton label={m.dialog_user_activity_refresh_hint()} hint="title" {loading} onclick={() => load(true)} />
 			{#if view.filteredEventCount > 0}
 				<span class="ml-1 text-sm text-accent-foreground">{view.filteredEventCount} online events</span>
 			{/if}

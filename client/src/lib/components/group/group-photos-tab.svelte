@@ -11,7 +11,7 @@
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import GallerySelectDialog from '#lib/components/dialogs/gallery-select-dialog.svelte';
 	import CountedInput from '#lib/components/group/counted-input.svelte';
-	import TabRefreshButton from '#lib/components/details/tab-refresh-button.svelte';
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -199,7 +199,7 @@
 
 <div class={TAB_PANE}>
 	<div class="flex items-center gap-1">
-		<TabRefreshButton label={m.dialog_group_actions_refresh()} {loading} onclick={reload} />
+		<RefreshButton label={m.dialog_group_actions_refresh()} {loading} onclick={reload} />
 		{#if canManageGroupGalleries}{@render tip('Create Gallery', Plus, startCreate, creating)}{/if}
 	</div>
 	{#if creating}{@render galleryForm('Create')}{/if}

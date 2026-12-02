@@ -1,10 +1,9 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import ClearableInput from '#lib/components/group-moderation/clearable-input.svelte';
 	import MemberTable from '#lib/components/group-moderation/member-table.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { groupModeration as M } from '#lib/groups/group-moderation.svelte.js';
 
 	// The original's GroupModerationBansTab: the search narrows the loaded bans by name.
@@ -19,9 +18,7 @@
 <div class="flex h-full min-h-0 flex-col gap-2">
 	<div class="flex justify-between">
 		<div class="flex items-center gap-2">
-			<Button class="rounded-full" variant="outline" size="icon-sm" aria-label={m.dialog_note_export_refresh()} disabled={M.loading} onclick={() => M.getAllGroupBans()}>
-				{#if M.loading}<Spinner />{:else}<RefreshCw />{/if}
-			</Button>
+			<RefreshButton label={m.dialog_note_export_refresh()} variant="outline" loading={M.loading} onclick={() => M.getAllGroupBans()} />
 			<Button size="sm" variant="outline" onclick={() => M.selectAll(M.bans)}>{m.view_favorite_select_all()}</Button>
 			<span class="mx-1.5 text-sm">{M.bans.length}</span>
 		</div>

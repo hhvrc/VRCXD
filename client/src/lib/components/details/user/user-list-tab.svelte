@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import Download from '@lucide/svelte/icons/download';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
@@ -15,7 +16,6 @@
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import Plus from '@lucide/svelte/icons/plus';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Tag from '@lucide/svelte/icons/tag';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Users from '@lucide/svelte/icons/users';
@@ -23,7 +23,6 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { soleOwner, type TabRow, type UserTabs } from './user-tabs.svelte.js';
 
 	// One of the user dialog's list tabs (UserDialogMutualFriendsTab, GroupsTab, WorldsTab and
@@ -70,9 +69,7 @@
 <div class="overflow-hidden {TAB_PANE}">
 	<div class="flex shrink-0 items-center justify-between">
 		<div class="flex items-center">
-			<Button class="rounded-full" variant="ghost" size="icon-sm" aria-label={m.dialog_user_actions_refresh()} disabled={state?.loading} onclick={() => tabs.loadTab(tab, true)}>
-				{#if state?.loading}<Spinner />{:else}<RefreshCw />{/if}
-			</Button>
+			<RefreshButton label={m.dialog_user_actions_refresh()} loading={!!state?.loading} onclick={() => tabs.loadTab(tab, true)} />
 			<span class="ml-1.5 inline-flex items-center gap-1 text-sm">
 				{#if tab === 'mutuals'}<Users class="size-3.5 text-muted-foreground" />{/if}
 				Total {tab === 'groups' ? new Set(grouped.map((row) => row.id)).size : grouped.length}

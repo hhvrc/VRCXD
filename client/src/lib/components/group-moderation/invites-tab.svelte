@@ -1,10 +1,9 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
 	import MemberTable from '#lib/components/group-moderation/member-table.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER } from '#lib/details.js';
 	import { groupModeration as M } from '#lib/groups/group-moderation.svelte.js';
 
@@ -14,9 +13,7 @@
 
 <div class="flex h-full min-h-0 flex-col">
 	<div class="flex items-center">
-		<Button class="rounded-full" variant="outline" size="icon-sm" aria-label={m.dialog_note_export_refresh()} disabled={M.loading} onclick={() => M.getAllGroupInvitesAndJoinRequests()}>
-			{#if M.loading}<Spinner />{:else}<RefreshCw />{/if}
-		</Button>
+		<RefreshButton label={m.dialog_note_export_refresh()} variant="outline" loading={M.loading} onclick={() => M.getAllGroupInvitesAndJoinRequests()} />
 	</div>
 	<TabsPrimitive.Root bind:value={M.activeInviteTab} class="flex min-h-0 flex-1 flex-col">
 		<div class="{TAB_LIST_WRAP} my-2">

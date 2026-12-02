@@ -1,9 +1,9 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';
 	import Bell from '@lucide/svelte/icons/bell';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Search from '@lucide/svelte/icons/search';
 	import Settings from '@lucide/svelte/icons/settings';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
@@ -12,7 +12,6 @@
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
@@ -79,9 +78,7 @@
 			</button>
 		</div>
 		<div class="mx-1 flex items-center gap-1">
-			<Button class="rounded-full" variant="ghost" size="icon-sm" title={m.side_panel_refresh_tooltip()} aria-label={m.side_panel_refresh_tooltip()} disabled={sidebarData.refreshing} onclick={() => sidebarData.refresh()}>
-				{#if sidebarData.refreshing}<Spinner />{:else}<RefreshCw />{/if}
-			</Button>
+			<RefreshButton label={m.side_panel_refresh_tooltip()} hint="title" loading={sidebarData.refreshing} onclick={() => sidebarData.refresh()} />
 			<ContextMenu.Root>
 				<ContextMenu.Trigger>
 					{#snippet child({ props })}

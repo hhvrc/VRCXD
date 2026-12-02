@@ -1,8 +1,8 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { forgetPlayerModerations } from '#lib/people/player-moderations.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ActionDialogs from '#lib/components/dialogs/action-dialogs.svelte';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
@@ -14,7 +14,6 @@
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
 	import { userHref } from '#lib/api/links.js';
@@ -152,16 +151,7 @@
 						{/each}
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
-				<Tooltip.Root>
-					<Tooltip.Trigger>
-						{#snippet child({ props })}
-							<Button {...props} class="rounded-full" variant="ghost" size="icon-sm" disabled={table.loading} aria-label={m.dialog_note_export_refresh()} onclick={refresh}>
-								{#if table.loading}<Spinner />{:else}<RefreshCw />{/if}
-							</Button>
-						{/snippet}
-					</Tooltip.Trigger>
-					<Tooltip.Content side="bottom">{m.dialog_note_export_refresh()}</Tooltip.Content>
-				</Tooltip.Root>
+				<RefreshButton label={m.dialog_note_export_refresh()} hint="tooltip" loading={table.loading} onclick={refresh} />
 			</div>
 			{#if table.error}<p class="mb-2 text-sm text-destructive">{table.error}</p>{/if}
 			<DataTable

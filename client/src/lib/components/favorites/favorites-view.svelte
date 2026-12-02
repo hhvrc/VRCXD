@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
 	import IconFrame from '#lib/components/cosmetics/icon-frame.svelte';
@@ -18,7 +19,6 @@
 	import MoreHorizontal from '@lucide/svelte/icons/ellipsis';
 	import Plus from '@lucide/svelte/icons/plus';
 	import RefreshCcw from '@lucide/svelte/icons/refresh-ccw';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
@@ -736,16 +736,7 @@
 					<div class="flex flex-col gap-2">
 						<div class="mb-2 flex items-center justify-between text-sm font-semibold">
 							<span>{m.view_favorite_worlds_vrchat_favorites()}</span>
-							<Tooltip.Root>
-								<Tooltip.Trigger>
-									{#snippet child({ props })}
-										<Button {...props} class="rounded-full" variant="ghost" size="icon-sm" disabled={loading} aria-label={m.view_favorite_refresh_favorites_tooltip()} onclick={refresh}>
-											{#if loading}<Spinner />{:else}<RefreshCw />{/if}
-										</Button>
-									{/snippet}
-								</Tooltip.Trigger>
-								<Tooltip.Content side="bottom">{m.view_favorite_refresh_favorites_tooltip()}</Tooltip.Content>
-							</Tooltip.Root>
+							<RefreshButton label={m.view_favorite_refresh_favorites_tooltip()} hint="tooltip" {loading} onclick={refresh} />
 						</div>
 						{#each slots as slot (slot.name)}
 							<div

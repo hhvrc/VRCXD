@@ -1,8 +1,8 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import DataTableEmpty from '#lib/components/common/data-table-empty.svelte';
 	import ExploreEvents from '#lib/components/explore/explore-events.svelte';
 	import ExploreInstanceCard from '#lib/components/explore/explore-instance-card.svelte';
@@ -58,17 +58,7 @@
 						{shelfTitle(entry)}
 					</Button>
 				{/each}
-				<Button
-					class="shrink-0 rounded-full"
-					size="icon-sm"
-					variant="ghost"
-					disabled={busy}
-					title={m.view_explore_instances_refresh_tooltip()}
-					aria-label={m.view_explore_instances_refresh_tooltip()}
-					onclick={() => explore.refresh()}
-				>
-					{#if busy}<Spinner />{:else}<RefreshCw />{/if}
-				</Button>
+				<RefreshButton class="shrink-0" label={m.view_explore_instances_refresh_tooltip()} hint="title" loading={busy} onclick={() => explore.refresh()} />
 			</div>
 
 			<div class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">

@@ -4,7 +4,7 @@
 	import { untrack } from 'svelte';
 	import { api } from '#lib/api/client.js';
 	import StoreListings, { type StoreListing } from '#lib/components/details/store-listings.svelte';
-	import TabRefreshButton from '#lib/components/details/tab-refresh-button.svelte';
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import { credits } from '#lib/content/credits.svelte.js';
@@ -58,7 +58,7 @@
 
 <div class={TAB_PANE}>
 	<div class="flex items-center gap-1">
-		<TabRefreshButton label={m.dialog_world_actions_refresh()} {loading} onclick={getWorldListings} />
+		<RefreshButton label={m.dialog_world_actions_refresh()} {loading} onclick={getWorldListings} />
 	</div>
 	<StoreListings
 		{listings}

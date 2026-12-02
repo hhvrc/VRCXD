@@ -1,8 +1,8 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -150,16 +150,7 @@
 					{/if}
 				</div>
 				{#if credits !== null}<span class="text-sm text-muted-foreground">{m.view_tools_marketplace_credits({ credits: commaNumber(credits) })}</span>{/if}
-				<Tooltip.Root>
-					<Tooltip.Trigger>
-						{#snippet child({ props })}
-							<Button {...props} class="rounded-full" size="icon-sm" variant="ghost" aria-label={m.view_tools_marketplace_refresh_tooltip()} disabled={loading} onclick={loadStore}>
-								{#if loading}<Spinner />{:else}<RefreshCw />{/if}
-							</Button>
-						{/snippet}
-					</Tooltip.Trigger>
-					<Tooltip.Content side="bottom">{m.view_tools_marketplace_refresh_tooltip()}</Tooltip.Content>
-				</Tooltip.Root>
+				<RefreshButton label={m.view_tools_marketplace_refresh_tooltip()} hint="tooltip" {loading} onclick={loadStore} />
 			</div>
 
 			<div class="min-h-0 flex-1 overflow-y-auto">

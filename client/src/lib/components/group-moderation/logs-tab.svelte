@@ -1,11 +1,11 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { COUNT_BADGE } from '#lib/styles.js';
 	import { CalendarDate, getLocalTimeZone, today } from '@internationalized/date';
 	import type { DateRange } from 'bits-ui';
 	import CalendarRange from '@lucide/svelte/icons/calendar-range';
 	import Info from '@lucide/svelte/icons/info';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import X from '@lucide/svelte/icons/x';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import ClearableInput from '#lib/components/group-moderation/clearable-input.svelte';
@@ -15,7 +15,6 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { AUDIT_LOG_MAX_DAYS, auditLogRangeText, auditLogTypeName, calendarDayOf, groupModeration as M, type AuditLog, type CalendarDay } from '#lib/groups/group-moderation.svelte.js';
@@ -99,9 +98,7 @@
 
 <div class="flex h-full min-h-0 flex-col gap-2">
 	<div class="flex items-center gap-2">
-		<Button class="rounded-full" variant="outline" size="icon-sm" aria-label={m.dialog_note_export_refresh()} disabled={M.loading} onclick={() => M.getAllGroupLogs()}>
-			{#if M.loading}<Spinner />{:else}<RefreshCw />{/if}
-		</Button>
+		<RefreshButton label={m.dialog_note_export_refresh()} variant="outline" loading={M.loading} onclick={() => M.getAllGroupLogs()} />
 		<span class="shrink-0 text-sm tabular-nums">{M.logs.length}</span>
 		<MultiSelect values={M.selectedAuditLogTypes} options={typeOptions} placeholder={m.dialog_group_member_moderation_filter_type()} class="h-8 w-64 shrink-0" onchange={(values) => (M.selectedAuditLogTypes = values)} />
 		<Popover.Root open={dateOpen} onOpenChange={openChanged}>
