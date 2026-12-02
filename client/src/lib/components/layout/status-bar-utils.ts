@@ -80,12 +80,3 @@ export function formatAppUptime(elapsedSeconds: number): string {
 	const pad = (n: number) => String(n).padStart(2, '0');
 	return `${pad(Math.floor(safe / 3600))}:${pad(Math.floor((safe % 3600) / 60))}:${pad(safe % 60)}`;
 }
-
-/** A ProTV producer's clock (the original's nowPlaying with spec set): the position at a logged time. */
-export type NowPlayingClock = { position: number; at: number; speed: number; paused: boolean };
-
-/** updateNowPlaying for a spec media: it holds while paused and stops at its length instead of clearing. */
-export function clockElapsed(clock: NowPlayingClock, length: number, now: number): number {
-	const elapsed = clock.paused ? clock.position : clock.position + (now - clock.at) * clock.speed;
-	return Math.max(0, length > 0 ? Math.min(elapsed, length) : elapsed);
-}

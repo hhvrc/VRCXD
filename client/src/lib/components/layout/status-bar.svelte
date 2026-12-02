@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { debounce } from '#lib/helpers/debounce.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import * as HoverCard from '#lib/components/ui/hover-card/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
@@ -9,15 +8,14 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { formatSeconds, timeToText } from '#lib/helpers/format.js';
 	import { desktop } from '#lib/instances/instance-launch.svelte.js';
-	import { live, liveMessageCount, onLiveEvent } from '#lib/api/live.svelte.js';
-	import { accountPath, api } from '#lib/api/client.js';
+	import { live, liveMessageCount } from '#lib/api/live.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import NumberField from '#lib/components/common/number-field.svelte';
-	import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
+	import { NowPlayingState } from '#lib/activity/now-playing.svelte.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { vrchatStatus } from '#lib/api/vrchat-status.svelte.js';
-	import { clockElapsed, formatAppUptime, formatUtcHour, loadClockCount, loadClocks, loadVisibility, normalizeUtcHour, parseClockOffset, type NowPlayingClock, type Visibility } from './status-bar-utils.js';
+	import { formatAppUptime, formatUtcHour, loadClockCount, loadClocks, loadVisibility, normalizeUtcHour, parseClockOffset, type Visibility } from './status-bar-utils.js';
 
 	// The original's StatusBar: the game and its session, the live socket's message rate, uptime and
 	// clocks, VRChat's server status and the video now playing in the game's instance, each hidden or
@@ -29,6 +27,17 @@
 
 	let visibility = $state<Visibility>(loadVisibility(readSetting<unknown>(VISIBILITY_KEY, null)));
 
+	// The segments the right-click menu shows or hides, in the original's order.
+	const SEGMENTS: [keyof Visibility, () => string][] = [
+		['vrchat', m.status_bar_game],
+		['servers', m.status_bar_servers],
+		['steamvr', m.status_bar_steamvr],
+		['ws', m.view_login_field_websocket],
+		['nowPlaying', m.status_bar_now_playing],
+		['uptime', m.status_bar_app_uptime_short],
+		['zoom', m.status_bar_zoom]
+	];
+
 	function toggle(key: keyof Visibility) {
 		visibility[key] = !visibility[key];
 		storeSetting(VISIBILITY_KEY, $state.snapshot(visibility));
@@ -36,9 +45,6 @@
 
 	let now = $state(Date.now());
 
-	// The original's Now Playing: the last video played in the game's current instance, until it
-	// leaves or the game closes. Its play position comes from the desktop's video events, which
-	// the server does not keep, so there is no progress bar here.
 	// The original's zoom segment: click to edit the zoom in place; leaving the field closes it.
 	let zoomEditing = $state(false);
 	let zoomSegment = $state<HTMLElement>();
@@ -52,96 +58,24 @@
 		zoomSegment?.querySelector('input')?.focus();
 	}
 
-	// The original's nowPlaying: start is when playback began (logged time less the logged position),
-	// and a known length gives the progress bar; a video past its length is cleared, as the original's
-	// updateNowPlaying does.
-	// A ProTV world's nowplaying producers send their own clock, thumbnail and hidden URL instead.
-	let nowPlaying = $state<{ url: string; name: string; start: number; length: number; clock?: NowPlayingClock; thumbnailUrl?: string; urlHidden?: boolean } | null>(null);
-	let nowPlayingNow = $state(Date.now() / 1000);
-	const nowPlayingElapsed = $derived(
-		!nowPlaying || nowPlaying.length <= 0 ? 0
-		: nowPlaying.clock ? clockElapsed(nowPlaying.clock, nowPlaying.length, nowPlayingNow)
-		: Math.min(nowPlaying.length, Math.max(0, nowPlayingNow - nowPlaying.start))
-	);
+	// The original's Now Playing (now-playing.svelte.ts), followed while the game runs and the
+	// segment is shown. Following does not depend on what plays: untracked, so a new video does not
+	// read the stored play again.
+	const player = new NowPlayingState();
+	const nowPlaying = $derived(player.playing);
 	$effect(() => {
 		if (!nowPlaying || nowPlaying.length <= 0 || nowPlaying.clock?.paused) return;
-		const timer = setInterval(() => {
-			nowPlayingNow = Date.now() / 1000;
-			if (nowPlaying && !nowPlaying.clock && nowPlayingNow - nowPlaying.start >= nowPlaying.length) nowPlaying = null;
-		}, 1000);
+		const timer = setInterval(() => player.tick(), 1000);
 		return () => clearInterval(timer);
 	});
 	const isYouTubeNowPlaying = $derived(/youtu\.?be/i.test(nowPlaying?.url ?? ''));
-
-	// The last position a world reported for the video playing (a seek or resume), kept across reloads
-	// of the newest stored play, which only holds where it started.
-	let seek: { url: string; start: number; length: number } | null = null;
-
-	async function loadNowPlaying(account: string) {
-		if (nowPlaying?.clock) return;
-		try {
-			const [last] = await api.get<GameLogRow[]>(accountPath(account, '/game-log'), { types: 'Location,VideoPlay', limit: 1 });
-			if (account !== vrchatAuth.ownerUserId || nowPlaying?.clock) return;
-			nowPlaying =
-				last?.type === 'VideoPlay' && last.videoUrl
-					? {
-							url: last.videoUrl,
-							name: last.videoName ? (last.displayName ? `${last.videoName} (${last.displayName})` : last.videoName) : '',
-							start: Date.parse(last.createdAt) / 1000 - (last.videoPos ?? 0),
-							length: last.videoLength ?? 0
-						}
-					: null;
-			if (nowPlaying && seek?.url === nowPlaying.url) nowPlaying = { ...nowPlaying, start: seek.start, length: seek.length || nowPlaying.length };
-			else seek = null;
-			nowPlayingNow = Date.now() / 1000;
-			if (nowPlaying && nowPlaying.length > 0 && nowPlayingNow - nowPlaying.start >= nowPlaying.length) nowPlaying = null;
-		} catch {
-			// Keeps what it showed.
-		}
-	}
-
 	$effect(() => {
 		const account = vrchatAuth.ownerUserId;
 		if (!account || !desktop.gameRunning || !visibility.nowPlaying) {
-			nowPlaying = null;
+			player.clear();
 			return;
 		}
-		loadNowPlaying(account);
-		const reload = debounce(() => loadNowPlaying(account), { wait: 1000 });
-		const unsubscribe = onLiveEvent((event) => {
-			if (event.event.case === 'nowPlayingSpec') {
-				const p = event.event.value;
-				if (p.accountId !== account) return;
-				if (p.cleared || !p.loggedAt) {
-					nowPlaying = null;
-					loadNowPlaying(account);
-					return;
-				}
-				const at = Number(p.loggedAt.seconds) + p.loggedAt.nanos / 1e9;
-				const clock = { position: p.position, at, speed: p.speed || 1, paused: p.paused };
-				nowPlaying = { url: p.videoUrl, name: p.name, start: at - p.position, length: p.length, clock, thumbnailUrl: p.thumbnailUrl, urlHidden: p.urlHidden };
-				nowPlayingNow = Date.now() / 1000;
-				return;
-			}
-			if (event.event.case === 'nowPlayingPosition') {
-				const p = event.event.value;
-				if (p.accountId !== account || !p.loggedAt) return;
-				// The original's setNowPlaying for the same URL: start is the logged time less the position.
-				seek = { url: p.videoUrl, start: Number(p.loggedAt.seconds) + p.loggedAt.nanos / 1e9 - p.videoPos, length: p.videoLength };
-				if (nowPlaying?.url === p.videoUrl) {
-					nowPlaying = { ...nowPlaying, start: seek.start, length: p.videoLength || nowPlaying.length };
-					nowPlayingNow = Date.now() / 1000;
-				}
-				return;
-			}
-			// Your own move or your game log, not anyone else's (the stream carries every account's).
-			const e = event.event;
-			if ((e.case === 'visit' && e.value.userId === account) || (e.case === 'gameLog' && e.value.accountId === account)) reload();
-		});
-		return () => {
-			reload.cancel();
-			unsubscribe();
-		};
+		return untrack(() => player.follow(account));
 	});
 
 	// The original opens the Servers card for 5 seconds when an issue starts.
@@ -359,9 +293,9 @@
 							</Tooltip.Content>
 						</Tooltip.Root>
 						{#if nowPlaying.length > 0}
-							{@const progress = `${formatSeconds(nowPlayingElapsed)} / ${formatSeconds(nowPlaying.length)}`}
+							{@const progress = `${formatSeconds(player.elapsed)} / ${formatSeconds(nowPlaying.length)}`}
 							<div class="ml-1 h-[4px] w-[40px] shrink-0 overflow-hidden rounded-full bg-muted" title={progress}>
-								<div class="h-full rounded-full bg-foreground/60 transition-[width] duration-1000 ease-linear" style="width: {Math.round((nowPlayingElapsed * 1000) / nowPlaying.length) / 10}%"></div>
+								<div class="h-full rounded-full bg-foreground/60 transition-[width] duration-1000 ease-linear" style="width: {Math.round((player.elapsed * 1000) / nowPlaying.length) / 10}%"></div>
 							</div>
 							<span class="shrink-0 text-3xs tabular-nums">{progress}</span>
 						{/if}
@@ -442,13 +376,9 @@
 		</ContextMenu.Trigger>
 
 		<ContextMenu.Content>
-			<ContextMenu.CheckboxItem checked={visibility.vrchat} closeOnSelect={false} onCheckedChange={() => toggle('vrchat')}>{m.status_bar_game()}</ContextMenu.CheckboxItem>
-			<ContextMenu.CheckboxItem checked={visibility.servers} closeOnSelect={false} onCheckedChange={() => toggle('servers')}>{m.status_bar_servers()}</ContextMenu.CheckboxItem>
-			<ContextMenu.CheckboxItem checked={visibility.steamvr} closeOnSelect={false} onCheckedChange={() => toggle('steamvr')}>{m.status_bar_steamvr()}</ContextMenu.CheckboxItem>
-			<ContextMenu.CheckboxItem checked={visibility.ws} closeOnSelect={false} onCheckedChange={() => toggle('ws')}>{m.view_login_field_websocket()}</ContextMenu.CheckboxItem>
-			<ContextMenu.CheckboxItem checked={visibility.nowPlaying} closeOnSelect={false} onCheckedChange={() => toggle('nowPlaying')}>{m.status_bar_now_playing()}</ContextMenu.CheckboxItem>
-			<ContextMenu.CheckboxItem checked={visibility.uptime} closeOnSelect={false} onCheckedChange={() => toggle('uptime')}>{m.status_bar_app_uptime_short()}</ContextMenu.CheckboxItem>
-			<ContextMenu.CheckboxItem checked={visibility.zoom} closeOnSelect={false} onCheckedChange={() => toggle('zoom')}>{m.status_bar_zoom()}</ContextMenu.CheckboxItem>
+			{#each SEGMENTS as [key, label] (key)}
+				<ContextMenu.CheckboxItem checked={visibility[key]} closeOnSelect={false} onCheckedChange={() => toggle(key)}>{label()}</ContextMenu.CheckboxItem>
+			{/each}
 			<ContextMenu.Separator />
 			<ContextMenu.Sub>
 				<ContextMenu.SubTrigger>{m.status_bar_clocks()}</ContextMenu.SubTrigger>

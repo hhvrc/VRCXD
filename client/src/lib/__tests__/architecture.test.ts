@@ -215,7 +215,6 @@ const stillSwallowed: Record<string, number> = {
 	'lib/components/group/group-roles.svelte': 2,
 	'lib/components/instance/instance-info.svelte': 1,
 	'lib/components/instance/instance-queue-toasts.svelte': 1,
-	'lib/components/layout/status-bar.svelte': 1,
 	'lib/components/tools/calendar-dialog.svelte': 1,
 	'lib/components/tools/moderation-reports-dialog.svelte': 1,
 	'lib/instances/instance-launch.svelte.ts': 1,

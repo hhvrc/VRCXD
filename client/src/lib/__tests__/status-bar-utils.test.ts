@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest';
 import {
-	clockElapsed,
 	defaultVisibility,
 	formatAppUptime,
 	formatUtcHour,
@@ -116,14 +115,4 @@ describe('formatAppUptime', () => {
 	test('handles large values (over 24 hours)', () => expect(formatAppUptime(90061)).toBe('25:01:01'));
 	test('treats negative values as zero', () => expect(formatAppUptime(-5)).toBe('00:00:00'));
 	test('floors fractional seconds', () => expect(formatAppUptime(59.9)).toBe('00:00:59'));
-});
-
-describe('a ProTV producer clock', () => {
-	test('runs at its speed, holds while paused and stops at the length', () => {
-		const clock = { position: 10, at: 100, speed: 2, paused: false };
-		expect(clockElapsed(clock, 200, 105)).toBe(20);
-		expect(clockElapsed({ ...clock, paused: true }, 200, 150)).toBe(10);
-		expect(clockElapsed(clock, 30, 200)).toBe(30);
-		expect(clockElapsed(clock, 0, 110)).toBe(30);
-	});
 });
