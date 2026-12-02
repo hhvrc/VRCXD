@@ -23,7 +23,6 @@ import {
 	calendarDayOf,
 	FILTER_EVERYONE,
 	groupModeration as M,
-	hasPermission,
 	memberDisplayName,
 	resolveRoleNames,
 	showGroupMemberModeration,
@@ -355,8 +354,8 @@ describe('group moderation bulk actions', () => {
 		M.groupRef = { id: 'grp_1', name: 'Group', myMember: { permissions: ['group-members-remove'] } };
 		expect(M.can('group-members-remove')).toBe(true);
 		expect(M.can('group-bans-manage')).toBe(false);
-		expect(hasPermission(['*'], 'group-bans-manage')).toBe(true);
-		expect(hasPermission(null, 'group-members-remove')).toBe(false);
+		M.groupRef = { id: 'grp_1', name: 'Group', myMember: { permissions: ['*'] } };
+		expect(M.can('group-bans-manage')).toBe(true);
 	});
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { hasGroupPermission, mergeGroupMemberSearchResults, type GroupMember } from '../groups/group-dialog.svelte.js';
+import { hasGroupPermission, hasPermission, mergeGroupMemberSearchResults, type GroupMember } from '../groups/group-dialog.svelte.js';
 import { hasModerationPermission } from '../groups/group-moderation.svelte.js';
 
 // The original's hasGroupPermission, hasGroupModerationPermission and mergeGroupMemberSearchResults.
@@ -22,6 +22,15 @@ describe('group permissions', () => {
 		expect(hasGroupPermission(null, 'x')).toBe(false);
 		expect(hasGroupPermission(undefined, 'x')).toBe(false);
 		expect(hasGroupPermission({ myMember: {} }, 'x')).toBe(false);
+	});
+
+	test('a permission list alone answers the same way, as the instance options and a role give it', () => {
+		expect(hasPermission(['group-instance-moderate'], 'group-instance-moderate')).toBe(true);
+		expect(hasPermission(['*'], 'group-bans-manage')).toBe(true);
+		expect(hasPermission(['group-bans-manage'], 'group-audit-view')).toBe(false);
+		expect(hasPermission([], 'group-bans-manage')).toBe(false);
+		expect(hasPermission(null, 'group-members-remove')).toBe(false);
+		expect(hasPermission(undefined, 'group-members-remove')).toBe(false);
 	});
 });
 

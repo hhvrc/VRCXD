@@ -12,7 +12,7 @@
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import CountedInput from '#lib/components/group/counted-input.svelte';
-	import { languageOptions } from '#lib/groups/group-dialog.svelte.js';
+	import { hasPermission, languageOptions } from '#lib/groups/group-dialog.svelte.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER } from '#lib/details.js';
 	import { buildLegacyInstanceTag, canOpenInGame, createInstance, getShortNames, instanceCatalog, instanceDialogs, launchUrl, loadInstanceCategoriesAndVibes, openInGame, loadInstanceChoices, REGIONS, saveInstanceChoices, selfInvite, type CreatedInstance } from '#lib/instances/instance-launch.svelte.js';
@@ -50,7 +50,7 @@
 
 	const owner = $derived(vrchatAuth.ownerUserId);
 	const group = $derived(options?.groups.find((g) => g.id === saved.groupId));
-	const can = (permission: string) => !!group && (group.permissions.includes('*') || group.permissions.includes(permission));
+	const can = (permission: string) => hasPermission(group?.permissions, permission);
 	const isGroup = $derived(saved.accessType === 'group');
 	// Only a group instance can be age gated, with the group's permission, as the original's canAgeGate.
 	const canAgeGate = $derived(isGroup && can('group-instance-age-gated-create'));

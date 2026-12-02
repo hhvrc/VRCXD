@@ -91,7 +91,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as HoverCard from '#lib/components/ui/hover-card/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { hasPermission } from '#lib/groups/group-moderation.svelte.js';
+	import { hasPermission } from '#lib/groups/group-dialog.svelte.js';
 	import { closedInstances, instanceOwners, instanceTags, loadInstanceCategoriesAndVibes } from '#lib/instances/instance-launch.svelte.js';
 	import { instanceDescription, instanceLanguageList } from '#lib/instances/instance-details.js';
 	import { languageOptions } from '#lib/groups/group-dialog.svelte.js';

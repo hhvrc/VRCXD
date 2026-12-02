@@ -15,7 +15,7 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api } from '#lib/api/client.js';
-	import { hasGroupPermission, notifyGroupChanged, type Group, type GroupRole } from '#lib/groups/group-dialog.svelte.js';
+	import { hasGroupPermission, hasPermission, notifyGroupChanged, type Group, type GroupRole } from '#lib/groups/group-dialog.svelte.js';
 	import { replaceBioSymbols } from '#lib/helpers/format.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -115,7 +115,7 @@
 	async function loadViewOnlyPermissions() {
 		try {
 			const options = await api.get<{ groups: { id: string; permissions?: string[] }[] }>(accountPath(owner, '/instances/options'));
-			const managed = options.groups.find((g) => g.permissions?.includes('*') || g.permissions?.includes('group-roles-manage'));
+			const managed = options.groups.find((g) => hasPermission(g.permissions, 'group-roles-manage'));
 			if (managed) {
 				const list = await api.get<Permission[]>(accountPath(owner, `/groups/${encodeURIComponent(managed.id)}/permissions`));
 				permissions = list.map((p) => ({ ...p, allowedToAdd: false }));
@@ -187,7 +187,6 @@
 		};
 	}
 
-	const hasPermission = (name: string) => form.permissions.includes('*') || form.permissions.includes(name);
 	function togglePermission(name: string, checked: boolean) {
 		if (checked) {
 			if (!form.permissions.includes(name)) form.permissions.push(name);
@@ -312,7 +311,7 @@
 			<span class="text-sm font-medium">{label}</span>
 			<div class="grid grid-cols-1 gap-x-2 gap-y-0.5 xl:grid-cols-2">
 				{#each list as permission (permission.name)}
-					{@render flag(permission.displayName || permission.name, permission.help ?? '', hasPermission(permission.name), isPermissionsReadOnly || !permission.allowedToAdd, (v) => togglePermission(permission.name, v))}
+					{@render flag(permission.displayName || permission.name, permission.help ?? '', hasPermission(form.permissions, permission.name), isPermissionsReadOnly || !permission.allowedToAdd, (v) => togglePermission(permission.name, v))}
 				{/each}
 			</div>
 		</div>

@@ -1,7 +1,8 @@
 import { api } from '#lib/api/client.js';
 import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
-import { hasModerationPermission, hasPermission } from '#lib/groups/group-moderation.svelte.js';
+import { hasPermission } from '#lib/groups/group-dialog.svelte.js';
+import { hasModerationPermission } from '#lib/groups/group-moderation.svelte.js';
 
 // The original's GroupModerationDialog (Tools > Group > Group Moderation): the groups the account
 // can moderate, and for those whose invites it manages, how many join requests wait. The original

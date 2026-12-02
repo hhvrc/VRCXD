@@ -6,7 +6,7 @@ import { userDialog } from '#lib/people/user-dialog.svelte.js';
 import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { formatDateFilter } from '#lib/helpers/format.js';
-import { mergeGroupMemberSearchResults } from '#lib/groups/group-dialog.svelte.js';
+import { hasPermission, mergeGroupMemberSearchResults } from '#lib/groups/group-dialog.svelte.js';
 import { MemberLoadAll } from '#lib/groups/member-load-all.svelte.js';
 
 // The original's group member moderation state (groupStore.groupMemberModeration with
@@ -86,11 +86,6 @@ const MODERATION_PERMISSIONS = [
 	'group-announcement-manage',
 	'group-calendar-manage'
 ];
-
-/** The original's hasGroupPermission over a permission list (a group's myMember.permissions). */
-export function hasPermission(permissions: readonly string[] | null | undefined, permission: string): boolean {
-	return !!permissions && (permissions.includes('*') || permissions.includes(permission));
-}
 
 /** The original's hasGroupModerationPermission: any of the permissions the tool has a use for. */
 export function hasModerationPermission(permissions: readonly string[] | null | undefined): boolean {

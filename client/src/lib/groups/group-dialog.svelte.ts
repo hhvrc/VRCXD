@@ -138,10 +138,14 @@ export type Recurrence = {
 	end?: { type: string; count?: number; date?: string } | null;
 };
 
+/** The original's hasGroupPermission over a permission list (a group's myMember.permissions): it holds the permission, or all of them. */
+export function hasPermission(permissions: readonly string[] | null | undefined, permission: string): boolean {
+	return !!permissions && (permissions.includes('*') || permissions.includes(permission));
+}
+
 /** The original's hasGroupPermission: the account holds the permission in the group, or all of them. */
 export function hasGroupPermission(group: { myMember?: { permissions?: string[] } | null } | null | undefined, permission: string): boolean {
-	const held = group?.myMember?.permissions;
-	return !!held && (held.includes('*') || held.includes(permission));
+	return hasPermission(group?.myMember?.permissions, permission);
 }
 
 export function isSoleGroupOwner(group: Group | undefined, userId: string): boolean {

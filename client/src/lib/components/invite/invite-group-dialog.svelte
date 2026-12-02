@@ -8,6 +8,7 @@
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { hasPermission } from '#lib/groups/group-dialog.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -69,7 +70,7 @@
 			api
 				.get<{ groups: OptionGroup[] }>(accountPath(account, '/instances/options'))
 				.then((data) => {
-					groups = data.groups.filter((g) => g.permissions.includes('*') || g.permissions.includes(INVITE_PERMISSION));
+					groups = data.groups.filter((g) => hasPermission(g.permissions, INVITE_PERMISSION));
 					const wanted = groupId || lastGroup();
 					if (wanted && groups.some((g) => g.id === wanted)) groupIds = [wanted];
 				})
