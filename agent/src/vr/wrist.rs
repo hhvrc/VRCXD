@@ -5,8 +5,8 @@ use std::sync::Mutex;
 
 use crate::proto::WristFeed;
 
-use super::Device;
 use super::svg::{FONTS, ellipsis, escape, name_colour};
+use super::{Device, DeviceKind};
 
 /// `.wrist { width: 512px; height: 510px }`, drawn on a square texture.
 pub const SIZE: u32 = 512;
@@ -57,19 +57,19 @@ pub fn feed() -> (WristFeed, bool) {
 /// base station folded into one entry whose number is how many there are.
 pub fn device_row(devices: &[Device]) -> Vec<Device> {
     let rank = |d: &Device| match d.kind {
-        "headset" => 0,
-        "leftController" => 1,
-        "rightController" => 2,
-        "controller" => 3,
-        "tracker" | "base" => 4,
-        _ => 5,
+        DeviceKind::Headset => 0,
+        DeviceKind::LeftController => 1,
+        DeviceKind::RightController => 2,
+        DeviceKind::Controller => 3,
+        DeviceKind::Tracker | DeviceKind::Base => 4,
     };
-    let mut row: Vec<Device> = devices.iter().filter(|d| !(d.kind == "base" && d.connected)).cloned().collect();
+    let base = |d: &&Device| d.kind == DeviceKind::Base && d.connected;
+    let mut row: Vec<Device> = devices.iter().filter(|d| !base(d)).cloned().collect();
     row.sort_by_key(|d| (!d.connected, rank(d)));
-    let bases = devices.iter().filter(|d| d.kind == "base" && d.connected).count();
+    let bases = devices.iter().filter(base).count();
     if bases > 0 {
         row.push(Device {
-            kind: "base",
+            kind: DeviceKind::Base,
             connected: true,
             charging: false,
             battery: bases as f32,
@@ -122,14 +122,13 @@ pub fn icon(device: &Device) -> &'static [u8] {
         };
     }
     match device.kind {
-        "headset" => states!("headset_quest"),
-        "leftController" => states!("left_controller"),
-        "rightController" => states!("right_controller"),
-        "controller" => states!("controller"),
-        "tracker" => states!("tracker"),
-        "base" if device.connected => png!("base_status_ready"),
-        "base" => png!("base_status_off"),
-        _ => states!("other"),
+        DeviceKind::Headset => states!("headset_quest"),
+        DeviceKind::LeftController => states!("left_controller"),
+        DeviceKind::RightController => states!("right_controller"),
+        DeviceKind::Controller => states!("controller"),
+        DeviceKind::Tracker => states!("tracker"),
+        DeviceKind::Base if device.connected => png!("base_status_ready"),
+        DeviceKind::Base => png!("base_status_off"),
     }
 }
 
@@ -137,8 +136,8 @@ pub fn icon(device: &Device) -> &'static [u8] {
 fn caption(device: &Device) -> String {
     let battery = device.battery.round() as i64;
     match device.kind {
-        "base" if battery == 100 => String::new(),
-        "base" => format!("{battery}x"),
+        DeviceKind::Base if battery == 100 => String::new(),
+        DeviceKind::Base => format!("{battery}x"),
         _ => format!("{battery}%"),
     }
 }
@@ -203,7 +202,7 @@ pub fn svg(feed: &WristFeed, live: &Live) -> String {
         for (i, device) in devices.iter().enumerate() {
             let cx = PAD_X + width * (i as f32 + 0.5);
             let y = bottom + 3.0;
-            let opacity = if device.tracking == "Running_OK" || device.kind == "base" { 0.9 } else { 0.5 };
+            let opacity = if device.tracking == "Running_OK" || device.kind == DeviceKind::Base { 0.9 } else { 0.5 };
             out += &format!(
                 r#"<image x="{}" y="{y}" height="20" width="20" opacity="{opacity}" href="data:image/png;base64,{}"/>"#,
                 cx - 10.0,
@@ -259,44 +258,46 @@ mod tests {
     use super::*;
     use crate::proto::WristRow;
 
-    fn device(kind: &'static str, connected: bool, charging: bool, battery: f32) -> Device {
+    use DeviceKind::*;
+
+    fn device(kind: DeviceKind, connected: bool, charging: bool, battery: f32) -> Device {
         Device { kind, connected, charging, battery, tracking: "Running_OK" }
     }
 
     #[test]
     fn each_device_gets_the_original_icon_and_caption() {
         let png = |d: &Device| icon(d).len();
-        let off = device("leftController", false, false, 80.0);
-        let low = device("leftController", true, false, 10.0);
-        let ok = device("leftController", true, false, 80.0);
+        let off = device(LeftController, false, false, 80.0);
+        let low = device(LeftController, true, false, 10.0);
+        let ok = device(LeftController, true, false, 80.0);
         assert_ne!(png(&off), png(&low));
         assert_ne!(png(&low), png(&ok));
         assert_eq!(caption(&ok), "80%");
-        assert_eq!(caption(&device("base", true, false, 100.0)), "");
-        assert_eq!(caption(&device("base", true, false, 3.0)), "3x");
+        assert_eq!(caption(&device(Base, true, false, 100.0)), "");
+        assert_eq!(caption(&device(Base, true, false, 3.0)), "3x");
     }
 
     #[test]
     fn the_device_row_is_ordered_and_base_stations_fold_into_a_count() {
         let row = device_row(&[
-            device("tracker", true, false, 90.0),
-            device("base", true, false, 100.0),
-            device("rightController", false, false, 50.0),
-            device("base", true, false, 100.0),
-            device("headset", true, false, 70.0),
-            device("leftController", true, false, 60.0),
-            device("base", false, false, 100.0),
+            device(Tracker, true, false, 90.0),
+            device(Base, true, false, 100.0),
+            device(RightController, false, false, 50.0),
+            device(Base, true, false, 100.0),
+            device(Headset, true, false, 70.0),
+            device(LeftController, true, false, 60.0),
+            device(Base, false, false, 100.0),
         ]);
         let kinds: Vec<_> = row.iter().map(|d| (d.kind, d.connected, d.battery as i32)).collect();
         assert_eq!(
             kinds,
             [
-                ("headset", true, 70),
-                ("leftController", true, 60),
-                ("tracker", true, 90),
-                ("rightController", false, 50),
-                ("base", false, 100),
-                ("base", true, 2)
+                (Headset, true, 70),
+                (LeftController, true, 60),
+                (Tracker, true, 90),
+                (RightController, false, 50),
+                (Base, false, 100),
+                (Base, true, 2)
             ]
         );
         assert_eq!(format_seconds(65.9), "01:05");
@@ -333,7 +334,7 @@ mod tests {
             cpu: Some(12),
             pc_uptime_ms: Some(90_061_000),
             playing: Some(("Song".into(), 30, 200)),
-            devices: vec![device("headset", true, true, 55.0)],
+            devices: vec![device(Headset, true, true, 55.0)],
         };
         let svg = svg(&feed, &live);
         assert!(svg.contains("&lt;Friend0&gt;"));

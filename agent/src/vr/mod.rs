@@ -20,10 +20,23 @@ use tracing::{info, warn};
 use crate::game::GameStatus;
 use crate::settings::Settings;
 
+/// The original's GetVRDevices type column. Only the wrist panel reads it, so it stays an enum
+/// rather than the original's strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceKind {
+    Headset,
+    LeftController,
+    RightController,
+    Controller,
+    Tracker,
+    /// A base station.
+    Base,
+}
+
 /// One tracked device as the original's GetVRDevices row: type, connected, charging, battery, tracking.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Device {
-    pub kind: &'static str,
+    pub kind: DeviceKind,
     pub connected: bool,
     pub charging: bool,
     /// 0 to 100.
@@ -347,7 +360,7 @@ fn update_devices(vr: &openvr::System<'_>, game: &watch::Sender<GameStatus>, set
                 let Some(battery) = vr.float_property(i, openvr::PROP_BATTERY_PERCENTAGE) else { continue };
                 // Neither Virtual Desktop nor Steam Link reports charging.
                 list.push(Device {
-                    kind: "headset",
+                    kind: DeviceKind::Headset,
                     connected: vr.is_connected(i),
                     charging: false,
                     battery: battery * 100.0,
@@ -369,12 +382,12 @@ fn update_devices(vr: &openvr::System<'_>, game: &watch::Sender<GameStatus>, set
                 }
                 let kind = match class {
                     openvr::CLASS_CONTROLLER => match role {
-                        openvr::ROLE_LEFT => "leftController",
-                        openvr::ROLE_RIGHT => "rightController",
-                        _ => "controller",
+                        openvr::ROLE_LEFT => DeviceKind::LeftController,
+                        openvr::ROLE_RIGHT => DeviceKind::RightController,
+                        _ => DeviceKind::Controller,
                     },
-                    openvr::CLASS_TRACKER => "tracker",
-                    _ => "base",
+                    openvr::CLASS_TRACKER => DeviceKind::Tracker,
+                    _ => DeviceKind::Base,
                 };
                 list.push(Device { kind, connected: vr.is_connected(i), charging, battery: battery * 100.0, tracking });
             }
