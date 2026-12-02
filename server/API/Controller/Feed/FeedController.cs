@@ -3,11 +3,10 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
 using VRCX.Common.Authentication;
-using VRCX.Common.Errors;
-using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Feed;
 
 namespace VRCX.API.Controller.Feed;
@@ -30,7 +29,7 @@ public sealed record PurgeAvatarFeedResponse(int Deleted);
 [ApiVersion("1")]
 [Route("/{version:apiVersion}/accounts")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class FeedController(AccountQueries accounts, IFeedService feed, AvatarFeedCleanup cleanup) : VrcxControllerBase
+public sealed class FeedController(IFeedService feed, AvatarFeedCleanup cleanup) : VrcxControllerBase
 {
     /// <summary>
     /// The account's feed: friends moving between instances (GPS), going online or offline, and
@@ -50,6 +49,7 @@ public sealed class FeedController(AccountQueries accounts, IFeedService feed, A
     [HttpGet("{accountId}/feed")]
     [ProducesResponseType<FeedEntry[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetFeed(
         [FromRoute] string accountId,
@@ -61,7 +61,6 @@ public sealed class FeedController(AccountQueries accounts, IFeedService feed, A
         [FromQuery] int limit,
         CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await feed.QueryAsync(accountId, new FeedQuery
         {
             Types = FeedService.ParseTypes(types), Search = search ?? "", Vip = vip, From = from, To = to, Limit = limit <= 0 ? 500 : limit,
@@ -81,10 +80,10 @@ public sealed class FeedController(AccountQueries accounts, IFeedService feed, A
     [ProducesResponseType<PurgeAvatarFeedResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> PurgeAvatarFeed([FromRoute] string accountId, [FromBody] PurgeAvatarFeedBody body, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         var deleted = await cleanup.PurgeChosenAsync(accountId, body.OlderThanDays, body.All, cancellationToken);
         if (deleted is null) return Problem(new VrcxProblem("Database.PurgeNothingChosen", "Give olderThanDays or all", HttpStatusCode.BadRequest));
         return Ok(new PurgeAvatarFeedResponse(deleted.Value));

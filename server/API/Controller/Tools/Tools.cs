@@ -3,9 +3,9 @@ using System.Net.Mime;
 using System.Text.Json;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.API.Models.Response;
-using VRCX.Common.Errors;
 using VRCX.Common.Features.Friends;
 using VRCX.Vrchat;
 using VRCX.Vrchat.Models;
@@ -59,10 +59,10 @@ public sealed partial class AccountToolsController
     [HttpGet("{accountId}/tools/friends")]
     [ProducesResponseType<FriendExportRow[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ListFriendsForExport([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await friends.ExportAsync(accountId, cancellationToken));
     }
 

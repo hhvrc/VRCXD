@@ -24,5 +24,5 @@ namespace VRCX.API.Controller.Users;
 [Route("/{version:apiVersion}/accounts")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
 public sealed partial class AccountUsersController(
-    AccountSessionRunner runner, AccountQueries accounts, UserQueries userQueries, UserNotes notes, ContentQueries content, OwnAvatars ownAvatars,
+    AccountSessionRunner runner, UserQueries userQueries, UserNotes notes, ContentQueries content, OwnAvatars ownAvatars,
     NotificationActions notificationActions, ProfileStore profileStore) : AccountForwardController(runner);

@@ -3,8 +3,8 @@ using System.Net.Mime;
 using System.Text.Json;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
-using VRCX.Common.Errors;
 using VRCX.Vrchat;
 using VRCX.Vrchat.Models;
 
@@ -296,10 +296,10 @@ public sealed partial class AccountToolsController
     [HttpPut("{accountId}/gallery/prints/{printId}/favorite")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> AddPrintFavorite([FromRoute] string accountId, [FromRoute] string printId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         await printFavorites.AddAsync(accountId, printId, cancellationToken);
         return NoContent();
     }

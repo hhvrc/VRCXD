@@ -2,6 +2,7 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.API.Models.Requests;
 using VRCX.API.Models.Response;
@@ -64,10 +65,10 @@ public sealed class AccountsController(AccountSessionRunner runner, AccountQueri
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> Sync([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return await RunAsync(accountId, _ => sync.SyncEverythingAsync(accountId, cancellationToken));
     }
 

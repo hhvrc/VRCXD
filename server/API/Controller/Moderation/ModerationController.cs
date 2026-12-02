@@ -2,11 +2,10 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
 using VRCX.Common.Authentication;
-using VRCX.Common.Errors;
-using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Moderation;
 
 namespace VRCX.API.Controller.Moderation;
@@ -21,7 +20,7 @@ namespace VRCX.API.Controller.Moderation;
 [ApiVersion("1")]
 [Route("/{version:apiVersion}/accounts")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class ModerationController(AccountQueries accounts, ModerationQueries queries, ModerationActions actions) : VrcxControllerBase
+public sealed class ModerationController(ModerationQueries queries, ModerationActions actions) : VrcxControllerBase
 {
     private const string ModerationTypes = "^(block|mute|muteChat|interactOff)$";
     // VRChat also reports the opposite kinds, such as an explicit unmute, and any of them can be removed.
@@ -33,10 +32,10 @@ public sealed class ModerationController(AccountQueries accounts, ModerationQuer
     [HttpGet("{accountId}/moderations")]
     [ProducesResponseType<PlayerModerationResponse[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ListModerations([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await queries.ModerationsAsync(accountId, cancellationToken));
     }
 

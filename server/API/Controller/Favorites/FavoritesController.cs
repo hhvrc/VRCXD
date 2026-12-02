@@ -2,11 +2,10 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
 using VRCX.Common.Authentication;
-using VRCX.Common.Errors;
-using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Favorites;
 using VRCX.Common.VrcxDb;
 
@@ -33,7 +32,7 @@ public sealed record RenameLocalFavoriteGroupBody(FavoriteType Type, string Name
 [ApiVersion("1")]
 [Route("/{version:apiVersion}/accounts")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class FavoritesController(AccountQueries accounts, FavoriteQueries queries, FavoriteActions actions) : VrcxControllerBase
+public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions actions) : VrcxControllerBase
 {
     /// <summary>The account's VRChat favorites of one kind, with their groups.</summary>
     /// <param name="accountId"></param>
@@ -44,10 +43,10 @@ public sealed class FavoritesController(AccountQueries accounts, FavoriteQueries
     [HttpGet("{accountId}/favorites")]
     [ProducesResponseType<FavoritesResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ListFavorites([FromRoute] string accountId, [FromQuery] FavoriteType type, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await queries.FavoritesAsync(accountId, type, cancellationToken));
     }
 
@@ -125,10 +124,10 @@ public sealed class FavoritesController(AccountQueries accounts, FavoriteQueries
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> AddLocalFavorite([FromRoute] string accountId, [FromBody] LocalFavoriteBody body, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         await actions.AddLocalAsync(accountId, body.Type, body.TargetId, body.Group, cancellationToken);
         return NoContent();
     }
@@ -209,10 +208,10 @@ public sealed class FavoritesController(AccountQueries accounts, FavoriteQueries
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> CreateLocalFavoriteGroup([FromRoute] string accountId, [FromBody] LocalFavoriteGroupBody body, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         await actions.CreateLocalGroupAsync(accountId, body.Type, body.Name, cancellationToken);
         return NoContent();
     }

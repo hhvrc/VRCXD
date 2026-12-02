@@ -19,4 +19,4 @@ namespace VRCX.API.Controller.Desktop;
 [ApiVersion("1")]
 [Route("/{version:apiVersion}/accounts")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed partial class AccountDesktopController(AccountSessionRunner runner, AccountQueries accounts, AccountDesktop desktop) : AccountForwardController(runner);
+public sealed partial class AccountDesktopController(AccountSessionRunner runner, AccountDesktop desktop) : AccountForwardController(runner);

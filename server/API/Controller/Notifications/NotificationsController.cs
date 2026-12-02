@@ -2,11 +2,10 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
 using VRCX.Common.Authentication;
-using VRCX.Common.Errors;
-using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Notifications;
 using VRCX.Common.Utils.Pagination;
 
@@ -26,7 +25,7 @@ public sealed record InviteResponseBody(int ResponseSlot);
 [ApiVersion("1")]
 [Route("/{version:apiVersion}/accounts")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class NotificationsController(AccountQueries accounts, NotificationQueries queries, NotificationActions actions) : VrcxControllerBase
+public sealed class NotificationsController(NotificationQueries queries, NotificationActions actions) : VrcxControllerBase
 {
     /// <summary>The account's notifications (both feeds), newest first.</summary>
     /// <response code="200">A page of notifications</response>
@@ -34,10 +33,10 @@ public sealed class NotificationsController(AccountQueries accounts, Notificatio
     [HttpGet("{accountId}/notifications")]
     [ProducesResponseType<PagedResult<NotificationResponse>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ListNotifications([FromRoute] string accountId, [FromQuery] PaginationQuery pagination, [FromQuery] bool includeHidden, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await queries.Notifications(accountId, includeHidden).ToPagedResultAsync(pagination, cancellationToken));
     }
 

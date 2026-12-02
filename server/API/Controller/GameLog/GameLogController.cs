@@ -2,11 +2,10 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
 using VRCX.Common.Authentication;
-using VRCX.Common.Errors;
-using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.GameLog;
 using VRCX.Common.Utils.Pagination;
 
@@ -23,7 +22,7 @@ namespace VRCX.API.Controller.GameLog;
 [ApiVersion("1")]
 [Route("/{version:apiVersion}/accounts")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class GameLogController(AccountQueries accounts, GameLogQueries gameLog, PreviousInstanceQueries previous, GameLogActions actions) : VrcxControllerBase
+public sealed class GameLogController(GameLogQueries gameLog, PreviousInstanceQueries previous, GameLogActions actions) : VrcxControllerBase
 {
     /// <summary>The account's game log, newest first: places it went, players it saw, videos, portals, events and resource loads.</summary>
     /// <param name="accountId"></param>
@@ -37,10 +36,10 @@ public sealed class GameLogController(AccountQueries accounts, GameLogQueries ga
     [HttpGet("{accountId}/game-log")]
     [ProducesResponseType<GameLogRowResponse[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ListGameLog([FromRoute] string accountId, [FromQuery] string? types, [FromQuery] string? search, [FromQuery] bool vip, [FromQuery] int limit = 500, CancellationToken cancellationToken = default)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await gameLog.ListAsync(accountId, types, search, vip, limit, cancellationToken));
     }
 
@@ -56,10 +55,10 @@ public sealed class GameLogController(AccountQueries accounts, GameLogQueries ga
     [HttpGet("{accountId}/game-log/sessions")]
     [ProducesResponseType<GameLogSessionsResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ListGameLogSessions([FromRoute] string accountId, [FromQuery] long? beforeId, [FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to, [FromQuery] int limit = 10, CancellationToken cancellationToken = default)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await gameLog.SessionsAsync(accountId, beforeId, from, to, limit, cancellationToken));
     }
 
@@ -69,10 +68,10 @@ public sealed class GameLogController(AccountQueries accounts, GameLogQueries ga
     [HttpDelete("{accountId}/game-log/{key}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> HideGameLogEntry([FromRoute] string accountId, [FromRoute] string key, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         await actions.HideEntryAsync(accountId, key, cancellationToken);
         return NoContent();
     }
@@ -83,10 +82,10 @@ public sealed class GameLogController(AccountQueries accounts, GameLogQueries ga
     [HttpGet("{accountId}/player-list")]
     [ProducesResponseType<PlayerListResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetPlayerList([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await gameLog.PlayerListAsync(accountId, cancellationToken));
     }
 
@@ -112,10 +111,10 @@ public sealed class GameLogController(AccountQueries accounts, GameLogQueries ga
     [HttpGet("{accountId}/visits")]
     [ProducesResponseType<PagedResult<InstanceVisitResponse>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ListVisits([FromRoute] string accountId, [FromQuery] PaginationQuery pagination, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await gameLog.Visits(accountId).ToPagedResultAsync(pagination, cancellationToken));
     }
 }

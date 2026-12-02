@@ -2,6 +2,7 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
 using VRCX.Common;
 using VRCX.Common.Authentication;
@@ -22,7 +23,7 @@ namespace VRCX.API.Controller.Charts;
 [ApiVersion("1")]
 [Route("/{version:apiVersion}/accounts")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class ChartsController(AccountQueries accounts, AccountSessionRunner runner, IChartsService charts, MutualGraphService mutuals) : VrcxControllerBase
+public sealed class ChartsController(AccountSessionRunner runner, IChartsService charts, MutualGraphService mutuals) : VrcxControllerBase
 {
     /// <summary>When the account's game-log stays ended, so the activity chart knows which days have data.</summary>
     /// <response code="200">Timestamps</response>
@@ -30,10 +31,10 @@ public sealed class ChartsController(AccountQueries accounts, AccountSessionRunn
     [HttpGet("{accountId}/activity/dates")]
     [ProducesResponseType<DateTimeOffset[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetActivityDates([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await charts.GetActivityDatesAsync(accountId, cancellationToken));
     }
 
@@ -43,10 +44,10 @@ public sealed class ChartsController(AccountQueries accounts, AccountSessionRunn
     [HttpGet("{accountId}/activity")]
     [ProducesResponseType<InstanceActivity>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetActivity([FromRoute] string accountId, [FromQuery] DateTimeOffset from, [FromQuery] DateTimeOffset to, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await charts.GetInstanceActivityAsync(accountId, from, to, cancellationToken));
     }
 
@@ -60,10 +61,10 @@ public sealed class ChartsController(AccountQueries accounts, AccountSessionRunn
     [HttpGet("{accountId}/hot-worlds")]
     [ProducesResponseType<HotWorld[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetHotWorlds([FromRoute] string accountId, [FromQuery] int days, [FromQuery] int limit, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await charts.GetHotWorldsAsync(accountId, days <= 0 ? 30 : days, limit <= 0 ? 30 : limit, cancellationToken));
     }
 
@@ -73,10 +74,10 @@ public sealed class ChartsController(AccountQueries accounts, AccountSessionRunn
     [HttpGet("{accountId}/hot-worlds/{worldId}/friends")]
     [ProducesResponseType<HotWorldFriend[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetHotWorldFriends([FromRoute] string accountId, [FromRoute] string worldId, [FromQuery] int days, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await charts.GetHotWorldFriendsAsync(accountId, worldId, days <= 0 ? 30 : days, cancellationToken));
     }
 
@@ -86,10 +87,10 @@ public sealed class ChartsController(AccountQueries accounts, AccountSessionRunn
     [HttpGet("{accountId}/mutuals")]
     [ProducesResponseType<MutualGraphSnapshot>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetMutualGraph([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await mutuals.GetSnapshotAsync(accountId, cancellationToken));
     }
 
@@ -108,10 +109,10 @@ public sealed class ChartsController(AccountQueries accounts, AccountSessionRunn
     [ProducesResponseType(StatusCodes.Status202Accepted)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> StartMutualGraphFetch([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         if (!runner.HasSession(accountId)) return Problem(AccountError.NoLiveSession);
         if (!await mutuals.StartFetchAsync(accountId, cancellationToken)) return Problem(AccountError.FetchAlreadyRunning);
         return Accepted();
@@ -136,10 +137,10 @@ public sealed class ChartsController(AccountQueries accounts, AccountSessionRunn
     [ProducesResponseType<MutualRefreshResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> RefreshMutuals([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Answer(await runner.ReadAsync(accountId, _ => mutuals.RefreshFriendAsync(accountId, userId, cancellationToken), cancellationToken));
     }
 }

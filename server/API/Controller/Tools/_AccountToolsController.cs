@@ -25,5 +25,5 @@ namespace VRCX.API.Controller.Tools;
 [Route("/{version:apiVersion}/accounts")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
 public sealed partial class AccountToolsController(
-    AccountSessionRunner runner, AccountQueries accounts, FriendQueries friends, UserNotes notes, PrintFavorites printFavorites, GroupQueries groupQueries,
+    AccountSessionRunner runner, FriendQueries friends, UserNotes notes, PrintFavorites printFavorites, GroupQueries groupQueries,
     AccountDesktop desktop, IAccountSyncService _sync, ILogger<AccountToolsController> _logger) : AccountForwardController(runner);

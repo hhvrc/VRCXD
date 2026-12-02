@@ -36,6 +36,9 @@ is where its code lives.
   `AccountSessionRunner` (`API/Controller/Groups/` is the example). What such an endpoint reads or
   writes in the database goes through a feature class, as `GroupQueries` does for the group
   pop-up's visit counts.
+- An action on an account's stored data that answers 404 for an unknown account takes
+  `[ExistingAccount]` (`API/Attributes/`), which answers `Account.NotFound` before the action
+  runs; the action does not check `AccountQueries.ExistsAsync` itself.
 - A feature method that can fail returns `Result<T>` (`Common/Result.cs`), a union of the value and
   the problem: write `return AccountError.NoLiveSession;` or `return avatar;`, and declare
   `Result<T?>` when finding nothing is an answer and not a failure. A controller answers with

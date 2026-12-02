@@ -2,6 +2,7 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common;
 using VRCX.Common.Authentication;
 using VRCX.Common.Errors;
@@ -268,10 +269,10 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [HttpGet("{accountId}/social/circles")]
     [ProducesResponseType<FriendCirclesResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetFriendCircles([FromRoute] string accountId, [FromQuery] int limit = 0, CancellationToken cancellationToken = default)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await queries.FriendCirclesAsync(accountId, limit, cancellationToken));
     }
 

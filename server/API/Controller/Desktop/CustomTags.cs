@@ -1,8 +1,8 @@
 using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
 using VRCX.Common.Problems;
-using VRCX.Common.Errors;
 using VRCX.Common.Features.Desktop;
 using VRCX.Common.Live;
 using VRCX.Common.Services.Live;
@@ -21,10 +21,10 @@ public sealed partial class AccountDesktopController
     [HttpGet("{accountId}/custom-tags")]
     [ProducesResponseType<CustomTagResponse[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> ListCustomTags([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return Problem(AccountError.AccountNotFound);
         return Ok(await desktop.CustomTagsAsync(accountId, cancellationToken));
     }
 
