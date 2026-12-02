@@ -18,9 +18,13 @@ namespace VRCX.Common.Features.Content;
 public sealed class ContentRefresh(AccountSessionRunner runner, IAccountSyncService sync, VrchatReadCache cache)
 {
     public Task<VrcxProblem?> UserAsync(string? account, string userId, CancellationToken ct) =>
-        RefreshAsync(account, "refresh-user", userId, via => sync.RefreshUserAsync(via, userId, ct), ct,
-            // The dialog's refresh reads its tabs again too.
-            via => cache.ForgetUserDialog(via, userId));
+        RefreshAsync(account, "refresh-user", userId, async via =>
+        {
+            // The dialog's refresh reads its tabs again too. Forgotten first: the refresh keeps the
+            // profile it fetches for the profile tab (AccountSyncService.RefreshProfileAsync).
+            cache.ForgetUserDialog(via, userId);
+            await sync.RefreshUserAsync(via, userId, ct);
+        }, ct);
 
     public Task<VrcxProblem?> WorldAsync(string? account, string worldId, CancellationToken ct) =>
         RefreshAsync(account, "refresh-world", worldId, via => sync.RefreshWorldAsync(via, worldId, ct), ct);
@@ -38,14 +42,14 @@ public sealed class ContentRefresh(AccountSessionRunner runner, IAccountSyncServ
     public Task<VrcxProblem?> InstanceAsync(string? account, string location, CancellationToken ct) =>
         RefreshAsync(account, "refresh-instance", location, via => sync.RefreshInstanceAsync(via, location, ct), ct);
 
-    private async Task<VrcxProblem?> RefreshAsync(string? account, string? throttle, string target, Func<string, Task> refresh, CancellationToken ct, Action<string>? ran = null)
+    private async Task<VrcxProblem?> RefreshAsync(string? account, string? throttle, string target, Func<string, Task> refresh, CancellationToken ct)
     {
         var via = runner.PickAccount(account);
         if (via is null) return AccountError.NoAccounts;
         return await runner.RunAsAsync(via, async () =>
         {
             if (throttle is null) await refresh(via);
-            else if (await cache.ThrottleAsync(VrchatReadCache.Key(via, throttle, target), VrchatReadCache.RefreshMinAge, () => refresh(via))) ran?.Invoke(via);
+            else await cache.ThrottleAsync(VrchatReadCache.Key(via, throttle, target), VrchatReadCache.RefreshMinAge, () => refresh(via));
         }, ct);
     }
 }

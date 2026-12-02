@@ -233,8 +233,27 @@ public sealed class VrchatRequestBudgetTests
 
         await Assert.That(app.Vrchat.CountOf("GET", $"users/{alice.Id}/mutuals")).IsEqualTo(2);
         await Assert.That(app.Vrchat.CountOf("GET", $"users/{alice.Id}/groups")).IsEqualTo(2);
-        // The refresh reads the profile itself too, so the profile tab is not the one to count by.
-        await Assert.That(app.Vrchat.CountOf("GET", $"profile/{alice.Id}")).IsGreaterThanOrEqualTo(2);
+        // The refresh reads the profile itself and keeps it for the profile tab: one request for the
+        // first open and one for the refresh.
+        await Assert.That(app.Vrchat.CountOf("GET", $"profile/{alice.Id}")).IsEqualTo(2);
+    }
+
+    // The original's dialog refresh is showUserDialog again: users/{id} and one profile/{id}
+    // (updateUserDialogProfile). Here the refresh fetches the profile to store it, and the profile tab
+    // that follows reads that one instead of asking VRChat a second time.
+    [Test]
+    public async Task Refreshing_a_users_dialog_asks_vrchat_for_their_profile_once()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_budget_profile", "Alice");
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+
+        await app.GetJsonAsync($"/1/users/{alice.Id}?refresh=true&account={app.AccountId}");
+        await app.GetJsonAsync(app.AccountPath($"users/{alice.Id}/public-profile"));
+
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{alice.Id}")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", $"profile/{alice.Id}")).IsEqualTo(1);
     }
 
     [Test]

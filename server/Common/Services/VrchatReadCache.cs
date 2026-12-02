@@ -45,6 +45,13 @@ public sealed class VrchatReadCache(TimeProvider time)
     public Task<T> DialogAsync<T>(string accountId, string what, string target, Func<Task<T>> fetch) =>
         GetOrFetchAsync(Key(accountId, what, target), DialogTtl, fetch);
 
+    /// <summary>
+    /// Keeps <paramref name="value"/> as the answer for <paramref name="key"/> from now: a read that
+    /// fetched what a dialog asks for anyway, so the dialog's next ask is not a second request.
+    /// </summary>
+    public void Keep<T>(string key, T value) =>
+        _entries[key] = new Entry(time.GetUtcNow(), Task.FromResult<object?>(value));
+
     /// <summary>Forget the user dialog's kept tabs for one user: the dialog's refresh reads them again.</summary>
     public void ForgetUserDialog(string accountId, string userId) =>
         Forget([.. UserDialogTabs.Select(tab => Key(accountId, tab, userId))]);

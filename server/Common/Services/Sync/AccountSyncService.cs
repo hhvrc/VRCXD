@@ -60,7 +60,8 @@ public sealed class AccountSyncService(
     ILogger<AccountSyncService> logger,
     PresenceDebouncer? debouncer = null,
     TimeProvider? time = null,
-    VRCX.Common.Services.Presence.PresenceLocks? presenceLocks = null) : IAccountSyncService
+    VRCX.Common.Services.Presence.PresenceLocks? presenceLocks = null,
+    VrchatReadCache? readCache = null) : IAccountSyncService
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     // The same friend is another account's friend too, and that account's pipeline or sync may be
@@ -517,6 +518,10 @@ public sealed class AccountSyncService(
     public async Task RefreshProfileAsync(string accountId, string userId, CancellationToken ct)
     {
         var profile = await sessions.Require(accountId).GetPublicProfileAsync(userId, ct);
+        // The user dialog's profile tab reads this same profile/{id}: the original fetches it once per
+        // dialog open (updateUserDialogProfile), so the dialog's refresh, which fetched it here, does
+        // not ask VRChat for it again.
+        readCache?.Keep(VrchatReadCache.Key(accountId, VrchatReadCache.PublicProfile, userId), profile);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (profile is not null) await store.ApplyProfileAsync(db, userId, profile, DateTimeOffset.UtcNow, ct);
         else if (await db.Users.FindAsync([userId], ct) is { } user) user.ProfileFetchedAt = DateTimeOffset.UtcNow;
