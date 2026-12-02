@@ -1,0 +1,450 @@
+//! The agent's icon in the Windows notification area, so a user can see that it runs, open the web
+//! client and stop it without Task Manager. It follows the original's `TrayIcon` and `TrayMenu`
+//! (`Dotnet/Cef/MainForm.Designer.cs`): a click opens the app, the menu has Open and Quit. The
+//! original's DevTools and Force Crash belong to its window, which the agent does not have; the
+//! state line and the logs folder stand in for the window the agent lacks.
+//!
+//! Linux has no tray here: desktops differ (StatusNotifierItem over D-Bus, or nothing), and the
+//! agent runs there as a `systemd --user` unit that `systemctl --user stop` ends.
+
+// Only the Windows icon uses the menu; elsewhere the tests do.
+#![cfg_attr(not(windows), allow(dead_code))]
+
+/// One line of the icon's menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// Greyed text: what the agent is doing.
+    Note(String),
+    Item {
+        command: Command,
+        label: &'static str,
+        enabled: bool,
+    },
+    Separator,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    OpenWeb = 1,
+    OpenLogs = 2,
+    Quit = 3,
+}
+
+impl Command {
+    fn from_id(id: usize) -> Option<Self> {
+        [Self::OpenWeb, Self::OpenLogs, Self::Quit].into_iter().find(|c| *c as usize == id)
+    }
+}
+
+/// The menu for the agent's state (`status.json`'s, when there is one) and its web client address.
+pub fn menu(state: Option<&str>, web_base: &str) -> Vec<Entry> {
+    vec![
+        Entry::Note(state_line(state)),
+        Entry::Separator,
+        Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: !web_base.is_empty() },
+        Entry::Item { command: Command::OpenLogs, label: "Open logs folder", enabled: true },
+        Entry::Separator,
+        Entry::Item { command: Command::Quit, label: "Quit", enabled: true },
+    ]
+}
+
+fn state_line(state: Option<&str>) -> String {
+    match state.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(state) => {
+            let mut chars = state.chars();
+            chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        }
+        None => "Starting".to_owned(),
+    }
+}
+
+/// The text shown on hover. The shell holds at most 127 UTF-16 units of it, so a long state (a
+/// connection error) is cut short with an ellipsis rather than mid-character by the shell.
+pub fn tooltip(state: Option<&str>) -> Vec<u16> {
+    const MAX: usize = 127;
+    let text = format!("VRCXD agent: {}", state_line(state));
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    if wide.len() <= MAX {
+        return wide;
+    }
+    let mut cut = String::new();
+    for c in text.chars() {
+        if cut.encode_utf16().count() + c.len_utf16() > MAX - 1 {
+            break;
+        }
+        cut.push(c);
+    }
+    cut.push('…');
+    cut.encode_utf16().collect()
+}
+
+#[cfg(windows)]
+pub use imp::Tray;
+
+#[cfg(windows)]
+mod imp {
+    use std::cell::RefCell;
+    use std::time::{Duration, Instant};
+
+    use tokio::sync::oneshot;
+    use tracing::{info, warn};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Shell::{
+        NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT,
+        NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+        DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, HICON,
+        IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
+        PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow,
+        TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
+        WM_CONTEXTMENU, WM_DESTROY, WM_MOUSEMOVE, WM_NULL, WNDCLASSW,
+    };
+
+    use super::{Command, Entry, menu, tooltip};
+    use crate::config::Config;
+    use crate::platform::{self, wide};
+    use crate::status::Status;
+
+    const CALLBACK: u32 = WM_APP + 1;
+    /// Enter or Space on the focused icon; shellapi.h defines it, windows-sys does not.
+    const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
+    const ICON: &[u8] = include_bytes!("../assets/vrcx-icon.png");
+
+    struct State {
+        quit: Option<oneshot::Sender<()>>,
+        icon: HICON,
+        taskbar_created: u32,
+        tip_read: Option<Instant>,
+    }
+
+    thread_local! {
+        static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    }
+
+    /// The icon, on a thread of its own: a notification icon needs a window and a message loop,
+    /// which the agent's one tokio thread cannot run. The thread sleeps in `GetMessageW` until the
+    /// user touches the icon. Dropping this removes the icon.
+    pub struct Tray {
+        window: usize,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Tray {
+        /// Shows the icon; `quit` is sent when the user picks Quit. None when there is no shell to
+        /// show it in, which the agent runs on without.
+        pub fn spawn(quit: oneshot::Sender<()>) -> Option<Self> {
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+            let thread = std::thread::Builder::new()
+                .name("tray".into())
+                .spawn(move || {
+                    let window = create(quit);
+                    let ok = !window.is_null();
+                    let _ = ready_tx.send(window as usize);
+                    if ok {
+                        message_loop();
+                    }
+                })
+                .ok()?;
+            let window = ready_rx.recv().ok().filter(|w| *w != 0);
+            if window.is_none() {
+                warn!("could not add the notification area icon");
+                let _ = thread.join();
+                return None;
+            }
+            Some(Self { window: window?, thread: Some(thread) })
+        }
+    }
+
+    impl Drop for Tray {
+        fn drop(&mut self) {
+            // SAFETY: posting to a window that is gone fails and does nothing.
+            unsafe { PostMessageW(self.window as HWND, WM_CLOSE, 0, 0) };
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    fn create(quit: oneshot::Sender<()>) -> HWND {
+        let class = wide("VRCXDAgentTray");
+        // SAFETY: the class and window names outlive the calls; the window belongs to this
+        // thread, which runs its message loop.
+        unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance,
+                lpszClassName: class.as_ptr(),
+                ..std::mem::zeroed()
+            };
+            RegisterClassW(&wc);
+            STATE.with(|s| {
+                *s.borrow_mut() = Some(State {
+                    quit: Some(quit),
+                    icon: load_icon(),
+                    // Explorer sends this to every top-level window when it restarts; the icon is
+                    // gone then and is added again. A message-only window would not hear it.
+                    taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+                    tip_read: None,
+                })
+            });
+            let window = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                class.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            );
+            if window.is_null() || !add_icon(window) {
+                if !window.is_null() {
+                    DestroyWindow(window);
+                }
+                return std::ptr::null_mut();
+            }
+            window
+        }
+    }
+
+    fn message_loop() {
+        // SAFETY: msg is written by GetMessageW before it is read.
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    /// The VRCX icon the notifications use, at the small icon size. Windows decodes the PNG
+    /// itself; the stock application icon stands in should it not.
+    fn load_icon() -> HICON {
+        // SAFETY: ICON is a whole PNG, which CreateIconFromResourceEx takes as icon bits.
+        unsafe {
+            let icon = CreateIconFromResourceEx(
+                ICON.as_ptr(),
+                ICON.len() as u32,
+                1,
+                0x0003_0000,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_DEFAULTCOLOR,
+            );
+            if icon.is_null() { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) } else { icon }
+        }
+    }
+
+    fn icon_data(window: HWND) -> NOTIFYICONDATAW {
+        // SAFETY: NOTIFYICONDATAW is plain data; zero is its empty value.
+        let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        data.hWnd = window;
+        data.uID = 1;
+        data
+    }
+
+    fn set_tip(data: &mut NOTIFYICONDATAW) {
+        let tip = tooltip(Status::read().map(|s| s.state).as_deref());
+        data.szTip[..tip.len()].copy_from_slice(&tip);
+    }
+
+    fn add_icon(window: HWND) -> bool {
+        let mut data = icon_data(window);
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.uCallbackMessage = CALLBACK;
+        data.hIcon = STATE.with(|s| s.borrow().as_ref().map_or(std::ptr::null_mut(), |s| s.icon));
+        set_tip(&mut data);
+        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        // SAFETY: data is filled in as the API asks.
+        unsafe { Shell_NotifyIconW(NIM_ADD, &data) != 0 && Shell_NotifyIconW(NIM_SETVERSION, &data) != 0 }
+    }
+
+    fn remove_icon(window: HWND) {
+        let data = icon_data(window);
+        // SAFETY: as in add_icon.
+        unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
+    }
+
+    /// Reads the state again for the tooltip when the pointer comes to the icon, at most once a
+    /// second, so the tooltip is current without the tray reading the status file on a timer.
+    fn refresh_tip(window: HWND) {
+        let due = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let Some(s) = s.as_mut() else { return false };
+            if s.tip_read.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+                return false;
+            }
+            s.tip_read = Some(Instant::now());
+            true
+        });
+        if due {
+            let mut data = icon_data(window);
+            data.uFlags = NIF_TIP | NIF_SHOWTIP;
+            set_tip(&mut data);
+            // SAFETY: as in add_icon.
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+        }
+    }
+
+    fn show_menu(window: HWND) {
+        let config = Config::load();
+        let entries = menu(Status::read().map(|s| s.state).as_deref(), &config.web_base());
+        // SAFETY: the menu is destroyed below; the labels outlive AppendMenuW, which copies them.
+        // SetForegroundWindow and the WM_NULL after are what make the menu close when the user
+        // clicks elsewhere (the shell's documented quirk for notification icon menus).
+        let picked = unsafe {
+            let popup = CreatePopupMenu();
+            if popup.is_null() {
+                return;
+            }
+            for entry in &entries {
+                match entry {
+                    Entry::Note(text) => AppendMenuW(popup, MF_STRING | MF_GRAYED, 0, wide(text).as_ptr()),
+                    Entry::Item { command, label, enabled } => AppendMenuW(
+                        popup,
+                        if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED },
+                        *command as usize,
+                        wide(label).as_ptr(),
+                    ),
+                    Entry::Separator => AppendMenuW(popup, MF_SEPARATOR, 0, std::ptr::null()),
+                };
+            }
+            let mut at = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut at);
+            SetForegroundWindow(window);
+            let picked = TrackPopupMenu(
+                popup,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                at.x,
+                at.y,
+                0,
+                window,
+                std::ptr::null(),
+            );
+            PostMessageW(window, WM_NULL, 0, 0);
+            DestroyMenu(popup);
+            picked
+        };
+        if let Some(command) = Command::from_id(picked as usize) {
+            run(window, command, &config);
+        }
+    }
+
+    fn run(window: HWND, command: Command, config: &Config) {
+        match command {
+            Command::OpenWeb => {
+                let _ = platform::open_url(&config.web_base()).inspect_err(|e| warn!("{e}"));
+            }
+            Command::OpenLogs => {
+                let logs = platform::data_dir().join("logs");
+                let _ = platform::open_url(&logs.to_string_lossy()).inspect_err(|e| warn!("{e}"));
+            }
+            Command::Quit => {
+                info!("quit from the notification area icon");
+                remove_icon(window);
+                if let Some(quit) = STATE.with(|s| s.borrow_mut().as_mut().and_then(|s| s.quit.take())) {
+                    let _ = quit.send(());
+                }
+            }
+        }
+    }
+
+    /// A panic must not unwind into Windows, which would abort the whole agent without a word: it
+    /// is caught here, logged by the panic hook, and the message counts as handled.
+    unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        std::panic::catch_unwind(|| handle(window, message, wparam, lparam)).unwrap_or(0)
+    }
+
+    fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let taskbar_created = STATE.with(|s| s.borrow().as_ref().map_or(0, |s| s.taskbar_created));
+        match message {
+            CALLBACK => {
+                // NOTIFYICON_VERSION_4: the event is the low word of lparam.
+                match (lparam & 0xffff) as u32 {
+                    NIN_SELECT | NIN_KEYSELECT => {
+                        let config = Config::load();
+                        if !config.web_base().is_empty() {
+                            run(window, Command::OpenWeb, &config);
+                        } else {
+                            show_menu(window);
+                        }
+                    }
+                    WM_CONTEXTMENU => show_menu(window),
+                    WM_MOUSEMOVE => refresh_tip(window),
+                    _ => {}
+                }
+                0
+            }
+            WM_CLOSE => {
+                remove_icon(window);
+                // SAFETY: the window is this thread's own.
+                unsafe { DestroyWindow(window) };
+                0
+            }
+            WM_DESTROY => {
+                if let Some(state) = STATE.with(|s| s.borrow_mut().take()) {
+                    // SAFETY: the icon was made by load_icon; a stock icon ignores this.
+                    unsafe { DestroyIcon(state.icon) };
+                }
+                // SAFETY: ends this thread's message loop.
+                unsafe { PostQuitMessage(0) };
+                0
+            }
+            m if m != 0 && m == taskbar_created => {
+                add_icon(window);
+                0
+            }
+            // SAFETY: the default handling of a message this window does not handle itself.
+            _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_shows_the_state_and_offers_the_web_client_when_there_is_one() {
+        let entries = menu(Some("connected"), "http://server:5280");
+        assert_eq!(entries[0], Entry::Note("Connected".into()));
+        assert_eq!(entries[2], Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: true });
+        assert_eq!(entries.last(), Some(&Entry::Item { command: Command::Quit, label: "Quit", enabled: true }));
+    }
+
+    #[test]
+    fn without_an_address_the_web_client_is_greyed_out() {
+        let entries = menu(None, "");
+        assert_eq!(entries[0], Entry::Note("Starting".into()));
+        assert_eq!(entries[2], Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: false });
+    }
+
+    #[test]
+    fn each_command_comes_back_from_its_menu_id() {
+        for command in [Command::OpenWeb, Command::OpenLogs, Command::Quit] {
+            assert_eq!(Command::from_id(command as usize), Some(command));
+        }
+        assert_eq!(Command::from_id(0), None);
+    }
+
+    #[test]
+    fn the_tooltip_fits_the_shell_and_cuts_a_long_state_whole() {
+        assert_eq!(String::from_utf16(&tooltip(Some("connected"))).unwrap(), "VRCXD agent: Connected");
+        let long = format!("could not connect: {}", "é".repeat(200));
+        let tip = tooltip(Some(&long));
+        assert!(tip.len() <= 127);
+        let text = String::from_utf16(&tip).unwrap();
+        assert!(text.starts_with("VRCXD agent: Could not connect: é"));
+        assert!(text.ends_with('…'));
+    }
+}

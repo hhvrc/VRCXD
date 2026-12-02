@@ -19,6 +19,7 @@ mod platform;
 mod screenshot;
 mod settings;
 mod status;
+mod tray;
 mod vr;
 
 mod proto {
@@ -102,7 +103,33 @@ fn init_logging(console: bool) -> Option<tracing_appender::non_blocking::WorkerG
         appender.ok().map(|a| tracing_subscriber::fmt::layer().with_ansi(false).with_writer(a).with_filter(filter()));
     let stderr = console.then(|| tracing_subscriber::fmt::layer().with_writer(std::io::stderr).with_filter(filter()));
     tracing_subscriber::registry().with(file).with(stderr).init();
+    log_panics();
     None
+}
+
+/// Writes a panic to the agent's log before the default hook runs. A release build on Windows has
+/// no console, so without this a panic ends the agent with no trace anywhere.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        error!("{}", panic_report(thread.name(), info.payload(), info.location()));
+        default(info);
+    }));
+}
+
+fn panic_report(
+    thread: Option<&str>,
+    payload: &(dyn std::any::Any + Send),
+    location: Option<&std::panic::Location<'_>>,
+) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("(no message)");
+    let at = location.map_or(String::new(), |l| format!(" at {}:{}", l.file(), l.line()));
+    format!("panic in thread {}: {message}{at}", thread.unwrap_or("(unnamed)"))
 }
 
 fn main() -> ExitCode {
@@ -278,10 +305,35 @@ fn run(console: bool) -> ExitCode {
             }
         });
 
+        // Quit in the notification area icon's menu. Where there is no icon the sender is
+        // dropped, which never matches Ok and so never stops the agent.
+        let (quit_tx, quit_rx) = tokio::sync::oneshot::channel();
+        #[cfg(windows)]
+        let _tray = tray::Tray::spawn(quit_tx);
+        #[cfg(not(windows))]
+        drop(quit_tx);
+
         tokio::select! {
             () = live::run(live::Channels { relay: relay_rx, ipc_out, game: game_rx }) => {}
             _ = tokio::signal::ctrl_c() => info!("stopping"),
+            Ok(()) = quit_rx => info!("stopping"),
         }
     });
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_report_names_the_thread_the_message_and_where() {
+        let here = std::panic::Location::caller();
+        let report = panic_report(Some("tray"), &"boom", Some(here));
+        assert!(report.starts_with("panic in thread tray: boom at "), "{report}");
+        assert!(report.ends_with(&format!("main.rs:{}", here.line())), "{report}");
+        let owned: Box<dyn std::any::Any + Send> = Box::new(String::from("formatted 7"));
+        assert_eq!(panic_report(None, owned.as_ref(), None), "panic in thread (unnamed): formatted 7");
+        assert_eq!(panic_report(Some("main"), &42u8, None), "panic in thread main: (no message)");
+    }
 }

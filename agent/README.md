@@ -1,6 +1,8 @@
 # VRCXD agent
 
 A small headless program for the PC that runs VRChat. It has no window: the web client is its interface.
+On Windows it shows an icon in the notification area: a click opens the web client, and its menu
+says what the agent is doing, opens the logs folder and quits the agent.
 
 - Ships VRChat's logs (`output_log_*.txt`) to the server over its websocket
   (`server/Common/Protos/vrcx_live.proto`), resuming where the server's stored log ends. One
@@ -57,7 +59,8 @@ One thread for its own work. While VRChat runs it waits on the game's process in
 checking for it, and reads the log once a second; otherwise it looks for the game every 5
 seconds and reads the log every 10. A ping goes to the server every 30 seconds. While the
 SteamVR overlay setting is on and SteamVR runs, a second thread joins SteamVR every 100 ms for the
-headset's proximity sensor and the device batteries.
+headset's proximity sensor and the device batteries. On Windows the notification area icon has a
+thread of its own, asleep until the icon is clicked.
 
 ## Build and test
 
@@ -84,6 +87,7 @@ screenshot chunk.
 - `src/actions/`: the other actions the server relays, one module per family, and which of them
   this agent supports.
 - `src/launcher.rs`: the app launcher (shortcuts started with VRChat).
+- `src/tray.rs`: the notification area icon and its menu (Windows).
 - `src/discord.rs`: Discord Rich Presence, built by the server and shown through Discord's IPC.
 - `src/ipc.rs`: the VRCX named pipe.
 - `src/vr/`: OpenVR through its C function tables: HMD AFK and the device rows.
