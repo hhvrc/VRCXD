@@ -70,18 +70,39 @@ public sealed class HostDisposalTests
     [Test]
     public async Task A_stopped_host_that_made_an_http_client_can_be_collected()
     {
-        var services = await StartAndStopAsync();
-
         // What the host's stopping left running ends within moments; the handler's timer would not
         // for two minutes.
+        await Assert.That(await CollectedAsync(StartAndStopAsync)).IsTrue();
+    }
+
+    // Microsoft.Extensions.AI caches each MCP tool's reflection descriptor in a table keyed by the
+    // tools' serializer options, and the descriptor holds the host's services. Keyed by the SDK's
+    // static defaults, every host that registered the tools stayed for the rest of the process: the
+    // MCP tests' hosts were 15 of the 17 still alive at the end of a run.
+    [Test]
+    public async Task A_stopped_host_that_served_an_mcp_session_can_be_collected()
+    {
+        await Assert.That(await CollectedAsync(StartMcpAndStopAsync)).IsTrue();
+    }
+
+    /// <summary>
+    /// Whether the host <paramref name="startAndStop"/> ran is collected within ten seconds. A host
+    /// is built before it and one after: the first host of the process stays for good (OpenTelemetry's
+    /// self-diagnostics loop starts once and keeps the execution context it started in), and so does
+    /// the last one built (Hangfire's static job activator), whatever this test is about.
+    /// </summary>
+    private static async Task<bool> CollectedAsync(Func<Task<WeakReference>> startAndStop)
+    {
+        await (await VrcxScenario.StartAsync()).DisposeAsync();
+        var services = await startAndStop();
+        await (await VrcxScenario.StartAsync()).DisposeAsync();
         for (var i = 0; i < 50 && services.IsAlive; i++)
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
             if (services.IsAlive) await Task.Delay(200);
         }
-
-        await Assert.That(services.IsAlive).IsFalse();
+        return !services.IsAlive;
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -89,6 +110,15 @@ public sealed class HostDisposalTests
     {
         await using var app = await VrcxScenario.StartAsync();
         using var client = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient(VRCX.Common.Features.Notifications.Webhooks.WebhookSender.ClientName);
+        return new WeakReference(app.Services);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<WeakReference> StartMcpAndStopAsync()
+    {
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { EnableMcp = true });
+        var mcp = await app.ConnectMcpAsync();
+        await Assert.That((await mcp.ListToolsAsync()).Count).IsGreaterThan(0);
         return new WeakReference(app.Services);
     }
 }

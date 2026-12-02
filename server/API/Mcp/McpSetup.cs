@@ -93,8 +93,20 @@ public static class McpSetup
             })
             .WithHttpTransport(http => http.Stateless = true)
             // Named: positionally, Type[] binds to the generic WithTools<T>(T target) and registers nothing.
-            .WithTools(toolTypes: ToolTypes);
+            // The serializer options are this host's own copy of the SDK's defaults. Microsoft.Extensions.AI
+            // caches each tool's reflection descriptor in a table keyed by the serializer options, and the
+            // descriptor holds the host's services (the tool's parameter binding): keyed by the SDK's static
+            // defaults, every host that ever registered the tools stayed in memory for the life of the
+            // process. One host per process never notices; a test run of many hosts did.
+            .WithTools(toolTypes: ToolTypes, serializerOptions: HostSerializerOptions());
         return services;
+    }
+
+    private static System.Text.Json.JsonSerializerOptions HostSerializerOptions()
+    {
+        var options = new System.Text.Json.JsonSerializerOptions(ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+        options.MakeReadOnly();
+        return options;
     }
 
     /// <summary>Header auth only (VrcxToken or Authorization: Bearer): ApiTokenAuthentication takes ?token= only on the websocket and images.</summary>
