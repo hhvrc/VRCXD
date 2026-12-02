@@ -1027,7 +1027,7 @@ public sealed class VrchatApiClient : IDisposable
 
     /// <summary>DELETE groups/{id} with {"hardDelete":false}: the sole owner's Delete Group.</summary>
     public Task DeleteGroupAsync(string groupId, CancellationToken ct = default) =>
-        SendDiscardAsync(HttpMethod.Delete, $"groups/{Escape(groupId)}", new { hardDelete = false }, ct);
+        SendNoContentAsync(HttpMethod.Delete, $"groups/{Escape(groupId)}", ct, new { hardDelete = false });
 
     /// <summary>GET groups/roleTemplates: the role templates Create Group offers.</summary>
     public Task<JsonElement> GetGroupRoleTemplatesAsync(CancellationToken ct = default) =>
@@ -1132,16 +1132,6 @@ public sealed class VrchatApiClient : IDisposable
     /// <summary>GET economy/store?storeId=&amp;hydrateListings=true&amp;hydrateContext=false: a group's store with its listings.</summary>
     public Task<JsonElement> GetStoreAsync(string storeId, CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>($"economy/store?storeId={Escape(storeId)}&hydrateListings=true&hydrateContext=false", ct);
-
-    /// <summary>A VRChat write whose answer is not used.</summary>
-    private async Task SendDiscardAsync(HttpMethod method, string path, object? body, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(method, path);
-        if (body is not null)
-            request.Content = new StringContent(VrchatJson.Serialize(body), System.Text.Encoding.UTF8, "application/json");
-        using var response = await _http.SendAsync(request, ct);
-        await EnsureSuccessAsync(response, method.Method, path, ct);
-    }
 
     public async Task<IReadOnlyList<InviteMessage>> GetInviteMessagesAsync(string userId, string type, CancellationToken ct = default) =>
         await GetRequiredAsync<List<InviteMessage>>($"message/{Escape(userId)}/{Escape(type)}", ct);
@@ -1258,44 +1248,43 @@ public sealed class VrchatApiClient : IDisposable
     private static void EnsureSuccess(GetAnswer answer, string path)
     {
         if ((int)answer.Status is >= 200 and < 300) return;
-        var message = ErrorMessage(Encoding.UTF8.GetString(answer.Body));
-        var cleanPath = path.Split('?')[0];
-        throw answer.Status == HttpStatusCode.Unauthorized
-            ? new VrchatUnauthorizedException("GET", cleanPath, message)
-            : new VrchatApiException(answer.Status, "GET", cleanPath, message);
+        throw Failure(answer.Status, "GET", path, ErrorMessage(Encoding.UTF8.GetString(answer.Body)));
     }
 
-    private async Task<T> SendJsonAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
+    private async Task<T> SendJsonAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct) =>
+        Read<T>(await SendAsync(method, path, body, ct));
+
+    /// <summary>A VRChat write whose answer is not used, with a JSON body or none.</summary>
+    private Task SendNoContentAsync(HttpMethod method, string path, CancellationToken ct, object? body = null) =>
+        SendAsync(method, path, body, ct);
+
+    /// <summary>Sends a write with its body as JSON, if it has one, and hands back the answer's bytes.</summary>
+    private async Task<byte[]> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null)
             request.Content = new StringContent(VrchatJson.Serialize(body), System.Text.Encoding.UTF8, "application/json");
         using var response = await _http.SendAsync(request, ct);
         await EnsureSuccessAsync(response, method.Method, path, ct);
-        return await ReadAsync<T>(response, ct);
+        return await response.Content.ReadAsByteArrayAsync(ct);
     }
 
-    private async Task SendNoContentAsync(HttpMethod method, string path, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(method, path);
-        using var response = await _http.SendAsync(request, ct);
-        await EnsureSuccessAsync(response, method.Method, path, ct);
-    }
-
-    private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct)
-    {
-        var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-        return VrchatJson.Deserialize<T>(bytes) ?? throw new JsonException($"VRChat returned a null body for {typeof(T).Name}");
-    }
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct) =>
+        Read<T>(await response.Content.ReadAsByteArrayAsync(ct));
 
     private static async Task EnsureSuccessAsync(HttpResponseMessage response, string method, string path, CancellationToken ct)
     {
         if (response.IsSuccessStatusCode) return;
-        var message = await ReadErrorMessageAsync(response, ct);
+        throw Failure(response.StatusCode, method, path, await ReadErrorMessageAsync(response, ct));
+    }
+
+    /// <summary>The exception a refused request throws: an unauthorized one for a 401, which ends the session.</summary>
+    private static VrchatApiException Failure(HttpStatusCode status, string method, string path, string? message)
+    {
         var cleanPath = path.Split('?')[0];
-        throw response.StatusCode == HttpStatusCode.Unauthorized
+        return status == HttpStatusCode.Unauthorized
             ? new VrchatUnauthorizedException(method, cleanPath, message)
-            : new VrchatApiException(response.StatusCode, method, cleanPath, message);
+            : new VrchatApiException(status, method, cleanPath, message);
     }
 
     private static async Task<string?> ReadErrorMessageAsync(HttpResponseMessage response, CancellationToken ct)
