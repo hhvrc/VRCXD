@@ -31,22 +31,14 @@ pub fn set(presence: DiscordPresence) {
     PRESENCE.send_replace(presence);
 }
 
-fn some(text: &str) -> Option<&str> {
-    (!text.is_empty()).then_some(text)
-}
-
 /// The activity as DiscordRPC sends it: empty fields left out, the party only with a size, the
 /// button only with a link.
 pub fn activity(p: &DiscordPresence) -> Value {
     let mut a = serde_json::Map::new();
-    if let Some(details) = some(&p.details) {
-        a.insert("details".into(), json!(details));
-    }
-    if let Some(url) = some(&p.details_url) {
-        a.insert("details_url".into(), json!(url));
-    }
-    if let Some(state) = some(&p.state) {
-        a.insert("state".into(), json!(state));
+    for (key, value) in [("details", &p.details), ("details_url", &p.details_url), ("state", &p.state)] {
+        if !value.is_empty() {
+            a.insert(key.into(), json!(value));
+        }
     }
     if p.start_time > 0 {
         let mut t = json!({ "start": p.start_time });
@@ -213,9 +205,7 @@ pub async fn run() {
             shown = None;
             continue;
         }
-        if connection.as_ref().is_some_and(|c| c.app_id != presence.app_id)
-            && let Some(c) = connection.take()
-        {
+        if let Some(c) = connection.take_if(|c| c.app_id != presence.app_id) {
             c.close().await;
             shown = None;
         }
@@ -273,11 +263,13 @@ mod tests {
         assert_eq!(a["assets"]["large_url"], VRCX_URL);
         let hidden = activity(&DiscordPresence {
             party_max: 0,
+            state: "Public".into(),
             button_url: "https://x".into(),
             button_text: "Join".into(),
             ..p
         });
         assert!(hidden.get("party").is_none());
+        assert_eq!(hidden["state"], "Public");
         assert_eq!(hidden["buttons"][0]["label"], "Join");
     }
 
