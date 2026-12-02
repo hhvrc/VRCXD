@@ -172,6 +172,14 @@ impl Shipper {
         let (mut tx, mut rx) = socket.split();
         let (results_tx, mut results_rx) = mpsc::channel::<ActionResult>(32);
         let config_stamp = config_modified();
+        // Sends one message; a send that fails ends the session with the error as its reason.
+        macro_rules! send {
+            ($message:expr) => {
+                if let Err(e) = tx.send(encode($message)).await {
+                    return e.to_string();
+                }
+            };
+        }
 
         let ctx =
             actions::Context { config: self.config.clone(), results: results_tx, ipc_out: channels.ipc_out.clone() };
@@ -189,9 +197,7 @@ impl Shipper {
         let game = *channels.game.borrow_and_update();
         let state = game_state(game, self.closed_gracefully, game::launch_report());
         for message in [client_message::Message::Hello(hello), state] {
-            if let Err(e) = tx.send(encode(message)).await {
-                return e.to_string();
-            }
+            send!(message);
         }
 
         let mut awaiting_ack = false;
@@ -251,9 +257,7 @@ impl Shipper {
                     if config_modified() != config_stamp && Config::load() != self.config {
                         return "the settings changed".into();
                     }
-                    if let Err(e) = tx.send(encode(client_message::Message::Ping(Ping {}))).await {
-                        return e.to_string();
-                    }
+                    send!(client_message::Message::Ping(Ping {}));
                 }
                 () = sleep_until(silence) => {
                     return format!("no answer from the server for {}s", SILENCE_TIMEOUT.as_secs());
@@ -275,20 +279,14 @@ impl Shipper {
                     }
                     next_poll = Instant::now();
                     let state = game_state(game, self.closed_gracefully, game::launch_report());
-                    if let Err(e) = tx.send(encode(state)).await {
-                        return e.to_string();
-                    }
+                    send!(state);
                 }
                 Some(packet) = channels.relay.recv() => {
                     let ipc = IpcPacket { received_at: Some(timestamp_now()), packet: Some(packet) };
-                    if let Err(e) = tx.send(encode(client_message::Message::Ipc(ipc))).await {
-                        return e.to_string();
-                    }
+                    send!(client_message::Message::Ipc(ipc));
                 }
                 Some(result) = results_rx.recv() => {
-                    if let Err(e) = tx.send(encode(client_message::Message::ActionResult(result))).await {
-                        return e.to_string();
-                    }
+                    send!(client_message::Message::ActionResult(result));
                 }
             }
 
@@ -296,10 +294,7 @@ impl Shipper {
                 && !awaiting_ack
                 && let Some(batch) = self.pending.front()
             {
-                let message = encode(client_message::Message::GameLog(GameLogBatch { entries: batch.clone() }));
-                if let Err(e) = tx.send(message).await {
-                    return e.to_string();
-                }
+                send!(client_message::Message::GameLog(GameLogBatch { entries: batch.clone() }));
                 awaiting_ack = true;
             }
         }
