@@ -35,6 +35,16 @@ public sealed class AccountsTests
     }
 
     [Test]
+    [Skip("Bug: writing the document passes System.Text.Json's maximum depth of 64, and the request answers 500")]
+    public async Task The_openapi_document_is_served()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = app.CreateClient(authenticated: false);
+        var response = await client.GetAsync("/openapi/1.json");
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+    }
+
+    [Test]
     public async Task Login_then_friends_then_logout()
     {
         await using var app = await VrcxScenario.StartAsync();
