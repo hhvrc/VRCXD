@@ -201,20 +201,7 @@ public sealed partial class LegacyImporter
             _refs.Clear();
             return;
         }
-        await _pg.BeginAsync(_ct);
-        try
-        {
-            report.Candidates += await _pg.StageAsync(stage, columns, rows, _ct);
-            await _refs.FlushAsync(_pg, _ct);
-            report.Inserted ??= 0;
-            await apply(_pg);
-            await _pg.CommitAsync(_ct);
-        }
-        catch
-        {
-            await _pg.RollbackAsync();
-            throw;
-        }
+        await TransactionAsync(_pg, report, async pg => report.Candidates += await pg.StageAsync(stage, columns, rows, _ct), apply);
     }
 
     /// <summary>Like BulkAsync for steps that work through EF on rows already in memory.</summary>
@@ -225,18 +212,55 @@ public sealed partial class LegacyImporter
             _refs.Clear();
             return;
         }
-        await _pg.BeginAsync(_ct);
+        await TransactionAsync(_pg, report, _ => Task.CompletedTask, apply);
+    }
+
+    /// <summary>One step's transaction: stage, create what the rows reference, apply, commit; roll back on any failure.</summary>
+    private async Task TransactionAsync(PgTarget pg, TableReport report, Func<PgTarget, Task> stage, Func<PgTarget, Task> apply)
+    {
+        await pg.BeginAsync(_ct);
         try
         {
-            await _refs.FlushAsync(_pg, _ct);
+            await stage(pg);
+            await _refs.FlushAsync(pg, _ct);
             report.Inserted ??= 0;
-            await apply(_pg);
-            await _pg.CommitAsync(_ct);
+            await apply(pg);
+            await pg.CommitAsync(_ct);
         }
         catch
         {
-            await _pg.RollbackAsync();
+            await pg.RollbackAsync();
             throw;
+        }
+    }
+
+    /// <summary>Passes the rows on as they are read, telling <paramref name="refs"/> about each first.</summary>
+    private static IEnumerable<object?[]> Rows(IEnumerable<object?[]> rows, Action<object?[]> refs)
+    {
+        foreach (var row in rows)
+        {
+            refs(row);
+            yield return row;
+        }
+    }
+
+    /// <summary>
+    /// A feed table's rows, which all start created_at, user_id, display_name: each is counted as
+    /// read, one without a time or a user is skipped, and the user is noted as referenced.
+    /// <paramref name="map"/> makes the staged row from the source row, its user and its time.
+    /// </summary>
+    private IEnumerable<object?[]> FeedRows(TableReport report, string table, string[] more, Func<LegacyRow, string, DateTimeOffset, object?[]> map)
+    {
+        foreach (var r in _src.Rows(table, ["created_at", "user_id", "display_name", .. more]))
+        {
+            report.Read++;
+            if (r.Time(0) is not { } at || r.String(1) is not { } userId)
+            {
+                report.Skip("no created_at or user_id");
+                continue;
+            }
+            _refs.User(userId, r.String(2), at);
+            yield return map(r, userId, at);
         }
     }
 

@@ -112,22 +112,10 @@ public sealed partial class LegacyImporter
     private async Task StatusAsync(LegacyAccount account)
     {
         var report = _report.Table(account.Table("feed_status"), "user_status_changes");
-        IEnumerable<object?[]> Source()
-        {
-            foreach (var r in _src.Rows(account.Table("feed_status"), "created_at", "user_id", "display_name", "status", "status_description", "previous_status", "previous_status_description"))
-            {
-                report.Read++;
-                if (r.Time(0) is not { } at || r.String(1) is not { } userId)
-                {
-                    report.Skip("no created_at or user_id");
-                    continue;
-                }
-                yield return [userId, at, r.Raw(3) ?? "", r.Raw(4), r.Raw(5) ?? "", r.Raw(6), r.String(2)];
-            }
-        }
         await BulkAsync(report, "stage_status",
             [Text("user_id"), Time("at"), Text("status"), Text("status_description"), Text("previous_status"), Text("previous_status_description"), Text("display_name")],
-            Rows(Source(), r => _refs.User((string)r[0]!, r[6] as string, (DateTimeOffset)r[1]!)), async pg =>
+            FeedRows(report, account.Table("feed_status"), ["status", "status_description", "previous_status", "previous_status_description"],
+                (r, userId, at) => [userId, at, r.Raw(3) ?? "", r.Raw(4), r.Raw(5) ?? "", r.Raw(6), r.String(2)]), async pg =>
             {
                 report.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description, display_name)
@@ -145,22 +133,10 @@ public sealed partial class LegacyImporter
     private async Task BioAsync(LegacyAccount account)
     {
         var report = _report.Table(account.Table("feed_bio"), "user_bio_changes");
-        IEnumerable<object?[]> Source()
-        {
-            foreach (var r in _src.Rows(account.Table("feed_bio"), "created_at", "user_id", "display_name", "bio", "previous_bio", "bio_links", "previous_bio_links"))
-            {
-                report.Read++;
-                if (r.Time(0) is not { } at || r.String(1) is not { } userId)
-                {
-                    report.Skip("no created_at or user_id");
-                    continue;
-                }
-                yield return [userId, at, r.Raw(3), StringArray(r.Raw(5)), r.Raw(4), StringArray(r.Raw(6)), r.String(2)];
-            }
-        }
         await BulkAsync(report, "stage_bio",
             [Text("user_id"), Time("at"), Text("bio"), TextArray("bio_links"), Text("previous_bio"), TextArray("previous_bio_links"), Text("display_name")],
-            Rows(Source(), r => _refs.User((string)r[0]!, r[6] as string, (DateTimeOffset)r[1]!)), async pg =>
+            FeedRows(report, account.Table("feed_bio"), ["bio", "previous_bio", "bio_links", "previous_bio_links"],
+                (r, userId, at) => [userId, at, r.Raw(3), StringArray(r.Raw(5)), r.Raw(4), StringArray(r.Raw(6)), r.String(2)]), async pg =>
             {
                 report.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO user_bio_changes (user_id, changed_at, bio, bio_links, previous_bio, previous_bio_links, display_name)
@@ -178,24 +154,11 @@ public sealed partial class LegacyImporter
     private async Task AvatarFeedAsync(LegacyAccount account)
     {
         var report = _report.Table(account.Table("feed_avatar"), "user_avatar_changes");
-        IEnumerable<object?[]> Source()
-        {
-            foreach (var r in _src.Rows(account.Table("feed_avatar"), "created_at", "user_id", "display_name", "owner_id", "avatar_name",
-                         "current_avatar_image_url", "current_avatar_thumbnail_image_url", "previous_current_avatar_image_url", "previous_current_avatar_thumbnail_image_url"))
-            {
-                report.Read++;
-                if (r.Time(0) is not { } at || r.String(1) is not { } userId)
-                {
-                    report.Skip("no created_at or user_id");
-                    continue;
-                }
-                yield return [userId, at, r.Raw(5), r.Raw(6), r.Raw(7), r.Raw(8), r.Raw(4), r.Raw(3), r.String(2)];
-            }
-        }
         await BulkAsync(report, "stage_avatar",
             [Text("user_id"), Time("at"), Text("image_url"), Text("thumbnail_image_url"), Text("previous_image_url"), Text("previous_thumbnail_image_url"),
              Text("avatar_name"), Text("avatar_owner_id"), Text("display_name")],
-            Rows(Source(), r => _refs.User((string)r[0]!, r[8] as string, (DateTimeOffset)r[1]!)), async pg =>
+            FeedRows(report, account.Table("feed_avatar"), ["owner_id", "avatar_name", "current_avatar_image_url", "current_avatar_thumbnail_image_url", "previous_current_avatar_image_url", "previous_current_avatar_thumbnail_image_url"],
+                (r, userId, at) => [userId, at, r.Raw(5), r.Raw(6), r.Raw(7), r.Raw(8), r.Raw(4), r.Raw(3), r.String(2)]), async pg =>
             {
                 report.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO user_avatar_changes (user_id, changed_at, image_url, thumbnail_image_url, previous_image_url, previous_thumbnail_image_url,

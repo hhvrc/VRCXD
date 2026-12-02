@@ -255,15 +255,6 @@ public sealed partial class LegacyImporter
             });
     }
 
-    private IEnumerable<object?[]> Rows(IEnumerable<object?[]> rows, Action<object?[]> refs)
-    {
-        foreach (var row in rows)
-        {
-            refs(row);
-            yield return row;
-        }
-    }
-
     /// <summary>
     /// Stays and player visits into stored_instance_visits. A visit this server recorded itself
     /// from the same log line (same user, instance and join time) is the same stay: it is kept,
