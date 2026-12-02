@@ -346,16 +346,16 @@
 					)}
 				{/each}
 				{#if showDecline}
-					{@render iconButton('Decline', () => (shiftKey.held ? hide(row) : (confirming = { description: `Continue? Decline ${row.type}`, run: () => hide(row) })), X, shiftKey.held)}
+					{@render iconButton('Decline', () => (shiftKey.held ? hide(row) : (confirming = { get description() { return m.confirm_decline_type({ type: row.type }); }, run: () => hide(row) })), X, shiftKey.held)}
 				{/if}
 				{#if row.type === 'group.queueReady'}
-					{@render iconButton('Delete log', () => (shiftKey.held ? removeLog(row) : (confirming = { description: `Continue? ${row.type}`, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
+					{@render iconButton('Delete log', () => (shiftKey.held ? removeLog(row) : (confirming = { get description() { return m.confirm_delete_type({ type: row.type }); }, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
 				{/if}
 			</span>
 		{/if}
 		{#if canOpenModeration(row)}{@render iconButton(m.view_notification_actions_open_moderation(), () => showGroupMemberModeration(notificationGroupId(row), '', 'join'), ShieldUser)}{/if}
 		{#if row.type !== 'friendRequest' && row.type !== 'ignoredFriendRequest'}
-			{@render iconButton('Delete log', () => (shiftKey.held ? removeLog(row) : (confirming = { description: `Continue? ${row.type}`, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
+			{@render iconButton('Delete log', () => (shiftKey.held ? removeLog(row) : (confirming = { get description() { return m.confirm_delete_type({ type: row.type }); }, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
 		{/if}
 	</div>
 {/snippet}

@@ -140,8 +140,8 @@
 
 	const path = (n: Notification, action = '') => accountPath(account, `/notifications/${encodeURIComponent(n.id)}${action}`);
 	const accept = (n: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => act(() => api.post(path(n, '/accept'), {})) });
-	const decline = (n: Notification) => (confirming = { description: `Continue? Decline ${n.type}`, run: () => act(() => api.post(path(n, '/hide'), {})) });
-	const removeLog = (n: Notification) => (confirming = { description: `Continue? Delete ${n.type}`, run: () => act(() => api.delete(path(n))) });
+	const decline = (n: Notification) => (confirming = { get description() { return m.confirm_decline_type({ type: n.type }); }, run: () => act(() => api.post(path(n, '/hide'), {})) });
+	const removeLog = (n: Notification) => (confirming = { get description() { return m.confirm_delete_type({ type: n.type }); }, run: () => act(() => api.delete(path(n))) });
 
 	function sendInvite(n: Notification) {
 		confirming = {

@@ -231,7 +231,7 @@
 
 	function deleteRole(role: GroupRole) {
 		confirming = {
-			description: `Delete role "${role.name}"? This cannot be undone.`,
+			get description() { return m.dialog_group_roles_delete_confirm({ name: role.name }); },
 			destructive: true,
 			run: async () => {
 				confirming = undefined;

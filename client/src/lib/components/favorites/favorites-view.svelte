@@ -307,7 +307,7 @@
 
 	function deleteLocal(name: string) {
 		confirming = {
-			description: `Continue? Delete Group ${name}`,
+			get description() { return m.confirm_delete_group({ name }); },
 			destructive: true,
 			run: () => {
 				if (selected?.kind === 'local' && selected.key === name) selected = null;
@@ -382,26 +382,26 @@
 					checking = null;
 				}
 				if (!invalid.length) {
-					notice = 'No invalid avatars found';
+					notice = m.view_favorite_avatars_no_invalid_found();
 					return;
 				}
 				const list = invalid.join('\n');
 				confirming = {
 					get title() { return m.view_favorite_avatars_confirm_delete_invalid(); },
-					description: `Found ${invalid.length} invalid avatars, delete them?\n\nAvatars pending deletion:\n${list}`,
+					get description() { return `${m.view_favorite_avatars_confirm_delete_description({ count: invalid.length })}\n\n${m.view_favorite_avatars_removed_list_header()}\n${list}`; },
 					destructive: true,
-					cancelText: 'Copy Avatar IDs',
+					get cancelText() { return m.view_favorite_avatars_copy_removed_ids(); },
 					oncancel: () => {
 						navigator.clipboard.writeText(list).then(
-							() => (notice = 'Avatar IDs copied to clipboard. Delete operation cancelled'),
-							() => (notice = 'Delete operation cancelled')
+							() => (notice = `${m.view_favorite_avatars_copied_ids()}. ${m.view_favorite_avatars_delete_cancelled()}`),
+							() => (notice = m.view_favorite_avatars_delete_cancelled())
 						);
 					},
 					run: () =>
 						act(async () => {
 							confirming = undefined;
 							for (const id of invalid) await api.delete(`${base}/local?type=Avatar&targetId=${encodeURIComponent(id)}&group=${encodeURIComponent(group)}`);
-						}, `Successfully deleted ${invalid.length} invalid avatars`)
+						}, m.view_favorite_avatars_delete_summary({ removed: invalid.length }))
 				};
 			}
 		};
@@ -427,8 +427,8 @@
 		const ids = [...chosen];
 		if (!ids.length) return;
 		confirming = {
-			title: `Delete ${ids.length} favorites?`,
-			description: `Are you sure you want to unfavorite ${ids.length} favorites?\nThis action cannot be undone.`,
+			get title() { return m.confirm_bulk_unfavorite_title({ count: ids.length }); },
+			get description() { return m.confirm_bulk_unfavorite({ count: ids.length }); },
 			destructive: true,
 			run: () =>
 				act(async () => {

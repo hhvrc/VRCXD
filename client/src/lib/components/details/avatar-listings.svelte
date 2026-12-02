@@ -37,7 +37,7 @@
 
 	function purchaseListing(listing: Listing) {
 		confirming = {
-			description: `Purchase ${listing.displayName} for ${commaNumber(listing.priceTokens)} VRC Credits? VRC Credits are purchased with real money and this purchase cannot be reversed.`,
+			description: m.dialog_avatar_info_purchase_confirm({ name: listing.displayName ?? '', price: commaNumber(listing.priceTokens) }),
 			run: async () => {
 				confirming = undefined;
 				try {

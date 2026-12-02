@@ -53,7 +53,7 @@
 <Dialog.Root bind:open={() => !!confirming, (open) => { if (!open) confirming = undefined; }}>
 	<Dialog.Content class={SMALL_DIALOG} showCloseButton={false}>
 		<Dialog.Header><Dialog.Title>{confirming?.title ?? m.confirm_title()}</Dialog.Title></Dialog.Header>
-		<p class="text-sm whitespace-pre-line">{confirming?.description ?? `Are you sure you want to ${confirming?.command}?`}</p>
+		<p class="text-sm whitespace-pre-line">{confirming?.description ?? m.confirm_command_question({ command: confirming?.command ?? '' })}</p>
 		<Dialog.Footer>
 			<Button
 				variant="secondary"

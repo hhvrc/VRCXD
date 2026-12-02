@@ -222,8 +222,9 @@
 	function leave() {
 		if (!group) return;
 		const deleting = isSoleGroupOwner(group, owner);
+		const name = group.name ?? '';
 		actions.confirming = {
-			description: deleting ? `Continue? Delete Group ${group.name}` : 'Are you sure you want to leave this group?',
+			get description() { return deleting ? m.confirm_delete_group({ name }) : m.confirm_leave_group(); },
 			destructive: true,
 			run: () =>
 				deleting
