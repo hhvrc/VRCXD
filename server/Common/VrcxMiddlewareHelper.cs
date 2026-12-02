@@ -124,7 +124,7 @@ public static class VrcxMiddlewareHelper
 
         logger.LogInformation("Running database migrations...");
 
-        await using var migrationContext = new MigrationVrcxContext(options.Conn, options.Debug, loggerFactory);
+        await using var migrationContext = new MigrationVrcxContext(app.ApplicationServices.GetRequiredService<Npgsql.NpgsqlDataSource>(), options.Debug, loggerFactory);
 
         var pendingMigrations = (await migrationContext.Database.GetPendingMigrationsAsync()).ToArray();
 
@@ -190,7 +190,7 @@ public static class VrcxMiddlewareHelper
         {
             try
             {
-                await using var migrationContext = new MigrationVrcxContext(options.Conn, options.Debug, loggerFactory);
+                await using var migrationContext = new MigrationVrcxContext(app.ApplicationServices.GetRequiredService<Npgsql.NpgsqlDataSource>(), options.Debug, loggerFactory);
                 var pending = (await migrationContext.Database.GetPendingMigrationsAsync()).ToArray();
                 if (pending.Length == 0)
                 {

@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 using NpgsqlTypes;
 using VRCX.Common.Utils;
@@ -10,6 +11,7 @@ public static class NpgsqlEnumExtensions
 {
     private readonly record struct PgEnumInfo(
         Action<NpgsqlDbContextOptionsBuilder> Map,
+        Action<NpgsqlDataSourceBuilder> MapDataSource,
         Action<ModelBuilder> Register);
 
     private static PgEnumInfo BuildInfo<TEnum>() where TEnum : struct, Enum
@@ -29,6 +31,7 @@ public static class NpgsqlEnumExtensions
 
         return new PgEnumInfo(
             Map: b => b.MapEnum<TEnum>(pgTypeName, attr.Schema),
+            MapDataSource: b => b.MapEnum<TEnum>(attr.Schema is null ? pgTypeName : $"{attr.Schema}.{pgTypeName}"),
             Register: m => m.HasPostgresEnum(attr.Schema, pgTypeName, members));
     }
 
@@ -45,6 +48,17 @@ public static class NpgsqlEnumExtensions
     {
         foreach (var info in Enums)
             info.Map(builder);
+        return builder;
+    }
+
+    /// <summary>
+    /// The same enums on a data source built here. EF maps them itself only on a data source it
+    /// builds, and one handed to it has to come with them.
+    /// </summary>
+    public static NpgsqlDataSourceBuilder MapPgEnums(this NpgsqlDataSourceBuilder builder)
+    {
+        foreach (var info in Enums)
+            info.MapDataSource(builder);
         return builder;
     }
 

@@ -50,9 +50,11 @@ public static class VrcxServiceHelper
         services.AddSingleton(sp => new NotificationWriter.CommitHook(new Lazy<NotificationWriter>(sp.GetRequiredService<NotificationWriter>), sp.GetRequiredService<AfterCommit>()));
         services.AddSingleton(sp => new CurrentInstanceWriter.CommitHook(new Lazy<CurrentInstanceWriter>(sp.GetRequiredService<CurrentInstanceWriter>), sp.GetRequiredService<AfterCommit>()));
         services.AddSingleton(sp => new Lazy<IPresenceCache>(sp.GetRequiredService<IPresenceCache>));
+        // The host's own data source, built by the container so the container closes it with the host.
+        services.AddSingleton(_ => VrcxContext.BuildDataSource(options.Conn));
         services.AddPooledDbContextFactory<VrcxContext>((sp, builder) =>
         {
-            VrcxContext.ConfigureOptionsBuilder(builder, options.Conn, options.Debug);
+            VrcxContext.ConfigureOptionsBuilder(builder, sp.GetRequiredService<Npgsql.NpgsqlDataSource>(), options.Debug);
             // The friend and current instance writers' hooks after the presence flush: they announce changes that rows read from Redis show.
             builder.AddInterceptors(sp.GetRequiredService<PresenceFlushInterceptor>(), sp.GetRequiredService<LiveChangeInterceptor>(), sp.GetRequiredService<FriendWriter.CommitHook>(),
                 sp.GetRequiredService<NotificationWriter.CommitHook>(), sp.GetRequiredService<CurrentInstanceWriter.CommitHook>(),

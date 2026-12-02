@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Npgsql;
 using VRCX.Common.Features.Notifications.Webhooks;
 
 namespace VRCX.Common.VrcxDb;
@@ -12,7 +13,8 @@ namespace VRCX.Common.VrcxDb;
 /// </summary>
 public sealed class MigrationVrcxContext : VrcxContext
 {
-    private readonly string _connectionString;
+    private readonly string? _connectionString;
+    private readonly NpgsqlDataSource? _dataSource;
     private readonly bool _debug;
     private readonly ILoggerFactory? _loggerFactory;
 
@@ -23,9 +25,18 @@ public sealed class MigrationVrcxContext : VrcxContext
         _loggerFactory = loggerFactory;
     }
 
+    /// <summary>Migrations through a host's own data source, which the host disposes.</summary>
+    public MigrationVrcxContext(NpgsqlDataSource dataSource, bool debug, ILoggerFactory? loggerFactory = null)
+    {
+        _dataSource = dataSource;
+        _debug = debug;
+        _loggerFactory = loggerFactory;
+    }
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        ConfigureOptionsBuilder(optionsBuilder, _connectionString, _debug);
+        if (_dataSource is not null) ConfigureOptionsBuilder(optionsBuilder, _dataSource, _debug);
+        else ConfigureOptionsBuilder(optionsBuilder, _connectionString!, _debug);
 
         if (_loggerFactory is not null)
             optionsBuilder.UseLoggerFactory(_loggerFactory);
@@ -49,9 +60,29 @@ public class VrcxContext : DbContext
     {
     }
 
+    /// <summary>
+    /// The data source a host opens its database through, with the Postgres enums mapped. Whoever builds
+    /// it disposes it. Given only a connection string, EF builds a data source of its own and keeps it for
+    /// the life of the process, one for each connection string it has seen; a host that owns its data
+    /// source closes its connections when it stops.
+    /// </summary>
+    public static NpgsqlDataSource BuildDataSource(string connectionString) =>
+        new NpgsqlDataSourceBuilder(connectionString).MapPgEnums().Build();
+
+    public static void ConfigureOptionsBuilder(DbContextOptionsBuilder optionsBuilder, NpgsqlDataSource dataSource, bool debug)
+    {
+        optionsBuilder.UseNpgsql(dataSource, npgsqlBuilder => npgsqlBuilder.MapPgEnums());
+        ConfigureDebug(optionsBuilder, debug);
+    }
+
     public static void ConfigureOptionsBuilder(DbContextOptionsBuilder optionsBuilder, string connectionString, bool debug)
     {
         optionsBuilder.UseNpgsql(connectionString, npgsqlBuilder => npgsqlBuilder.MapPgEnums());
+        ConfigureDebug(optionsBuilder, debug);
+    }
+
+    private static void ConfigureDebug(DbContextOptionsBuilder optionsBuilder, bool debug)
+    {
 
         if (debug)
         {
