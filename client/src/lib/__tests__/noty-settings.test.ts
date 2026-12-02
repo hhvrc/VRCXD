@@ -4,6 +4,7 @@ import type { NotificationSettings, NotificationSettingsView } from '../notifica
 // The settings page's writes through notySettings: one field at a time, the wrist feed's fields
 // merged into the rest of them, each saved whole as the server keeps them.
 const puts = vi.hoisted(() => [] as unknown[]);
+const volumes = vi.hoisted(() => [] as number[]);
 const stored = vi.hoisted(() => ({ view: undefined as unknown }));
 vi.mock('$app/env', () => ({ browser: false }));
 vi.mock('../api/client.js', async (original) => ({
@@ -18,6 +19,7 @@ vi.mock('../api/live.svelte.js', () => ({ onLiveEvent: () => () => {} }));
 vi.mock('../notifications/alarm-sound.js', () => ({
 	AlarmPlayer: class {
 		kept = async () => null;
+		setVolume = (value: number) => volumes.push(value);
 	},
 	browserAlarmAudio: () => undefined,
 	browserAlarmChime: () => undefined,
@@ -31,6 +33,7 @@ const settings = { desktopToast: 'Never', overlayToast: 'Game Running', hidePriv
 
 beforeEach(async () => {
 	puts.length = 0;
+	volumes.length = 0;
 	stored.view = { stored: true, settings, doNotDisturb: false } satisfies NotificationSettingsView;
 	await notySettings.load();
 });
@@ -51,5 +54,27 @@ describe('notification settings writes', () => {
 		await settled();
 
 		expect(puts).toEqual([{ ...settings, wrist: { ...wrist, minimal: true } }]);
+	});
+});
+
+describe('alarm volume slider', () => {
+	// The slider moving is shown and heard at once but not saved; letting it go saves once.
+	test('hearing a volume while dragging shows it and sets what sounds, without a save', async () => {
+		notySettings.hearNotificationAlarmVolume(40);
+		notySettings.hearNotificationAlarmVolume(35);
+		await settled();
+
+		expect(notySettings.settings.notificationAlarmVolume).toBe(35);
+		expect(volumes).toEqual([40, 35]);
+		expect(puts).toEqual([]);
+	});
+
+	test('letting the slider go saves the volume once', async () => {
+		notySettings.hearNotificationAlarmVolume(40);
+		notySettings.setNotificationAlarmVolume(30);
+		await settled();
+
+		expect(volumes).toEqual([40, 30]);
+		expect(puts).toEqual([{ ...settings, notificationAlarmVolume: 30 }]);
 	});
 });
