@@ -20,6 +20,7 @@ public static class LoginError
     public static VrcxProblem CodeRejected => new("Login.CodeRejected", "VRChat did not accept the two-factor code", HttpStatusCode.Unauthorized);
     public static VrcxProblem UnknownMethod => new("Login.UnknownMethod", "The two-factor method must be totp, otp or emailOtp", HttpStatusCode.BadRequest);
     public static VrcxProblem VrchatUnavailable(string? detail) => new("Login.VrchatUnavailable", "VRChat could not be reached", HttpStatusCode.BadGateway, detail);
+    public static VrcxProblem InvalidEndpoint(string? detail) => new("Login.InvalidEndpoint", "The custom endpoint is not allowed", HttpStatusCode.BadRequest, detail);
 }
 
 public static class AccountError
@@ -109,6 +110,11 @@ public static class ActivityError
 public static class NotificationSettingsError
 {
     public static VrcxProblem Invalid(string detail) => new("NotificationSettings.Invalid", "The notification settings cannot be saved as they are", HttpStatusCode.BadRequest, detail);
+}
+
+public static class DatabaseError
+{
+    public static VrcxProblem PurgeNothingChosen => new("Database.PurgeNothingChosen", "Give olderThanDays or all", HttpStatusCode.BadRequest);
 }
 
 public static class StatusAutomationError

@@ -1,4 +1,3 @@
-using System.Net;
 using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
@@ -77,10 +76,6 @@ public sealed class FeedController(IFeedService feed, AvatarFeedCleanup cleanup)
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [ExistingAccount]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> PurgeAvatarFeed([FromRoute] string accountId, [FromBody] PurgeAvatarFeedBody body, CancellationToken cancellationToken)
-    {
-        var deleted = await cleanup.PurgeChosenAsync(accountId, body.OlderThanDays, body.All, cancellationToken);
-        if (deleted is null) return Problem(new VrcxProblem("Database.PurgeNothingChosen", "Give olderThanDays or all", HttpStatusCode.BadRequest));
-        return Ok(new PurgeAvatarFeedResponse(deleted.Value));
-    }
+    public async Task<IActionResult> PurgeAvatarFeed([FromRoute] string accountId, [FromBody] PurgeAvatarFeedBody body, CancellationToken cancellationToken) =>
+        Answer(await cleanup.PurgeChosenAsync(accountId, body.OlderThanDays, body.All, cancellationToken), deleted => Ok(new PurgeAvatarFeedResponse(deleted)));
 }

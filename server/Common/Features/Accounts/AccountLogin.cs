@@ -31,7 +31,7 @@ public sealed class AccountLogin(
     {
         var vrchatOptions = services.GetService<VrchatOptions>() ?? new VrchatOptions();
         if (!VrchatEndpoint.TryParse(endpointAddress, websocketAddress, vrchatOptions.EndpointHosts, out var endpoint, out var endpointError))
-            return new VrcxProblem("Login.InvalidEndpoint", "The custom endpoint is not allowed", System.Net.HttpStatusCode.BadRequest, endpointError);
+            return LoginError.InvalidEndpoint(endpointError);
 
         // The original's Save Credentials: with the primary password on, the password is encrypted
         // with it, and a wrong one stops the login before VRChat is asked.

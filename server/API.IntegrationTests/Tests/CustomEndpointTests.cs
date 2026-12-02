@@ -40,6 +40,7 @@ public sealed class CustomEndpointTests
         var response = await app.Api.PostAsJsonAsync("/1/accounts/login", new { username = "me", password = "test-password", endpoint, websocket });
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("type").GetString()).IsEqualTo("Login.InvalidEndpoint");
         await Assert.That(app.Vrchat.CreatedFor.Any(e => e is not null)).IsFalse();
     }
 

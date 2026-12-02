@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Errors;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Feed;
@@ -26,14 +27,14 @@ public sealed class AvatarFeedCleanup(IDbContextFactory<VrcxContext> dbFactory, 
     public static string Normalize(string? value) => value is not null && AutoCleanupDays.Contains(value) ? value : "Off";
 
     /// <summary>
-    /// The purge as the endpoint takes it: the rows older than that many days, or all of them. Null
-    /// when neither a positive day count nor all was chosen, and then nothing is deleted.
+    /// The purge as the endpoint takes it: the rows older than that many days, or all of them; the
+    /// number deleted. When neither a positive day count nor all was chosen, nothing is deleted.
     /// </summary>
-    public async Task<int?> PurgeChosenAsync(string accountId, int? olderThanDays, bool all, CancellationToken ct)
+    public async Task<Result<int>> PurgeChosenAsync(string accountId, int? olderThanDays, bool all, CancellationToken ct)
     {
         if (all) return await PurgeAsync(accountId, null, ct);
         if (olderThanDays is > 0 and var days) return await PurgeAsync(accountId, time.GetUtcNow().AddDays(-days), ct);
-        return null;
+        return DatabaseError.PurgeNothingChosen;
     }
 
     /// <summary>Deletes the account's avatar feed rows older than <paramref name="cutoff"/>, or all of them when it is null.</summary>
