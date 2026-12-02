@@ -23,7 +23,8 @@
 	import InstanceActivityDetail, { type DetailEntry } from '#lib/components/charts/instance-activity-detail.svelte';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import type { ActivityVisit, InstanceActivity } from '#lib/api/types.js';
-	import { activityTooltip, clockFromMidnight, dayKey, endOfDay, isDarkMode, startOfDay, truncateName } from '#lib/activity/charts.js';
+	import { activityTooltip, clockFromMidnight, endOfDay, isDarkMode, startOfDay, truncateName } from '#lib/activity/charts.js';
+	import { localDayKey as dayKey } from '#lib/helpers/format.js';
 	import { timeToText } from '#lib/helpers/format.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';

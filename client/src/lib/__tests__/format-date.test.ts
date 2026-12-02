@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { appearance } from '../settings/appearance.svelte.js';
-import { formatDateFilter } from '../helpers/format.js';
+import { formatDateFilter, localDayKey, padZero } from '../helpers/format.js';
+import { clock, clockFromMidnight } from '../activity/charts.js';
 
 // The original's dateCoordinator tests. The original read the culture from the desktop host; the
 // port reads the browser's language.
@@ -59,5 +60,28 @@ describe('formatDateFilter', () => {
 		expect(spy).toHaveBeenCalledWith('en-us', expect.objectContaining({ hourCycle: 'h12' }));
 		expect(result).toContain('pm');
 		expect(result).not.toContain('PM');
+	});
+});
+
+describe('the shared date pieces', () => {
+	test('padZero writes two digits', () => {
+		expect(padZero(5)).toBe('05');
+		expect(padZero(12)).toBe('12');
+	});
+
+	test('localDayKey is the local day as YYYY-MM-DD', () => {
+		expect(localDayKey(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05');
+	});
+
+	test('the chart clocks follow the 12-hour setting', () => {
+		const date = new Date(2026, 0, 5, 13, 4, 9);
+		expect(clock(date)).toBe('13:04');
+		expect(clock(date, true)).toBe('13:04:09');
+		expect(clockFromMidnight(30 * 60000)).toBe('00:30');
+
+		appearance.dtHour12.value = true;
+		expect(clock(date)).toBe('01:04 PM');
+		expect(clock(date, true)).toBe('01:04:09 PM');
+		expect(clockFromMidnight(30 * 60000)).toBe('12:30 AM');
 	});
 });

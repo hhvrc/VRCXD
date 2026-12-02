@@ -1,3 +1,5 @@
+import { padZero } from '#lib/helpers/format.js';
+
 // The original's statusBarUtils: UTC offsets for the clocks, the saved visibility, clocks and clock
 // count, and the uptime text. Saved values are what local storage holds: JSON text (as the original
 // stored it, and as an import brings it) or the value itself.
@@ -77,6 +79,5 @@ export function loadClockCount(saved: unknown): number {
 
 export function formatAppUptime(elapsedSeconds: number): string {
 	const safe = Math.max(0, Math.floor(elapsedSeconds));
-	const pad = (n: number) => String(n).padStart(2, '0');
-	return `${pad(Math.floor(safe / 3600))}:${pad(Math.floor((safe % 3600) / 60))}:${pad(safe % 60)}`;
+	return `${padZero(Math.floor(safe / 3600))}:${padZero(Math.floor((safe % 3600) / 60))}:${padZero(safe % 60)}`;
 }

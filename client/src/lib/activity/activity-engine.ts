@@ -1,3 +1,5 @@
+import { localDayKey, padZero } from '#lib/helpers/format.js';
+
 // The original's activityEngine (src/shared/utils/activityEngine.js) and the normalize settings of
 // its activity store: online sessions from presence events or the account's own visits, an hourly
 // week heatmap from them, the overlap of two people's sessions, peaks and a daily summary.
@@ -167,7 +169,7 @@ export function computePeaksFromBuckets(buckets: number[], dayLabels: string[]) 
 		let endHour = startHour;
 		while (startHour > 0 && hourSums[startHour - 1] >= threshold) startHour--;
 		while (endHour < 23 && hourSums[endHour + 1] >= threshold) endHour++;
-		peakTime = startHour === endHour ? `${pad(startHour)}:00` : `${pad(startHour)}:00-${pad(endHour + 1)}:00`;
+		peakTime = startHour === endHour ? `${padZero(startHour)}:00` : `${padZero(startHour)}:00-${padZero(endHour + 1)}:00`;
 	}
 	return { peakDay, peakTime };
 }
@@ -187,7 +189,7 @@ export function findBestOverlapTimeFromBuckets(buckets: number[], dayLabels: str
 	for (let day = 0; day < 7; day++) for (let hour = startHour; hour <= endHour; hour++) daySums[day] += grid[day][hour];
 	const maxDaySum = Math.max(...daySums, 0);
 	if (maxDaySum === 0) return '';
-	return `${dayLabels[daySums.indexOf(maxDaySum)]}, ${pad(startHour)}:00-${pad(endHour + 1)}:00`;
+	return `${dayLabels[daySums.indexOf(maxDaySum)]}, ${padZero(startHour)}:00-${padZero(endHour + 1)}:00`;
 }
 
 export function computeActivityView(args: { sessions: Session[]; dayLabels: string[]; rangeDays: number; nowMs?: number; normalizeConfig: NormalizeConfig; maxSessionMs?: number }) {
@@ -241,7 +243,7 @@ export function buildDailySummary(sessions: Session[], rangeStartMs: number, ran
 			} else {
 				const dayStart = new Date(cursor);
 				dayStart.setHours(0, 0, 0, 0);
-				dayKey = formatTimestampKey(dayStart);
+				dayKey = localDayKey(dayStart);
 				dayStart.setDate(dayStart.getDate() + 1);
 				lastDayStart = dayStart.getTime();
 				lastDayKey = dayKey;
@@ -252,10 +254,6 @@ export function buildDailySummary(sessions: Session[], rangeStartMs: number, ran
 		}
 	}
 	return [...dayMap].map(([date, totalMs]) => ({ date, totalMs })).sort((a, b) => a.date.localeCompare(b.date));
-}
-
-export function formatTimestampKey(timestamp: Date): string {
-	return `${timestamp.getFullYear()}-${pad(timestamp.getMonth() + 1)}-${pad(timestamp.getDate())}`;
 }
 
 const DEFAULT_ACTIVITY_CONFIG: NormalizeConfig = { floorPercentile: 15, capPercentile: 85, rankWeight: 0.2, targetCoverage: 0.25, targetVolume: 60 };
@@ -277,10 +275,6 @@ export function activityNormalizeConfig(rangeDays: number): NormalizeConfig {
 
 export function overlapNormalizeConfig(rangeDays: number): NormalizeConfig {
 	return OVERLAP_CONFIGS[rangeDays] ?? { floorPercentile: 15, capPercentile: 85, rankWeight: 0.2, targetCoverage: 0.15, targetVolume: 25 };
-}
-
-function pad(value: number): string {
-	return String(value).padStart(2, '0');
 }
 
 function cloneSession(session: Session): Session {

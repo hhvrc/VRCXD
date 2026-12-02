@@ -10,7 +10,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
-	import { formatDateFilter, replaceBioSymbols } from '#lib/helpers/format.js';
+	import { formatDateFilter, localDayKey, padZero, replaceBioSymbols } from '#lib/helpers/format.js';
 	import type { CalendarEvent, CalendarGroup, CalendarResponse } from '#lib/nav/tools.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import CalendarEventCard from './calendar-event-card.svelte';
@@ -38,13 +38,9 @@
 	let permissions = $state<Record<string, string[]>>({});
 
 
-	const pad = (n: number) => String(n).padStart(2, '0');
-	const dateKey = (date: Date | string) => {
-		const d = new Date(date);
-		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-	};
+	const dateKey = (date: Date | string) => localDayKey(new Date(date));
 	// VRChat wants the viewer's local time here, written with a Z.
-	const queryDate = (d: Date) => `${dateKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}Z`;
+	const queryDate = (d: Date) => `${dateKey(d)}T${padZero(d.getHours())}:${padZero(d.getMinutes())}:${padZero(d.getSeconds())}Z`;
 	const sameMonth = (iso: string) => {
 		const d = new Date(iso);
 		return d.getMonth() === selectedDay.getMonth() && d.getFullYear() === selectedDay.getFullYear();

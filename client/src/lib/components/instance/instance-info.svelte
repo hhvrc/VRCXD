@@ -97,7 +97,7 @@
 	import { languageOptions } from '#lib/groups/group-dialog.svelte.js';
 	import { isRealInstance } from '#lib/instances/location.js';
 	import { languageClass } from '#lib/people/user-display.js';
-	import { timeToText } from '#lib/helpers/format.js';
+	import { formatSeconds, timeToText } from '#lib/helpers/format.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The info half of the original's InstanceActionBar: Rename and Close beside the other buttons,
@@ -185,15 +185,6 @@
 	$effect(() => {
 		if (instance?.categoryId || instance?.vibeIds?.length) void loadInstanceCategoriesAndVibes();
 	});
-
-	/** The original's formatSeconds: mm:ss, with hh: when there are hours. */
-	function formatSeconds(duration: number): string {
-		const pad = (n: number) => String(n).padStart(2, '0');
-		const hours = Math.floor(duration / 3600);
-		const minutes = Math.floor(duration / 60) % 60;
-		const seconds = Math.floor(duration) % 60;
-		return `${hours > 0 ? `${pad(hours)}:` : ''}${pad(minutes)}:${pad(seconds)}`;
-	}
 
 	let calendarEvent = $state<CalendarEvent | null>(null);
 	let calendarEventFailed = $state(false);

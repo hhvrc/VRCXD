@@ -2,7 +2,7 @@
 // original drove from its hour12 setting, and the tooltip markup both activity charts use.
 
 import { appearance } from '#lib/settings/appearance.svelte.js';
-import { timeToText } from '#lib/helpers/format.js';
+import { escapeHtml, padZero, timeToText } from '#lib/helpers/format.js';
 
 export function isDarkMode(): boolean {
 	if (typeof document === 'undefined') return false;
@@ -23,37 +23,20 @@ export function hour12Setting(): boolean {
 	return appearance.dtHour12.value;
 }
 
-function pad(n: number): string {
-	return String(n).padStart(2, '0');
+/** A clock label: HH:mm, or hh:mm AM/PM with the 12-hour setting on, like the original's dayjs formats. */
+function clockText(hours: number, rest: string): string {
+	if (!hour12Setting()) return `${padZero(hours)}:${rest}`;
+	return `${padZero(hours % 12 || 12)}:${rest} ${hours >= 12 ? 'PM' : 'AM'}`;
 }
 
 /** HH:mm or hh:mm A, like the original's dayjs formats. */
 export function clock(date: Date, seconds = false): string {
-	const h12 = hour12Setting();
-	let h = date.getHours();
-	let suffix = '';
-	if (h12) {
-		suffix = h >= 12 ? ' PM' : ' AM';
-		h = h % 12 || 12;
-	}
-	return `${pad(h)}:${pad(date.getMinutes())}${seconds ? `:${pad(date.getSeconds())}` : ''}${suffix}`;
+	return clockText(date.getHours(), `${padZero(date.getMinutes())}${seconds ? `:${padZero(date.getSeconds())}` : ''}`);
 }
 
 /** A duration measured from midnight, as a clock label (the activity chart's x axis). */
 export function clockFromMidnight(ms: number): string {
-	const h12 = hour12Setting();
-	let h = Math.floor(ms / 3600000) % 24;
-	const m = Math.floor((ms % 3600000) / 60000);
-	let suffix = '';
-	if (h12) {
-		suffix = h >= 12 ? ' PM' : ' AM';
-		h = h % 12 || 12;
-	}
-	return `${pad(h)}:${pad(m)}${suffix}`;
-}
-
-export function dayKey(date: Date): string {
-	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+	return clockText(Math.floor(ms / 3600000) % 24, padZero(Math.floor((ms % 3600000) / 60000)));
 }
 
 export function startOfDay(date: Date): Date {
@@ -62,10 +45,6 @@ export function startOfDay(date: Date): Date {
 
 export function endOfDay(date: Date): Date {
 	return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
-}
-
-function escapeHtml(s: string): string {
-	return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
 /** The original's InstanceActivityTooltip: a colour bar beside name, time span and duration. */

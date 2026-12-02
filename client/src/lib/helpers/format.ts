@@ -3,8 +3,14 @@ import { appearance } from '#lib/settings/appearance.svelte.js';
 // Formatting helpers ported from the original's dateCoordinator.js, format.js and string.js, so
 // the tables read the same way they did.
 
-function padZero(n: number): string {
+/** Two digits, as the original's dayjs formats write hours, minutes and days. */
+export function padZero(n: number): string {
 	return String(n).padStart(2, '0');
+}
+
+/** The local day as YYYY-MM-DD, the key the activity charts and the calendar group by. */
+export function localDayKey(date: Date): string {
+	return `${date.getFullYear()}-${padZero(date.getMonth() + 1)}-${padZero(date.getDate())}`;
 }
 
 /**
@@ -40,16 +46,15 @@ export function formatDateFilter(dateStr: string | number | undefined | null, fo
 	return dt.toLocaleDateString(dateFormat, { month: '2-digit', day: '2-digit', year: 'numeric' });
 }
 
-/** The original's timeToText: milliseconds to "1d 2h 3m" (seconds only when nothing bigger, rounded to 5). */
 /** The original's formatSeconds: mm:ss, or hh:mm:ss from an hour. */
 export function formatSeconds(duration: number): string {
 	const time = Math.max(0, Math.floor(Number(duration) || 0));
-	const pad = (n: number) => String(n).padStart(2, '0');
 	const hours = Math.floor(time / 3600);
 	const minutes = Math.floor(time / 60) % 60;
-	return `${hours > 0 ? `${pad(hours)}:` : ''}${pad(minutes)}:${pad(time % 60)}`;
+	return `${hours > 0 ? `${padZero(hours)}:` : ''}${padZero(minutes)}:${padZero(time % 60)}`;
 }
 
+/** The original's timeToText: milliseconds to "1d 2h 3m" (seconds only when nothing bigger, rounded to 5). */
 export function timeToText(ms: number | string | undefined | null, needSeconds = false): string {
 	let n = Number(ms);
 	if (isNaN(n)) return String(ms ?? '');
@@ -117,7 +122,8 @@ export function getFaviconUrl(resource: string): string {
 	}
 }
 
-function escapeHtml(s: string): string {
+/** Text made safe to put into HTML. */
+export function escapeHtml(s: string): string {
 	return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');
 }
 

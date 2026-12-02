@@ -6,7 +6,7 @@
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { formatSeconds, timeToText } from '#lib/helpers/format.js';
+	import { formatSeconds, padZero, timeToText } from '#lib/helpers/format.js';
 	import { desktop } from '#lib/instances/instance-launch.svelte.js';
 	import { live, liveMessageCount } from '#lib/api/live.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -99,8 +99,7 @@
 	function shortDate(ms: number): string {
 		if (!ms) return '-';
 		const d = new Date(ms);
-		const pad = (n: number) => String(n).padStart(2, '0');
-		return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+		return `${padZero(d.getMonth() + 1)}/${padZero(d.getDate())} ${padZero(d.getHours())}:${padZero(d.getMinutes())}`;
 	}
 
 	// Live socket rate and sparkline, sampled each second over the last minute.
@@ -175,8 +174,7 @@
 
 	function formatClock(offset: number): string {
 		const shifted = new Date(now + normalizeUtcHour(offset) * 3_600_000);
-		const pad = (n: number) => String(n).padStart(2, '0');
-		return `${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())} ${formatUtcHour(offset)}`;
+		return `${padZero(shifted.getUTCHours())}:${padZero(shifted.getUTCMinutes())} ${formatUtcHour(offset)}`;
 	}
 
 	const timezones = Array.from({ length: 27 }, (_, i) => i - 12);
