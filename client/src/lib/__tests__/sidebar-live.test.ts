@@ -4,10 +4,7 @@ import { NotificationReceivedSchema, PresenceChangedSchema, ServerEventSchema, t
 
 const get = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post: vi.fn(async () => ({})) } }));
-vi.mock('#lib/api/vrchat-auth.svelte.js', () => {
-	const vrchatAuth = { ownerUserId: 'usr_me' };
-	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
-});
+vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 // The socket itself is live-socket.test.ts's; here the events and reconnects are handed in.
 const hooks = vi.hoisted(() => ({ events: [] as ((event: ServerEvent) => void)[], reconnects: [] as (() => void)[] }));
 vi.mock('#lib/api/live.svelte.js', () => ({
@@ -16,12 +13,8 @@ vi.mock('#lib/api/live.svelte.js', () => ({
 }));
 
 // The topics deliver nothing in these tests: what is counted is what the wiring reads over REST.
-vi.mock('#lib/live/topics/friends.svelte.js', () => ({
-	friendsTopic: () => ({ value: undefined, status: 'connecting', listen: (listener: (value: unknown, status: string) => void) => (listener(undefined, 'connecting'), () => {}), release: () => {} })
-}));
-vi.mock('#lib/live/topics/notifications.svelte.js', () => ({
-	notificationsTopic: () => ({ value: undefined, status: 'connecting', listen: (listener: (value: unknown, status: string) => void) => (listener(undefined, 'connecting'), () => {}), release: () => {} })
-}));
+vi.mock('#lib/live/topics/friends.svelte.js', () => import('./helpers/mocks.js').then((m) => ({ friendsTopic: m.quietTopic })));
+vi.mock('#lib/live/topics/notifications.svelte.js', () => import('./helpers/mocks.js').then((m) => ({ notificationsTopic: m.quietTopic })));
 
 const { startSidebarLive } = await import('../people/sidebar-live.js');
 

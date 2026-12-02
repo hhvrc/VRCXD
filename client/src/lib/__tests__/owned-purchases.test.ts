@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const get = vi.fn();
-vi.mock('#lib/api/client.js', () => ({
+vi.mock('#lib/api/client.js', async () => ({
 	api: { get: (...args: unknown[]) => get(...args) },
-	accountPath: (owner: string, rest = '') => `/1/accounts/${encodeURIComponent(owner)}${rest}`
+	accountPath: (await import('./helpers/mocks.js')).accountPath
 }));
 type LiveListener = (event: { event: { case: string; value: { contentType?: string; accountId: string } } }) => void;
 const live = vi.hoisted(() => ({ listeners: [] as LiveListener[] }));

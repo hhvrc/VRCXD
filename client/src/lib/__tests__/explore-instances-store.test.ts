@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 const get = vi.fn();
 const post = vi.fn();
 const toastError = vi.fn();
-vi.mock('#lib/api/client.js', () => ({
+vi.mock('#lib/api/client.js', async () => ({
 	api: { get: (...args: unknown[]) => get(...args), post: (...args: unknown[]) => post(...args) },
-	accountPath: (owner: string, rest = '') => `/1/accounts/${encodeURIComponent(owner)}${rest}`
+	accountPath: (await import('./helpers/mocks.js')).accountPath
 }));
 const auth = vi.hoisted(() => ({ vrchatAuth: { ownerUserId: 'usr_me' as string | null } }));
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => auth);

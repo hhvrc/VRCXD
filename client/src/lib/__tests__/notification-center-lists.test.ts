@@ -3,16 +3,11 @@ import type { Notification } from '../api/types.js';
 
 const post = vi.hoisted(() => vi.fn(async () => ({})));
 const get = vi.hoisted(() => vi.fn(async () => ({ items: [] })));
-vi.mock('#lib/api/client.js', () => ({ api: { get, post }, accountPath: (account: string, rest = '') => `/1/accounts/${account}${rest}` }));
+vi.mock('#lib/api/client.js', async () => ({ api: { get, post }, accountPath: (await import('./helpers/mocks.js')).accountPath }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('#lib/helpers/feedback.js', () => ({ toastError }));
-vi.mock('#lib/api/vrchat-auth.svelte.js', () => {
-	const vrchatAuth = { ownerUserId: 'usr_me' };
-	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
-});
-vi.mock('#lib/live/topics/notifications.svelte.js', () => ({
-	notificationsTopic: () => ({ value: undefined, status: 'connecting', listen: (listener: (value: unknown, status: string) => void) => (listener(undefined, 'connecting'), () => {}), release: () => {} })
-}));
+vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
+vi.mock('#lib/live/topics/notifications.svelte.js', () => import('./helpers/mocks.js').then((m) => ({ notificationsTopic: m.quietTopic })));
 
 const { notificationCenter } = await import('../notifications/notification-center.svelte.js');
 

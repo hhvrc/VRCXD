@@ -9,7 +9,7 @@ vi.mock('../api/vrchat-auth.svelte', () => {
 	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
 });
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('../api/client', () => ({ api: { get }, accountPath: (account: string, rest = '') => `/1/accounts/${account}${rest}` }));
+vi.mock('../api/client', async () => ({ api: { get }, accountPath: (await import('./helpers/mocks.js')).accountPath }));
 
 const { directAccessParse } = await import('../nav/direct-access.svelte');
 

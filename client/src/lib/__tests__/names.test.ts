@@ -2,10 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 const get = vi.fn();
 vi.mock('#lib/api/client.js', () => ({ api: { get: (...args: unknown[]) => get(...args) } }));
-vi.mock('#lib/api/vrchat-auth.svelte.js', () => {
-	const vrchatAuth = { ownerUserId: 'usr_me' };
-	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
-});
+vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 
 const { userNames, worldNames } = await import('../people/names.svelte.js');
 

@@ -4,10 +4,7 @@ const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 const del = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/client.js', async (actual) => ({ ...(await actual<typeof import('#lib/api/client.js')>()), api: { get, post, put: vi.fn(), delete: del } }));
-vi.mock('#lib/api/vrchat-auth.svelte.js', () => {
-	const vrchatAuth = { ownerUserId: 'usr_me' };
-	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
-});
+vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 const userDialog = vi.hoisted(() => ({ setLabel: vi.fn(), isOpen: false, openGroupModeration: vi.fn() }));
 vi.mock('#lib/people/user-dialog.svelte.js', () => ({ userDialog }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));

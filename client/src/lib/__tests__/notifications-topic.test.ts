@@ -8,7 +8,7 @@ import { mergeNotificationLog } from '../notifications/notification-log.js';
 
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn(async () => ({})));
-vi.mock('#lib/api/client.js', () => ({ api: { get, post }, accountPath: (account: string, rest = '') => `/1/accounts/${account}${rest}` }));
+vi.mock('#lib/api/client.js', async () => ({ api: { get, post }, accountPath: (await import('./helpers/mocks.js')).accountPath }));
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => ({ vrchatAuth: { ownerUserId: 'usr_me' } }));
 
 type Listener = (value: Notification[] | undefined, status: string) => void;
