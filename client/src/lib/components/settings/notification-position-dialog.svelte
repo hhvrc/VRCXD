@@ -4,22 +4,11 @@
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { notySettings } from '#lib/notifications/noty.svelte.js';
+	import { NOTIFICATION_POSITIONS, positionRadio } from '#lib/notifications/notification-position.js';
 
 	// The original's NotificationPositionDialog: a headset view with a radio button at each place
 	// the SteamVR overlay's notifications can stack.
 	let { open = $bindable(false) }: { open?: boolean } = $props();
-
-	const POSITIONS = [
-		{ value: 'topLeft', class: 'top-[20%] left-[10%]' },
-		{ value: 'top', class: 'top-[20%] left-1/2' },
-		{ value: 'topRight', class: 'top-[20%] left-[90%]' },
-		{ value: 'centerLeft', class: 'top-1/2 left-[10%]' },
-		{ value: 'center', class: 'top-1/2 left-1/2' },
-		{ value: 'centerRight', class: 'top-1/2 left-[90%]' },
-		{ value: 'bottomLeft', class: 'top-[80%] left-[10%]' },
-		{ value: 'bottom', class: 'top-[80%] left-1/2' },
-		{ value: 'bottomRight', class: 'top-[80%] left-[90%]' }
-	];
 </script>
 
 <Dialog.Root bind:open>
@@ -36,8 +25,8 @@
 				/>
 				<rect style="fill: #c4c4c4" x="5" y="5" width="290" height="158.75" rx="2.5" />
 			</svg>
-			<RadioGroup.Root value={notySettings.notificationPosition} class="absolute inset-0" onValueChange={(v) => v && notySettings.setNotificationPosition(v)}>
-				{#each POSITIONS as position (position.value)}
+			<RadioGroup.Root value={positionRadio(notySettings.notificationPosition)} class="absolute inset-0" onValueChange={(v) => v && notySettings.setNotificationPosition(v)}>
+				{#each NOTIFICATION_POSITIONS as position (position.value)}
 					<RadioGroup.Item id={`notificationPosition-${position.value}`} aria-label={position.value} value={position.value} class={['absolute -translate-x-1/2 -translate-y-1/2', position.class]} />
 				{/each}
 			</RadioGroup.Root>
