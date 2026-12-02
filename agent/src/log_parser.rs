@@ -53,6 +53,14 @@ fn text(f: fn(LogText) -> Entry, s: impl Into<String>) -> Parsed {
     Parsed::Entry(f(LogText { text: s.into() }))
 }
 
+/// The rule for a line that is a fixed prefix and then the text to keep.
+fn prefixed(f: fn(LogText) -> Entry, msg: &str, prefix: &str) -> Parsed {
+    match msg.strip_prefix(prefix) {
+        Some(rest) => text(f, rest),
+        None => NotMatched,
+    }
+}
+
 /// VRChat writes local time, `yyyy.MM.dd HH:mm:ss`. `previous` is the time of the file's line
 /// before this one, which tells the two passes of a repeated hour apart.
 fn line_time(line: &str, previous: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
@@ -263,10 +271,7 @@ fn parse_untrusted_url(ctx: &mut LogContext, msg: &str) -> Parsed {
 
 fn parse_world_vrcx(msg: &str) -> Parsed {
     // [VRCX] VideoPlay(PyPyDance) "https://jd.pypy.moe/api/v1/videos/-Q3pdlsQxOk.mp4",0.5338666,260.6938,"1339 : Le Freak (Random)"
-    match msg.strip_prefix("[VRCX] ") {
-        Some(rest) => text(Entry::Vrcx, rest),
-        None => NotMatched,
-    }
+    prefixed(Entry::Vrcx, msg, "[VRCX] ")
 }
 
 fn parse_world_data_vrcx(msg: &str) -> Parsed {
@@ -311,9 +316,8 @@ fn parse_now_playing(msg: &str) -> Parsed {
 fn parse_sdk2_video_play(msg: &str) -> Parsed {
     // User Natsumi-sama added URL https://www.youtube.com/watch?v=dQw4w9WgXcQ
     let Some(rest) = msg.strip_prefix("User ") else { return NotMatched };
-    let marker = " added URL ";
-    match rest.rfind(marker) {
-        Some(pos) => video_play(&rest[pos + marker.len()..], &rest[..pos]),
+    match rest.rsplit_once(" added URL ") {
+        Some((name, url)) => video_play(url, name),
         None => NotMatched,
     }
 }
@@ -321,24 +325,20 @@ fn parse_sdk2_video_play(msg: &str) -> Parsed {
 fn parse_usharp_video_play(msg: &str) -> Parsed {
     // [USharpVideo] Started video load for URL: https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1s, requested by <name>
     let Some(rest) = msg.strip_prefix("[USharpVideo] Started video load for URL: ") else { return NotMatched };
-    let marker = ", requested by ";
-    match rest.rfind(marker) {
-        Some(pos) => video_play(&rest[..pos], &rest[pos + marker.len()..]),
+    match rest.rsplit_once(", requested by ") {
+        Some((url, name)) => video_play(url, name),
         None => NotMatched,
     }
 }
 
 fn parse_usharp_video_sync(msg: &str) -> Parsed {
-    match msg.strip_prefix("[USharpVideo] Syncing video to ") {
-        Some(rest) => text(Entry::VideoSync, rest),
-        None => NotMatched,
-    }
+    prefixed(Entry::VideoSync, msg, "[USharpVideo] Syncing video to ")
 }
 
 fn parse_notification(msg: &str) -> Parsed {
     let Some(rest) = msg.strip_prefix("[API] Received Notification: <") else { return NotMatched };
-    match rest.rfind("> received at ") {
-        Some(pos) => text(Entry::Notification, &rest[..pos]),
+    match rest.rsplit_once("> received at ") {
+        Some((notification, _)) => text(Entry::Notification, notification),
         None => NotMatched,
     }
 }
@@ -357,11 +357,10 @@ fn parse_api_request(msg: &str) -> Parsed {
 fn parse_avatar_change(msg: &str) -> Parsed {
     // [Behaviour] Switching K.MOG to avatar MoeSera
     let Some(rest) = msg.strip_prefix("[Behaviour] Switching ") else { return NotMatched };
-    let marker = " to avatar ";
-    match rest.rfind(marker) {
-        Some(pos) => Parsed::Entry(Entry::AvatarChange(LogAvatarChange {
-            display_name: rest[..pos].to_owned(),
-            avatar_name: rest[pos + marker.len()..].to_owned(),
+    match rest.rsplit_once(" to avatar ") {
+        Some((display_name, avatar_name)) => Parsed::Entry(Entry::AvatarChange(LogAvatarChange {
+            display_name: display_name.to_owned(),
+            avatar_name: avatar_name.to_owned(),
         })),
         None => NotMatched,
     }
@@ -456,10 +455,7 @@ fn parse_resource_download(msg: &str) -> Parsed {
 
 fn parse_vote_kick(msg: &str) -> Parsed {
     // [Behaviour] Received executive message: You have been kicked from the instance by majority vote
-    match msg.strip_prefix("[Behaviour] Received executive message: ") {
-        Some(rest) => text(Entry::Event, rest),
-        None => NotMatched,
-    }
+    prefixed(Entry::Event, msg, "[Behaviour] Received executive message: ")
 }
 
 fn parse_failed_to_join(msg: &str) -> Parsed {
