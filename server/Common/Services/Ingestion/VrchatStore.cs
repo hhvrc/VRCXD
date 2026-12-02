@@ -59,46 +59,25 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     private static List<string> NotPreloaded<T>(VrcxContext db, IEnumerable<string?> keys) =>
         keys.OfType<string>().Where(k => k.Length > 0 && !db.Preloaded.Contains<T>(k)).Distinct(StringComparer.Ordinal).ToList();
 
-    /// <summary>Loads these users in one query, so the upserts that follow need none each.</summary>
-    public static async Task PreloadUsersAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
+    /// <summary>Loads the rows with these ids in one query, so the upserts that follow need none each.</summary>
+    private static async Task PreloadAsync<T>(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) where T : class
     {
-        var keys = NotPreloaded<User>(db, ids);
+        var keys = NotPreloaded<T>(db, ids);
         if (keys.Count == 0) return;
-        await db.Users.Where(u => keys.Contains(u.Id)).LoadAsync(ct);
-        db.Preloaded.Add<User>(keys);
+        // Each of these tables is keyed by a text column Id alone.
+        await db.Set<T>().Where(e => keys.Contains(EF.Property<string>(e, "Id"))).LoadAsync(ct);
+        db.Preloaded.Add<T>(keys);
     }
 
-    public static async Task PreloadWorldsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
-    {
-        var keys = NotPreloaded<World>(db, ids);
-        if (keys.Count == 0) return;
-        await db.Worlds.Where(w => keys.Contains(w.Id)).LoadAsync(ct);
-        db.Preloaded.Add<World>(keys);
-    }
+    public static Task PreloadUsersAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<User>(db, ids, ct);
 
-    public static async Task PreloadAvatarsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
-    {
-        var keys = NotPreloaded<Avatar>(db, ids);
-        if (keys.Count == 0) return;
-        await db.Avatars.Where(a => keys.Contains(a.Id)).LoadAsync(ct);
-        db.Preloaded.Add<Avatar>(keys);
-    }
+    public static Task PreloadWorldsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<World>(db, ids, ct);
 
-    public static async Task PreloadGroupsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
-    {
-        var keys = NotPreloaded<Group>(db, ids);
-        if (keys.Count == 0) return;
-        await db.Groups.Where(g => keys.Contains(g.Id)).LoadAsync(ct);
-        db.Preloaded.Add<Group>(keys);
-    }
+    public static Task PreloadAvatarsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<Avatar>(db, ids, ct);
 
-    public static async Task PreloadGroupRolesAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
-    {
-        var keys = NotPreloaded<GroupRole>(db, ids);
-        if (keys.Count == 0) return;
-        await db.GroupRoles.Where(r => keys.Contains(r.Id)).LoadAsync(ct);
-        db.Preloaded.Add<GroupRole>(keys);
-    }
+    public static Task PreloadGroupsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<Group>(db, ids, ct);
+
+    public static Task PreloadGroupRolesAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<GroupRole>(db, ids, ct);
 
     /// <summary>One user's memberships of these groups, with their roles.</summary>
     public static async Task PreloadMembershipsAsync(VrcxContext db, string userId, IEnumerable<string?> groupIds, CancellationToken ct)
@@ -1160,49 +1139,43 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
 
     // ---- notifications ----------------------------------------------------
 
-    public async Task<Notification> UpsertNotificationAsync(VrcxContext db, string ownerId, Vrc.Notification api, DateTimeOffset now, CancellationToken ct)
+    /// <summary>What the two shapes of a notification store alike: the row, found or new, with its sender known and its type as VRChat has it now.</summary>
+    private async Task<Notification> NotificationRowAsync(
+        VrcxContext db, string ownerId, string id, string type, int version, DateTimeOffset? createdAt, string? senderUserId, string? senderUsername, DateTimeOffset now, CancellationToken ct)
     {
-        var row = db.Preloaded.Contains<Notification>(NotificationKey(ownerId, api.Id))
-            ? Tracked(db, db.Notifications, [ownerId, api.Id])
-            : await db.Notifications.FindAsync([ownerId, api.Id], ct);
+        var row = db.Preloaded.Contains<Notification>(NotificationKey(ownerId, id))
+            ? Tracked(db, db.Notifications, [ownerId, id])
+            : await db.Notifications.FindAsync([ownerId, id], ct);
         if (row is null)
         {
-            row = new Notification { Id = api.Id, OwnerUserId = ownerId, Type = api.Type, Version = 1, CreatedAt = api.CreatedAt ?? now };
+            row = new Notification { Id = id, OwnerUserId = ownerId, Type = type, Version = version, CreatedAt = createdAt ?? now };
             db.Notifications.Add(row);
         }
-        if (!string.IsNullOrEmpty(api.SenderUserId))
+        if (!string.IsNullOrEmpty(senderUserId))
         {
-            await EnsureUserAsync(db, api.SenderUserId, api.SenderUsername, now, ct);
-            row.SenderUserId = api.SenderUserId;
+            await EnsureUserAsync(db, senderUserId, senderUsername, now, ct);
+            row.SenderUserId = senderUserId;
         }
-        row.Type = api.Type;
-        row.SenderUsername = api.SenderUsername;
+        row.Type = type;
+        row.SenderUsername = senderUsername;
+        row.FetchedAt = now;
+        return row;
+    }
+
+    public async Task<Notification> UpsertNotificationAsync(VrcxContext db, string ownerId, Vrc.Notification api, DateTimeOffset now, CancellationToken ct)
+    {
+        var row = await NotificationRowAsync(db, ownerId, api.Id, api.Type, 1, api.CreatedAt, api.SenderUserId, api.SenderUsername, now, ct);
         row.ReceiverUserId = api.ReceiverUserId;
         // The original's sanitizeNotificationJson.
         row.Message = VrchatText.ReplaceBioSymbols(api.Message);
         row.Details = ToDocument(api.Details) ?? row.Details;
         row.Seen = api.Seen;
-        row.FetchedAt = now;
         return row;
     }
 
     public async Task<Notification> UpsertNotificationAsync(VrcxContext db, string ownerId, NotificationV2 api, DateTimeOffset now, CancellationToken ct)
     {
-        var row = db.Preloaded.Contains<Notification>(NotificationKey(ownerId, api.Id))
-            ? Tracked(db, db.Notifications, [ownerId, api.Id])
-            : await db.Notifications.FindAsync([ownerId, api.Id], ct);
-        if (row is null)
-        {
-            row = new Notification { Id = api.Id, OwnerUserId = ownerId, Type = api.Type, Version = 2, CreatedAt = api.CreatedAt ?? now };
-            db.Notifications.Add(row);
-        }
-        if (!string.IsNullOrEmpty(api.SenderUserId))
-        {
-            await EnsureUserAsync(db, api.SenderUserId, api.SenderUsername, now, ct);
-            row.SenderUserId = api.SenderUserId;
-        }
-        row.Type = api.Type;
-        row.SenderUsername = api.SenderUsername;
+        var row = await NotificationRowAsync(db, ownerId, api.Id, api.Type, 2, api.CreatedAt, api.SenderUserId, api.SenderUsername, now, ct);
         row.ReceiverUserId = api.ReceiverUserId;
         row.Title = VrchatText.ReplaceBioSymbolsOrNull(api.Title);
         row.Message = VrchatText.ReplaceBioSymbols(api.Message);
@@ -1214,7 +1187,6 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         row.Seen = api.Seen;
         row.UpdatedAt = api.UpdatedAt;
         row.ExpiresAt = api.ExpiresAt;
-        row.FetchedAt = now;
         return row;
     }
 
