@@ -500,23 +500,20 @@ mod imp {
         Command::new("xdg-open").arg(dir).spawn().map(drop)
     }
 
-    fn unit_path() -> PathBuf {
-        config_home().join("systemd/user/vrcxd-agent.service")
-    }
-
-    fn config_home() -> PathBuf {
-        std::env::var_os("XDG_CONFIG_HOME")
+    /// An XDG base folder: its variable when that is set, else its default under `$HOME`.
+    fn xdg_dir(variable: &str, default: &str) -> PathBuf {
+        std::env::var_os(variable)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
+            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(default))
+    }
+
+    fn unit_path() -> PathBuf {
+        xdg_dir("XDG_CONFIG_HOME", ".config").join("systemd/user/vrcxd-agent.service")
     }
 
     fn desktop_path() -> PathBuf {
-        let data = std::env::var_os("XDG_DATA_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
-        data.join("applications").join(DESKTOP_FILE)
+        xdg_dir("XDG_DATA_HOME", ".local/share").join("applications").join(DESKTOP_FILE)
     }
 
     const DESKTOP_FILE: &str = "vrcxd-agent.desktop";
