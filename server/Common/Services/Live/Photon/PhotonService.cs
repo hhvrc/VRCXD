@@ -135,7 +135,8 @@ public sealed class PhotonService(
         }
 
         var notys = new List<Dictionary<string, object?>>();
-        foreach (var effect in effects)
+        await StoreSeenAsync(session, effects.Where(e => e is PhotonUserSeen or PhotonAvatarSeen).ToList(), now, ct);
+        foreach (var effect in effects.Where(e => e is not (PhotonUserSeen or PhotonAvatarSeen)))
         {
             try { await ApplyAsync(session, pc, accountId, effect, notys, now, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -256,28 +257,70 @@ public sealed class PhotonService(
             case PhotonModeration m:
                 await ModerationAsync(pc, accountId, m, notys, now, ct);
                 break;
-            case PhotonAvatarSeen a:
-                {
-                    if (a.Avatar.Deserialize<Vrc.Avatar>(VrchatJson.Options) is not { } avatar) break;
-                    await using var db = await dbFactory.CreateDbContextAsync(ct);
-                    await store.UpsertAvatarAsync(db, avatar, now, ct);
-                    await db.SaveChangesAsync(ct);
-                    break;
-                }
-            case PhotonUserSeen u:
-                {
-                    // applyUser with the stream's avatar images, while the stream is live.
-                    if (u.At.AddMinutes(1) <= now || u.User.Id is not { } userId || string.IsNullOrEmpty(u.User.CurrentAvatarImageUrl)) break;
-                    await using var db = await dbFactory.CreateDbContextAsync(ct);
-                    // A tracked row and a save, not one UPDATE statement: a friend row and a Player List
-                    // row both show the image, and the save is what tells every topic that shows a user.
-                    var seen = await db.Users.FirstOrDefaultAsync(x => x.Id == userId && x.CurrentAvatarImageUrl != u.User.CurrentAvatarImageUrl, ct);
-                    if (seen is null) break;
-                    seen.CurrentAvatarImageUrl = u.User.CurrentAvatarImageUrl;
-                    seen.CurrentAvatarThumbnailImageUrl = u.User.CurrentAvatarThumbnailImageUrl;
-                    await db.SaveChangesAsync(ct);
-                    break;
-                }
+        }
+    }
+
+    /// <summary>
+    /// The players and avatars a packet shows: joining an instance names every player in it, with
+    /// up to two avatars each. They are stored in one unit of work whose rows are read up front, not
+    /// a context and a save per player. Should that save fail, each is stored on its own, so one
+    /// bad row does not lose the rest.
+    /// </summary>
+    private async Task StoreSeenAsync(GameLogSession session, List<PhotonEffect> seen, DateTimeOffset now, CancellationToken ct)
+    {
+        // applyUser with the stream's avatar images, while the stream is live.
+        var users = seen.OfType<PhotonUserSeen>()
+            .Where(u => u.At.AddMinutes(1) > now && u.User.Id is not null && !string.IsNullOrEmpty(u.User.CurrentAvatarImageUrl)).ToList();
+        var avatars = new List<Vrc.Avatar>();
+        foreach (var a in seen.OfType<PhotonAvatarSeen>())
+        {
+            try
+            {
+                if (a.Avatar.Deserialize<Vrc.Avatar>(VrchatJson.Options) is { } avatar) avatars.Add(avatar);
+            }
+            catch (JsonException ex)
+            {
+                logger.LogWarning(ex, "A Photon avatar from {Client} could not be read", session.ClientId);
+            }
+        }
+        if (users.Count == 0 && avatars.Count == 0) return;
+
+        try
+        {
+            await StoreAsync(avatars, users);
+            return;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "The players and avatars of a Photon packet from {Client} could not be stored together; storing them one by one", session.ClientId);
+        }
+        foreach (var avatar in avatars) await OneAsync(() => StoreAsync([avatar], []), "avatar");
+        foreach (var user in users) await OneAsync(() => StoreAsync([], [user]), "player");
+
+        async Task OneAsync(Func<Task> apply, string what)
+        {
+            try { await apply(); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "A Photon {What} from {Client} could not be stored", what, session.ClientId);
+            }
+        }
+
+        async Task StoreAsync(IReadOnlyList<Vrc.Avatar> avatarsToStore, IReadOnlyList<PhotonUserSeen> usersToStore)
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            await VrchatStore.PreloadAvatarsAsync(db, avatarsToStore.Select(a => a.Id), ct);
+            await VrchatStore.PreloadUsersAsync(db, usersToStore.Select(u => u.User.Id).Concat(avatarsToStore.Select(a => a.AuthorId)), ct);
+            foreach (var avatar in avatarsToStore) await store.UpsertAvatarAsync(db, avatar, now, ct);
+            foreach (var u in usersToStore)
+            {
+                // A tracked row and a save, not one UPDATE statement: a friend row and a Player List
+                // row both show the image, and the save is what tells every topic that shows a user.
+                if (db.Users.Local.FindEntry(u.User.Id!)?.Entity is not { } row || row.CurrentAvatarImageUrl == u.User.CurrentAvatarImageUrl) continue;
+                row.CurrentAvatarImageUrl = u.User.CurrentAvatarImageUrl;
+                row.CurrentAvatarThumbnailImageUrl = u.User.CurrentAvatarThumbnailImageUrl;
+            }
+            await db.SaveChangesAsync(ct);
         }
     }
 

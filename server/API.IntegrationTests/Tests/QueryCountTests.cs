@@ -229,6 +229,35 @@ public sealed class QueryCountTests
 
     private const int MaxGameLogSpawnBatchTrips = 12;
 
+    // Joining an instance, the Photon stream names every player in it with up to two avatars each.
+    // Those are stored in one unit of work whose rows are read up front, not a context and a save
+    // per player: the settings, the avatars, the users and the save.
+    [Test]
+    public async Task A_photon_lobby_join_of_40_players_takes_a_bounded_number_of_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var friends = await SeedFriendsAsync(app, 10);
+        await app.LoginAsync();
+        const string here = "wrld_q0:903~region(eu)";
+        var ids = friends.Select(f => f.Id).Concat(Enumerable.Range(0, 30).Select(i => $"usr_qp{i:D2}")).ToList();
+        string Player(int i) =>
+            $$"""{"user":{"id":"{{ids[i]}}","displayName":"Player {{i}}","status":"active","statusDescription":"","currentAvatarImageUrl":"https://api.vrchat.cloud/api/1/file/file_qp{{i}}/1/file","currentAvatarThumbnailImageUrl":"https://api.vrchat.cloud/api/1/image/file_qp{{i}}/1/256"},"avatarDict":{"id":"avtr_qp{{i}}","name":"Avatar {{i}}","authorId":"usr_qauthor{{i % 5}}","releaseStatus":"public"},"favatarDict":{"id":"avtr_qfallback{{i % 3}}","name":"Fallback","authorId":"usr_qauthor0","releaseStatus":"public"},"inVRMode":true,"canModerateInstance":false,"groupOnNameplate":""}""";
+        var players = string.Join(",", Enumerable.Range(0, ids.Count).Select(i => $"\"{i + 2}\":{Player(i)}"));
+        var json = $$$"""{"type":"OnOperationResponse","OnOperationResponseData":{"OperationCode":226,"Parameters":{"248":{"248":2},"254":1,"249":{{{{players}}}},"252":[{{{string.Join(",", Enumerable.Range(1, ids.Count + 1))}}}]}},"dt":"{{{app.Time.GetUtcNow():O}}}"}""";
+        var session = new VRCX.Common.Services.Live.GameLogSession { ClientId = "pc-photon-queries", AccountId = app.AccountId, CurrentInstanceLocation = here, GameRunning = true };
+        var photon = app.Services.GetRequiredService<VRCX.Common.Services.Live.Photon.PhotonService>();
+
+        var trips = await app.Sql.CountAsync(() => photon.HandleAsync(session, json, CancellationToken.None));
+
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxPhotonLobbyJoinTrips).Because(app.Sql.Describe());
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.Avatars.CountAsync(a => a.Id.StartsWith("avtr_qp"))).IsEqualTo(40);
+        await Assert.That(await db.Avatars.CountAsync(a => a.Id.StartsWith("avtr_qfallback"))).IsEqualTo(3);
+        await Assert.That(await db.Users.CountAsync(u => ids.Take(10).Contains(u.Id) && u.CurrentAvatarImageUrl!.Contains("file_qp"))).IsEqualTo(10);
+    }
+
+    private const int MaxPhotonLobbyJoinTrips = 6;
+
     // The notification router decides every join of a burst, for the PC's toast, its wrist feed and
     // the webhook, from what it reads once for the whole batch: friends, favorites, moderations,
     // the users and the instance are each one statement, however many players came in.
