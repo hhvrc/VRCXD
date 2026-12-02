@@ -4,11 +4,14 @@ import {
 	DESKTOP_CONDITIONS,
 	DO_NOT_DISTURB_DURATIONS,
 	doNotDisturbChoice,
+	HUD_FILTERS,
+	hudFilterLabel,
 	NOTY_CHANNELS,
 	NOTY_FILTER_OPTIONS,
 	PHOTON_FILTER_OPTIONS,
 	presentation,
 	TTS_CONDITIONS,
+	VR_CONDITIONS,
 	WRIST_FILTER_OPTIONS,
 	type NotificationSettings,
 	type ShownNotification
@@ -40,6 +43,17 @@ describe('the filter table the dialog draws', () => {
 		expect(NOTY_CHANNELS.find((c) => c.value === 'webhook')?.label).toBe('Webhook');
 		expect(DESKTOP_CONDITIONS.map((c) => c.value)).toEqual(['Never', 'Desktop Mode', 'Inside VR', 'Outside VR', 'Game Running', 'Game Closed', 'Always']);
 		expect(TTS_CONDITIONS.map((c) => c.value)).toEqual(['Never', 'Inside VR', 'Game Running', 'Game Closed', 'Always']);
+	});
+
+	it("offers the VR tab's overlay conditions and the Photon HUDs' filters", () => {
+		expect(VR_CONDITIONS.map((c) => c.value)).toEqual(['Never', 'Game Running', 'Game Closed', 'Always']);
+		expect(HUD_FILTERS.map((f) => [f.value, f.label])).toEqual([
+			['VIP', 'Favorites'],
+			['Friends', 'Friends'],
+			['Everyone', 'Everyone']
+		]);
+		expect(hudFilterLabel('Friends')).toBe('Friends');
+		expect(hudFilterLabel('')).toBe('Everyone');
 	});
 });
 

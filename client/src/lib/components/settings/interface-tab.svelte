@@ -6,14 +6,14 @@
 	import NumberField from '#lib/components/common/number-field.svelte';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
 	import SettingsItem from '#lib/components/settings/settings-item.svelte';
+	import SettingsSelect from '#lib/components/settings/settings-select.svelte';
+	import SettingsSwitch from '#lib/components/settings/settings-switch.svelte';
 	import TableLimitsDialog from '#lib/components/settings/table-limits-dialog.svelte';
 	import TablePageSizesDialog from '#lib/components/settings/table-page-sizes-dialog.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import * as Select from '#lib/components/ui/select/index.js';
-	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { appearance, type TrustColorKey } from '#lib/settings/appearance.svelte.js';
@@ -90,6 +90,7 @@
 	let tablePageSizesDialogOpen = $state(false);
 	let tableLimitsDialogOpen = $state(false);
 
+	const languageOptions = languageCodes.map((code) => ({ value: code as string, get label() { return languageName(code); } }));
 	const weekDays: { value: string; label: string }[] = [
 		{ value: '1', get label() { return m.common_days_monday(); } },
 		{ value: '0', get label() { return m.common_days_sunday(); } },
@@ -99,16 +100,7 @@
 
 <div class="flex flex-col gap-10 py-2">
 	<SettingsGroup title={m.view_settings_category_appearance()}>
-		<SettingsItem label={m.dialog_language_header()}>
-			<Select.Root type="single" value={appearance.appLanguage.value} onValueChange={(v) => isLanguageCode(v) && setLocale(v, { reload: false })}>
-				<Select.Trigger size="sm">{languageName(appearance.appLanguage.value)}</Select.Trigger>
-				<Select.Content>
-					{#each languageCodes as code (code)}
-						<Select.Item value={code} label={languageName(code)} />
-					{/each}
-				</Select.Content>
-			</Select.Root>
-		</SettingsItem>
+		<SettingsSelect label={m.dialog_language_header()} options={languageOptions} value={appearance.appLanguage.value} selected={languageName(appearance.appLanguage.value)} onchange={(v) => isLanguageCode(v) && setLocale(v, { reload: false })} />
 
 		<SettingsItem label={m.view_settings_appearance_appearance_font_family()}>
 			<DropdownMenu.Root>
@@ -145,18 +137,12 @@
 			<NumberField class="w-32" value={appearance.zoomLevel.value} min={30} max={500} step={1} ariaLabel="Zoom" onchange={(v) => (appearance.zoomLevel.value = v)} />
 		</SettingsItem>
 
-		<SettingsItem label={m.view_settings_appearance_appearance_show_notification_icon_dot()} toggle>
-			<Switch checked={appearance.notificationIconDot.value} aria-label={m.view_settings_appearance_appearance_show_notification_icon_dot()} onCheckedChange={(v) => (appearance.notificationIconDot.value = v)} />
-		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_appearance_appearance_show_notification_icon_dot()} checked={appearance.notificationIconDot.value} onchange={(v) => (appearance.notificationIconDot.value = v)} />
 	</SettingsGroup>
 
 	<SettingsGroup title={m.view_settings_appearance_user_dialog_header()}>
-		<SettingsItem label={m.view_settings_appearance_appearance_vrc_profile_themes()} toggle>
-			<Switch checked={appearance.displayVRCProfileThemes.value} aria-label={m.view_settings_appearance_appearance_vrc_profile_themes()} onCheckedChange={(v) => (appearance.displayVRCProfileThemes.value = v)} />
-		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_appearance_vrc_profile_backgrounds()} description={m.view_settings_appearance_appearance_vrc_profile_backgrounds_description()} toggle>
-			<Switch checked={appearance.displayVRCProfileBackgrounds.value} aria-label={m.view_settings_appearance_appearance_vrc_profile_backgrounds()} onCheckedChange={(v) => (appearance.displayVRCProfileBackgrounds.value = v)} />
-		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_appearance_appearance_vrc_profile_themes()} checked={appearance.displayVRCProfileThemes.value} onchange={(v) => (appearance.displayVRCProfileThemes.value = v)} />
+		<SettingsSwitch label={m.view_settings_appearance_appearance_vrc_profile_backgrounds()} description={m.view_settings_appearance_appearance_vrc_profile_backgrounds_description()} checked={appearance.displayVRCProfileBackgrounds.value} onchange={(v) => (appearance.displayVRCProfileBackgrounds.value = v)} />
 		{#if appearance.displayVRCProfileBackgrounds.value}
 			<SettingsItem label={m.view_settings_appearance_appearance_vrc_profile_backgrounds_opacity()} description={m.view_settings_appearance_appearance_vrc_profile_backgrounds_opacity_description()}>
 				<NumberField
@@ -171,46 +157,24 @@
 				/>
 			</SettingsItem>
 		{/if}
-		<SettingsItem label={m.view_settings_appearance_appearance_vrc_profile_cosmetics()} description={m.view_settings_appearance_appearance_cosmetics_description()} toggle>
-			<Switch checked={appearance.displayVRCProfileCosmetics.value} aria-label={m.view_settings_appearance_appearance_vrc_profile_cosmetics()} onCheckedChange={(v) => (appearance.displayVRCProfileCosmetics.value = v)} />
-		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_user_dialog_vrchat_notes()} description={m.view_settings_appearance_user_dialog_vrchat_notes_description()} toggle>
-			<Switch checked={!appearance.hideUserNotes.value} aria-label={m.view_settings_appearance_user_dialog_vrchat_notes()} onCheckedChange={(v) => (appearance.hideUserNotes.value = !v)} />
-		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_user_dialog_vrcx_memos()} description={m.view_settings_appearance_user_dialog_vrcx_memos_description()} toggle>
-			<Switch checked={!appearance.hideUserMemos.value} aria-label={m.view_settings_appearance_user_dialog_vrcx_memos()} onCheckedChange={(v) => (appearance.hideUserMemos.value = !v)} />
-		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_appearance_appearance_vrc_profile_cosmetics()} description={m.view_settings_appearance_appearance_cosmetics_description()} checked={appearance.displayVRCProfileCosmetics.value} onchange={(v) => (appearance.displayVRCProfileCosmetics.value = v)} />
+		<SettingsSwitch label={m.view_settings_appearance_user_dialog_vrchat_notes()} description={m.view_settings_appearance_user_dialog_vrchat_notes_description()} checked={!appearance.hideUserNotes.value} onchange={(v) => (appearance.hideUserNotes.value = !v)} />
+		<SettingsSwitch label={m.view_settings_appearance_user_dialog_vrcx_memos()} description={m.view_settings_appearance_user_dialog_vrcx_memos_description()} checked={!appearance.hideUserMemos.value} onchange={(v) => (appearance.hideUserMemos.value = !v)} />
 	</SettingsGroup>
 
 	<SettingsGroup title={m.view_settings_appearance_display_header()}>
-		<SettingsItem label={m.view_settings_appearance_appearance_show_instance_id()} toggle>
-			<Switch checked={appearance.showInstanceIdInLocation.value} aria-label={m.view_settings_appearance_appearance_show_instance_id()} onCheckedChange={(v) => (appearance.showInstanceIdInLocation.value = v)} />
-		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_appearance_nicknames()} description={m.view_settings_appearance_appearance_nicknames_description()} toggle>
-			<Switch checked={!appearance.hideNicknames.value} aria-label={m.view_settings_appearance_appearance_nicknames()} onCheckedChange={(v) => (appearance.hideNicknames.value = !v)} />
-		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_appearance_age_gated_instances()} description={m.view_settings_appearance_appearance_age_gated_instances_description()} toggle>
-			<Switch checked={appearance.isAgeGatedInstancesVisible.value} aria-label={m.view_settings_appearance_appearance_age_gated_instances()} onCheckedChange={(v) => (appearance.isAgeGatedInstancesVisible.value = v)} />
-		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_appearance_closed_instances()} description={m.view_settings_appearance_appearance_closed_instances_description()} toggle>
-			<Switch checked={appearance.isClosedInstancesVisible.value} aria-label={m.view_settings_appearance_appearance_closed_instances()} onCheckedChange={(v) => (appearance.isClosedInstancesVisible.value = v)} />
-		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_appearance_striped_data_table_mode()} toggle>
-			<Switch checked={tableSettings.striped} aria-label={m.view_settings_appearance_appearance_striped_data_table_mode()} onCheckedChange={(v) => (tableSettings.striped = v)} />
-		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_appearance_accessible_status_indicators()} description={m.view_settings_appearance_appearance_accessible_status_indicators_description()} toggle>
-			<Switch checked={appearance.accessibleStatusIndicators.value} aria-label={m.view_settings_appearance_appearance_accessible_status_indicators()} onCheckedChange={(v) => (appearance.accessibleStatusIndicators.value = v)} />
-		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_appearance_appearance_show_instance_id()} checked={appearance.showInstanceIdInLocation.value} onchange={(v) => (appearance.showInstanceIdInLocation.value = v)} />
+		<SettingsSwitch label={m.view_settings_appearance_appearance_nicknames()} description={m.view_settings_appearance_appearance_nicknames_description()} checked={!appearance.hideNicknames.value} onchange={(v) => (appearance.hideNicknames.value = !v)} />
+		<SettingsSwitch label={m.view_settings_appearance_appearance_age_gated_instances()} description={m.view_settings_appearance_appearance_age_gated_instances_description()} checked={appearance.isAgeGatedInstancesVisible.value} onchange={(v) => (appearance.isAgeGatedInstancesVisible.value = v)} />
+		<SettingsSwitch label={m.view_settings_appearance_appearance_closed_instances()} description={m.view_settings_appearance_appearance_closed_instances_description()} checked={appearance.isClosedInstancesVisible.value} onchange={(v) => (appearance.isClosedInstancesVisible.value = v)} />
+		<SettingsSwitch label={m.view_settings_appearance_appearance_striped_data_table_mode()} checked={tableSettings.striped} onchange={(v) => (tableSettings.striped = v)} />
+		<SettingsSwitch label={m.view_settings_appearance_appearance_accessible_status_indicators()} description={m.view_settings_appearance_appearance_accessible_status_indicators_description()} checked={appearance.accessibleStatusIndicators.value} onchange={(v) => (appearance.accessibleStatusIndicators.value = v)} />
 	</SettingsGroup>
 
 	<SettingsGroup title={m.view_settings_interface_navigation_header()}>
-		<SettingsItem label={m.view_settings_interface_navigation_show_new_dashboard_button()} toggle>
-			<Switch checked={dashboards.showNewButton} aria-label={m.view_settings_interface_navigation_show_new_dashboard_button()} onCheckedChange={(v) => dashboards.setShowNewButton(v)} />
-		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_interface_navigation_show_new_dashboard_button()} checked={dashboards.showNewButton} onchange={(v) => dashboards.setShowNewButton(v)} />
 		<!-- The port's own option: in a browser the keys are shared with the browser's. -->
-		<SettingsItem label={m.view_settings_interface_navigation_keyboard_shortcuts()} description={m.view_settings_interface_navigation_keyboard_shortcuts_description()} toggle>
-			<Switch checked={keyboardShortcuts.enabled} aria-label={m.view_settings_interface_navigation_keyboard_shortcuts()} onCheckedChange={(v) => (keyboardShortcuts.enabled = v)} />
-		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_interface_navigation_keyboard_shortcuts()} description={m.view_settings_interface_navigation_keyboard_shortcuts_description()} checked={keyboardShortcuts.enabled} onchange={(v) => (keyboardShortcuts.enabled = v)} />
 	</SettingsGroup>
 
 	<SettingsGroup title={m.view_settings_interface_lists_tables_header()}>
@@ -253,31 +217,16 @@
 				<ToggleGroup.Item value="false">{m.view_settings_appearance_timedate_time_format_24()}</ToggleGroup.Item>
 			</ToggleGroup.Root>
 		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_timedate_force_iso_date_format()} toggle>
-			<Switch checked={appearance.dtIsoFormat.value} aria-label={m.view_settings_appearance_timedate_force_iso_date_format()} onCheckedChange={(v) => (appearance.dtIsoFormat.value = v)} />
-		</SettingsItem>
-		<SettingsItem label={m.view_settings_appearance_timedate_week_starts_on()} description={m.view_settings_appearance_timedate_week_starts_on_description()}>
-			<Select.Root type="single" value={String(appearance.weekStartsOn.value)} onValueChange={(v) => (appearance.weekStartsOn.value = Number(v) as 0 | 1 | 6)}>
-				<Select.Trigger size="sm">{weekDays.find((d) => d.value === String(appearance.weekStartsOn.value))?.label}</Select.Trigger>
-				<Select.Content>
-					{#each weekDays as day (day.value)}
-						<Select.Item value={day.value} label={day.label} />
-					{/each}
-				</Select.Content>
-			</Select.Root>
-		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_appearance_timedate_force_iso_date_format()} checked={appearance.dtIsoFormat.value} onchange={(v) => (appearance.dtIsoFormat.value = v)} />
+		<SettingsSelect label={m.view_settings_appearance_timedate_week_starts_on()} description={m.view_settings_appearance_timedate_week_starts_on_description()} options={weekDays} value={String(appearance.weekStartsOn.value)} onchange={(v) => (appearance.weekStartsOn.value = Number(v) as 0 | 1 | 6)} />
 	</SettingsGroup>
 
 	<SettingsGroup title={m.view_settings_appearance_friend_log_header()}>
-		<SettingsItem label={m.view_settings_appearance_friend_log_hide_unfriends()} toggle>
-			<Switch checked={tableSettings.hideUnfriends} aria-label={m.view_settings_appearance_friend_log_hide_unfriends()} onCheckedChange={(v) => (tableSettings.hideUnfriends = v)} />
-		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_appearance_friend_log_hide_unfriends()} checked={tableSettings.hideUnfriends} onchange={(v) => (tableSettings.hideUnfriends = v)} />
 	</SettingsGroup>
 
 	<SettingsGroup title={m.view_settings_appearance_user_colors_header()}>
-		<SettingsItem label={m.view_settings_appearance_user_colors_random_colors_from_user_id()} description={m.view_settings_appearance_user_colors_random_colors_from_user_id_description()} toggle>
-			<Switch checked={tableSettings.randomUserColours} aria-label={m.view_settings_appearance_user_colors_random_colors_from_user_id()} onCheckedChange={(v) => (tableSettings.randomUserColours = v)} />
-		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_appearance_user_colors_random_colors_from_user_id()} description={m.view_settings_appearance_user_colors_random_colors_from_user_id_description()} checked={tableSettings.randomUserColours} onchange={(v) => (tableSettings.randomUserColours = v)} />
 		<div class="flex flex-col gap-2 py-2">
 			{#each trustColorEntries as entry (entry.key)}
 				<div class="flex items-center gap-3">

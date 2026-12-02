@@ -108,6 +108,23 @@ export const DESKTOP_CONDITIONS: { value: Condition; label: string }[] = [
 	{ value: 'Always', get label() { return m.view_settings_notifications_notifications_conditions_always(); } }
 ];
 export const TTS_CONDITIONS = DESKTOP_CONDITIONS.filter((c) => c.value !== 'Desktop Mode' && c.value !== 'Outside VR');
+/** The VR tab's Show VR Notifications choices (the original's overlayToast). */
+export const VR_CONDITIONS: { value: Condition; label: string }[] = [
+	{ value: 'Never', get label() { return m.view_settings_notifications_notifications_conditions_never(); } },
+	{ value: 'Game Running', get label() { return m.view_settings_notifications_notifications_conditions_inside_vrchat(); } },
+	{ value: 'Game Closed', get label() { return m.view_settings_notifications_notifications_conditions_outside_vrchat(); } },
+	{ value: 'Always', get label() { return m.view_settings_notifications_notifications_conditions_always(); } }
+];
+
+/** Whose events the Photon event and timeout HUDs show: favorites, friends or everyone. */
+export const HUD_FILTERS: { value: string; label: string }[] = [
+	{ value: 'VIP', get label() { return m.view_settings_advanced_photon_event_hud_filter_favorites(); } },
+	{ value: 'Friends', get label() { return m.view_settings_advanced_photon_event_hud_filter_friends(); } },
+	{ value: 'Everyone', get label() { return m.view_settings_advanced_photon_event_hud_filter_everyone(); } }
+];
+
+/** A HUD filter's label; anything that is not one reads Everyone, as the HUDs treat it. */
+export const hudFilterLabel = (filter: string) => (HUD_FILTERS.find((f) => f.value === filter) ?? HUD_FILTERS[2]).label;
 
 /** Do Not Disturb as the page turns it on: for an hour, for three, until turned off, or off. */
 export type DoNotDisturbDuration = 'off' | '1h' | '3h' | 'untilOff';

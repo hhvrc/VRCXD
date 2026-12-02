@@ -8,6 +8,8 @@
 	import { TAB_TRIGGER, SUBTEXT_MUTED } from '#lib/details.js';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
 	import SettingsItem from '#lib/components/settings/settings-item.svelte';
+	import SettingsSelect from '#lib/components/settings/settings-select.svelte';
+	import SettingsSwitch from '#lib/components/settings/settings-switch.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -34,7 +36,7 @@
 	import Square from '@lucide/svelte/icons/square';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import { DESKTOP_CONDITIONS, DO_NOT_DISTURB_DURATIONS, doNotDisturbChoice, TTS_CONDITIONS, type DoNotDisturbDuration } from '#lib/notifications/noty.js';
+	import { DESKTOP_CONDITIONS, DO_NOT_DISTURB_DURATIONS, doNotDisturbChoice, HUD_FILTERS, hudFilterLabel, TTS_CONDITIONS, VR_CONDITIONS, type DoNotDisturbDuration } from '#lib/notifications/noty.js';
 	import { notySettings, testNotification, wristFeedSettings } from '#lib/notifications/noty.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { SWITCH_AVATAR_CONFIRM_KEY } from '#lib/instances/launch-command.js';
@@ -125,12 +127,19 @@
 	const readPermission = () => {
 		if (typeof Notification !== 'undefined') notificationPermission = Notification.permission;
 	};
-	// The VR tab's Show VR Notifications choices (the original's overlayToast).
-	const VR_CONDITIONS = [
-		{ value: 'Never', get label() { return m.view_settings_notifications_notifications_conditions_never(); } },
-		{ value: 'Game Running', get label() { return m.view_settings_notifications_notifications_conditions_inside_vrchat(); } },
-		{ value: 'Game Closed', get label() { return m.view_settings_notifications_notifications_conditions_outside_vrchat(); } },
-		{ value: 'Always', get label() { return m.view_settings_notifications_notifications_conditions_always(); } }
+	// The VR tab's wrist overlay choices.
+	const START_OVERLAY_WITH = [
+		{ value: 'false', label: 'VRChat' },
+		{ value: 'true', label: 'SteamVR' }
+	];
+	const OVERLAY_BUTTONS = [
+		{ value: 'grip', get label() { return m.view_settings_wrist_overlay_steamvr_wrist_overlay_overlay_button_grip(); } },
+		{ value: 'menu', get label() { return m.view_settings_wrist_overlay_steamvr_wrist_overlay_overlay_button_menu(); } }
+	];
+	const OVERLAY_HANDS = [
+		{ value: '1', get label() { return m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on_left(); } },
+		{ value: '2', get label() { return m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on_right(); } },
+		{ value: '0', get label() { return m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on_both(); } }
 	];
 	const conditionLabel = (value: string) => DESKTOP_CONDITIONS.find((c) => c.value === value)?.label ?? value;
 	// Do Not Disturb as the server has it: one of the choices, or on for a time that is running.
@@ -159,8 +168,6 @@
 
 	let settings = $state<AccountSettings | null>(null);
 	let notificationPositionOpen = $state(false);
-	const hudFilterLabel = (filter: string) =>
-		filter === 'VIP' ? m.view_settings_advanced_photon_event_hud_filter_favorites() : filter === 'Friends' ? m.view_settings_advanced_photon_event_hud_filter_friends() : m.view_settings_advanced_photon_event_hud_filter_everyone();
 	// The original's Online Users row (upstream issue 122): VRChat's online user and active instance counts.
 	let onlineUsers = $state<{ users: number; instances?: number | null } | null>(null);
 	let onlineUsersError = $state('');
@@ -505,9 +512,7 @@
 			<div class="flex flex-col gap-10 py-2">
 				{#if settings}
 					<SettingsGroup title={m.view_settings_social_interaction_header()}>
-						<SettingsItem label={m.view_settings_appearance_user_dialog_recent_action_cooldown()} description={m.view_settings_appearance_user_dialog_recent_action_cooldown_description()} toggle>
-							<Switch checked={recentActions.enabled} aria-label={m.view_settings_appearance_user_dialog_recent_action_cooldown()} onCheckedChange={(v) => (recentActions.enabled = v)} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_appearance_user_dialog_recent_action_cooldown()} description={m.view_settings_appearance_user_dialog_recent_action_cooldown_description()} checked={recentActions.enabled} onchange={(v) => (recentActions.enabled = v)} />
 						{#if recentActions.enabled}
 							<SettingsItem label={m.view_settings_appearance_user_dialog_recent_action_cooldown_minutes()}>
 								<Input type="number" min="1" max="1440" step="1" class="w-32" value={recentActions.minutes} onchange={(e) => (recentActions.minutes = Number(e.currentTarget.value))} />
@@ -518,9 +523,7 @@
 						{#if settingsError}
 							<p class="text-sm text-destructive">{settingsError}</p>
 						{/if}
-						<SettingsItem label={m.view_settings_general_friend_requests_header()} description={m.view_settings_general_friend_requests_header_tooltip()} toggle>
-							<Switch checked={settings.autoDeclineFriendRequests} aria-label={m.view_settings_general_friend_requests_header()} onCheckedChange={(v) => saveSettings({ autoDeclineFriendRequests: v })} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_general_friend_requests_header()} description={m.view_settings_general_friend_requests_header_tooltip()} checked={settings.autoDeclineFriendRequests} onchange={(v) => saveSettings({ autoDeclineFriendRequests: v })} />
 					</SettingsGroup>
 					<SettingsGroup title={m.dialog_world_info_favorites()}>
 						<SettingsItem label={m.view_settings_general_favorites_header()} description={m.view_settings_general_favorites_header_tooltip()}>
@@ -564,55 +567,21 @@
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_notifications_do_not_disturb_header()}>
 					{#snippet description()}{m.view_settings_notifications_do_not_disturb_description()}{/snippet}
-					<SettingsItem label={m.view_settings_notifications_do_not_disturb_header()}>
-						<Select.Root type="single" value={dndChoice} disabled={!notySettings.loaded} onValueChange={(v) => v !== 'timed' && notySettings.setDoNotDisturb(v as DoNotDisturbDuration)}>
-							<Select.Trigger size="sm">{dndLabel}</Select.Trigger>
-							<Select.Content>
-								{#each DO_NOT_DISTURB_DURATIONS as d (d.value)}<Select.Item value={d.value} label={d.label} />{/each}
-							</Select.Content>
-						</Select.Root>
-					</SettingsItem>
-					<SettingsItem label={m.view_settings_notifications_do_not_disturb_end_on_game_start()} toggle>
-						<Switch checked={notySettings.settings.dnd.endOnGameStart} disabled={!notySettings.loaded} aria-label={m.view_settings_notifications_do_not_disturb_end_on_game_start()} onCheckedChange={(v) => notySettings.setDoNotDisturbOption('endOnGameStart', v)} />
-					</SettingsItem>
-					<SettingsItem label={m.view_settings_notifications_do_not_disturb_follow_status()} toggle>
-						<Switch checked={notySettings.settings.dnd.followStatus} disabled={!notySettings.loaded} aria-label={m.view_settings_notifications_do_not_disturb_follow_status()} onCheckedChange={(v) => notySettings.setDoNotDisturbOption('followStatus', v)} />
-					</SettingsItem>
+					<SettingsSelect label={m.view_settings_notifications_do_not_disturb_header()} options={DO_NOT_DISTURB_DURATIONS} value={dndChoice} selected={dndLabel} disabled={!notySettings.loaded} onchange={(v) => v !== 'timed' && notySettings.setDoNotDisturb(v as DoNotDisturbDuration)} />
+					<SettingsSwitch label={m.view_settings_notifications_do_not_disturb_end_on_game_start()} checked={notySettings.settings.dnd.endOnGameStart} disabled={!notySettings.loaded} onchange={(v) => notySettings.setDoNotDisturbOption('endOnGameStart', v)} />
+					<SettingsSwitch label={m.view_settings_notifications_do_not_disturb_follow_status()} checked={notySettings.settings.dnd.followStatus} disabled={!notySettings.loaded} onchange={(v) => notySettings.setDoNotDisturbOption('followStatus', v)} />
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_notifications_browser_header()}>
 					{#snippet description()}{m.view_settings_notifications_browser_description()}{/snippet}
 					{#if notificationPermission === 'denied'}<p class="text-sm text-destructive">{m.view_settings_notifications_browser_blocked()}</p>{/if}
-					<SettingsItem label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()}>
-						<Select.Root type="single" value={notySettings.browserToast} onValueChange={(v) => { notySettings.setBrowserToast(v); setTimeout(readPermission, 1500); }}>
-							<Select.Trigger size="sm">{conditionLabel(notySettings.browserToast)}</Select.Trigger>
-							<Select.Content>
-								{#each DESKTOP_CONDITIONS as c (c.value)}<Select.Item value={c.value} label={c.label} />{/each}
-							</Select.Content>
-						</Select.Root>
-					</SettingsItem>
+					<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.browserToast} onchange={(v) => { notySettings.setBrowserToast(v); setTimeout(readPermission, 1500); }} />
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_notifications_notifications_desktop_notifications_header()}>
-					<SettingsItem label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()}>
-						<Select.Root type="single" value={notySettings.desktopToast} onValueChange={(v) => notySettings.setDesktopToast(v)}>
-							<Select.Trigger size="sm">{conditionLabel(notySettings.desktopToast)}</Select.Trigger>
-							<Select.Content>
-								{#each DESKTOP_CONDITIONS as c (c.value)}<Select.Item value={c.value} label={c.label} />{/each}
-							</Select.Content>
-						</Select.Root>
-					</SettingsItem>
-					<SettingsItem label={m.view_settings_notifications_notifications_desktop_notifications_desktop_notification_while_afk()} toggle>
-						<Switch checked={notySettings.afkDesktopToast} aria-label={m.view_settings_notifications_notifications_desktop_notifications_desktop_notification_while_afk()} onCheckedChange={(v) => notySettings.setAfkDesktopToast(v)} />
-					</SettingsItem>
+					<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.desktopToast} onchange={(v) => notySettings.setDesktopToast(v)} />
+					<SettingsSwitch label={m.view_settings_notifications_notifications_desktop_notifications_desktop_notification_while_afk()} checked={notySettings.afkDesktopToast} onchange={(v) => notySettings.setAfkDesktopToast(v)} />
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_notifications_notifications_text_to_speech_header()}>
-					<SettingsItem label={m.view_settings_notifications_notifications_text_to_speech_when_to_play()}>
-						<Select.Root type="single" value={notySettings.notificationTTS} onValueChange={(v) => notySettings.setNotificationTTS(v)}>
-							<Select.Trigger size="sm">{conditionLabel(notySettings.notificationTTS)}</Select.Trigger>
-							<Select.Content>
-								{#each TTS_CONDITIONS as c (c.value)}<Select.Item value={c.value} label={c.label} />{/each}
-							</Select.Content>
-						</Select.Root>
-					</SettingsItem>
+					<SettingsSelect label={m.view_settings_notifications_notifications_text_to_speech_when_to_play()} options={TTS_CONDITIONS} value={notySettings.notificationTTS} selected={conditionLabel(notySettings.notificationTTS)} onchange={(v) => notySettings.setNotificationTTS(v)} />
 					<SettingsItem label={m.view_settings_notifications_notifications_text_to_speech_tts_voice()}>
 						<Select.Root type="single" value={String(notySettings.ttsVoice)} disabled={notySettings.notificationTTS === 'Never'} onValueChange={(v) => notySettings.setVoice(Number(v))}>
 							<Select.Trigger size="sm" class="max-w-64"><span class="truncate">{notySettings.voices[notySettings.ttsVoice]?.name ?? notySettings.voices[0]?.name ?? ''}</span></Select.Trigger>
@@ -621,12 +590,8 @@
 							</Select.Content>
 						</Select.Root>
 					</SettingsItem>
-					<SettingsItem label={m.view_settings_notifications_notifications_text_to_speech_use_memo_nicknames()} toggle>
-						<Switch checked={notySettings.notificationTTSNickName} disabled={notySettings.notificationTTS === 'Never'} aria-label={m.view_settings_notifications_notifications_text_to_speech_use_memo_nicknames()} onCheckedChange={(v) => notySettings.setNickName(v)} />
-					</SettingsItem>
-					<SettingsItem label={m.view_settings_notifications_notifications_text_to_speech_tts_test_placeholder()} toggle>
-						<Switch checked={ttsTestVisible} aria-label={m.view_settings_notifications_notifications_text_to_speech_tts_test_placeholder()} onCheckedChange={(v) => (ttsTestVisible = v)} />
-					</SettingsItem>
+					<SettingsSwitch label={m.view_settings_notifications_notifications_text_to_speech_use_memo_nicknames()} checked={notySettings.notificationTTSNickName} disabled={notySettings.notificationTTS === 'Never'} onchange={(v) => notySettings.setNickName(v)} />
+					<SettingsSwitch label={m.view_settings_notifications_notifications_text_to_speech_tts_test_placeholder()} checked={ttsTestVisible} onchange={(v) => (ttsTestVisible = v)} />
 					{#if ttsTestVisible}
 						<div class="mt-1 flex items-center gap-2">
 							<Textarea bind:value={ttsTest} placeholder={m.view_settings_notifications_notifications_text_to_speech_tts_test_placeholder()} rows={1} class="min-h-0 w-44 resize-none" />
@@ -635,12 +600,8 @@
 					{/if}
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_notifications_notifications_inventory_notifications_header()}>
-					<SettingsItem label={m.view_settings_notifications_notifications_inventory_notifications_inventory_bundle_notifications()} description={m.view_settings_notifications_notifications_inventory_notifications_inventory_bundle_notifications_description()} toggle>
-						<Switch checked={storeCheckSettings.inventoryBundles.value} aria-label={m.view_settings_notifications_notifications_inventory_notifications_inventory_bundle_notifications()} onCheckedChange={(v) => (storeCheckSettings.inventoryBundles.value = v)} />
-					</SettingsItem>
-					<SettingsItem label={m.dialog_free_store_item_dialog_header()} description={m.view_settings_notifications_notifications_inventory_notifications_free_store_item_notifications_description()} toggle>
-						<Switch checked={storeCheckSettings.freeStoreItems.value} aria-label={m.dialog_free_store_item_dialog_header()} onCheckedChange={(v) => (storeCheckSettings.freeStoreItems.value = v)} />
-					</SettingsItem>
+					<SettingsSwitch label={m.view_settings_notifications_notifications_inventory_notifications_inventory_bundle_notifications()} description={m.view_settings_notifications_notifications_inventory_notifications_inventory_bundle_notifications_description()} checked={storeCheckSettings.inventoryBundles.value} onchange={(v) => (storeCheckSettings.inventoryBundles.value = v)} />
+					<SettingsSwitch label={m.dialog_free_store_item_dialog_header()} description={m.view_settings_notifications_notifications_inventory_notifications_free_store_item_notifications_description()} checked={storeCheckSettings.freeStoreItems.value} onchange={(v) => (storeCheckSettings.freeStoreItems.value = v)} />
 				</SettingsGroup>
 			</div>
 		</TabsPrimitive.Content>
@@ -650,43 +611,24 @@
 				<SettingsGroup title={m.view_settings_vr_vr_core_header()}>
 					{#if !agentCan('openvr')}<p class={SUBTEXT_MUTED}>The SteamVR overlay needs the VRCXD agent on your PC.</p>{/if}
 					{#if settings}
-						<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_steamvr_overlay()} toggle>
-							<Switch checked={settings.openVr} aria-label={m.view_settings_notifications_notifications_steamvr_notifications_steamvr_overlay()} onCheckedChange={(v) => saveSettings({ openVr: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_start_overlay_with()}>
-							<Select.Root type="single" value={settings.openVrAlways ? 'true' : 'false'} disabled={!settings.openVr} onValueChange={(v) => saveSettings({ openVrAlways: v === 'true' })}>
-								<Select.Trigger size="sm">{settings.openVrAlways ? 'SteamVR' : 'VRChat'}</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="false" label="VRChat" />
-									<Select.Item value="true" label="SteamVR" />
-								</Select.Content>
-							</Select.Root>
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_steamvr_overlay()} checked={settings.openVr} onchange={(v) => saveSettings({ openVr: v })} />
+						<SettingsSelect label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_start_overlay_with()} options={START_OVERLAY_WITH} value={settings.openVrAlways ? 'true' : 'false'} disabled={!settings.openVr} onchange={(v) => saveSettings({ openVrAlways: v === 'true' })} />
 					{/if}
 				{#if desktop.os !== 'linux'}
-						<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_xsoverlay_notifications()} toggle>
-							<Switch checked={notySettings.xsNotifications} aria-label={m.view_settings_notifications_notifications_steamvr_notifications_xsoverlay_notifications()} onCheckedChange={(v) => notySettings.setOverlay('xsNotifications', v)} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_hud_notifications()} toggle>
-							<Switch checked={notySettings.ovrtHudNotifications} aria-label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_hud_notifications()} onCheckedChange={(v) => notySettings.setOverlay('ovrtHudNotifications', v)} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_wrist_notifications()} toggle>
-							<Switch checked={notySettings.ovrtWristNotifications} aria-label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_wrist_notifications()} onCheckedChange={(v) => notySettings.setOverlay('ovrtWristNotifications', v)} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_xsoverlay_notifications()} checked={notySettings.xsNotifications} onchange={(v) => notySettings.setOverlay('xsNotifications', v)} />
+						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_hud_notifications()} checked={notySettings.ovrtHudNotifications} onchange={(v) => notySettings.setOverlay('ovrtHudNotifications', v)} />
+						<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_wrist_notifications()} checked={notySettings.ovrtWristNotifications} onchange={(v) => notySettings.setOverlay('ovrtWristNotifications', v)} />
 				{/if}
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_vr_vr_notifications_header()}>
-					<SettingsItem label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display_vr()}>
-						<Select.Root type="single" value={notySettings.overlayToast} disabled={(!notySettings.overlayNotifications || !settings?.openVr) && !notySettings.xsNotifications && !notySettings.ovrtHudNotifications && !notySettings.ovrtWristNotifications} onValueChange={(v) => notySettings.setOverlayToast(v)}>
-							<Select.Trigger size="sm">{VR_CONDITIONS.find((c) => c.value === notySettings.overlayToast)?.label ?? notySettings.overlayToast}</Select.Trigger>
-							<Select.Content>
-								{#each VR_CONDITIONS as c (c.value)}<Select.Item value={c.value} label={c.label} />{/each}
-							</Select.Content>
-						</Select.Root>
-					</SettingsItem>
-					<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_overlay_notifications()} toggle>
-						<Switch checked={notySettings.overlayNotifications} disabled={!settings?.openVr} aria-label={m.view_settings_notifications_notifications_steamvr_notifications_overlay_notifications()} onCheckedChange={(v) => notySettings.setOverlay('overlayNotifications', v)} />
-					</SettingsItem>
+					<SettingsSelect
+						label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display_vr()}
+						options={VR_CONDITIONS}
+						value={notySettings.overlayToast}
+						disabled={(!notySettings.overlayNotifications || !settings?.openVr) && !notySettings.xsNotifications && !notySettings.ovrtHudNotifications && !notySettings.ovrtWristNotifications}
+						onchange={(v) => notySettings.setOverlayToast(v)}
+					/>
+					<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_overlay_notifications()} checked={notySettings.overlayNotifications} disabled={!settings?.openVr} onchange={(v) => notySettings.setOverlay('overlayNotifications', v)} />
 					<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_notification_position()}>
 						<Button size="sm" variant="outline" disabled={!notySettings.overlayNotifications || !settings?.openVr} onclick={() => (notificationPositionOpen = true)}>{m.view_settings_notifications_notifications_steamvr_notifications_notification_position()}</Button>
 					</SettingsItem>
@@ -698,56 +640,21 @@
 					<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_notification_timeout()}>
 						<Input type="number" class="h-8 w-32" min={0} step={1} disabled={!notySettings.xsNotifications} value={notySettings.notificationTimeout / 1000} onchange={(e) => notySettings.setNotificationTimeout(Number(e.currentTarget.value) || 0)} />
 					</SettingsItem>
-					<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_user_images()} description={m.view_settings_notifications_notifications_steamvr_notifications_user_images_description()} toggle>
-						<Switch checked={notySettings.imageNotifications} aria-label={m.view_settings_notifications_notifications_steamvr_notifications_user_images()} onCheckedChange={(v) => notySettings.setOverlay('imageNotifications', v)} />
-					</SettingsItem>
+					<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_user_images()} description={m.view_settings_notifications_notifications_steamvr_notifications_user_images_description()} checked={notySettings.imageNotifications} onchange={(v) => notySettings.setOverlay('imageNotifications', v)} />
 				</SettingsGroup>
 				<SettingsGroup title={m.view_settings_wrist_overlay_steamvr_wrist_overlay_header()}>
 					<p class={SUBTEXT_MUTED}>{m.view_settings_wrist_overlay_steamvr_wrist_overlay_description()}</p>
 					{#if settings}
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_wrist_feed_overlay()} toggle>
-							<Switch checked={settings.overlayWrist} disabled={!settings.openVr} aria-label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_wrist_feed_overlay()} onCheckedChange={(v) => saveSettings({ overlayWrist: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_overlay_button()}>
-							<Select.Root type="single" value={settings.overlayButton ? 'menu' : 'grip'} disabled={!settings.openVr || !settings.overlayWrist} onValueChange={(v) => saveSettings({ overlayButton: v === 'menu' })}>
-								<Select.Trigger size="sm">{settings.overlayButton ? m.view_settings_wrist_overlay_steamvr_wrist_overlay_overlay_button_menu() : m.view_settings_wrist_overlay_steamvr_wrist_overlay_overlay_button_grip()}</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="grip" label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_overlay_button_grip()} />
-									<Select.Item value="menu" label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_overlay_button_menu()} />
-								</Select.Content>
-							</Select.Root>
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on()}>
-							<Select.Root type="single" value={String(settings.overlayHand)} disabled={!settings.openVr || !settings.overlayWrist} onValueChange={(v) => saveSettings({ overlayHand: Number(v) })}>
-								<Select.Trigger size="sm">{[m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on_both(), m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on_left(), m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on_right()][settings.overlayHand] ?? ''}</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="1" label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on_left()} />
-									<Select.Item value="2" label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on_right()} />
-									<Select.Item value="0" label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on_both()} />
-								</Select.Content>
-							</Select.Root>
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_hide_private_worlds()} toggle>
-							<Switch checked={wristFeedSettings.hidePrivateFromFeed} disabled={!settings.openVr || !settings.overlayWrist} aria-label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_hide_private_worlds()} onCheckedChange={(v) => wristFeedSettings.set('hidePrivateFromFeed', v)} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_grey_background()} toggle>
-							<Switch checked={wristFeedSettings.vrBackgroundEnabled} disabled={!settings.openVr || !settings.overlayWrist} aria-label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_grey_background()} onCheckedChange={(v) => wristFeedSettings.set('vrBackgroundEnabled', v)} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_vr_devices()} toggle>
-							<Switch checked={!wristFeedSettings.hideDevicesFromFeed} disabled={!settings.openVr || !settings.overlayWrist} aria-label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_vr_devices()} onCheckedChange={(v) => wristFeedSettings.set('hideDevicesFromFeed', !v)} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_minimal_feed_icons()} toggle>
-							<Switch checked={wristFeedSettings.minimalFeed} disabled={!settings.openVr || !settings.overlayWrist} aria-label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_minimal_feed_icons()} onCheckedChange={(v) => wristFeedSettings.set('minimalFeed', v)} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_cpu_usage()} toggle>
-							<Switch checked={wristFeedSettings.vrOverlayCpuUsage} disabled={!settings.openVr || !settings.overlayWrist} aria-label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_cpu_usage()} onCheckedChange={(v) => wristFeedSettings.set('vrOverlayCpuUsage', v)} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_game_uptime()} toggle>
-							<Switch checked={!wristFeedSettings.hideUptimeFromFeed} disabled={!settings.openVr || !settings.overlayWrist} aria-label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_game_uptime()} onCheckedChange={(v) => wristFeedSettings.set('hideUptimeFromFeed', !v)} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_pc_uptime()} toggle>
-							<Switch checked={wristFeedSettings.pcUptimeOnFeed} disabled={!settings.openVr || !settings.overlayWrist} aria-label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_pc_uptime()} onCheckedChange={(v) => wristFeedSettings.set('pcUptimeOnFeed', v)} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_wrist_feed_overlay()} checked={settings.overlayWrist} disabled={!settings.openVr} onchange={(v) => saveSettings({ overlayWrist: v })} />
+						<SettingsSelect label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_overlay_button()} options={OVERLAY_BUTTONS} value={settings.overlayButton ? 'menu' : 'grip'} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => saveSettings({ overlayButton: v === 'menu' })} />
+						<SettingsSelect label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_display_overlay_on()} options={OVERLAY_HANDS} value={String(settings.overlayHand)} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => saveSettings({ overlayHand: Number(v) })} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_hide_private_worlds()} checked={wristFeedSettings.hidePrivateFromFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('hidePrivateFromFeed', v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_grey_background()} checked={wristFeedSettings.vrBackgroundEnabled} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('vrBackgroundEnabled', v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_vr_devices()} checked={!wristFeedSettings.hideDevicesFromFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('hideDevicesFromFeed', !v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_minimal_feed_icons()} checked={wristFeedSettings.minimalFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('minimalFeed', v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_cpu_usage()} checked={wristFeedSettings.vrOverlayCpuUsage} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('vrOverlayCpuUsage', v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_game_uptime()} checked={!wristFeedSettings.hideUptimeFromFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('hideUptimeFromFeed', !v)} />
+						<SettingsSwitch label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_show_pc_uptime()} checked={wristFeedSettings.pcUptimeOnFeed} disabled={!settings.openVr || !settings.overlayWrist} onchange={(v) => wristFeedSettings.set('pcUptimeOnFeed', v)} />
 						<SettingsItem label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_wrist_feed_filters()}>
 							<Button size="sm" variant="outline" disabled={!settings.openVr || !settings.overlayWrist} onclick={() => (feedFiltersMode = 'wrist')}>{m.view_settings_wrist_overlay_steamvr_wrist_overlay_wrist_feed_filters()}</Button>
 						</SettingsItem>
@@ -763,23 +670,15 @@
 						{#if settingsError}
 							<p class="text-sm text-destructive">{settingsError}</p>
 						{/if}
-						<SettingsItem label={m.view_settings_advanced_advanced_screenshot_helper_enable()} description={m.view_settings_advanced_advanced_screenshot_helper_description_tooltip()} toggle>
-							<Switch checked={settings.screenshotHelper} aria-label={m.view_settings_advanced_advanced_screenshot_helper_enable()} onCheckedChange={(v) => saveSettings({ screenshotHelper: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_advanced_screenshot_helper_modify_filename()} description={m.view_settings_advanced_advanced_screenshot_helper_modify_filename_tooltip()} toggle>
-							<Switch checked={settings.screenshotHelperModifyFilename} disabled={!settings.screenshotHelper} aria-label={m.view_settings_advanced_advanced_screenshot_helper_modify_filename()} onCheckedChange={(v) => saveSettings({ screenshotHelperModifyFilename: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_advanced_screenshot_helper_copy_to_clipboard()} toggle>
-							<Switch checked={settings.screenshotHelperCopyToClipboard} aria-label={m.view_settings_advanced_advanced_screenshot_helper_copy_to_clipboard()} onCheckedChange={(v) => saveSettings({ screenshotHelperCopyToClipboard: v })} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_advanced_screenshot_helper_enable()} description={m.view_settings_advanced_advanced_screenshot_helper_description_tooltip()} checked={settings.screenshotHelper} onchange={(v) => saveSettings({ screenshotHelper: v })} />
+						<SettingsSwitch label={m.view_settings_advanced_advanced_screenshot_helper_modify_filename()} description={m.view_settings_advanced_advanced_screenshot_helper_modify_filename_tooltip()} checked={settings.screenshotHelperModifyFilename} disabled={!settings.screenshotHelper} onchange={(v) => saveSettings({ screenshotHelperModifyFilename: v })} />
+						<SettingsSwitch label={m.view_settings_advanced_advanced_screenshot_helper_copy_to_clipboard()} checked={settings.screenshotHelperCopyToClipboard} onchange={(v) => saveSettings({ screenshotHelperCopyToClipboard: v })} />
 						<SettingsItem label={m.view_settings_advanced_advanced_delete_all_screenshot_metadata_button()}>
 							<Button size="sm" variant="outline" disabled={!agentCan('screenshots')} title={agentCan('screenshots') ? undefined : 'Needs the agent on the PC'} onclick={askDeleteAllScreenshotMetadata}>{m.view_settings_advanced_advanced_delete_all_screenshot_metadata_button()}</Button>
 						</SettingsItem>
 					</SettingsGroup>
 					<SettingsGroup title={m.view_settings_pictures_pictures_auto_delete_old_prints()}>
-						<SettingsItem label={m.view_settings_pictures_pictures_auto_delete_prints_from_vrc()} description="The server deletes the oldest prints that aren't favorites when the account connects and when a new print is made, keeping room for two." toggle>
-							<Switch checked={settings.autoDeleteOldPrints} aria-label={m.view_settings_pictures_pictures_auto_delete_prints_from_vrc()} onCheckedChange={(v) => saveSettings({ autoDeleteOldPrints: v })} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_pictures_pictures_auto_delete_prints_from_vrc()} description="The server deletes the oldest prints that aren't favorites when the account connects and when a new print is made, keeping room for two." checked={settings.autoDeleteOldPrints} onchange={(v) => saveSettings({ autoDeleteOldPrints: v })} />
 					</SettingsGroup>
 					<SettingsGroup title={m.view_settings_advanced_advanced_user_generated_content_header()}>
 						{#snippet description()}{m.view_settings_advanced_advanced_user_generated_content_description()}{/snippet}
@@ -794,23 +693,15 @@
 					</SettingsGroup>
 					<SettingsGroup title={m.view_settings_advanced_advanced_save_instance_prints_to_file_header()}>
 						{#snippet description()}{m.view_settings_advanced_advanced_save_instance_prints_to_file_header_tooltip()}{/snippet}
-						<SettingsItem label={m.view_settings_advanced_advanced_save_instance_prints_to_file_description()} toggle>
-							<Switch checked={settings.saveInstancePrints} aria-label={m.view_settings_advanced_advanced_save_instance_prints_to_file_description()} onCheckedChange={(v) => saveSettings({ saveInstancePrints: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_advanced_save_instance_prints_to_file_crop()} toggle>
-							<Switch checked={settings.cropInstancePrints} aria-label={m.view_settings_advanced_advanced_save_instance_prints_to_file_crop()} onCheckedChange={setCropInstancePrints} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_advanced_save_instance_prints_to_file_description()} checked={settings.saveInstancePrints} onchange={(v) => saveSettings({ saveInstancePrints: v })} />
+						<SettingsSwitch label={m.view_settings_advanced_advanced_save_instance_prints_to_file_crop()} checked={settings.cropInstancePrints} onchange={setCropInstancePrints} />
 					</SettingsGroup>
 					<SettingsGroup title={m.view_settings_advanced_advanced_save_instance_stickers_to_file_header()}>
-						<SettingsItem label={m.view_settings_advanced_advanced_save_instance_stickers_to_file_description()} toggle>
-							<Switch checked={settings.saveInstanceStickers} aria-label={m.view_settings_advanced_advanced_save_instance_stickers_to_file_description()} onCheckedChange={(v) => saveSettings({ saveInstanceStickers: v })} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_advanced_save_instance_stickers_to_file_description()} checked={settings.saveInstanceStickers} onchange={(v) => saveSettings({ saveInstanceStickers: v })} />
 					</SettingsGroup>
 					<SettingsGroup title={m.view_settings_advanced_advanced_save_instance_emoji_to_file_header()}>
 						{#snippet description()}{m.view_settings_advanced_advanced_save_instance_prints_to_file_header_tooltip()}{/snippet}
-						<SettingsItem label={m.view_settings_advanced_advanced_save_instance_emoji_to_file_description()} toggle>
-							<Switch checked={settings.saveInstanceEmoji} aria-label={m.view_settings_advanced_advanced_save_instance_emoji_to_file_description()} onCheckedChange={(v) => saveSettings({ saveInstanceEmoji: v })} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_advanced_save_instance_emoji_to_file_description()} checked={settings.saveInstanceEmoji} onchange={(v) => saveSettings({ saveInstanceEmoji: v })} />
 					</SettingsGroup>
 				{/if}
 			</div>
@@ -826,48 +717,26 @@
 						{#if !agentCan('discord')}
 							<p class={SUBTEXT_MUTED}>Discord Rich Presence needs the VRCXD agent on your PC, with Discord running there.</p>
 						{/if}
-							<SettingsItem label={m.view_settings_discord_presence_discord_presence_enable()} toggle>
-								<Switch checked={settings.discordActive} disabled={false} aria-label={m.view_settings_discord_presence_discord_presence_enable()} onCheckedChange={(v) => saveSettings({ discordActive: v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_discord_presence_discord_presence_world_integration()} description={m.view_settings_discord_presence_discord_presence_world_integration_tooltip()} toggle>
-								<Switch checked={settings.discordWorldIntegration} disabled={!settings.discordActive} aria-label={m.view_settings_discord_presence_discord_presence_world_integration()} onCheckedChange={(v) => saveSettings({ discordWorldIntegration: v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_discord_presence_discord_presence_instance_type_player_count()} toggle>
-								<Switch checked={settings.discordInstance} disabled={!settings.discordActive} aria-label={m.view_settings_discord_presence_discord_presence_instance_type_player_count()} onCheckedChange={(v) => saveSettings({ discordInstance: v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_discord_presence_discord_presence_show_current_platform()} toggle>
-								<Switch checked={settings.discordShowPlatform} disabled={!settings.discordActive || !settings.discordInstance} aria-label={m.view_settings_discord_presence_discord_presence_show_current_platform()} onCheckedChange={(v) => saveSettings({ discordShowPlatform: v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_discord_presence_discord_presence_show_details_in_private()} description={m.view_settings_discord_presence_discord_presence_show_details_in_private_tooltip()} toggle>
-								<Switch checked={!settings.discordHideInvite} disabled={!settings.discordActive} aria-label={m.view_settings_discord_presence_discord_presence_show_details_in_private()} onCheckedChange={(v) => saveSettings({ discordHideInvite: !v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_discord_presence_discord_presence_join_button()} toggle>
-								<Switch checked={settings.discordJoinButton} disabled={!settings.discordActive} aria-label={m.view_settings_discord_presence_discord_presence_join_button()} onCheckedChange={(v) => saveSettings({ discordJoinButton: v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_discord_presence_discord_presence_show_images()} toggle>
-								<Switch checked={!settings.discordHideImage} disabled={!settings.discordActive} aria-label={m.view_settings_discord_presence_discord_presence_show_images()} onCheckedChange={(v) => saveSettings({ discordHideImage: !v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_discord_presence_discord_presence_show_media_images()} description={m.view_settings_discord_presence_discord_presence_show_media_images_tooltip()} toggle>
-								<Switch checked={settings.discordMediaImage} disabled={!settings.discordActive || settings.discordHideImage} aria-label={m.view_settings_discord_presence_discord_presence_show_media_images()} onCheckedChange={(v) => saveSettings({ discordMediaImage: v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_discord_presence_discord_presence_display_world_name_as_discord_status()} description={m.view_settings_discord_presence_discord_presence_display_world_name_as_discord_status_tooltip()} toggle>
-								<Switch checked={settings.discordWorldNameAsDiscordStatus} disabled={!settings.discordActive} aria-label={m.view_settings_discord_presence_discord_presence_display_world_name_as_discord_status()} onCheckedChange={(v) => saveSettings({ discordWorldNameAsDiscordStatus: v })} />
-							</SettingsItem>
+							<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_enable()} checked={settings.discordActive} onchange={(v) => saveSettings({ discordActive: v })} />
+							<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_world_integration()} description={m.view_settings_discord_presence_discord_presence_world_integration_tooltip()} checked={settings.discordWorldIntegration} disabled={!settings.discordActive} onchange={(v) => saveSettings({ discordWorldIntegration: v })} />
+							<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_instance_type_player_count()} checked={settings.discordInstance} disabled={!settings.discordActive} onchange={(v) => saveSettings({ discordInstance: v })} />
+							<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_show_current_platform()} checked={settings.discordShowPlatform} disabled={!settings.discordActive || !settings.discordInstance} onchange={(v) => saveSettings({ discordShowPlatform: v })} />
+							<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_show_details_in_private()} description={m.view_settings_discord_presence_discord_presence_show_details_in_private_tooltip()} checked={!settings.discordHideInvite} disabled={!settings.discordActive} onchange={(v) => saveSettings({ discordHideInvite: !v })} />
+							<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_join_button()} checked={settings.discordJoinButton} disabled={!settings.discordActive} onchange={(v) => saveSettings({ discordJoinButton: v })} />
+							<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_show_images()} checked={!settings.discordHideImage} disabled={!settings.discordActive} onchange={(v) => saveSettings({ discordHideImage: !v })} />
+							<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_show_media_images()} description={m.view_settings_discord_presence_discord_presence_show_media_images_tooltip()} checked={settings.discordMediaImage} disabled={!settings.discordActive || settings.discordHideImage} onchange={(v) => saveSettings({ discordMediaImage: v })} />
+							<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_display_world_name_as_discord_status()} description={m.view_settings_discord_presence_discord_presence_display_world_name_as_discord_status_tooltip()} checked={settings.discordWorldNameAsDiscordStatus} disabled={!settings.discordActive} onchange={(v) => saveSettings({ discordWorldNameAsDiscordStatus: v })} />
 					</SettingsGroup>
 				{/if}
 				<SettingsGroup title={m.view_settings_advanced_advanced_translation_api_header()}>
-					<SettingsItem label={m.view_settings_advanced_photon_event_hud_enable()} description={m.view_settings_advanced_advanced_translation_api_enable_tooltip()} toggle>
-						<Switch checked={translation.enabled.value} aria-label={m.view_settings_advanced_photon_event_hud_enable()} onCheckedChange={(v) => (translation.enabled.value = v)} />
-					</SettingsItem>
+					<SettingsSwitch label={m.view_settings_advanced_photon_event_hud_enable()} description={m.view_settings_advanced_advanced_translation_api_enable_tooltip()} checked={translation.enabled.value} onchange={(v) => (translation.enabled.value = v)} />
 					<SettingsItem label={m.view_settings_advanced_advanced_translation_api_translation_api_key()}>
 						<Button size="sm" variant="outline" onclick={() => (translationOpen = true)}><Languages class="mr-1.5 h-4 w-4" />{m.view_settings_advanced_advanced_translation_api_translation_api_key()}</Button>
 					</SettingsItem>
 				</SettingsGroup>
 				{#if settings}
 					<SettingsGroup title={m.dialog_youtube_api_header()}>
-						<SettingsItem label={m.view_settings_advanced_photon_event_hud_enable()} description={m.view_settings_advanced_advanced_youtube_api_enable_tooltip()} toggle>
-							<Switch checked={settings.youtubeApi} aria-label={m.view_settings_advanced_photon_event_hud_enable()} onCheckedChange={(v) => saveSettings({ youtubeApi: v })} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_photon_event_hud_enable()} description={m.view_settings_advanced_advanced_youtube_api_enable_tooltip()} checked={settings.youtubeApi} onchange={(v) => saveSettings({ youtubeApi: v })} />
 						<SettingsItem label={m.dialog_youtube_api_placeholder()} description={m.dialog_youtube_api_description()}>
 							<div class="flex items-center gap-2">
 								<Button size="sm" variant="ghost" href="https://smashballoon.com/doc/youtube-api-key/" target="_blank" rel="noopener noreferrer">{m.dialog_youtube_api_guide()}</Button>
@@ -883,80 +752,38 @@
 			<div class="flex flex-col gap-10 py-2">
 				{#if settings}
 					<SettingsGroup title={m.view_settings_category_advanced()}>
-						<SettingsItem label={m.view_settings_advanced_advanced_relaunch_vrchat_header()} description={m.view_settings_advanced_advanced_relaunch_vrchat_description()} toggle>
-							<Switch checked={settings.relaunchVrchatAfterCrash} aria-label={m.view_settings_advanced_advanced_relaunch_vrchat_header()} onCheckedChange={(v) => saveSettings({ relaunchVrchatAfterCrash: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_advanced_vrchat_quit_fix_header()} description={m.view_settings_advanced_advanced_vrchat_quit_fix_description()} toggle>
-							<Switch checked={settings.vrcQuitFix} aria-label={m.view_settings_advanced_advanced_vrchat_quit_fix_header()} onCheckedChange={(v) => saveSettings({ vrcQuitFix: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_advanced_auto_cache_management_header()} description={m.view_settings_advanced_advanced_auto_cache_management_description()} toggle>
-							<Switch checked={settings.autoSweepVrchatCache} aria-label={m.view_settings_advanced_advanced_auto_cache_management_header()} onCheckedChange={(v) => saveSettings({ autoSweepVrchatCache: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_advanced_self_invite_header()} description={m.view_settings_advanced_advanced_self_invite_description()} toggle>
-							<Switch checked={settings.selfInviteOverride} aria-label={m.view_settings_advanced_advanced_self_invite_header()} onCheckedChange={(v) => saveSettings({ selfInviteOverride: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_general_logging_resource_load()} toggle>
-							<Switch checked={settings.logResourceLoad} aria-label={m.view_settings_general_logging_resource_load()} onCheckedChange={(v) => saveSettings({ logResourceLoad: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_advanced_cache_debug_udon_exception_logging()} description="Written to the server's log" toggle>
-							<Switch checked={settings.udonExceptionLogging} aria-label={m.view_settings_advanced_advanced_cache_debug_udon_exception_logging()} onCheckedChange={(v) => saveSettings({ udonExceptionLogging: v })} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_advanced_relaunch_vrchat_header()} description={m.view_settings_advanced_advanced_relaunch_vrchat_description()} checked={settings.relaunchVrchatAfterCrash} onchange={(v) => saveSettings({ relaunchVrchatAfterCrash: v })} />
+						<SettingsSwitch label={m.view_settings_advanced_advanced_vrchat_quit_fix_header()} description={m.view_settings_advanced_advanced_vrchat_quit_fix_description()} checked={settings.vrcQuitFix} onchange={(v) => saveSettings({ vrcQuitFix: v })} />
+						<SettingsSwitch label={m.view_settings_advanced_advanced_auto_cache_management_header()} description={m.view_settings_advanced_advanced_auto_cache_management_description()} checked={settings.autoSweepVrchatCache} onchange={(v) => saveSettings({ autoSweepVrchatCache: v })} />
+						<SettingsSwitch label={m.view_settings_advanced_advanced_self_invite_header()} description={m.view_settings_advanced_advanced_self_invite_description()} checked={settings.selfInviteOverride} onchange={(v) => saveSettings({ selfInviteOverride: v })} />
+						<SettingsSwitch label={m.view_settings_general_logging_resource_load()} checked={settings.logResourceLoad} onchange={(v) => saveSettings({ logResourceLoad: v })} />
+						<SettingsSwitch label={m.view_settings_advanced_advanced_cache_debug_udon_exception_logging()} description="Written to the server's log" checked={settings.udonExceptionLogging} onchange={(v) => saveSettings({ udonExceptionLogging: v })} />
 					</SettingsGroup>
 					<SettingsGroup title={m.view_settings_advanced_photon_header()}>
 						{#if !agentCan('openvr')}<p class={SUBTEXT_MUTED}>The Photon HUDs are drawn by the VRCXD agent's SteamVR overlay.</p>{/if}
-						<SettingsItem label={m.view_settings_advanced_photon_event_hud_enable()} description={m.view_settings_advanced_photon_event_hud_enable_tooltip()} toggle>
-							<Switch checked={settings.photonEventOverlay} disabled={!settings.openVr} aria-label={m.view_settings_advanced_photon_event_hud_enable()} onCheckedChange={(v) => saveSettings({ photonEventOverlay: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_photon_event_hud_filter()}>
-							<Select.Root type="single" value={settings.photonEventOverlayFilter} disabled={!settings.openVr || !settings.photonEventOverlay} onValueChange={(v) => saveSettings({ photonEventOverlayFilter: v })}>
-								<Select.Trigger size="sm">{hudFilterLabel(settings.photonEventOverlayFilter)}</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="VIP" label={m.view_settings_advanced_photon_event_hud_filter_favorites()} />
-									<Select.Item value="Friends" label={m.view_settings_advanced_photon_event_hud_filter_friends()} />
-									<Select.Item value="Everyone" label={m.view_settings_advanced_photon_event_hud_filter_everyone()} />
-								</Select.Content>
-							</Select.Root>
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_photon_event_hud_enable()} description={m.view_settings_advanced_photon_event_hud_enable_tooltip()} checked={settings.photonEventOverlay} disabled={!settings.openVr} onchange={(v) => saveSettings({ photonEventOverlay: v })} />
+						<SettingsSelect label={m.view_settings_advanced_photon_event_hud_filter()} options={HUD_FILTERS} value={settings.photonEventOverlayFilter} selected={hudFilterLabel(settings.photonEventOverlayFilter)} disabled={!settings.openVr || !settings.photonEventOverlay} onchange={(v) => saveSettings({ photonEventOverlayFilter: v })} />
 						<SettingsItem label={m.view_settings_advanced_photon_event_hud_message_timeout()}>
 							<Input type="number" class="h-8 w-32" min={0} step={1} disabled={!settings.openVr} value={settings.photonOverlayMessageTimeout / 1000} onchange={(e) => saveSettings({ photonOverlayMessageTimeout: Math.max(0, Math.round(Number(e.currentTarget.value) * 1000)) || 6000 })} />
 						</SettingsItem>
 						<SettingsItem label={m.view_settings_advanced_photon_event_hud_type_filter_placeholder()}>
 							<MultiSelect class="w-55" values={settings.photonEventTypeOverlayFilter} options={PHOTON_EVENT_TYPES.map((type) => ({ value: type, label: type }))} placeholder={m.view_settings_advanced_photon_event_hud_type_filter_placeholder()} onchange={(types) => saveSettings({ photonEventTypeOverlayFilter: types })} />
 						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_photon_timeout_hud_enable()} description={m.view_settings_advanced_photon_timeout_hud_enable_tooltip()} toggle>
-							<Switch checked={settings.timeoutHudOverlay} disabled={!settings.openVr} aria-label={m.view_settings_advanced_photon_timeout_hud_enable()} onCheckedChange={(v) => saveSettings({ timeoutHudOverlay: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_photon_timeout_hud_filter()}>
-							<Select.Root type="single" value={settings.timeoutHudOverlayFilter} disabled={!settings.openVr || !settings.timeoutHudOverlay} onValueChange={(v) => saveSettings({ timeoutHudOverlayFilter: v })}>
-								<Select.Trigger size="sm">{hudFilterLabel(settings.timeoutHudOverlayFilter)}</Select.Trigger>
-								<Select.Content>
-									<Select.Item value="VIP" label={m.view_settings_advanced_photon_event_hud_filter_favorites()} />
-									<Select.Item value="Friends" label={m.view_settings_advanced_photon_event_hud_filter_friends()} />
-									<Select.Item value="Everyone" label={m.view_settings_advanced_photon_event_hud_filter_everyone()} />
-								</Select.Content>
-							</Select.Root>
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_photon_timeout_hud_enable()} description={m.view_settings_advanced_photon_timeout_hud_enable_tooltip()} checked={settings.timeoutHudOverlay} disabled={!settings.openVr} onchange={(v) => saveSettings({ timeoutHudOverlay: v })} />
+						<SettingsSelect label={m.view_settings_advanced_photon_timeout_hud_filter()} options={HUD_FILTERS} value={settings.timeoutHudOverlayFilter} selected={hudFilterLabel(settings.timeoutHudOverlayFilter)} disabled={!settings.openVr || !settings.timeoutHudOverlay} onchange={(v) => saveSettings({ timeoutHudOverlayFilter: v })} />
 						<SettingsItem label={m.view_settings_advanced_photon_timeout_hud_timeout_threshold()}>
 							<Input type="number" class="h-8 w-32" min={1} step={1} disabled={!settings.openVr} value={settings.photonLobbyTimeoutThreshold / 1000} onchange={(e) => saveSettings({ photonLobbyTimeoutThreshold: Math.max(1000, Math.round(Number(e.currentTarget.value) * 1000)) || 6000 })} />
 						</SettingsItem>
 					</SettingsGroup>
 					<SettingsGroup title={m.view_settings_advanced_advanced_video_progress_pie_header()}>
-						<SettingsItem label={m.view_settings_advanced_advanced_video_progress_pie_enable()} description={m.view_settings_advanced_advanced_video_progress_pie_enable_tooltip()} toggle>
-							<Switch checked={settings.progressPie} disabled={!settings.openVr} aria-label={m.view_settings_advanced_advanced_video_progress_pie_enable()} onCheckedChange={(v) => saveSettings({ progressPie: v })} />
-						</SettingsItem>
-						<SettingsItem label={m.view_settings_advanced_advanced_video_progress_pie_dance_world_only()} toggle>
-							<Switch checked={settings.progressPieFilter} disabled={!settings.openVr || !settings.progressPie} aria-label={m.view_settings_advanced_advanced_video_progress_pie_dance_world_only()} onCheckedChange={(v) => saveSettings({ progressPieFilter: v })} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_advanced_video_progress_pie_enable()} description={m.view_settings_advanced_advanced_video_progress_pie_enable_tooltip()} checked={settings.progressPie} disabled={!settings.openVr} onchange={(v) => saveSettings({ progressPie: v })} />
+						<SettingsSwitch label={m.view_settings_advanced_advanced_video_progress_pie_dance_world_only()} checked={settings.progressPieFilter} disabled={!settings.openVr || !settings.progressPie} onchange={(v) => saveSettings({ progressPieFilter: v })} />
 					</SettingsGroup>
 					<SettingsGroup title={m.view_settings_advanced_groups_security_header()}>
-						<SettingsItem label={m.view_settings_advanced_advanced_primary_password_header()} description={m.view_settings_advanced_advanced_primary_password_description()} toggle>
-							<Switch checked={primaryPassword.enabled} aria-label={m.view_settings_advanced_advanced_primary_password_header()} onCheckedChange={(v) => togglePrimaryPassword(v)} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_advanced_primary_password_header()} description={m.view_settings_advanced_advanced_primary_password_description()} checked={primaryPassword.enabled} onchange={(v) => togglePrimaryPassword(v)} />
 					</SettingsGroup>
 					<SettingsGroup title={m.view_settings_general_logging_header()}>
-						<SettingsItem label={m.view_settings_general_logging_auto_login_delay()} toggle>
-							<Switch checked={settings.autoLoginDelayEnabled} aria-label={m.view_settings_general_logging_auto_login_delay()} onCheckedChange={(v) => saveSettings({ autoLoginDelayEnabled: v })} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_general_logging_auto_login_delay()} checked={settings.autoLoginDelayEnabled} onchange={(v) => saveSettings({ autoLoginDelayEnabled: v })} />
 						{#if settings.autoLoginDelayEnabled}
 							<SettingsItem label={m.view_settings_general_logging_auto_login_delay_button()}>
 								<Button size="sm" variant="outline" onclick={promptAutoLoginDelaySeconds}>{m.view_settings_general_logging_auto_login_delay_button()}</Button>
@@ -968,15 +795,9 @@
 							<SettingsItem label={m.view_settings_advanced_advanced_app_launcher_folder()}>
 								<Button size="sm" variant="outline" disabled={!agentCan('folders')} onclick={() => openOnPc('shortcuts')}>{m.view_settings_advanced_advanced_app_launcher_folder()}</Button>
 							</SettingsItem>
-							<SettingsItem label={m.view_settings_advanced_advanced_remote_database_enable()} description={m.view_settings_advanced_advanced_app_launcher_folder_tooltip()} toggle>
-								<Switch checked={settings.enableAppLauncher} aria-label={m.view_settings_advanced_advanced_remote_database_enable()} onCheckedChange={(v) => saveSettings({ enableAppLauncher: v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_advanced_advanced_app_launcher_auto_close()} toggle>
-								<Switch checked={settings.enableAppLauncherAutoClose} aria-label={m.view_settings_advanced_advanced_app_launcher_auto_close()} onCheckedChange={(v) => saveSettings({ enableAppLauncherAutoClose: v })} />
-							</SettingsItem>
-							<SettingsItem label={m.view_settings_advanced_advanced_app_launcher_run_process_once()} toggle>
-								<Switch checked={settings.enableAppLauncherRunProcessOnce} aria-label={m.view_settings_advanced_advanced_app_launcher_run_process_once()} onCheckedChange={(v) => saveSettings({ enableAppLauncherRunProcessOnce: v })} />
-							</SettingsItem>
+							<SettingsSwitch label={m.view_settings_advanced_advanced_remote_database_enable()} description={m.view_settings_advanced_advanced_app_launcher_folder_tooltip()} checked={settings.enableAppLauncher} onchange={(v) => saveSettings({ enableAppLauncher: v })} />
+							<SettingsSwitch label={m.view_settings_advanced_advanced_app_launcher_auto_close()} checked={settings.enableAppLauncherAutoClose} onchange={(v) => saveSettings({ enableAppLauncherAutoClose: v })} />
+							<SettingsSwitch label={m.view_settings_advanced_advanced_app_launcher_run_process_once()} checked={settings.enableAppLauncherRunProcessOnce} onchange={(v) => saveSettings({ enableAppLauncherRunProcessOnce: v })} />
 						</SettingsGroup>
 					{/if}
 					<SettingsGroup title={m.view_settings_advanced_groups_database_header()}>
@@ -993,9 +814,7 @@
 					<DatabaseCleanup value={settings.avatarAutoCleanup ?? 'Off'} onchange={(v) => saveSettings({ avatarAutoCleanup: v })} />
 					<LegacyImport />
 					<SettingsGroup title={m.view_settings_advanced_advanced_launch_commands_header()}>
-						<SettingsItem label={m.view_settings_advanced_advanced_launch_commands_show_confirmation_on_switch_avatar_enable()} description={m.view_settings_advanced_advanced_launch_commands_show_confirmation_on_switch_avatar_tooltip()} toggle>
-							<Switch checked={switchAvatarConfirm} aria-label={m.view_settings_advanced_advanced_launch_commands_show_confirmation_on_switch_avatar_enable()} onCheckedChange={(v) => { switchAvatarConfirm = v; storeSetting(SWITCH_AVATAR_CONFIRM_KEY, v); }} />
-						</SettingsItem>
+						<SettingsSwitch label={m.view_settings_advanced_advanced_launch_commands_show_confirmation_on_switch_avatar_enable()} description={m.view_settings_advanced_advanced_launch_commands_show_confirmation_on_switch_avatar_tooltip()} checked={switchAvatarConfirm} onchange={(v) => { switchAvatarConfirm = v; storeSetting(SWITCH_AVATAR_CONFIRM_KEY, v); }} />
 						<div class="flex flex-wrap gap-2 px-1">
 							<Button size="sm" variant="outline" href="https://github.com/vrcx-team/VRCX/wiki/Launch-parameters-&-VRCX.json" target="_blank" rel="noopener noreferrer">{m.view_settings_advanced_advanced_launch_commands_docs()}</Button>
 							<Button size="sm" variant="outline" href="https://github.com/Myrkie/open-in-vrcx" target="_blank" rel="noopener noreferrer">{m.view_settings_advanced_advanced_launch_commands_website_userscript()}</Button>
