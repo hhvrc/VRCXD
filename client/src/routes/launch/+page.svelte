@@ -30,7 +30,7 @@
 	async function selectAvatar(account: string, avatarId: string) {
 		try {
 			await api.post(accountPath(account, `/avatars/${encodeURIComponent(avatarId)}/select`), {});
-			toast.success('Avatar changed via launch command');
+			toast.success(m.message_launch_avatar_changed());
 		} catch (err) {
 			toastError(err);
 		}

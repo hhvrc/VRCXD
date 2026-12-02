@@ -155,7 +155,7 @@
 		</div>
 
 		{#if !account}
-			<p class="mt-2 ml-2 text-xs text-muted-foreground">Log in to VRChat first.</p>
+			<p class="mt-2 ml-2 text-xs text-muted-foreground">{m.view_tools_login()}</p>
 		{:else}
 			<div class="my-2 flex shrink-0 items-center justify-end gap-2">
 				<div class="relative w-[200px]">

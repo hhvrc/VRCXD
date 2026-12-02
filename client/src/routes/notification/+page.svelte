@@ -330,12 +330,12 @@
 	<div class="flex items-center justify-end gap-2">
 		{#if row.senderUserId !== account && !isExpired(row)}
 			<span class="inline-flex items-center gap-2">
-				{#if row.type === 'friendRequest'}{@render iconButton('Accept', () => accept(row), Check)}{/if}
-				{#if row.type === 'invite'}{@render iconButton('Decline with message', () => (inviteTarget = row.id), MessageCircle)}{/if}
+				{#if row.type === 'friendRequest'}{@render iconButton(m.view_notification_actions_accept(), () => accept(row), Check)}{/if}
+				{#if row.type === 'invite'}{@render iconButton(m.view_notification_actions_decline_with_message(), () => (inviteTarget = row.id), MessageCircle)}{/if}
 				{#if row.type === 'requestInvite'}
 					<span class="inline-flex items-center">
-						{#if canSendInvite}{@render iconButton('Invite', () => acceptRequestInvite(row), Check)}{/if}
-						{@render iconButton('Decline with message', () => (requestTarget = row.id), MessageCircle)}
+						{#if canSendInvite}{@render iconButton(m.view_notification_actions_invite(), () => acceptRequestInvite(row), Check)}{/if}
+						{@render iconButton(m.view_notification_actions_decline_with_message(), () => (requestTarget = row.id), MessageCircle)}
 					</span>
 				{/if}
 				{#each row.responses ?? [] as response (`${response.text}:${response.type}`)}
@@ -346,22 +346,22 @@
 					)}
 				{/each}
 				{#if showDecline}
-					{@render iconButton('Decline', () => (shiftKey.held ? hide(row) : (confirming = { get description() { return m.confirm_decline_type({ type: row.type }); }, run: () => hide(row) })), X, shiftKey.held)}
+					{@render iconButton(m.view_notification_actions_decline(), () => (shiftKey.held ? hide(row) : (confirming = { get description() { return m.confirm_decline_type({ type: row.type }); }, run: () => hide(row) })), X, shiftKey.held)}
 				{/if}
 				{#if row.type === 'group.queueReady'}
-					{@render iconButton('Delete log', () => (shiftKey.held ? removeLog(row) : (confirming = { get description() { return m.confirm_delete_type({ type: row.type }); }, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
+					{@render iconButton(m.view_notification_actions_delete_log(), () => (shiftKey.held ? removeLog(row) : (confirming = { get description() { return m.confirm_delete_type({ type: row.type }); }, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
 				{/if}
 			</span>
 		{/if}
 		{#if canOpenModeration(row)}{@render iconButton(m.view_notification_actions_open_moderation(), () => showGroupMemberModeration(notificationGroupId(row), '', 'join'), ShieldUser)}{/if}
 		{#if row.type !== 'friendRequest' && row.type !== 'ignoredFriendRequest'}
-			{@render iconButton('Delete log', () => (shiftKey.held ? removeLog(row) : (confirming = { get description() { return m.confirm_delete_type({ type: row.type }); }, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
+			{@render iconButton(m.view_notification_actions_delete_log(), () => (shiftKey.held ? removeLog(row) : (confirming = { get description() { return m.confirm_delete_type({ type: row.type }); }, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
 		{/if}
 	</div>
 {/snippet}
 
 <svelte:head>
-	<title>Notifications · VRCXD</title>
+	<title>{m.side_panel_notifications()} · VRCXD</title>
 </svelte:head>
 
 <Tooltip.Provider>

@@ -431,7 +431,7 @@
 </script>
 
 {#if !vrchatAuth.ownerUserId}
-	<p class="p-1.5 text-sm text-muted-foreground">Log in to VRChat to look up a user.</p>
+	<p class="p-1.5 text-sm text-muted-foreground">{m.dialog_user_login()}</p>
 {:else if !userId}
 	<p class="p-1.5 text-sm text-muted-foreground">No user selected: open one from the friend list, player list or search.</p>
 {:else if loadError && !user}
@@ -804,6 +804,6 @@
 	<ModerationReportDialog bind:target={reporting} />
 	<InviteGroupDialog bind:userId={invitingToGroup} userName={user?.displayName} />
 	<ModerateGroupDialog bind:userId={moderatingInGroup} userName={user?.displayName} />
-	<BoopDialog bind:open={boopOpen} name={user.displayName} onsend={(emoji) => actions.act(() => sendBoop(userId, emoji), 'Boop sent')} />
+	<BoopDialog bind:open={boopOpen} name={user.displayName} onsend={(emoji) => actions.act(() => sendBoop(userId, emoji), m.message_boop_sent())} />
 
 {/if}

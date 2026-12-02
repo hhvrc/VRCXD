@@ -281,9 +281,9 @@
 
 	function renameRemote(slot: Slot) {
 		renaming = {
-			title: 'Change Favorite Group Name',
+			title: m.prompt_change_favorite_group_name_header(),
 			value: slot.displayName,
-			save: (name) => act(() => api.put(`${base}/groups/${slot.type}/${slot.name}`, { displayName: name }), 'Group name changed')
+			save: (name) => act(() => api.put(`${base}/groups/${slot.type}/${slot.name}`, { displayName: name }), m.prompt_change_favorite_group_name_message_success())
 		};
 	}
 
@@ -296,11 +296,11 @@
 
 	function renameLocal(name: string) {
 		renaming = {
-			title: 'Rename Local Favorite Group',
+			title: m.prompt_local_favorite_group_rename_header(),
 			value: name,
 			save: (next) => {
 				if (selected?.kind === 'local' && selected.key === name) selected = { kind: 'local', key: next };
-				return act(() => api.put(`${base}/local/groups`, { type: TYPE_ENUM[type], name, newName: next }), 'Group name changed');
+				return act(() => api.put(`${base}/local/groups`, { type: TYPE_ENUM[type], name, newName: next }), m.prompt_change_favorite_group_name_message_success());
 			}
 		};
 	}
@@ -576,7 +576,7 @@
 	{#if type === 'avatar' && f && (card.local || card.history || (!f.missing && f.releaseStatus !== 'private'))}
 		<M.Item
 			disabled={card.history?.isCurrent || (!!sidebarData.me?.currentAvatar && sidebarData.me.currentAvatar === card.id)}
-			onclick={() => (confirming = { get description() { return m.confirm_select_avatar(); }, run: () => act(() => api.post(accountPath(account, `/avatars/${encodeURIComponent(card.id)}/select`), {}), 'Avatar changed') })}
+			onclick={() => (confirming = { get description() { return m.confirm_select_avatar(); }, run: () => act(() => api.post(accountPath(account, `/avatars/${encodeURIComponent(card.id)}/select`), {}), m.message_avatar_selected()) })}
 			>{m.view_favorite_select_avatar_tooltip()}</M.Item
 		>
 	{/if}
@@ -587,7 +587,7 @@
 			editOpen = true;
 		}}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
 	>
-	{#if !card.history}<M.Item variant="destructive" onclick={() => removeOne(card)}>{card.local ? 'Delete' : 'Unfavorite'}</M.Item>{/if}
+	{#if !card.history}<M.Item variant="destructive" onclick={() => removeOne(card)}>{card.local ? m.view_favorite_delete_tooltip() : m.view_favorite_unfavorite_tooltip()}</M.Item>{/if}
 {/snippet}
 
 {#snippet cardView(card: Card)}
@@ -604,7 +604,7 @@
 						editOpen = true;
 					}}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
 				>
-				<M.Item variant="destructive" onSelect={() => removeOne(card)}>{card.local ? 'Delete' : 'Unfavorite'}</M.Item>
+				<M.Item variant="destructive" onSelect={() => removeOne(card)}>{card.local ? m.view_favorite_delete_tooltip() : m.view_favorite_unfavorite_tooltip()}</M.Item>
 			{/snippet}
 		</UserContextMenu>
 	{:else}
@@ -907,5 +907,5 @@
 <ActionDialogs bind:confirming />
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.name} onsend={(emoji) => friendAction(() => sendBoop(target.id, emoji), 'Boop sent')} />
+	<BoopDialog bind:open={boopOpen} name={target.name} onsend={(emoji) => friendAction(() => sendBoop(target.id, emoji), m.message_boop_sent())} />
 {/if}

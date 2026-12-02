@@ -128,7 +128,7 @@
 		<Dialog.Footer>
 			<Button
 				disabled={loading || !userIds.length || !groupIds[0]}
-				onclick={() => (confirming = { command: 'Invite', get title() { return m.dialog_invite_message_confirm(); }, get description() { return m.confirm_invite_group(); }, run: invite })}
+				onclick={() => (confirming = { command: m.dialog_invite_invite(), get title() { return m.dialog_invite_message_confirm(); }, get description() { return m.confirm_invite_group(); }, run: invite })}
 			>
 				{m.dialog_invite_invite()}
 			</Button>

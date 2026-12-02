@@ -105,4 +105,4 @@
 	</ContextMenu.Content>
 </ContextMenu.Root>
 
-<BoopDialog bind:open={boopOpen} name={name || userId} onsend={(emoji) => run(() => sendBoop(userId, emoji), 'Boop sent')} />
+<BoopDialog bind:open={boopOpen} name={name || userId} onsend={(emoji) => run(() => sendBoop(userId, emoji), m.message_boop_sent())} />

@@ -300,7 +300,7 @@
 
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.displayName} onsend={(emoji) => act(() => sendBoop(target.userId, emoji), 'Boop sent')} />
+	<BoopDialog bind:open={boopOpen} name={target.displayName} onsend={(emoji) => act(() => sendBoop(target.userId, emoji), m.message_boop_sent())} />
 {/if}
 
 <BackToTop target={scroller} />

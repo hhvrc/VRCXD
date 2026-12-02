@@ -75,7 +75,7 @@
 			return;
 		}
 		if (!vrchatAuth.ownerUserId) {
-			notice = 'Log in to VRChat first.';
+			notice = m.view_tools_login();
 			return;
 		}
 		if (tool.kind === 'agent') {

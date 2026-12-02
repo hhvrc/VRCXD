@@ -111,7 +111,7 @@
 
 	onMount(async () => {
 		if (!vrchatAuth.ownerUserId) {
-			message = 'Log in to VRChat first.';
+			message = m.view_tools_login();
 			return;
 		}
 		try {

@@ -113,7 +113,7 @@
 
 	function remove(image: Image) {
 		confirming = {
-			command: 'Delete Image',
+			command: m.dialog_avatar_info_gallery_delete(),
 			run: async () => {
 				confirming = undefined;
 				loading = true;

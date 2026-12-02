@@ -333,12 +333,12 @@
 								<DropdownMenu.Item onSelect={() => (previousOpen = true)}><LineChart class="size-4" /> {m.dialog_world_actions_show_previous_instances()}</DropdownMenu.Item>
 								<DropdownMenu.Separator />
 								{#if isHome}
-									<DropdownMenu.Item onSelect={() => (actions.confirming = { command: 'Reset Home', run: () => actions.act(() => api.delete(accountPath(owner, '/home')), 'Home reset') })}><Wand2 class="size-4" /> {m.dialog_world_actions_reset_home()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => (actions.confirming = { command: m.dialog_world_actions_reset_home(), run: () => actions.act(() => api.delete(accountPath(owner, '/home')), 'Home reset') })}><Wand2 class="size-4" /> {m.dialog_world_actions_reset_home()}</DropdownMenu.Item>
 								{:else}
-									<DropdownMenu.Item onSelect={() => (actions.confirming = { command: 'Make Home', run: () => actions.act(() => api.put(accountPath(owner, `/home/${encodeURIComponent(worldId)}`)), 'Home updated') })}><Home class="size-4" /> {m.dialog_world_actions_make_home()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => (actions.confirming = { command: m.dialog_world_actions_make_home(), run: () => actions.act(() => api.put(accountPath(owner, `/home/${encodeURIComponent(worldId)}`)), 'Home updated') })}><Home class="size-4" /> {m.dialog_world_actions_make_home()}</DropdownMenu.Item>
 								{/if}
 								{#if !isAuthor}
-									<DropdownMenu.Item disabled={!hasPersistData} onSelect={() => (actions.confirming = { command: 'Delete Persistent Data', run: () => actions.act(() => api.delete(`${base}/persist`), 'Persistent data deleted') })}><Upload class="size-4" /> {m.dialog_world_actions_delete_persistent_data()}</DropdownMenu.Item>
+									<DropdownMenu.Item disabled={!hasPersistData} onSelect={() => (actions.confirming = { command: m.dialog_world_actions_delete_persistent_data(), run: () => actions.act(() => api.delete(`${base}/persist`), 'Persistent data deleted') })}><Upload class="size-4" /> {m.dialog_world_actions_delete_persistent_data()}</DropdownMenu.Item>
 								{:else}
 									<DropdownMenu.Item onSelect={() => promptSave('Rename World', 'Enter world name', 'Valid name is required', 'name', world?.name ?? '', 'World renamed')}><Pencil class="size-4" /> {m.dialog_world_actions_rename()}</DropdownMenu.Item>
 									<DropdownMenu.Item onSelect={() => promptSave('Change Description', 'Enter world description', 'Valid description is required', 'description', world?.description ?? '', 'World description changed', { multiline: true })}><Pencil class="size-4" /> {m.dialog_world_actions_change_description()}</DropdownMenu.Item>
@@ -353,16 +353,16 @@
 									{/if}
 									<DropdownMenu.Separator />
 									{#if isPublished}
-										<DropdownMenu.Item onSelect={() => (actions.confirming = { command: 'Unpublish', run: () => actions.act(() => api.delete(`${base}/publish`), 'World unpublished') })}><Eye class="size-4" /> {m.dialog_world_actions_unpublish()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => (actions.confirming = { command: m.dialog_world_actions_unpublish(), run: () => actions.act(() => api.delete(`${base}/publish`), 'World unpublished') })}><Eye class="size-4" /> {m.dialog_world_actions_unpublish()}</DropdownMenu.Item>
 									{:else}
-										<DropdownMenu.Item onSelect={() => (actions.confirming = { command: 'Publish To Labs', run: () => actions.act(() => api.put(`${base}/publish`), 'World published') })}><Eye class="size-4" /> {m.dialog_world_actions_publish_to_labs()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => (actions.confirming = { command: m.dialog_world_actions_publish_to_labs(), run: () => actions.act(() => api.put(`${base}/publish`), 'World published') })}><Eye class="size-4" /> {m.dialog_world_actions_publish_to_labs()}</DropdownMenu.Item>
 									{/if}
-									<DropdownMenu.Item disabled={!hasPersistData} onSelect={() => (actions.confirming = { command: 'Delete Persistent Data', run: () => actions.act(() => api.delete(`${base}/persist`), 'Persistent data deleted') })}><Upload class="size-4" /> {m.dialog_world_actions_delete_persistent_data()}</DropdownMenu.Item>
+									<DropdownMenu.Item disabled={!hasPersistData} onSelect={() => (actions.confirming = { command: m.dialog_world_actions_delete_persistent_data(), run: () => actions.act(() => api.delete(`${base}/persist`), 'Persistent data deleted') })}><Upload class="size-4" /> {m.dialog_world_actions_delete_persistent_data()}</DropdownMenu.Item>
 									<DropdownMenu.Item
 										variant="destructive"
 										onSelect={() =>
 											(actions.confirming = {
-												command: 'Delete',
+												command: m.dialog_world_actions_delete(),
 												run: async () => {
 													await actions.act(() => api.delete(base), 'World deleted', false);
 													if (!actions.error) userDialog.back();

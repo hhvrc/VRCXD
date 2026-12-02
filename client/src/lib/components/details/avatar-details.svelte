@@ -318,7 +318,7 @@
 										variant="destructive"
 										onSelect={() =>
 											(actions.confirming = {
-												command: 'Delete',
+												command: m.dialog_avatar_actions_delete(),
 												run: async () => {
 													await actions.act(() => api.delete(base), 'Avatar deleted', false);
 													if (!actions.error) userDialog.back();

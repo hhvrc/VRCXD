@@ -387,7 +387,7 @@
 			{/if}
 			<form class="flex flex-col gap-4" onsubmit={submitLogin}>
 				<Dialog.Header>
-					<Dialog.Title>Log in to VRChat</Dialog.Title>
+					<Dialog.Title>{m.view_login_vrchat_title()}</Dialog.Title>
 					<Dialog.Description>
 						The server keeps its own VRChat login to sync friends, notifications and presence.
 					</Dialog.Description>

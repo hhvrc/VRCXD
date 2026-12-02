@@ -52,7 +52,7 @@
 	const canSubmit = (g: GroupGallery) => canManageGallery(g) || hasAnyRole(g.roleIdsToSubmit);
 	const canDeleteImage = (g: GroupGallery, image: GalleryImage) => canManageGallery(g) || image.submittedByUserId === owner;
 	const statusClass = (g: GroupGallery) => (!g.membersOnly ? 'blue' : !g.roleIdsToView ? 'green' : 'red');
-	const statusText = (g: GroupGallery) => (!g.membersOnly ? 'Visible to everyone' : !g.roleIdsToView ? 'Visible to group members' : 'Visible to specific roles');
+	const statusText = (g: GroupGallery) => (!g.membersOnly ? m.dialog_group_gallery_visibility_public() : !g.roleIdsToView ? m.dialog_group_gallery_visibility_members() : m.dialog_group_gallery_visibility_roles());
 
 	/** getGroupGalleries: every gallery, 100 images a page, up to 50 pages each. */
 	export async function reload() {
