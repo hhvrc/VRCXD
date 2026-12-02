@@ -1,5 +1,3 @@
-using VRCX.Common.VrcxDb;
-
 namespace VRCX.API.Models.Response;
 
 public sealed class MemoResponse

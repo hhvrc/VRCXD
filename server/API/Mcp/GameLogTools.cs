@@ -4,7 +4,6 @@ using ModelContextProtocol.Server;
 using VRCX.Common.Features.Activity;
 using VRCX.Common.Features.Locations;
 using VRCX.Common.Features.GameLog;
-using VRCX.Common.VrcxDb;
 
 namespace VRCX.API.Mcp;
 

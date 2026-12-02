@@ -5,7 +5,6 @@ using VRCX.Common.Features.Activity;
 using VRCX.Common.Features.Locations;
 using VRCX.Common.Features.Charts;
 using VRCX.Common.Features.Feed;
-using VRCX.Common.VrcxDb;
 
 namespace VRCX.API.Mcp;
 
