@@ -1,15 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
-// The fake VRChat behind the shared host is one mutable route table, so these run one at a time.
+// The API token, the health check, logging in and out, and the problems the API answers with.
 public sealed class AccountsTests
 {
-    [ClassDataSource<IsolatedHost>(Shared = SharedType.None)]
-    public required IsolatedHost Factory { get; init; }
-
     private const string Me = """
         {"id":"usr_me","displayName":"Me","username":"me","status":"active","tags":["system_trust_trusted"],
          "onlineFriends":["usr_a"],"activeFriends":[],"friendGroupNames":["group_0"],"homeLocation":"wrld_home"}
@@ -18,7 +16,8 @@ public sealed class AccountsTests
     [Test]
     public async Task Without_the_api_token_everything_is_401()
     {
-        using var client = Factory.CreateClient();
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = app.CreateClient(authenticated: false);
         var response = await client.GetAsync("/1/accounts");
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         await Assert.That(response.Content.Headers.ContentType?.MediaType).IsEqualTo("application/problem+json");
@@ -27,7 +26,8 @@ public sealed class AccountsTests
     [Test]
     public async Task Health_reports_the_database()
     {
-        using var client = Factory.CreateClient();
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = app.CreateClient(authenticated: false);
         var response = await client.GetAsync("/1/health");
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -37,7 +37,8 @@ public sealed class AccountsTests
     [Test]
     public async Task Login_then_friends_then_logout()
     {
-        Factory.Vrchat
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat
             .Json("auth/user", Me)
             .Json("auth/user/friends?offline=false&n=100&offset=0", """[{"id":"usr_a","displayName":"Alice","location":"wrld_x:1~region(eu)","tags":["system_trust_veteran"]}]""")
             .Json("auth/user/friends?offline=true&n=100&offset=0", """[{"id":"usr_b","displayName":"Bob","location":"offline","tags":[]}]""")
@@ -49,7 +50,7 @@ public sealed class AccountsTests
             .Json("auth/user/notifications?n=100&offset=0", "[]")
             .Json("notifications?n=100&offset=0", "[]")
             .Json("logout", "{}");
-        using var client = Factory.CreateAuthenticatedClient();
+        using var client = app.CreateClient();
 
         var login = await client.PostAsJsonAsync("/1/accounts/login", new { username = "me", password = "pw" });
         await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
@@ -89,8 +90,9 @@ public sealed class AccountsTests
     [Test]
     public async Task Bad_credentials_are_a_401_problem()
     {
-        Factory.Vrchat.Status("auth/user", HttpStatusCode.Unauthorized, """{"error":{"message":"Invalid Username/Email or Password","status_code":401}}""");
-        using var client = Factory.CreateAuthenticatedClient();
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Status("auth/user", HttpStatusCode.Unauthorized, """{"error":{"message":"Invalid Username/Email or Password","status_code":401}}""");
+        using var client = app.CreateClient();
 
         var login = await client.PostAsJsonAsync("/1/accounts/login", new { username = "me", password = "nope" });
 
@@ -102,7 +104,8 @@ public sealed class AccountsTests
     [Test]
     public async Task Validation_errors_are_problem_details()
     {
-        using var client = Factory.CreateAuthenticatedClient();
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = app.CreateClient();
         var login = await client.PostAsJsonAsync("/1/accounts/login", new { username = "", password = "" });
         await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         var problem = await login.Content.ReadFromJsonAsync<JsonElement>();
@@ -112,7 +115,8 @@ public sealed class AccountsTests
     [Test]
     public async Task Unknown_user_is_404_and_refresh_needs_an_account()
     {
-        using var client = Factory.CreateAuthenticatedClient();
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = app.CreateClient();
         var missing = await client.GetAsync("/1/users/usr_nobody");
         await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         var problem = await missing.Content.ReadFromJsonAsync<JsonElement>();

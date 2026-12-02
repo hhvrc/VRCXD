@@ -4,6 +4,7 @@ using System.Text.Json;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using VRCX.Common.Live;
+using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -11,17 +12,15 @@ namespace VRCX.API.IntegrationTests.Tests;
 // and the rows it left behind visible over REST.
 public sealed class LiveSocketTests
 {
-    [ClassDataSource<IsolatedHost>(Shared = SharedType.None)]
-    public required IsolatedHost Factory { get; init; }
-
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
     [Test]
     public async Task Without_a_token_the_upgrade_is_refused()
     {
-        var client = Factory.Server.CreateWebSocketClient();
+        await using var app = await VrcxScenario.StartAsync();
+        var client = app.Server.CreateWebSocketClient();
         var ex = await Assert.ThrowsAsync<Exception>(async () =>
-            await client.ConnectAsync(new Uri(Factory.Server.BaseAddress, "/1/ws"), CancellationToken.None));
+            await client.ConnectAsync(new Uri(app.Server.BaseAddress, "/1/ws"), CancellationToken.None));
         await Assert.That(ex).IsNotNull();
     }
 
@@ -30,11 +29,12 @@ public sealed class LiveSocketTests
     [Test]
     public async Task The_hello_says_how_long_the_server_process_has_run()
     {
+        await using var app = await VrcxScenario.StartAsync();
         var started = System.Diagnostics.Process.GetCurrentProcess().StartTime;
-        using var first = await ConnectAsync();
+        using var first = await ConnectAsync(app);
         var before = (await ReceiveAsync(first)).Hello.UptimeMs;
         await Task.Delay(50);
-        using var second = await ConnectAsync();
+        using var second = await ConnectAsync(app);
         var after = (await ReceiveAsync(second)).Hello.UptimeMs;
 
         await Assert.That(before).IsGreaterThan(0ul);
@@ -45,7 +45,8 @@ public sealed class LiveSocketTests
     [Test]
     public async Task Game_log_batch_becomes_visits_and_a_live_event()
     {
-        using var socket = await ConnectAsync();
+        await using var app = await VrcxScenario.StartAsync();
+        using var socket = await ConnectAsync(app);
         var hello = await ReceiveAsync(socket);
         await Assert.That(hello.MessageCase).IsEqualTo(ServerMessage.MessageOneofCase.Hello);
         await Assert.That(hello.Hello.ProtocolVersion).IsEqualTo(1u);
@@ -94,7 +95,7 @@ public sealed class LiveSocketTests
         await Assert.That(visits.Select(v => v.UserId)).IsEquivalentTo(new[] { "usr_pc", "usr_guest" });
         await Assert.That(visits.All(v => v.Joined && v.Source == "game_log")).IsTrue();
 
-        using var http = Factory.CreateAuthenticatedClient();
+        using var http = app.CreateClient();
         var instance = await http.GetFromJsonAsync<JsonElement>("/1/instances/wrld_log:777~private(usr_pc)~region(eu)");
         await Assert.That(instance.GetProperty("worldName").GetString()).IsEqualTo("Log World");
         await Assert.That(instance.GetProperty("present").EnumerateArray().Select(p => p.GetProperty("userId").GetString()!)).IsEquivalentTo(new[] { "usr_pc", "usr_guest" });
@@ -119,14 +120,15 @@ public sealed class LiveSocketTests
     [Test]
     public async Task Ping_is_answered_and_a_login_is_announced()
     {
-        using var socket = await ConnectAsync();
+        await using var app = await VrcxScenario.StartAsync();
+        using var socket = await ConnectAsync(app);
         await ReceiveAsync(socket); // hello
         await SendAsync(socket, new ClientMessage { Ping = new Ping() });
         var pong = await ReceiveAsync(socket);
         await Assert.That(pong.MessageCase).IsEqualTo(ServerMessage.MessageOneofCase.Pong);
 
-        Factory.Vrchat.Json("auth/user", """{"id":"usr_live","displayName":"Live","tags":[]}""");
-        using var http = Factory.CreateAuthenticatedClient();
+        app.Vrchat.Json("auth/user", """{"id":"usr_live","displayName":"Live","tags":[]}""");
+        using var http = app.CreateClient();
         var login = await http.PostAsJsonAsync("/1/accounts/login", new { username = "live", password = "pw" });
         await Assert.That(login.IsSuccessStatusCode).IsTrue();
 
@@ -136,11 +138,11 @@ public sealed class LiveSocketTests
         await Assert.That((message.Event.Account.AccountId, message.Event.Account.SessionValid)).IsEqualTo(("usr_live", true));
     }
 
-    private async Task<WebSocket> ConnectAsync()
+    private static async Task<WebSocket> ConnectAsync(VrcxScenario app)
     {
-        var client = Factory.Server.CreateWebSocketClient();
-        client.ConfigureRequest = request => request.Headers[Common.Constants.AuthConstants.ApiTokenHeaderName] = IsolatedHost.ApiToken;
-        return await client.ConnectAsync(new Uri(Factory.Server.BaseAddress, "/1/ws"), CancellationToken.None);
+        var client = app.Server.CreateWebSocketClient();
+        client.ConfigureRequest = request => request.Headers[Common.Constants.AuthConstants.ApiTokenHeaderName] = VrcxScenario.ApiToken;
+        return await client.ConnectAsync(new Uri(app.Server.BaseAddress, "/1/ws"), CancellationToken.None);
     }
 
     private static async Task SendAsync(WebSocket socket, ClientMessage message) =>

@@ -2,8 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using VRCX.Common.VrcxDb;
+using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -16,12 +16,9 @@ public sealed class PreviousInstanceTests
     private const string Location = WorldId + ":12345~hidden(usr_previous_friend)~region(eu)";
     private static readonly DateTimeOffset Start = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
 
-    [ClassDataSource<IsolatedHost>(Shared = SharedType.None)]
-    public required IsolatedHost Factory { get; init; }
-
-    private async Task SeedAsync()
+    private static async Task SeedAsync(VrcxScenario app)
     {
-        await using var db = await Factory.Services.GetRequiredService<IDbContextFactory<VrcxContext>>().CreateDbContextAsync();
+        await using var db = app.CreateDbContext();
         if (await db.Instances.AnyAsync(i => i.Location == Location)) return;
         db.Users.Add(new User { Id = Account, DisplayName = "Me", FirstSeenAt = Start });
         db.Users.Add(new User { Id = Friend, DisplayName = "Friend", FirstSeenAt = Start });
@@ -40,8 +37,9 @@ public sealed class PreviousInstanceTests
     [Test]
     public async Task A_world_lists_the_accounts_instance_once_with_repeats_not_counted()
     {
-        await SeedAsync();
-        using var client = Factory.CreateAuthenticatedClient();
+        await using var app = await VrcxScenario.StartAsync();
+        await SeedAsync(app);
+        using var client = app.CreateClient();
 
         var rows = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/previous-instances?worldId={WorldId}");
 
@@ -53,8 +51,9 @@ public sealed class PreviousInstanceTests
     [Test]
     public async Task A_user_lists_their_own_stays()
     {
-        await SeedAsync();
-        using var client = Factory.CreateAuthenticatedClient();
+        await using var app = await VrcxScenario.StartAsync();
+        await SeedAsync(app);
+        using var client = app.CreateClient();
 
         var rows = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/previous-instances?userId={Friend}");
 
@@ -65,10 +64,11 @@ public sealed class PreviousInstanceTests
     [Test, Regressions.Pr(1305)]
     public async Task Pr_1305_a_user_in_a_24_7_instance_gets_one_row_per_session()
     {
-        await SeedAsync();
+        await using var app = await VrcxScenario.StartAsync();
+        await SeedAsync(app);
         const string Regular = "usr_previous_regular";
         const string Lounge = WorldId + ":247~region(eu)";
-        await using (var db = await Factory.Services.GetRequiredService<IDbContextFactory<VrcxContext>>().CreateDbContextAsync())
+        await using (var db = app.CreateDbContext())
         {
             if (!await db.Users.AnyAsync(u => u.Id == Regular))
             {
@@ -82,7 +82,7 @@ public sealed class PreviousInstanceTests
                 await db.SaveChangesAsync();
             }
         }
-        using var client = Factory.CreateAuthenticatedClient();
+        using var client = app.CreateClient();
 
         var rows = (await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/previous-instances?userId={Regular}")).EnumerateArray().ToList();
 
@@ -96,8 +96,9 @@ public sealed class PreviousInstanceTests
     [Test]
     public async Task Players_total_their_stays_and_an_open_stay_adds_no_time()
     {
-        await SeedAsync();
-        using var client = Factory.CreateAuthenticatedClient();
+        await using var app = await VrcxScenario.StartAsync();
+        await SeedAsync(app);
+        using var client = app.CreateClient();
 
         var response = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/previous-instances/players?location={Uri.EscapeDataString(Location)}");
 
@@ -110,8 +111,9 @@ public sealed class PreviousInstanceTests
     [Test]
     public async Task No_filter_gives_nothing()
     {
-        await SeedAsync();
-        using var client = Factory.CreateAuthenticatedClient();
+        await using var app = await VrcxScenario.StartAsync();
+        await SeedAsync(app);
+        using var client = app.CreateClient();
 
         var response = await client.GetAsync($"/1/accounts/{Account}/previous-instances");
 
