@@ -13,8 +13,9 @@ namespace VRCX.Common.Live.Topics;
 /// subscriber's snapshot is the feed's rows, which the deltas after it are the change from.
 /// </para>
 /// <para>
-/// The friends topic (Features/Friends/FriendsTopic) was written before this and does the same by
-/// hand, with one more thing: a change to a user reaches every account that has them as a friend.
+/// A change can also be to something several accounts' rows show. When it is what the rows are
+/// keyed by (a user who is a friend of several accounts), <see cref="ChangedAnywhere"/> wakes only
+/// the feeds that sent such a row; when it is not, <see cref="ChangedWhere"/> has every feed look.
 /// </para>
 /// </summary>
 public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where TRow : class, IMessage<TRow>
@@ -67,7 +68,11 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
             try
             {
                 if (feed.Broken) throw new InvalidOperationException($"The {Name} feed failed while subscribing");
-                feed.Rows ??= (await ReadAsync(accountId, null, ct)).ToDictionary(KeyOf, StringComparer.Ordinal);
+                if (feed.Rows is null)
+                {
+                    feed.Rows = (await ReadAsync(accountId, null, ct)).ToDictionary(KeyOf, StringComparer.Ordinal);
+                    lock (_gate) feed.Keys = feed.Rows.Keys.ToHashSet(StringComparer.Ordinal);
+                }
                 // Under the gate, and the sink joins only now: no delta can reach it before its
                 // snapshot, and every delta after it is the change from these rows.
                 sink.Snapshot(ToSnapshot(feed.Rows.Values.Select(r => r.Clone()).ToList()));
@@ -95,7 +100,33 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
         if (keys is { Count: 0 }) return;
         Feed? feed;
         lock (_gate) feed = _feeds.GetValueOrDefault(accountId);
-        if (feed is null) return;
+        if (feed is not null) Mark(feed, keys);
+    }
+
+    /// <summary>
+    /// Rows with these keys changed (committed) in whichever accounts have them: each account that
+    /// sent one of them reads its own again. An account with none of them is not woken at all, so a
+    /// change costs the accounts it shows in and no others.
+    /// </summary>
+    protected void ChangedAnywhere(IReadOnlyCollection<string> keys)
+    {
+        if (keys.Count == 0) return;
+        List<(Feed, List<string>?)> marks = [];
+        lock (_gate)
+        {
+            foreach (var feed in _feeds.Values)
+            {
+                // Still reading its first rows: whatever changed may be in them or not, so all are read again after.
+                if (feed.Keys is null) marks.Add((feed, null));
+                else if (keys.Where(feed.Keys.Contains).ToList() is { Count: > 0 } own) marks.Add((feed, own));
+            }
+        }
+        foreach (var (feed, own) in marks) Mark(feed, own);
+    }
+
+    /// <summary>Adds to what the feed's next delta reads again (everything when <paramref name="keys"/> is null), starting its window if none runs.</summary>
+    private void Mark(Feed feed, IReadOnlyCollection<string>? keys)
+    {
         lock (feed.Marks)
         {
             if (keys is null) feed.All = true;
@@ -182,7 +213,12 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
             if (upserts.Count == 0 && removed.Count == 0) return;
 
             List<ITopicSink> sinks;
-            lock (_gate) sinks = [.. feed.Sinks];
+            lock (_gate)
+            {
+                foreach (var row in upserts) feed.Keys?.Add(KeyOf(row));
+                foreach (var key in removed) feed.Keys?.Remove(key);
+                sinks = [.. feed.Sinks];
+            }
             var delta = ToDelta(upserts, removed);
             foreach (var sink in sinks) sink.Delta(delta.Clone());
         }
@@ -226,6 +262,8 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
         public SemaphoreSlim Gate { get; } = new(1, 1);
         /// <summary>Under Gate. Null until first read.</summary>
         public Dictionary<string, TRow>? Rows { get; set; }
+        /// <summary>Under the topic's lock: the keys of Rows, for matching a change to the accounts that show it. Null until first read.</summary>
+        public HashSet<string>? Keys { get; set; }
         /// <summary>Under the topic's lock.</summary>
         public List<ITopicSink> Sinks { get; } = [];
         /// <summary>Under the topic's lock: subscriptions waiting for their snapshot.</summary>
