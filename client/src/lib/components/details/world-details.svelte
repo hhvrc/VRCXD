@@ -1,4 +1,5 @@
 <script lang="ts">
+	import LoadFallback from '#lib/components/details/load-fallback.svelte';
 	import { openItem } from '#lib/helpers/open-item.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
@@ -10,7 +11,6 @@
 	import { isInstanceCreator } from '#lib/instances/instance-name.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { loadFileAnalysis, type FileAnalysis } from '#lib/content/file-analysis.js';
-	import CopyId from '#lib/components/common/copy-id.svelte';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { onItemChanged } from '#lib/api/live.svelte.js';
 	import PreviousInstancesDialog from '#lib/components/instance/previous-instances-dialog.svelte';
@@ -53,7 +53,6 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { commaNumber, formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { userHref, vrchatUrl } from '#lib/api/links.js';
@@ -284,14 +283,8 @@
 	$effect(() => onItemChanged('world', () => worldId, () => load(worldId)));
 </script>
 
-{#if loadError && !world}
-	<div class="flex flex-col items-start gap-2 p-1.5">
-		<p class="text-sm text-destructive">{loadError}</p>
-		<CopyId id={worldId} />
-		<Button variant="outline" size="sm" disabled={refreshing} onclick={refresh}>{m.dialog_world_actions_refresh()}</Button>
-	</div>
-{:else if !world}
-	<div class="flex h-40 items-center justify-center"><Spinner /></div>
+{#if !world}
+	<LoadFallback error={loadError} id={worldId} {refreshing} label={m.dialog_world_actions_refresh()} onrefresh={refresh} />
 {:else}
 	<div class="flex min-h-0 min-w-0 flex-1 flex-row" data-slot="world-details">
 		<div class={RAIL}>

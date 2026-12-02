@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import LoadFallback from '#lib/components/details/load-fallback.svelte';
 	import BioLink from '#lib/components/common/bio-link.svelte';
 	// The original keeps the last tab across groups (groupDialog.lastActiveTab).
 	let lastActiveTab = 'info';
@@ -9,7 +10,6 @@
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { RAIL, PANEL, HEADER_CARD, NONE, SECTION, SECTION_ROW, TAB_CONTENT, TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER } from '#lib/details.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import CopyId from '#lib/components/common/copy-id.svelte';
 	import { onItemChanged } from '#lib/api/live.svelte.js';
 	import PreviousInstancesDialog from '#lib/components/instance/previous-instances-dialog.svelte';
 	import { untrack } from 'svelte';
@@ -59,7 +59,6 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
@@ -298,14 +297,8 @@
 	$effect(() => onItemChanged('group', () => groupId, () => load(groupId)));
 </script>
 
-{#if loadError && !group}
-	<div class="flex flex-col items-start gap-2 p-1.5">
-		<p class="text-sm text-destructive">{loadError}</p>
-		<CopyId id={groupId} />
-		<Button variant="outline" size="sm" disabled={refreshing} onclick={refresh}>{m.dialog_group_actions_refresh()}</Button>
-	</div>
-{:else if !group}
-	<div class="flex h-40 items-center justify-center"><Spinner /></div>
+{#if !group}
+	<LoadFallback error={loadError} id={groupId} {refreshing} label={m.dialog_group_actions_refresh()} onrefresh={refresh} />
 {:else}
 	<div class="flex min-h-0 min-w-0 flex-1 flex-row" data-slot="group-details">
 		<div class={RAIL}>

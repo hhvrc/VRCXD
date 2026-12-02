@@ -1,4 +1,5 @@
 <script lang="ts">
+	import LoadFallback from '#lib/components/details/load-fallback.svelte';
 	import { openItem } from '#lib/helpers/open-item.svelte.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { SMALL_DIALOG } from '#lib/styles.js';
@@ -12,7 +13,6 @@
 	import IconFrame from '#lib/components/cosmetics/icon-frame.svelte';
 	import NameplateEffect from '#lib/components/cosmetics/nameplate-effect.svelte';
 	import ProfileEffect from '#lib/components/cosmetics/profile-effect.svelte';
-	import CopyId from '#lib/components/common/copy-id.svelte';
 	import { onItemChanged } from '#lib/api/live.svelte.js';
 	import { noteInstance } from '#lib/instances/instance-launch.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
@@ -69,7 +69,6 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { requestInvite, sendBoop, sendInvite as postInvite } from '#lib/people/invites-api.js';
 	import { acceptFriendRequest, cancelFriendRequest, declineFriendRequest, sendFriendRequest, unfriend } from '#lib/people/friends-api.js';
@@ -434,14 +433,8 @@
 	<p class="p-1.5 text-sm text-muted-foreground">{m.dialog_user_login()}</p>
 {:else if !userId}
 	<p class="p-1.5 text-sm text-muted-foreground">No user selected: open one from the friend list, player list or search.</p>
-{:else if loadError && !user}
-	<div class="flex flex-col items-start gap-2 p-1.5">
-		<p class="text-sm text-destructive">{loadError}</p>
-		<CopyId id={userId} />
-		<Button variant="outline" size="sm" disabled={refreshing} onclick={refresh}>{refreshing ? 'Fetching…' : m.common_actions_refresh()}</Button>
-	</div>
 {:else if !user}
-	<div class="flex h-40 items-center justify-center"><Spinner /></div>
+	<LoadFallback error={loadError} id={userId} {refreshing} label={refreshing ? 'Fetching…' : m.common_actions_refresh()} onrefresh={refresh} />
 {:else}
 	<div class="flex min-h-0 min-w-0 flex-1 flex-row" data-slot="user-details" style="--profile-subtext: {theme.subtextColor}; --profile-icon: {theme.iconColor}">
 		<div class="w-77 flex-none overflow-y-auto">

@@ -1,8 +1,8 @@
 <script lang="ts">
+	import LoadFallback from '#lib/components/details/load-fallback.svelte';
 	import { openItem } from '#lib/helpers/open-item.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { loadFileAnalysis, type FileAnalysis } from '#lib/content/file-analysis.js';
-	import CopyId from '#lib/components/common/copy-id.svelte';
 	import { onItemChanged } from '#lib/api/live.svelte.js';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
@@ -38,7 +38,6 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { userHref, vrchatUrl } from '#lib/api/links.js';
@@ -195,14 +194,8 @@
 	{/if}
 {/snippet}
 
-{#if loadError && !avatar}
-	<div class="flex flex-col items-start gap-2 p-1.5">
-		<p class="text-sm text-destructive">{loadError}</p>
-		<CopyId id={avatarId} />
-		<Button variant="outline" size="sm" disabled={refreshing} onclick={refresh}>{m.dialog_avatar_actions_refresh()}</Button>
-	</div>
-{:else if !avatar}
-	<div class="flex h-40 items-center justify-center"><Spinner /></div>
+{#if !avatar}
+	<LoadFallback error={loadError} id={avatarId} {refreshing} label={m.dialog_avatar_actions_refresh()} onrefresh={refresh} />
 {:else}
 	<div class="flex min-h-0 min-w-0 flex-1 flex-row" data-slot="avatar-details">
 		<div class={RAIL}>
