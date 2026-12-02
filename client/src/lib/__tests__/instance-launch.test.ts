@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const get = vi.hoisted(() => vi.fn());
 vi.mock('../api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post: vi.fn() } }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock('svelte-sonner', () => ({ toast }));
 
 import { disabledContent } from '../components/instance/instance-info.svelte';
-import { buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, gameLaunchLink, instanceActionBar, isOpeningInstance, openInGame } from '../instances/instance-launch.svelte.js';
+import { buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, copyNewInstanceUrl, gameLaunchLink, instanceActionBar, isOpeningInstance, openInGame } from '../instances/instance-launch.svelte.js';
 import { desktop, refreshDesktop } from '../agent/desktop.svelte.js';
 import { vrchatAuth } from '../api/vrchat-auth.svelte.js';
 
@@ -199,6 +201,48 @@ describe('gameLaunchLink', () => {
 		get.mockResolvedValue({});
 		await gameLaunchLink('wrld_123:456', '');
 		expect(get).toHaveBeenCalled();
+	});
+});
+
+// The New Instance dialog's Copy (d07ff288 sent it through copyText): the original's copyInstanceUrl
+// looks the short name up again and copies the https launch url, with one toast either way.
+describe('copyNewInstanceUrl', () => {
+	const location = 'wrld_123:456~friends(usr_abc)';
+	const written: string[] = [];
+
+	beforeEach(() => {
+		written.length = 0;
+		toast.success.mockReset();
+		toast.error.mockReset();
+		vi.stubGlobal('navigator', { clipboard: { writeText: async (text: string) => void written.push(text) } });
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	test('copies the launch url with the fetched short name and says so once', async () => {
+		get.mockResolvedValue({ shortName: 'short1' });
+
+		expect(await copyNewInstanceUrl(location)).toEqual({ shortName: 'short1', copied: true });
+
+		expect(get).toHaveBeenCalledWith(expect.stringContaining('/instances/short-name'), { location });
+		expect(written).toEqual([`https://vrchat.com/home/launch?worldId=wrld_123&instanceId=${encodeURIComponent('456~friends(usr_abc)')}&shortName=short1`]);
+		expect(toast.success.mock.calls).toEqual([['Copied successfully!']]);
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	test('a short name that cannot be looked up leaves it out of the url', async () => {
+		get.mockRejectedValue(new Error('not found'));
+
+		expect(await copyNewInstanceUrl(location)).toEqual({ shortName: '', copied: true });
+		expect(written).toEqual([`https://vrchat.com/home/launch?worldId=wrld_123&instanceId=${encodeURIComponent('456~friends(usr_abc)')}`]);
+	});
+
+	test('a refused clipboard is told to the dialog and said once as "Copy failed"', async () => {
+		get.mockResolvedValue({ shortName: 'short1' });
+		vi.stubGlobal('navigator', { clipboard: { writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError')) } });
+
+		expect(await copyNewInstanceUrl(location)).toEqual({ shortName: 'short1', copied: false });
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(toast.error.mock.calls).toEqual([['Copy failed']]);
 	});
 });
 

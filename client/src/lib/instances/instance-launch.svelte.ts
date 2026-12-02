@@ -6,6 +6,7 @@ import { isRealInstance, parseLocation, type ParsedLocation } from '#lib/instanc
 import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { desktop } from '#lib/agent/desktop.svelte.js';
 import { m } from '#lib/paraglide/messages.js';
+import { copyText } from '#lib/helpers/feedback.js';
 import { createInstanceBody, DEFAULT_INSTANCE_CHOICES, quickInstanceChoices, REGIONS, usableCategories, usableVibes, type InstanceCategory, type InstanceChoices, type InstanceVibe } from '#lib/instances/instance-create.js';
 
 export { REGIONS, type InstanceChoices };
@@ -133,6 +134,20 @@ export const saveLaunchAsDesktop = (value: boolean): void => storeSetting(LAUNCH
 
 export function getShortNames(location: string): Promise<ShortNames> {
 	return api.get<ShortNames>(ownPath('/instances/short-name'), { location });
+}
+
+/**
+ * The New Instance dialog's Copy, as the original's copyInstanceUrl: looks the short name up again
+ * and copies the launch url through copyText, which says "copied" or "Copy failed" itself. A short
+ * name that cannot be looked up leaves the url without one. Returns the short name for the dialog
+ * to keep, and whether the copy went through so the dialog can show the failure too.
+ */
+export async function copyNewInstanceUrl(location: string): Promise<{ shortName: string; copied: boolean }> {
+	const L = parseLocation(location);
+	const names = await getShortNames(location).catch((): ShortNames => ({}));
+	const shortName = names.shortName ?? '';
+	const copied = await copyText(launchUrl({ worldId: L.worldId, instanceId: L.instanceId, shortName }));
+	return { shortName, copied };
 }
 
 export function selfInvite(location: string, shortName?: string | null): Promise<unknown> {
