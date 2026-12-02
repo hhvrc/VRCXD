@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Presence;
@@ -106,7 +107,7 @@ public sealed class AccountAutomation(
         if (request.Type != "requestInvite" || request.SenderUserId is not { } senderId) return false;
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+        var settings = await db.SettingsOfAsync(accountId, ct);
         if (settings is null) return false;
         // A status rule may turn the answering off or on while it holds. Off wins over the setting;
         // on answers as the setting says, and every favorite when the setting itself is off.
@@ -161,7 +162,7 @@ public sealed class AccountAutomation(
         if (request.Type != "friendRequest") return false;
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+        var settings = await db.SettingsOfAsync(accountId, ct);
         if (settings is not { AutoDeclineFriendRequests: true }) return false;
 
         // The original's getJoinCount: game log joins by the sender's id or display name.
@@ -189,7 +190,7 @@ public sealed class AccountAutomation(
     public async Task<IReadOnlyList<string>> DeleteOldPrintsAsync(string accountId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+        var settings = await db.SettingsOfAsync(accountId, ct);
         if (settings is not { AutoDeleteOldPrints: true }) return [];
         if (sessions.Get(accountId) is not { } client) return [];
 

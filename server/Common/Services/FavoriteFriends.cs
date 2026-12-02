@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Services;
@@ -58,5 +59,5 @@ public static class FavoriteFriends
 
     /// <summary>The setting. The settings column is one converted JSON value, so the whole record is read.</summary>
     public static async Task<string[]> GroupsAsync(VrcxContext db, string accountId, CancellationToken ct) =>
-        (await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct))?.FavoriteFriendGroups ?? [];
+        (await db.SettingsOfAsync(accountId, ct))?.FavoriteFriendGroups ?? [];
 }

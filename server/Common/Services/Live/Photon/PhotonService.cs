@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Sessions;
@@ -200,7 +201,7 @@ public sealed class PhotonService(
     {
         if (pc.Settings is { } cached && _time.GetUtcNow() - cached.At < TimeSpan.FromSeconds(30)) return cached.Settings;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct) ?? new AccountSettings();
+        var settings = await db.SettingsOfAsync(accountId, ct) ?? new AccountSettings();
         pc.Settings = (settings, _time.GetUtcNow());
         return settings;
     }

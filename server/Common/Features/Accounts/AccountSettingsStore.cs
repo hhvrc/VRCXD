@@ -41,3 +41,10 @@ public sealed class AccountSettingsStore(VrcxContext db)
         static string Clip(string? text) => text is { Length: > 32 } ? text[..32] : text ?? "";
     }
 }
+
+public static class AccountSettingsReads
+{
+    /// <summary>An account's app settings, read alone; null when there is no such account.</summary>
+    public static Task<AccountSettings?> SettingsOfAsync(this VrcxContext db, string accountId, CancellationToken ct) =>
+        db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => (AccountSettings?)a.Settings).FirstOrDefaultAsync(ct);
+}

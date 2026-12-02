@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Presence;
@@ -446,7 +447,7 @@ public sealed class GameLogIngestor(
         {
             // The account playing on this PC, or the only account when the log has not said yet.
             settings ??= (session.AccountId is { } id
-                ? await db.Accounts.AsNoTracking().Where(a => a.UserId == id).Select(a => a.Settings).FirstOrDefaultAsync(ct)
+                ? await db.SettingsOfAsync(id, ct)
                 : await db.Accounts.AsNoTracking().Select(a => a.Settings).Take(2).ToListAsync(ct) is [var only] ? only : null) ?? new AccountSettings();
             return settings;
         }

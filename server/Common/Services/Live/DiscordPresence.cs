@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
@@ -250,7 +251,7 @@ public sealed class DiscordPresenceService(
     private async Task<DiscordPresence> PresenceForAsync(string clientId, string accountId, string? location, bool gameRunning, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+        var settings = await db.SettingsOfAsync(accountId, ct);
         if (settings is not { DiscordActive: true } || !gameRunning || location is null) return new DiscordPresence { Active = false };
         var l = VrchatLocation.Parse(location);
         if (!l.IsRealInstance) return new DiscordPresence { Active = false };

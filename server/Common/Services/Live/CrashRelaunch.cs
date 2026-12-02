@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.VrcxDb;
 
@@ -52,7 +53,7 @@ public sealed class CrashRelaunch(
             var client = await db.GameLogClients.AsNoTracking().FirstOrDefaultAsync(c => c.ClientId == clientId, ct);
             accountId ??= client?.AccountId;
             if (accountId is null) return;
-            var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+            var settings = await db.SettingsOfAsync(accountId, ct);
             if (settings is not { RelaunchVrchatAfterCrash: true }) return;
             noVr = client?.GameNoVr ?? false;
         }

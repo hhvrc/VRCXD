@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.VrcxDb;
 
@@ -34,7 +35,7 @@ public sealed class AgentSettingsPush(IDbContextFactory<VrcxContext> dbFactory, 
     {
         if (accountId is null || desktops.Get(clientId) is not { } desktop || !desktop.Can(Capability.Settings)) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+        var settings = await db.SettingsOfAsync(accountId, ct);
         return settings is null ? null : For(settings);
     }
 
