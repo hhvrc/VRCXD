@@ -20,6 +20,10 @@ pub const CAPABILITIES: [Capability; 1] = [Capability::Registry];
 
 pub const REG_BINARY: u32 = 3;
 pub const REG_DWORD: u32 = 4;
+/// The JSON's type number for a string: its registry kind's.
+pub const TYPE_BINARY: i32 = REG_BINARY as i32;
+/// The JSON's type number for a whole DWORD: its registry kind's.
+pub const TYPE_DWORD: i32 = REG_DWORD as i32;
 /// The original's own type number for an 8-byte REG_DWORD holding a double.
 pub const FLOAT: i32 = 100;
 
@@ -42,7 +46,7 @@ fn ascii(bytes: &[u8]) -> String {
 /// A value as the original reads it: (data, type), None for kinds it skips.
 pub fn decode(kind: u32, bytes: &[u8]) -> Option<(Value, i32)> {
     match kind {
-        REG_BINARY => Some((json!(ascii(bytes)), REG_BINARY as i32)),
+        REG_BINARY => Some((json!(ascii(bytes)), TYPE_BINARY)),
         REG_DWORD if bytes.len() > 4 => {
             let raw = <[u8; 8]>::try_from(bytes.get(..8)?).ok()?;
             Some((json!(f64::from_le_bytes(raw)), FLOAT))
@@ -50,7 +54,7 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Option<(Value, i32)> {
         REG_DWORD => {
             let mut raw = [0u8; 4];
             raw[..bytes.len()].copy_from_slice(bytes);
-            Some((json!(i32::from_le_bytes(raw)), REG_DWORD as i32))
+            Some((json!(i32::from_le_bytes(raw)), TYPE_DWORD))
         }
         _ => None,
     }
@@ -72,7 +76,7 @@ pub fn encode(kind: i32, value: &Value) -> Result<(u32, Vec<u8>), String> {
             let n = value.as_f64().or_else(|| text_of(value).trim().parse().ok()).ok_or("A float needs a number")?;
             Ok((REG_DWORD, n.to_le_bytes().to_vec()))
         }
-        4 => {
+        TYPE_DWORD => {
             let n = match value {
                 Value::Number(n) => n.as_i64().and_then(|n| i32::try_from(n).ok()),
                 Value::String(s) => s.trim().parse::<i32>().ok(),
@@ -82,7 +86,9 @@ pub fn encode(kind: i32, value: &Value) -> Result<(u32, Vec<u8>), String> {
             .ok_or("A DWORD needs a whole number")?;
             Ok((REG_DWORD, n.to_le_bytes().to_vec()))
         }
-        3 => Ok((REG_BINARY, text_of(value).chars().map(|c| if c.is_ascii() { c as u8 } else { b'?' }).collect())),
+        TYPE_BINARY => {
+            Ok((REG_BINARY, text_of(value).chars().map(|c| if c.is_ascii() { c as u8 } else { b'?' }).collect()))
+        }
         other => Err(format!("Unknown type: {other}")),
     }
 }
