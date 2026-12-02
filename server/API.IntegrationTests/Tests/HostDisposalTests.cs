@@ -41,8 +41,8 @@ public sealed class HostDisposalTests
         await Assert.That(async () => await database.OpenConnectionAsync()).Throws<ObjectDisposedException>();
     }
 
-    // A test class outlives its test: the runner holds it, and through an IsolatedHost its scenario,
-    // until the run ends. A stopped scenario that still points at its host, and still holds every
+    // A test class outlives its test: the runner holds it, and with it any scenario it keeps, until
+    // the run ends. A stopped scenario that still points at its host, and still holds every
     // request, log line and SQL command it recorded, keeps all of that alive for as long.
     [Test]
     public async Task A_stopped_scenario_lets_go_of_its_host_and_of_what_it_recorded()

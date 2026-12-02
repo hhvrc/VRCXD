@@ -334,8 +334,8 @@ public sealed class VrcxScenario : IAsyncDisposable
         if (_host is not null) await _host.DisposeAsync();
         if (_redis is not null) await _redis.DisposeAsync();
         if (_database is not null) await _database.DisposeAsync();
-        // A test class, and through an IsolatedHost its scenario, stays with the runner until the run
-        // ends. Let go of the host and of what was recorded, or every test's server and its requests,
+        // Whatever holds a stopped scenario (a test class, a class data source, a closure the runner
+        // keeps) may hold it until the run ends. Let go of the host and of what was recorded, or every test's server and its requests,
         // log lines and SQL text stay in memory for as long.
         _api = null;
         _pipelineService = null;

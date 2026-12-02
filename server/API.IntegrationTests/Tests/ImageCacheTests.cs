@@ -8,15 +8,13 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using VRCX.Common.Options;
 using VRCX.Common.Services.Images;
 using VRCX.Common.VrcxDb;
+using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
 // Images on disk, with the URL mapping in Postgres and VRChat replaced.
 public sealed class ImageCacheTests
 {
-    [ClassDataSource<IsolatedHost>(Shared = SharedType.None)]
-    public required IsolatedHost Factory { get; init; }
-
     private sealed class CountingFetcher : IImageFetcher
     {
         public static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
@@ -32,8 +30,8 @@ public sealed class ImageCacheTests
         }
     }
 
-    private static Task<VRCX.Testing.VrcxScenario> WithFetcherAsync(CountingFetcher fetcher) =>
-        VRCX.Testing.VrcxScenario.StartAsync(new() { ConfigureServices = s => s.Replace(ServiceDescriptor.Singleton<IImageFetcher>(fetcher)) });
+    private static Task<VrcxScenario> WithFetcherAsync(CountingFetcher fetcher) =>
+        VrcxScenario.StartAsync(new() { ConfigureServices = s => s.Replace(ServiceDescriptor.Singleton<IImageFetcher>(fetcher)) });
 
     [Test]
     public async Task An_image_is_fetched_once_and_then_comes_from_disk()
@@ -43,7 +41,7 @@ public sealed class ImageCacheTests
         using var client = host.CreateClient(authenticated: false);
         var first = "https://files.vrchat.cloud/one.png";
         var second = "https://api.vrchat.cloud/api/1/file/file_same/1/file";
-        string Path(string url, string token = IsolatedHost.ApiToken) => $"/1/images?url={Uri.EscapeDataString(url)}&token={token}";
+        string Path(string url, string token = VrcxScenario.ApiToken) => $"/1/images?url={Uri.EscapeDataString(url)}&token={token}";
 
         var response = await client.GetAsync(Path(first));
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
@@ -55,7 +53,7 @@ public sealed class ImageCacheTests
 
         // Same bytes under another URL: one file, two rows, and the row holds no image data.
         await client.GetAsync(Path(second));
-        await using var db = await host.Services.GetRequiredService<IDbContextFactory<VrcxContext>>().CreateDbContextAsync();
+        await using var db = host.CreateDbContext();
         var rows = await db.CachedImages.Where(i => i.Url == first || i.Url == second).ToListAsync();
         await Assert.That(rows.Select(r => r.Sha256).Distinct().Count()).IsEqualTo(1);
 
@@ -74,11 +72,12 @@ public sealed class ImageCacheTests
     [Test]
     public async Task A_relative_cache_directory_still_gives_a_path_that_can_be_served()
     {
+        await using var app = await VrcxScenario.StartAsync();
         var dir = "vrcx-relative-test-images-" + Guid.NewGuid().ToString("N");
         try
         {
             var cache = new ImageCache(
-                Factory.Services.GetRequiredService<IDbContextFactory<VrcxContext>>(), new CountingFetcher(),
+                app.Services.GetRequiredService<IDbContextFactory<VrcxContext>>(), new CountingFetcher(),
                 new ImageOptions { Dir = dir }, Microsoft.Extensions.Logging.Abstractions.NullLogger<ImageCache>.Instance);
 
             var image = await cache.GetAsync("https://files.vrchat.cloud/relative.png", CancellationToken.None);
@@ -98,7 +97,7 @@ public sealed class ImageCacheTests
         var fetcher = new CountingFetcher();
         await using var host = await WithFetcherAsync(fetcher);
         using var client = host.CreateClient(authenticated: false);
-        client.DefaultRequestHeaders.Add(VRCX.Common.Constants.AuthConstants.ApiTokenHeaderName, IsolatedHost.ApiToken);
+        client.DefaultRequestHeaders.Add(VRCX.Common.Constants.AuthConstants.ApiTokenHeaderName, VrcxScenario.ApiToken);
 
         foreach (var bad in new[]
         {
@@ -162,7 +161,7 @@ public sealed class ImageCacheTests
     public async Task Downloads_run_a_few_at_a_time_and_one_image_is_downloaded_once()
     {
         var fetcher = new BlockingFetcher();
-        await using var host = await VRCX.Testing.VrcxScenario.StartAsync(new() { ConfigureServices = s => s.Replace(ServiceDescriptor.Singleton<IImageFetcher>(fetcher)) });
+        await using var host = await VrcxScenario.StartAsync(new() { ConfigureServices = s => s.Replace(ServiceDescriptor.Singleton<IImageFetcher>(fetcher)) });
         var cache = host.Services.GetRequiredService<ImageCache>();
         var urls = Enumerable.Range(0, 10).Select(i => $"https://files.vrchat.cloud/card{i}.png").ToList();
 

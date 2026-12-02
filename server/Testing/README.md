@@ -64,8 +64,8 @@ of a loop of your own; it gives up after 10 seconds and leaves the failure to th
 `QueryCountTests` bounds the syncs and game-log batches this way, and `VrchatRequestBudgetTests`
 pins how often flows call VRChat (`app.Vrchat.CountOf`, `AssertNotCalled`).
 
-`server/API.IntegrationTests/IsolatedHost.cs` adapts a scenario to TUnit's `ClassDataSource`
-for the older test classes; new tests just `await using` a scenario.
+Every test starts its own scenario with `await using`; tests never share a host, a database or a
+fake VRChat.
 
 ## Running
 
