@@ -3,7 +3,6 @@ using VRCX.Common.Errors;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Sync;
-using VRCX.Vrchat;
 
 namespace VRCX.Common.Features.Content;
 
@@ -13,44 +12,40 @@ namespace VRCX.Common.Features.Content;
 /// asked-for account's session when it has one, else any live one. Users, worlds, groups and
 /// instances are fetched at most once per <see cref="VrchatReadCache.RefreshMinAge"/> per account
 /// and target; a refresh asked for sooner does nothing and still succeeds. A method returns null
-/// when it worked (or was not due), else the problem to answer with.
+/// when it worked (or was not due), else the problem to answer with; a session VRChat no longer
+/// accepts is marked invalid on the way, as for everything else the runner runs.
 /// </summary>
 public sealed class ContentRefresh(AccountSessionRunner runner, IAccountSyncService sync, VrchatReadCache cache)
 {
     public Task<VrcxProblem?> UserAsync(string? account, string userId, CancellationToken ct) =>
-        RefreshAsync(account, "refresh-user", userId, via => sync.RefreshUserAsync(via, userId, ct),
+        RefreshAsync(account, "refresh-user", userId, via => sync.RefreshUserAsync(via, userId, ct), ct,
             // The dialog's refresh reads its tabs again too.
             via => cache.Forget([.. new[] { "mutual-counts", "public-profile", "user-groups" }.Select(tab => VrchatReadCache.Key(via, tab, userId))]));
 
     public Task<VrcxProblem?> WorldAsync(string? account, string worldId, CancellationToken ct) =>
-        RefreshAsync(account, "refresh-world", worldId, via => sync.RefreshWorldAsync(via, worldId, ct));
+        RefreshAsync(account, "refresh-world", worldId, via => sync.RefreshWorldAsync(via, worldId, ct), ct);
 
     /// <summary>An avatar is fetched every time it is asked for: its endpoint has no minimum gap.</summary>
     public Task<VrcxProblem?> AvatarAsync(string? account, string avatarId, CancellationToken ct) =>
-        RefreshAsync(account, null, avatarId, via => sync.RefreshAvatarAsync(via, avatarId, ct));
+        RefreshAsync(account, null, avatarId, via => sync.RefreshAvatarAsync(via, avatarId, ct), ct);
 
     public Task<VrcxProblem?> GroupAsync(string? account, string groupId, CancellationToken ct) =>
-        RefreshAsync(account, "refresh-group", groupId, via => sync.RefreshGroupAsync(via, groupId, ct));
+        RefreshAsync(account, "refresh-group", groupId, via => sync.RefreshGroupAsync(via, groupId, ct), ct);
 
     /// <param name="account">The account to fetch with, when it has a session.</param>
     /// <param name="location">The instance's own location tag (VrchatLocation.InstanceLocation).</param>
     /// <param name="ct"></param>
     public Task<VrcxProblem?> InstanceAsync(string? account, string location, CancellationToken ct) =>
-        RefreshAsync(account, "refresh-instance", location, via => sync.RefreshInstanceAsync(via, location, ct));
+        RefreshAsync(account, "refresh-instance", location, via => sync.RefreshInstanceAsync(via, location, ct), ct);
 
-    private async Task<VrcxProblem?> RefreshAsync(string? account, string? throttle, string target, Func<string, Task> refresh, Action<string>? ran = null)
+    private async Task<VrcxProblem?> RefreshAsync(string? account, string? throttle, string target, Func<string, Task> refresh, CancellationToken ct, Action<string>? ran = null)
     {
         var via = runner.PickAccount(account);
         if (via is null) return AccountError.NoAccounts;
-        try
+        return await runner.RunAsAsync(via, async () =>
         {
             if (throttle is null) await refresh(via);
             else if (await cache.ThrottleAsync(VrchatReadCache.Key(via, throttle, target), VrchatReadCache.RefreshMinAge, () => refresh(via))) ran?.Invoke(via);
-        }
-        catch (VrchatApiException ex)
-        {
-            return ex is VrchatUnauthorizedException ? VrchatError.SessionExpired : VrchatError.Upstream(ex.Message);
-        }
-        return null;
+        }, ct);
     }
 }

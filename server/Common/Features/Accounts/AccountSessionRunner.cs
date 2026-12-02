@@ -38,6 +38,28 @@ public sealed class AccountSessionRunner(IAccountSessionManager sessions)
     }
 
     /// <summary>
+    /// The same for work that is handed the account's id and finds the session itself, as the sync
+    /// service's refreshes do. Pick the account with <see cref="PickAccount"/> first.
+    /// </summary>
+    public async Task<VrcxProblem?> RunAsAsync(string accountId, Func<Task> action, CancellationToken ct)
+    {
+        try
+        {
+            await action();
+            return null;
+        }
+        catch (VrchatUnauthorizedException)
+        {
+            await sessions.InvalidateAsync(accountId, ct);
+            return VrchatError.SessionExpired;
+        }
+        catch (VrchatApiException ex)
+        {
+            return VrchatError.Upstream(ex.Message);
+        }
+    }
+
+    /// <summary>
     /// The same for something read live from VRChat: the value, or the problem it failed with. A
     /// read that may answer nothing (VRChat has no such thing) is one of a nullable type, and
     /// nothing is then its value, not a problem.

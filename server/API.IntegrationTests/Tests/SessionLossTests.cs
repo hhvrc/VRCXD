@@ -38,6 +38,27 @@ public sealed class SessionLossTests
         await Assert.That(health.GetProperty("entries").GetProperty("accounts").GetProperty("description").GetString()).Contains("session invalid");
     }
 
+    // Opening a user, world, avatar or group with refresh=true answered "session expired" on a 401 and
+    // left the dead session in place, so the account still read as logged in and nothing tried the
+    // saved password.
+    [Test]
+    public async Task A_401_on_a_refresh_by_id_ends_the_session_once_confirmed()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        const string gone = """{"error":{"message":"Missing Credentials","status_code":401}}""";
+        app.Vrchat.Status("users/usr_refresh_401", HttpStatusCode.Unauthorized, gone);
+        app.Vrchat.Status("auth/user", HttpStatusCode.Unauthorized, gone);
+
+        var (status, type) = await VrcxScenario.ProblemAsync(app.Api.GetAsync($"/1/users/usr_refresh_401?refresh=true&account={app.AccountId}"));
+
+        await Assert.That(type).IsEqualTo("Vrchat.SessionExpired");
+        await Assert.That(status).IsEqualTo(HttpStatusCode.Conflict);
+        app.Vrchat.AssertCalled("GET", "users/usr_refresh_401");
+        await using var db = app.CreateDbContext();
+        await Assert.That(db.Accounts.Single(a => a.UserId == app.AccountId).SessionValid).IsFalse();
+    }
+
     // The pipeline connection of an account that logged out stayed open until VRChat closed it, and
     // every frame it still carried was stored.
     [Test]
