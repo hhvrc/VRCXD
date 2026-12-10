@@ -15,7 +15,8 @@
 	import { imageSrc, worldHref } from '#lib/api/links.js';
 	import { activityNormalizeConfig, buildDailySummary, buildSessionsFromEvents, buildSessionsFromGamelog, computeActivityView, computeOverlapView, overlapNormalizeConfig, type PresenceRow, type Session, type VisitRow } from '#lib/activity/activity-engine.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { isDarkMode } from '#lib/activity/charts.js';
+	import { HEATMAP_GREEN, HEATMAP_PURPLE, HOUR_LABELS, heatmapOption, isDarkMode } from '#lib/activity/charts.js';
+	import { mountChart } from '#lib/activity/echarts-mount.js';
 	import { timeToText } from '#lib/helpers/format.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
@@ -32,7 +33,6 @@
 	// Settings > Interface > Week Starts On; the heatmaps redraw when it changes.
 	const WEEK_STARTS_ON = $derived(appearance.weekStartsOn.value);
 	const DISPLAY_DAY_LABELS = $derived(Array.from({ length: 7 }, (_, index) => DAY_LABELS[(WEEK_STARTS_ON + index) % 7]));
-	const HOUR_LABELS = Array.from({ length: 24 }, (_, index) => `${String(index).padStart(2, '0')}:00`);
 	const PERIODS = [
 		{ value: '0', get label() { return m.dialog_user_activity_period_all(); } },
 		{ value: '365', get label() { return m.dialog_user_activity_period_365(); } },
@@ -135,78 +135,30 @@
 		}
 	}
 
-	// The original's buildHeatmapOption.
-	function heatmapOption(heatmap: HeatmapView, dark: boolean, scaleColors: string[], unitLabel: string): echarts.EChartsOption {
+	// The original's buildHeatmapOption over a HeatmapView: its buckets run from Sunday, the rows from the week's first day.
+	function heatmap(heatmap: HeatmapView, scale: typeof HEATMAP_GREEN, unitLabel: string): echarts.EChartsOption {
 		const data: [number, number, number][] = [];
 		for (let day = 0; day < 7; day++) for (let hour = 0; hour < 24; hour++) data.push([hour, (day - WEEK_STARTS_ON + 7) % 7, heatmap.normalizedBuckets[day * 24 + hour]]);
-		return {
-			tooltip: {
-				confine: true,
-				position: 'top',
-				formatter: (params) => {
-					const [hour, dayIndex] = (params as echarts.DefaultLabelFormatterCallbackParams).data as [number, number, number];
-					const slot = ((dayIndex + WEEK_STARTS_ON) % 7) * 24 + hour;
-					return `${DISPLAY_DAY_LABELS[dayIndex]} ${HOUR_LABELS[hour]}<br/><b>${Math.round(heatmap.rawBuckets[slot] || 0)}</b> ${unitLabel}`;
-				}
-			},
-			grid: { top: 6, left: 42, right: 16, bottom: 32 },
-			xAxis: { type: 'category', data: HOUR_LABELS, splitArea: { show: false }, axisLine: { show: false }, axisLabel: { interval: 2, fontSize: 10 }, axisTick: { show: false } },
-			yAxis: { type: 'category', data: DISPLAY_DAY_LABELS, inverse: true, splitArea: { show: false }, axisLabel: { fontSize: 11 }, axisTick: { show: false } },
-			visualMap: {
-				min: 0,
-				max: 1,
-				calculable: false,
-				show: false,
-				type: 'piecewise',
-				dimension: 2,
-				pieces: [
-					{ min: 0, max: 0, color: dark ? 'hsl(220, 15%, 12%)' : 'hsl(210, 30%, 95%)' },
-					{ gt: 0, lte: 0.2, color: scaleColors[0] },
-					{ gt: 0.2, lte: 0.4, color: scaleColors[1] },
-					{ gt: 0.4, lte: 0.6, color: scaleColors[2] },
-					{ gt: 0.6, lte: 0.8, color: scaleColors[3] },
-					{ gt: 0.8, lte: 1, color: scaleColors[4] }
-				]
-			},
-			series: [
-				{
-					type: 'heatmap',
-					data,
-					emphasis: { itemStyle: { borderColor: dark ? 'hsl(220, 15%, 18%)' : 'hsl(210, 18%, 78%)', borderWidth: 1.5, opacity: 0.92 } },
-					itemStyle: { borderWidth: 1.5, borderColor: dark ? 'hsl(220, 15%, 8%)' : 'hsl(0, 0%, 100%)', borderRadius: 2 }
-				}
-			],
-			backgroundColor: 'transparent'
-		};
-	}
-
-	const GREEN_DARK = ['hsl(160, 40%, 24%)', 'hsl(150, 48%, 32%)', 'hsl(142, 55%, 38%)', 'hsl(142, 65%, 46%)', 'hsl(142, 80%, 55%)'];
-	const GREEN_LIGHT = ['hsl(160, 40%, 82%)', 'hsl(155, 45%, 68%)', 'hsl(142, 55%, 55%)', 'hsl(142, 65%, 40%)', 'hsl(142, 76%, 30%)'];
-	const PURPLE_DARK = ['hsl(260, 30%, 26%)', 'hsl(260, 42%, 36%)', 'hsl(260, 50%, 45%)', 'hsl(260, 60%, 54%)', 'hsl(260, 70%, 62%)'];
-	const PURPLE_LIGHT = ['hsl(260, 35%, 85%)', 'hsl(260, 42%, 70%)', 'hsl(260, 48%, 58%)', 'hsl(260, 55%, 48%)', 'hsl(260, 60%, 38%)'];
-
-	// Each chart lives with its element and is resized with it, as in the original.
-	function chartOn(el: HTMLDivElement, option: echarts.EChartsOption, height: number) {
-		const chart = echarts.init(el, isDarkMode() ? 'dark' : undefined, { height });
-		chart.setOption(option);
-		const observer = new ResizeObserver((entries) => {
-			for (const entry of entries) chart.resize({ width: entry.contentRect.width });
+		return heatmapOption({
+			dark: isDarkMode(),
+			scale,
+			dayLabels: DISPLAY_DAY_LABELS,
+			data,
+			tooltip: (hour, dayIndex) => {
+				const slot = ((dayIndex + WEEK_STARTS_ON) % 7) * 24 + hour;
+				return `${DISPLAY_DAY_LABELS[dayIndex]} ${HOUR_LABELS[hour]}<br/><b>${Math.round(heatmap.rawBuckets[slot] || 0)}</b> ${unitLabel}`;
+			}
 		});
-		observer.observe(el);
-		return () => {
-			observer.disconnect();
-			chart.dispose();
-		};
 	}
 
 	$effect(() => {
 		if (!activityEl || !view.filteredEventCount) return;
-		return chartOn(activityEl, heatmapOption(view, isDarkMode(), isDarkMode() ? GREEN_DARK : GREEN_LIGHT, 'min online'), 240);
+		return mountChart(activityEl, heatmap(view, HEATMAP_GREEN, 'min online'), 240);
 	});
 
 	$effect(() => {
 		if (!overlapEl || !overlap || !hasOverlap) return;
-		return chartOn(overlapEl, heatmapOption(overlap, isDarkMode(), isDarkMode() ? PURPLE_DARK : PURPLE_LIGHT, 'min overlap'), 240);
+		return mountChart(overlapEl, heatmap(overlap, HEATMAP_PURPLE, 'min overlap'), 240);
 	});
 
 	// The original's DailyPlaytime line chart.
@@ -214,7 +166,7 @@
 		if (!playtimeEl || !daily.length) return;
 		const dates = daily.map((d) => d.date);
 		const hours = daily.map((d) => +(d.totalMs / 3600000).toFixed(2));
-		return chartOn(
+		return mountChart(
 			playtimeEl,
 			{
 				tooltip: {
