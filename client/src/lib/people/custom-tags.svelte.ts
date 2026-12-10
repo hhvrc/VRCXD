@@ -1,29 +1,30 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { accountPath, api } from '#lib/api/client.js';
 import { onLiveEvent } from '#lib/api/live.svelte.js';
+import { LoadOnce } from '#lib/helpers/load-once.js';
 import { applyTagChange, tagsFromRows, type CustomTag, type CustomTagRow } from '#lib/people/custom-tags.js';
 
 // The account's custom user tags: read once per account, then kept current by CustomTagChanged.
 const byAccount = new SvelteMap<string, SvelteMap<string, CustomTag>>();
-const loading = new Set<string>();
+const loads = new LoadOnce();
 
-async function load(accountId: string) {
-	if (loading.has(accountId)) return;
-	loading.add(accountId);
-	try {
-		const rows = await api.get<CustomTagRow[]>(accountPath(accountId, '/custom-tags'));
-		byAccount.set(accountId, new SvelteMap(tagsFromRows(rows)));
-	} catch (err) {
-		loading.delete(accountId);
-		console.error('Failed to read custom tags:', err);
-	}
+function load(accountId: string) {
+	loads.start(accountId, () =>
+		api.get<CustomTagRow[]>(accountPath(accountId, '/custom-tags')).then(
+			(rows) => void byAccount.set(accountId, new SvelteMap(tagsFromRows(rows))),
+			(err) => {
+				console.error('Failed to read custom tags:', err);
+				throw err;
+			}
+		)
+	);
 }
 
 /** The user's tag for this account, if a program gave one; loads the account's tags on first use. */
 export function customTag(accountId: string, userId: string): CustomTag | undefined {
 	const tags = byAccount.get(accountId);
 	if (!tags) {
-		void load(accountId);
+		load(accountId);
 		return undefined;
 	}
 	return tags.get(userId);

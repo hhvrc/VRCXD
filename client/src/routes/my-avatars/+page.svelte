@@ -9,7 +9,7 @@
 	import TablePager from '#lib/components/common/table-pager.svelte';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import { onMount, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
 	import Check from '@lucide/svelte/icons/check';
@@ -66,7 +66,6 @@
 	let cardScale = $state(Math.min(0.9, Math.max(0.3, Number(readSetting(KEYS.scale, '0.6')) || 0.6)));
 	let cardSpacing = $state(Math.min(1.5, Math.max(0.5, Number(readSetting(KEYS.spacing, '1')) || 1)));
 	let gridWidth = $state(0);
-	let gridEl = $state<HTMLDivElement | null>(null);
 
 	// table
 	// The sort and page size stay across visits under the original's vrcx:table:my-avatars name
@@ -288,16 +287,6 @@
 		return a.platforms.includes(p);
 	}
 
-	onMount(() => {
-		const observer = new ResizeObserver((entries) => {
-			for (const e of entries) gridWidth = e.contentRect.width;
-		});
-		if (gridEl) observer.observe(gridEl);
-		return () => observer.disconnect();
-	});
-	$effect(() => {
-		if (gridEl) gridWidth = gridEl.clientWidth;
-	});
 	$effect(() => {
 		if (!vrchatAuth.ownerUserId) return;
 		untrack(() => refreshAvatars(false));
@@ -571,7 +560,7 @@
 					/>
 				</div>
 			{:else}
-				<div class="min-h-0 overflow-auto py-2" bind:this={gridEl}>
+				<div class="min-h-0 overflow-auto py-2" bind:clientWidth={gridWidth}>
 					{#if filtered.length}
 						<div class="grid p-1" style={gridStyle}>
 							{#each filtered as item (item.avatar.id)}

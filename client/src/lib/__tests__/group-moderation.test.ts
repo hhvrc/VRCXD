@@ -15,7 +15,6 @@ import {
 	auditLogActors,
 	auditLogDateRange,
 	auditLogHistoryRange,
-	auditLogMinDay,
 	auditLogRangeText,
 	auditLogTypeName,
 	calendarDayOf,
@@ -665,9 +664,6 @@ describe('audit log date range limit', () => {
 
 	test('the range reaches back 182 days', () => {
 		expect(AUDIT_LOG_MAX_DAYS).toBe(182);
-		const min = auditLogMinDay(NOW);
-		expect(new Date(min.year, min.month - 1, min.day).getTime()).toBe(new Date(2026, 11, 1 - 182).getTime());
-		expect(min).toEqual({ year: 2026, month: 6, day: 2 });
 	});
 
 	test('group history presets the last 182 days through the end of today', () => {

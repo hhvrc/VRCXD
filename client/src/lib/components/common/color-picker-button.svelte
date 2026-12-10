@@ -34,10 +34,8 @@
 	const displayLabel = $derived(label ?? (value || empty));
 
 	const safeValue = $derived(/^#[0-9a-f]{6}$/.test(String(value || '').trim().toLowerCase()) ? String(value).trim().toLowerCase() : '#ffffff');
-	let draft = $state('');
-	$effect(() => {
-		draft = safeValue;
-	});
+	// What the hex field shows: the value, until the user types over it.
+	let draft = $derived(safeValue);
 
 	function set(color: string) {
 		if (disabled) return;

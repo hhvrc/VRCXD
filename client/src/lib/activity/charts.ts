@@ -6,26 +6,18 @@ import { escapeHtml, padZero, timeToText } from '#lib/helpers/format.js';
 
 export function isDarkMode(): boolean {
 	if (typeof document === 'undefined') return false;
-	// The theme setting, so charts redraw when it changes.
+	// The theme setting, so charts redraw when it changes. It also sets the root's `dark` class.
 	if (appearance.isDarkMode) return true;
-	if (document.documentElement.classList.contains('dark')) return true;
-	// The theme may live on :root without a class; judge by the page background.
-	const bg = getComputedStyle(document.body).backgroundColor;
-	const m = bg.match(/\d+(\.\d+)?/g);
-	if (m && m.length >= 3) {
-		const [r, g, b] = m.map(Number);
-		return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
-	}
-	return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
-export function hour12Setting(): boolean {
-	return appearance.dtHour12.value;
+	// Custom CSS can darken a light theme; judge by the page background.
+	const m = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g);
+	if (!m || m.length < 3) return false;
+	const [r, g, b] = m.map(Number);
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
 }
 
 /** A clock label: HH:mm, or hh:mm AM/PM with the 12-hour setting on, like the original's dayjs formats. */
 function clockText(hours: number, rest: string): string {
-	if (!hour12Setting()) return `${padZero(hours)}:${rest}`;
+	if (!appearance.dtHour12.value) return `${padZero(hours)}:${rest}`;
 	return `${padZero(hours % 12 || 12)}:${rest} ${hours >= 12 ? 'PM' : 'AM'}`;
 }
 

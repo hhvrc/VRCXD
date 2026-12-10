@@ -28,10 +28,8 @@
 	} = $props();
 
 	const format = (n: number) => String(Number(n.toFixed(decimals)));
-	let draft = $state('');
-	$effect(() => {
-		draft = format(value);
-	});
+	// What the box shows: the value, until the user types over it.
+	let draft = $derived(format(value));
 
 	function commit(next: number) {
 		if (!Number.isFinite(next)) {

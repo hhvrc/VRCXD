@@ -260,8 +260,13 @@ export function formatFileSize(bytes: number): string {
 
 export const NONE = '–';
 
+/**
+ * A full date and time for a title or a log row: {@link formatDateFilter}'s "long", so it follows
+ * the ISO and 12-hour settings like every other date, but nothing (rather than a dash) when there
+ * is no date, so an empty title shows no tooltip.
+ */
 export function formatDate(iso: string | undefined | null): string {
-	return iso ? new Date(iso).toLocaleString() : '';
+	return iso ? formatDateFilter(iso, 'long') : '';
 }
 
 export function formatDuration(from: string, to: string | undefined | null): string {

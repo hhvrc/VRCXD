@@ -101,13 +101,6 @@ export function applyDrop(groups: SlotGroup[], source: DragSource, target: DropT
 	return next;
 }
 
-/** A group with a slot taken out (the original's removeItem). */
-export function removeSlot(groups: SlotGroup[], groupIndex: number, index: number): SlotGroup[] {
-	const next = copy(groups);
-	next[groupIndex].ids.splice(index, 1);
-	return next;
-}
-
 export function renameGroup(groups: SlotGroup[], groupIndex: number, name: string): SlotGroup[] {
 	const next = copy(groups);
 	next[groupIndex].name = name;

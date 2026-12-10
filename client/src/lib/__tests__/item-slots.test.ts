@@ -5,7 +5,6 @@ import {
 	createDefaultGroups,
 	groupKey,
 	parseGroup,
-	removeSlot,
 	renameGroup,
 	ringSlots,
 	segmentPath,
@@ -78,8 +77,7 @@ describe('dragging into the slot groups', () => {
 		expect(applyDrop(groups(['x'], nine), { group: 0, index: 0 }, { group: 1 })).toBeNull();
 	});
 
-	it('removes and renames without touching the other groups', () => {
-		expect(removeSlot(groups(['a', 'b'], ['c']), 0, 1)).toEqual(groups(['a'], ['c']));
+	it('renames without touching the other groups', () => {
 		expect(renameGroup(groups([]), 0, 'New')).toEqual([{ name: 'New', ids: [] }]);
 	});
 });

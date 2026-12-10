@@ -5,7 +5,6 @@ import { api } from '#lib/api/client.js';
 import { imageSrc } from '#lib/api/links.js';
 import { onLiveEvent } from '#lib/api/live.svelte.js';
 import { ownPath, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
-import { hour12Setting } from '#lib/activity/charts.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { m } from '#lib/paraglide/messages.js';
 import { AlarmPlayer, browserAlarmAudio, browserAlarmChime, browserAlarmSoundStore } from '#lib/notifications/alarm-sound.js';
@@ -100,7 +99,7 @@ class NotySettings {
 			if (!view.stored) {
 				view = await api.post<NotificationSettingsView>(
 					ownPath('/notification-settings/import'),
-					browserNotificationSettings(readSetting, { dark: appearance.isDarkMode, hour12: hour12Setting() })
+					browserNotificationSettings(readSetting, { dark: appearance.isDarkMode, hour12: appearance.dtHour12.value })
 				);
 			}
 			this.view = view;

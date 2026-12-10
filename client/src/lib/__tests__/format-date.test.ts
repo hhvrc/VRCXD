@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { appearance } from '../settings/appearance.svelte.js';
-import { formatDateFilter, localDayKey, padZero } from '../helpers/format.js';
+import { formatDate, formatDateFilter, localDayKey, padZero } from '../helpers/format.js';
 import { clock, clockFromMidnight } from '../activity/charts.js';
 
 // The original's dateCoordinator tests. The original read the culture from the desktop host; the
@@ -60,6 +60,28 @@ describe('formatDateFilter', () => {
 		expect(spy).toHaveBeenCalledWith('en-us', expect.objectContaining({ hourCycle: 'h12' }));
 		expect(result).toContain('pm');
 		expect(result).not.toContain('PM');
+	});
+});
+
+describe('formatDate', () => {
+	test("is formatDateFilter's long date, so it follows the ISO setting", () => {
+		appearance.dtIsoFormat.value = true;
+		expect(formatDate('2024-01-02T03:04:05Z')).toBe(formatDateFilter('2024-01-02T03:04:05Z', 'long'));
+		expect(formatDate('2024-01-02T03:04:05Z')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+	});
+
+	test('follows the 12-hour setting', () => {
+		appearance.dtHour12.value = true;
+		vi.stubGlobal('navigator', { language: 'en-us' });
+		const spy = vi.spyOn(Date.prototype, 'toLocaleDateString').mockReturnValue('01/02/2024, 3:04:05 AM');
+		formatDate('2024-01-02T03:04:05Z');
+		expect(spy).toHaveBeenCalledWith('en-us', expect.objectContaining({ hourCycle: 'h12', year: 'numeric', second: 'numeric' }));
+	});
+
+	test('is empty without a date, so a title shows nothing', () => {
+		expect(formatDate(undefined)).toBe('');
+		expect(formatDate(null)).toBe('');
+		expect(formatDate('')).toBe('');
 	});
 });
 

@@ -140,11 +140,6 @@ export function auditLogHistoryRange(now = new Date()): { startDate: string; end
 	};
 }
 
-/** The earliest day the date range may start on: AUDIT_LOG_MAX_DAYS before today. */
-export function auditLogMinDay(now = new Date()): CalendarDay {
-	return calendarDayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - AUDIT_LOG_MAX_DAYS))!;
-}
-
 /** The local calendar day of a stored moment, which the calendar is loaded from when it opens. */
 export function calendarDayOf(moment: string | Date): CalendarDay | undefined {
 	if (!moment) return undefined;

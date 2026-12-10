@@ -1,5 +1,6 @@
 import { browser } from '$app/env';
 import { toast } from 'svelte-sonner';
+import { MediaQuery } from 'svelte/reactivity';
 import { isLanguageCode, type LanguageCode } from '#lib/settings/languages.js';
 import { defineCustomClientStrategy } from '#lib/paraglide/runtime.js';
 import { readSetting } from '#lib/settings/settings-storage.js';
@@ -75,13 +76,17 @@ export const TABLE_DENSITIES = ['standard', 'comfortable', 'compact'] as const;
 export type TableDensity = (typeof TABLE_DENSITIES)[number];
 const THEME_COLOR_KEYS = THEME_COLORS.map((c) => c.key) as ThemeColor[];
 const DARK_THEMES = THEME_MODE_KEYS.filter((mode) => THEME_CONFIG[mode].isDark === true);
+// The system's light or dark preference, for the System theme; it follows a change while the page is open.
+const prefersDark = browser ? new MediaQuery('(prefers-color-scheme: dark)') : undefined;
 
 class Appearance {
 	// Theme (the nav menu's Theme submenu).
 	readonly themeMode = new Setting<ThemeMode>('VRCX_ThemeMode', 'system', oneOf(THEME_MODE_KEYS, 'system'));
 	readonly themeColor = new Setting<ThemeColor>('VRCX_themeColor', 'default', oneOf(THEME_COLOR_KEYS, 'default'));
 	readonly lastDarkTheme = new Setting<ThemeMode>('VRCX_lastDarkTheme', 'dark', oneOf(DARK_THEMES, 'dark'));
-	systemIsDark = $state(browser ? window.matchMedia('(prefers-color-scheme: dark)').matches : false);
+	get systemIsDark(): boolean {
+		return prefersDark?.current ?? false;
+	}
 
 	// Appearance.
 	// The UI language, one of the original's 14 locales (it also orders the CJK fonts by lang).
@@ -249,8 +254,6 @@ function applyTrustColorClasses(colors: TrustColors) {
 }
 
 if (browser) {
-	const media = window.matchMedia('(prefers-color-scheme: dark)');
-	media.addEventListener('change', () => (appearance.systemIsDark = media.matches));
 	$effect.root(() => {
 		$effect(() => {
 			const root = document.documentElement;
