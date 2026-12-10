@@ -1,15 +1,13 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import Apple from '@lucide/svelte/icons/apple';
+	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Eye from '@lucide/svelte/icons/eye';
 	import ImageIcon from '@lucide/svelte/icons/image';
-	import Monitor from '@lucide/svelte/icons/monitor';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Tag from '@lucide/svelte/icons/tag';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -145,9 +143,9 @@
 				<span><Badge variant="outline" class="px-1.5 py-0 text-xs">{avatar.releaseStatus === 'public' ? 'Public' : 'Private'}</Badge></span>
 				<span class="text-muted-foreground">{m.dialog_avatar_info_platform()}</span>
 				<div class="flex items-center gap-1">
-					{#if isPC}<Badge class="border-platform-pc! text-platform-pc" variant="outline"><Monitor class="h-3 w-3" /></Badge>{/if}
-					{#if isQuest}<Badge class="border-platform-quest! text-platform-quest" variant="outline"><Smartphone class="h-3 w-3" /></Badge>{/if}
-					{#if isIos}<Badge class="border-platform-ios text-platform-ios" variant="outline"><Apple class="h-3 w-3" /></Badge>{/if}
+					{#if isPC}<PlatformBadge platform="standalonewindows" iconClass="h-3 w-3" />{/if}
+					{#if isQuest}<PlatformBadge platform="android" iconClass="h-3 w-3" />{/if}
+					{#if isIos}<PlatformBadge platform="ios" iconClass="h-3 w-3" />{/if}
 				</div>
 				{#if avatar.performancePc}<span class="text-muted-foreground">{m.dialog_avatar_info_pc_performance()}</span><span>{avatar.performancePc}</span>{/if}
 				{#if avatar.performanceAndroid}<span class="text-muted-foreground">{m.dialog_avatar_info_android_performance()}</span><span>{avatar.performanceAndroid}</span>{/if}

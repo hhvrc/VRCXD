@@ -1,5 +1,6 @@
 import { toast } from 'svelte-sonner';
 import { api } from '#lib/api/client.js';
+import { vrchatFileUrl } from '#lib/api/links.js';
 import type { Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 import { commaNumber } from '#lib/helpers/format.js';
 import { m } from '#lib/paraglide/messages.js';
@@ -34,7 +35,7 @@ export function listingCanBePurchased(priceTokens: number | undefined, credits: 
 /** A listing's picture: its own URL, or the file its imageId names. */
 export function listingImageUrl(listing: { imageUrl?: string | null; imageId?: string | null }): string {
 	if (listing.imageUrl) return listing.imageUrl;
-	if (listing.imageId) return `https://api.vrchat.cloud/api/1/file/${listing.imageId}/1/`;
+	if (listing.imageId) return vrchatFileUrl(listing.imageId);
 	return '';
 }
 

@@ -20,7 +20,8 @@
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { imageSrc, userHref } from '#lib/api/links.js';
 	import { ROW, PERSON_NAME, TAB_PANE } from '#lib/details.js';
-	import { downloadJson, hasGroupPermission, type Group, type GroupMember } from '#lib/groups/group-dialog.svelte.js';
+	import { hasGroupPermission, type Group, type GroupMember } from '#lib/groups/group-dialog.svelte.js';
+	import { downloadJson } from '#lib/helpers/download.js';
 	import { GroupMemberPager } from '#lib/groups/group-member-pager.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';

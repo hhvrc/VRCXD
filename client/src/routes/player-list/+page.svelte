@@ -5,6 +5,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import LocationWorld from '#lib/components/instance/location-world.svelte';
 	import Apple from '@lucide/svelte/icons/apple';
+	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import Home from '@lucide/svelte/icons/house';
 	import IdCard from '@lucide/svelte/icons/id-card';
 	import ImageIcon from '@lucide/svelte/icons/image';
@@ -300,9 +301,9 @@
 							{#if world.tags.includes('system_labs')}<Badge class="mr-1.5" variant="outline">{m.dialog_world_tags_labs()}</Badge>
 							{:else if world.releaseStatus === 'public'}<Badge class="mr-1.5" variant="outline">{m.dialog_world_tags_public()}</Badge>
 							{:else if world.releaseStatus === 'private'}<Badge class="mr-1.5" variant="outline">{m.view_favorite_private()}</Badge>{/if}
-							{#if world.platforms.includes('standalonewindows')}<Badge class="mr-1.5 border-platform-pc! text-platform-pc" variant="outline" title="PC"><Monitor class="h-4 w-4" /></Badge>{/if}
-							{#if world.platforms.includes('android')}<Badge class="mr-1.5 border-platform-quest! text-platform-quest" variant="outline" title={m.dialog_group_event_edit_platform_values_android()}><Smartphone class="h-4 w-4" /></Badge>{/if}
-							{#if world.platforms.includes('ios')}<Badge class="mr-1.5 border-platform-ios text-platform-ios" variant="outline" title={m.dialog_group_event_edit_platform_values_ios()}><Apple class="h-4 w-4" /></Badge>{/if}
+							{#if world.platforms.includes('standalonewindows')}<PlatformBadge platform="standalonewindows" class="mr-1.5" />{/if}
+							{#if world.platforms.includes('android')}<PlatformBadge platform="android" class="mr-1.5" />{/if}
+							{#if world.platforms.includes('ios')}<PlatformBadge platform="ios" class="mr-1.5" />{/if}
 							{#if world.tags.includes('feature_avatar_scaling_disabled')}<Badge class="mt-1.5 mr-1.5" variant="outline">{m.dialog_world_tags_avatar_scaling_disabled()}</Badge>{/if}
 							{#if bundle.inCache}<Badge class="mr-1.5" variant="outline"><span>{bundle.size} {m.dialog_world_tags_cache()}</span></Badge>{/if}
 						</div>

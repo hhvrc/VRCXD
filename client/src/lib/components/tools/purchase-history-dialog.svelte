@@ -9,7 +9,7 @@
 	import ToolRefreshButton from './tool-refresh-button.svelte';
 	import ToolTypeSelect from './tool-type-select.svelte';
 	import { api } from '#lib/api/client.js';
-	import { userHref } from '#lib/api/links.js';
+	import { userHref, vrchatFileUrl } from '#lib/api/links.js';
 	import { formatDateFilter, replaceBioSymbols } from '#lib/helpers/format.js';
 	import { LoadState } from '#lib/helpers/load-state.svelte.js';
 	import type { EconomyTransaction, ProductPurchase } from '#lib/nav/tools.js';
@@ -33,7 +33,6 @@
 	]);
 	const filtered = $derived(typeFilter === 'all' ? sorted : sorted.filter((p) => p.listingType === typeFilter));
 
-	const imageUrl = (fileId: string) => `https://api.vrchat.cloud/api/1/file/${encodeURIComponent(fileId)}/1/`;
 	const credits = (value: number) => `${value.toLocaleString()}V`;
 
 	async function loadActive() {
@@ -74,7 +73,7 @@
 				{#each filtered as purchase (purchase.purchaseId)}
 					<div class="flex items-start gap-3 border-b py-3 last:border-b-0">
 						{#if purchase.listingImageId}
-							<ViewableImage src={imageUrl(purchase.listingImageId)} alt={purchase.listingDisplayName ?? ''} class="flex-none" imageClass="size-12 rounded-md object-cover" />
+							<ViewableImage src={vrchatFileUrl(purchase.listingImageId)} alt={purchase.listingDisplayName ?? ''} class="flex-none" imageClass="size-12 rounded-md object-cover" />
 						{/if}
 						<div class="min-w-0 flex-1 text-sm">
 							<div class="flex items-center gap-2">

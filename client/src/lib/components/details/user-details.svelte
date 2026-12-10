@@ -28,7 +28,7 @@
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { NONE, TAB_CONTENT, TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER, PANEL, PROFILE_SECTION, TITLE_BUTTON } from '#lib/details.js';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
-	import Apple from '@lucide/svelte/icons/apple';
+	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import Hand from '@lucide/svelte/icons/hand';
 	import History from '@lucide/svelte/icons/history';
@@ -36,14 +36,12 @@
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
-	import Monitor from '@lucide/svelte/icons/monitor';
 	import MoreHorizontal from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Send from '@lucide/svelte/icons/send';
 	import Share2 from '@lucide/svelte/icons/share-2';
 	import Shield from '@lucide/svelte/icons/shield';
-	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import UserMinus from '@lucide/svelte/icons/user-minus';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
@@ -632,12 +630,8 @@
 						{#if isModerator}
 							<Badge variant="outline" class="x-tag-vip h-5 px-1.5 text-2xs leading-none">{m.dialog_user_tags_vrchat_team()}</Badge>
 						{/if}
-						{#if platform === 'standalonewindows'}
-							<Badge variant="outline" class="text-platform-pc border-platform-pc! h-5 px-1.5 text-2xs"><Monitor class="text-platform-pc h-3 w-3" /> PC</Badge>
-						{:else if platform === 'android'}
-							<Badge variant="outline" class="text-platform-quest border-platform-quest! h-5 px-1.5 text-2xs"><Smartphone class="text-platform-quest h-3 w-3" /> {m.dialog_group_event_edit_platform_values_android()}</Badge>
-						{:else if platform === 'ios'}
-							<Badge variant="outline" class="text-platform-ios border-platform-ios! h-5 px-1.5 text-2xs"><Apple class="text-platform-ios h-3 w-3" /> {m.dialog_group_event_edit_platform_values_ios()}</Badge>
+						{#if platform === 'standalonewindows' || platform === 'android' || platform === 'ios'}
+							<PlatformBadge {platform} labelled class="h-5 px-1.5 text-2xs" iconClass="h-3 w-3" />
 						{/if}
 						{#if tag}
 							<Badge variant="outline" class="name h-5 px-1.5 text-2xs leading-none" style={tagStyle(tag)}>{tag.tag}</Badge>

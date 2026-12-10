@@ -3,7 +3,7 @@
 	import Download from '@lucide/svelte/icons/download';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { downloadJson } from '#lib/groups/group-dialog.svelte.js';
+	import { downloadJson } from '#lib/helpers/download.js';
 	import JsonTree from './json-tree.svelte';
 
 	// The original's DialogJsonTab: Refresh, Download as <id>.json, and the data as a folding tree,

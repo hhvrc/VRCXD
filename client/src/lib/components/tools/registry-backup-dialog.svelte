@@ -15,7 +15,7 @@
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
-	import { downloadJson } from '#lib/groups/group-dialog.svelte.js';
+	import { downloadJson } from '#lib/helpers/download.js';
 	import {
 		createRegistryBackup,
 		deleteRegistryBackup,

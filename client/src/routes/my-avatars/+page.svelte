@@ -10,7 +10,7 @@
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { imageSrc } from '#lib/api/links.js';
 	import { onMount, untrack } from 'svelte';
-	import Apple from '@lucide/svelte/icons/apple';
+	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
 	import Check from '@lucide/svelte/icons/check';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
@@ -19,11 +19,9 @@
 	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import List from '@lucide/svelte/icons/list';
 	import ListFilter from '@lucide/svelte/icons/list-filter';
-	import Monitor from '@lucide/svelte/icons/monitor';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
-	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Tag from '@lucide/svelte/icons/tag';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -511,9 +509,9 @@
 										</Table.Cell>
 										<Table.Cell>
 											<div class="flex items-center gap-1">
-												{#if isPlatform(a, 'standalonewindows')}<Badge class="border-platform-pc! text-platform-pc" variant="outline"><Monitor class="h-3.5 w-3.5" /></Badge>{/if}
-												{#if isPlatform(a, 'android')}<Badge class="border-platform-quest! text-platform-quest" variant="outline"><Smartphone class="h-3.5 w-3.5" /></Badge>{/if}
-												{#if isPlatform(a, 'ios')}<Badge class="border-platform-ios text-platform-ios" variant="outline"><Apple class="h-3.5 w-3.5" /></Badge>{/if}
+												{#if isPlatform(a, 'standalonewindows')}<PlatformBadge platform="standalonewindows" iconClass="h-3.5 w-3.5" />{/if}
+												{#if isPlatform(a, 'android')}<PlatformBadge platform="android" iconClass="h-3.5 w-3.5" />{/if}
+												{#if isPlatform(a, 'ios')}<PlatformBadge platform="ios" iconClass="h-3.5 w-3.5" />{/if}
 											</div>
 										</Table.Cell>
 										<Table.Cell><Badge variant="outline">{a.releaseStatus === 'public' ? 'Public' : 'Private'}</Badge></Table.Cell>

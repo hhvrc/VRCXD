@@ -18,7 +18,7 @@
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
-	import Apple from '@lucide/svelte/icons/apple';
+	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import Eye from '@lucide/svelte/icons/eye';
 	import Flag from '@lucide/svelte/icons/flag';
 	import InstanceActions from '#lib/components/instance/instance-actions.svelte';
@@ -30,11 +30,9 @@
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import LineChart from '@lucide/svelte/icons/chart-line';
 	import LockKeyhole from '@lucide/svelte/icons/lock-keyhole';
-	import Monitor from '@lucide/svelte/icons/monitor';
 	import MoreHorizontal from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import WorldRating from '#lib/components/details/world-rating.svelte';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Upload from '@lucide/svelte/icons/upload';
@@ -382,13 +380,13 @@
 					<div class="mt-2 flex flex-wrap items-center gap-1">
 						<Badge variant="outline">{isLabs ? 'Labs' : world.releaseStatus === 'public' ? 'Public' : 'Private'}</Badge>
 						{#if platforms.has('standalonewindows')}
-							<Badge variant="outline" class="text-platform-pc border-platform-pc!" title="PC"><Monitor class="text-platform-pc h-4 w-4" />{#if fileAnalysis.standalonewindows?._fileSize}<span class="text-platform-pc ml-1.5 border-l-[0.8px] border-solid pl-1.5">{fileAnalysis.standalonewindows._fileSize}</span>{/if}</Badge>
+							<PlatformBadge platform="standalonewindows" notes={[fileAnalysis.standalonewindows?._fileSize]} />
 						{/if}
 						{#if platforms.has('android')}
-							<Badge variant="outline" class="text-platform-quest border-platform-quest!" title="Quest"><Smartphone class="text-platform-quest h-4 w-4" />{#if fileAnalysis.android?._fileSize}<span class="text-platform-quest ml-1.5 border-l-[0.8px] border-solid pl-1.5">{fileAnalysis.android._fileSize}</span>{/if}</Badge>
+							<PlatformBadge platform="android" notes={[fileAnalysis.android?._fileSize]} />
 						{/if}
 						{#if platforms.has('ios')}
-							<Badge variant="outline" class="text-platform-ios border-platform-ios!" title={m.dialog_group_event_edit_platform_values_ios()}><Apple class="text-platform-ios h-4 w-4" />{#if fileAnalysis.ios?._fileSize}<span class="text-platform-ios ml-1.5 border-l-[0.8px] border-solid pl-1.5">{fileAnalysis.ios._fileSize}</span>{/if}</Badge>
+							<PlatformBadge platform="ios" notes={[fileAnalysis.ios?._fileSize]} />
 						{/if}
 						{#if tags.includes('feature_avatar_scaling_disabled')}<Badge variant="outline">{m.dialog_world_tags_avatar_scaling_disabled()}</Badge>{/if}
 						{#if tags.includes('feature_focus_view_disabled')}<Badge variant="outline">{m.dialog_world_tags_focus_view_disabled()}</Badge>{/if}

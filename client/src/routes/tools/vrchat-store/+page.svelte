@@ -10,7 +10,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api } from '#lib/api/client.js';
-	import { imageSrc } from '#lib/api/links.js';
+	import { imageSrc, vrchatFileUrl } from '#lib/api/links.js';
 	import { commaNumber, replaceBioSymbols } from '#lib/helpers/format.js';
 	import { effectivePrice, type Listing } from '#lib/content/store-checks.js';
 	import { listingImageUrl, ownership, purchaseConfirming, type StorePurchase } from '#lib/content/store-purchase.js';
@@ -99,7 +99,7 @@
 		};
 	});
 
-	const fileImage = (fileId: string) => imageSrc(`https://api.vrchat.cloud/api/1/file/${fileId}/1/`);
+	const fileImage = (fileId: string) => imageSrc(vrchatFileUrl(fileId));
 
 	function daysLeft(listing: Json): number | null {
 		const expireTime = Date.parse(listing.whenToExpire);

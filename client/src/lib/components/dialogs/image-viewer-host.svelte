@@ -9,6 +9,7 @@
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import { toast } from 'svelte-sonner';
+	import { downloadBlob } from '#lib/helpers/download.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { imageSrc } from '#lib/api/links.js';
@@ -135,15 +136,7 @@
 		if (!url) return;
 		const pending = toast.info(m.message_image_downloading());
 		try {
-			const blob = await pngBlob(url);
-			const href = URL.createObjectURL(blob);
-			const link = document.createElement('a');
-			link.href = href;
-			link.download = downloadName(url);
-			document.body.appendChild(link);
-			link.click();
-			link.remove();
-			URL.revokeObjectURL(href);
+			downloadBlob(await pngBlob(url), downloadName(url));
 		} catch {
 			toast.error(`Failed to download image. ${url}`);
 		} finally {

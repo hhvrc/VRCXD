@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { vrchatImageAt } from '../api/links.js';
+import { vrchatFileUrl, vrchatImageAt } from '../api/links.js';
 import { imageViewer } from '../content/image-viewer.svelte.js';
 
 // The original's convertFileUrlToImageUrl, which the port always points at VRChat's API host.
@@ -29,6 +29,18 @@ describe('vrchatImageAt', () => {
 		expect(vrchatImageAt('')).toBe('');
 		expect(vrchatImageAt(null)).toBe('');
 		expect(vrchatImageAt(undefined)).toBe('');
+	});
+});
+
+// The link the store pages and the purchase history build from a listing's or a shelf's image id.
+describe('vrchatFileUrl', () => {
+	test('a file id is its first version unless another is named', () => {
+		expect(vrchatFileUrl('file_abc123-def456')).toBe('https://api.vrchat.cloud/api/1/file/file_abc123-def456/1/');
+		expect(vrchatFileUrl('file_abc123-def456', 3)).toBe('https://api.vrchat.cloud/api/1/file/file_abc123-def456/3/');
+	});
+
+	test('the link converts to the image endpoint like any other file link', () => {
+		expect(vrchatImageAt(vrchatFileUrl('file_abc123-def456'))).toBe('https://api.vrchat.cloud/api/1/image/file_abc123-def456/1/128');
 	});
 });
 

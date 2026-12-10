@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { downloadBlob } from '#lib/helpers/download.js';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import Camera from '@lucide/svelte/icons/camera';
@@ -444,11 +445,7 @@
 				await display(shown.path, await handle.getFile(), handle);
 				return;
 			}
-			const link = document.createElement('a');
-			link.href = URL.createObjectURL(new Blob([cleaned as BlobPart], { type: 'image/png' }));
-			link.download = shown.file.name;
-			link.click();
-			URL.revokeObjectURL(link.href);
+			downloadBlob(new Blob([cleaned as BlobPart], { type: 'image/png' }), shown.file.name);
 			toast.success('Saved a copy without metadata');
 		} catch {
 			toast.error('Failed to delete metadata');

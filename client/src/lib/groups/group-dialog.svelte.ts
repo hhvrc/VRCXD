@@ -198,20 +198,6 @@ export function splitCalendar<T extends { startsAt: string; endsAt: string; seri
 	return { upcoming: pick((end) => end >= now), past: pick((end) => end < now) };
 }
 
-/** The original's downloadAndSaveJson. */
-export function downloadJson(fileName: string, data: unknown): void {
-	if (!fileName || !data) return;
-	try {
-		const link = document.createElement('a');
-		link.href = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(data, null, 2))}`;
-		link.download = `${fileName}.json`;
-		document.body.appendChild(link);
-		link.click();
-		link.remove();
-	} catch {
-		toast.error('Failed to download JSON.');
-	}
-}
 
 let languages: Promise<Record<string, string>> | undefined;
 let languagesFor = '';

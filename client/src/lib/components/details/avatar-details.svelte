@@ -6,15 +6,13 @@
 	import { onItemChanged } from '#lib/api/live.svelte.js';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
-	import Apple from '@lucide/svelte/icons/apple';
+	import PlatformBadge, { type Platform } from '#lib/components/common/platform-badge.svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import CheckCircle from '@lucide/svelte/icons/circle-check';
 	import ImageIcon from '@lucide/svelte/icons/image';
-	import Monitor from '@lucide/svelte/icons/monitor';
 	import MoreHorizontal from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import XCircle from '@lucide/svelte/icons/circle-x';
@@ -195,13 +193,9 @@
 	$effect(() => onItemChanged('avatar', () => avatarId, () => load(avatarId)));
 </script>
 
-{#snippet platformBadge(platform: string, colour: string, Icon: typeof Monitor)}
+{#snippet platformBadge(platform: Platform)}
 	{#if hasPlatform(platform)}
-		<Badge variant="outline" class="mt-1.5 mr-1.5 text-platform-{colour} border-platform-{colour}!">
-			<Icon class="text-platform-{colour} h-4 w-4" />
-			{#if ratingFor(platform)}<span class="text-platform-{colour} ml-1.5 border-l-[0.8px] border-solid pl-1.5">{ratingFor(platform)}</span>{/if}
-			{#if fileAnalysis[platform]?._fileSize}<span class="text-platform-{colour} ml-1.5 border-l-[0.8px] border-solid pl-1.5">{fileAnalysis[platform]._fileSize}</span>{/if}
-		</Badge>
+		<PlatformBadge {platform} class="mt-1.5 mr-1.5" notes={[ratingFor(platform), fileAnalysis[platform]?._fileSize]} />
 	{/if}
 {/snippet}
 
@@ -229,9 +223,9 @@
 					</div>
 					<div class="col-span-2 flex flex-wrap items-center">
 						<Badge variant="outline" class="mt-1.5 mr-1.5">{avatar.releaseStatus === 'public' ? 'Public' : 'Private'}</Badge>
-						{@render platformBadge('standalonewindows', 'pc', Monitor)}
-						{@render platformBadge('android', 'quest', Smartphone)}
-						{@render platformBadge('ios', 'ios', Apple)}
+						{@render platformBadge('standalonewindows')}
+						{@render platformBadge('android')}
+						{@render platformBadge('ios')}
 						{#if bundle.inCache}<Badge variant="outline" class="mt-1.5 mr-1.5 cursor-pointer" onclick={() => bundle.open()}>{bundle.size}&nbsp;{m.dialog_avatar_tags_cache()}</Badge>{/if}
 						{#if avatar.styles?.primary || avatar.styles?.secondary}
 							<Badge variant="outline" class="mt-1.5 mr-1.5">

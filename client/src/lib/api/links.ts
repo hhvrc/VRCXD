@@ -23,6 +23,9 @@ export function iconSrc(url: string | null | undefined): string | null | undefin
 	return url ? imageSrc(vrchatImageAt(url, 128)) : url;
 }
 
+/** A file VRChat stores (an image's file id and version), as the original builds the link from them. */
+export const vrchatFileUrl = (fileId: string, version: number | string = 1) => `https://api.vrchat.cloud/api/1/file/${encodeURIComponent(fileId)}/${version}/`;
+
 // A normal click on one is caught by user-dialog-host.svelte and opens the pop-up instead.
 export const userHref = (userId: string) => `/user?id=${encodeURIComponent(userId)}`;
 /** Takes a world id or a full instance location. */

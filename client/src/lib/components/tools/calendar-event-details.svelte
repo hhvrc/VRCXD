@@ -3,6 +3,7 @@
 	import CalendarIcon from '@lucide/svelte/icons/calendar';
 	import Download from '@lucide/svelte/icons/download';
 	import { toast } from 'svelte-sonner';
+	import { downloadBlob } from '#lib/helpers/download.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { api, ApiError, getServerToken } from '#lib/api/client.js';
 	import { agentCan } from '#lib/agent/desktop.svelte.js';
@@ -38,14 +39,7 @@
 			const path = ownPath(`/calendar/${encodeURIComponent(event.ownerId)}/${encodeURIComponent(event.id)}/ics`);
 			const response = await fetch(path, { headers: { VrcxToken: getServerToken() } });
 			if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-			const href = URL.createObjectURL(await response.blob());
-			const link = document.createElement('a');
-			link.href = href;
-			link.download = `${event.id}.ics`;
-			document.body.appendChild(link);
-			link.click();
-			link.remove();
-			URL.revokeObjectURL(href);
+			downloadBlob(await response.blob(), `${event.id}.ics`);
 		} catch (err) {
 			const message = `Failed to download .ics file, ${ApiError.from(err).message}`;
 			if (onmessage) onmessage(message);

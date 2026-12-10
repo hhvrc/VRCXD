@@ -11,6 +11,7 @@
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { storeCheckSettings } from '#lib/content/store-checks.svelte.js';
+	import { listingImageUrl } from '#lib/content/store-purchase.js';
 	import { failedFreeListingsKey, newBundles, newFreeListings, STORE_CHECK_INTERVAL_MS, type Bundle, type Listing } from '#lib/content/store-checks.js';
 	import { ownership, type StorePurchase } from '#lib/content/store-purchase.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -151,7 +152,6 @@
 		closeListings();
 	}
 
-	const fileImage = (fileId: string) => `https://api.vrchat.cloud/api/1/file/${fileId}/1/`;
 </script>
 
 {#snippet row(image: string | null | undefined, title: string | null | undefined, subtitle: string | null | undefined)}
@@ -194,7 +194,7 @@
 		</Dialog.Header>
 		<div class="flex max-h-[50vh] flex-col gap-2 overflow-y-auto">
 			{#each listings.items as listing (listing.id)}
-				{@render row(listing.imageUrl || (listing.imageId ? fileImage(listing.imageId) : ''), listing.displayName, listing.subtitle)}
+				{@render row(listingImageUrl(listing), listing.displayName, listing.subtitle)}
 			{/each}
 		</div>
 		<Dialog.Footer>
