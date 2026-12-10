@@ -271,8 +271,11 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
                 var (at, below) = (afterBio.At, afterBio.IdBelow(BioSource));
                 q = q.Where(c => c.ChangedAt < at || (c.ChangedAt == at && c.Id < below));
             }
+            // As the original's searchFeedDatabase: the name, the new bio and the links, not the
+            // previous bio. The original matches the links' JSON text; Npgsql cannot translate an
+            // ILike inside BioLinks.Any, so the links are joined into one string (array_to_string).
             if (search.Length > 0)
-                q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || (c.Bio != null && EF.Functions.ILike(c.Bio, like, LikePattern.Escape)) || (c.PreviousBio != null && EF.Functions.ILike(c.PreviousBio, like, LikePattern.Escape)) || c.BioLinks.Any(l => EF.Functions.ILike(l, like, LikePattern.Escape)));
+                q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || (c.Bio != null && EF.Functions.ILike(c.Bio, like, LikePattern.Escape)) || EF.Functions.ILike(string.Join("\n", c.BioLinks), like, LikePattern.Escape));
             rows.AddRange(await q.OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id).Take(limit)
                 .Select(c => new FeedEntry
                 {

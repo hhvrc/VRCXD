@@ -104,18 +104,26 @@ public sealed class FeedEndpointTests
     }
 
     [Test]
-    [Skip("Bug: a text search over the Bio rows (GET feed?search=...&types=Bio) answers 500. Found while porting upstream b948a39d; not caused by it, and the cause is not yet looked into (the BioLinks.Any(ILike) filter is the likely one).")]
     public async Task A_text_search_finds_bio_rows()
     {
         await using var app = await VrcxScenario.StartAsync();
         var alice = app.Vrchat.Friend("usr_feed_bio_search", "Alice", u => u.Bio("old bio"));
         await app.LoginAsync();
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "first load");
-        alice.Bio("new bio");
+        alice.Bio("new bio", "https://example.com/Linked");
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "second load");
 
-        var found = await app.GetJsonAsync(app.AccountPath("feed?search=Alice&types=Bio"));
-        await Assert.That(found.EnumerateArray().Any(r => r.GetProperty("userId").GetString() == alice.Id)).IsTrue();
+        async Task<bool> FindsAsync(string search) =>
+            (await app.GetJsonAsync(app.AccountPath($"feed?search={Uri.EscapeDataString(search)}&types=Bio")))
+                .EnumerateArray().Any(r => r.GetProperty("userId").GetString() == alice.Id);
+
+        // As the original's searchFeedDatabase, a bio row matches on the name, the new bio and the
+        // links, in any case, but not on the previous bio.
+        await Assert.That(await FindsAsync("Alice")).IsTrue();
+        await Assert.That(await FindsAsync("NEW BIO")).IsTrue();
+        await Assert.That(await FindsAsync("linked")).IsTrue();
+        await Assert.That(await FindsAsync("old bio")).IsFalse();
+        await Assert.That(await FindsAsync("nothing like it")).IsFalse();
     }
 
     [Test]
