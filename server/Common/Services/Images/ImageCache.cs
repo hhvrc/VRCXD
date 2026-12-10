@@ -21,7 +21,7 @@ public interface IImageFetcher
 /// VRChat's images on disk, named by their content so identical images share one file. Postgres
 /// only knows which URL is which file. Nothing here is the only copy: a lost file is fetched again.
 /// </summary>
-public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageFetcher fetcher, ImageOptions options, ILogger<ImageCache> logger, TimeProvider? time = null)
+public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageFetcher fetcher, ImageOptions options, ILogger<ImageCache> logger, TimeProvider time)
 {
     public const long MaxBytes = 32 * 1024 * 1024;
 
@@ -37,7 +37,7 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
     // Files are served by path, which has to be absolute whatever the configured directory looks like.
     private readonly string _dir = Path.GetFullPath(options.Dir);
 
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly TimeProvider _time = time;
 
     private readonly ConcurrentDictionary<string, Lazy<Task<CachedImageFile?>>> _inFlight = new();
 

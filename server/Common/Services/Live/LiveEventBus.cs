@@ -24,7 +24,7 @@ public sealed class LiveSubscription(Channel<ServerEvent> channel, Action onDisp
     public void Dispose() => onDispose();
 }
 
-public sealed class LiveEventBus(ILogger<LiveEventBus> logger, TimeProvider? time = null) : ILiveEventBus
+public sealed class LiveEventBus(ILogger<LiveEventBus> logger, TimeProvider time) : ILiveEventBus
 {
     private const int PerSubscriberBuffer = 1024;
     private readonly ConcurrentDictionary<Guid, Channel<ServerEvent>> _subscribers = new();
@@ -33,7 +33,7 @@ public sealed class LiveEventBus(ILogger<LiveEventBus> logger, TimeProvider? tim
 
     public void Publish(ServerEvent serverEvent)
     {
-        if (serverEvent.At is null) serverEvent.At = Timestamp.FromDateTimeOffset((time ?? TimeProvider.System).GetUtcNow());
+        if (serverEvent.At is null) serverEvent.At = Timestamp.FromDateTimeOffset(time.GetUtcNow());
         foreach (var channel in _subscribers.Values)
         {
             if (!channel.Writer.TryWrite(serverEvent))

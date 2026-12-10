@@ -20,13 +20,13 @@ public sealed class StubRefreshService(
     IAccountSessionManager sessions,
     IAccountSyncService sync,
     ILogger<StubRefreshService> logger,
-    TimeProvider? time = null) : BackgroundService
+    TimeProvider time) : BackgroundService
 {
     public const int BatchSize = 8;
     public static readonly TimeSpan FirstRetry = TimeSpan.FromHours(1);
     public static readonly TimeSpan MaxRetry = TimeSpan.FromDays(7);
 
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly TimeProvider _time = time;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

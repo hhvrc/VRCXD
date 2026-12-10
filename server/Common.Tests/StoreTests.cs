@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Presence;
+using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
 using VRCX.Vrchat.Models;
@@ -18,7 +19,8 @@ public class StoreTests
     public required PostgresFixture Postgres { get; init; }
 
     private readonly InMemoryPresenceCache Presence = new();
-    private VrchatStore Store => field ??= new(NullLogger<VrchatStore>.Instance, Presence, new FakeAvatarImages());
+    private VrchatStore Store => field ??= new(NullLogger<VrchatStore>.Instance, Presence, new FakeAvatarImages(), new CurrentUserCache(TimeProvider.System));
+    private readonly PresenceLocks Locks = new();
 
     /// <summary>Every image is an avatar image published by usr_author and named after its URL.</summary>
     private sealed class FakeAvatarImages : IAvatarImageResolver
@@ -337,11 +339,11 @@ public class StoreTests
     {
         var dbs = await Postgres.NewDatabaseAsync(Presence);
         await using (var db = dbs.CreateDbContext()) await NewAccountAsync(db);
-        var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance);
+        var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance, TimeProvider.System);
         var pending = new InMemoryPendingPresenceQueue();
         var friends = new VRCX.Common.Features.Friends.FriendWriter(Store, new VRCX.Common.Features.Friends.FriendsTopic(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendsTopic>.Instance));
-        var debouncer = new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance);
-        var ingestor = new PipelineIngestor(dbs, Store, bus, debouncer, friends, NullLogger<PipelineIngestor>.Instance);
+        var debouncer = new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance, Locks);
+        var ingestor = new PipelineIngestor(dbs, Store, bus, debouncer, friends, NullLogger<PipelineIngestor>.Instance, TimeProvider.System, new DesktopClients(bus), new InstanceQueues(), new CurrentUserCache(TimeProvider.System), Locks);
 
         async Task Send(string frame) => await ingestor.HandleAsync("usr_me", PipelineEvent.Parse(frame), CancellationToken.None);
 
@@ -402,10 +404,10 @@ public class StoreTests
             await Store.EnsureWorldAsync(seed, "wrld_q", "Queue World", T0, CancellationToken.None);
             await seed.SaveChangesAsync();
         }
-        var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance);
+        var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance, TimeProvider.System);
         var pending = new InMemoryPendingPresenceQueue();
         var friends = new VRCX.Common.Features.Friends.FriendWriter(Store, new VRCX.Common.Features.Friends.FriendsTopic(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendsTopic>.Instance));
-        var ingestor = new PipelineIngestor(dbs, Store, bus, new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance), friends, NullLogger<PipelineIngestor>.Instance);
+        var ingestor = new PipelineIngestor(dbs, Store, bus, new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance, Locks), friends, NullLogger<PipelineIngestor>.Instance, TimeProvider.System, new DesktopClients(bus), new InstanceQueues(), new CurrentUserCache(TimeProvider.System), Locks);
 
         await ingestor.HandleAsync("usr_me", PipelineEvent.Parse("""{"type":"instance-queue-ready","content":"{\"instanceLocation\":\"wrld_q:123~group(grp_q)~groupAccessType(public)\"}"}"""), CancellationToken.None);
         await ingestor.HandleAsync("usr_me", PipelineEvent.Parse("""{"type":"instance-closed","content":"{\"instanceLocation\":\"wrld_q:123\"}"}"""), CancellationToken.None);

@@ -19,10 +19,10 @@ public interface IPipelineIngestor
 }
 
 /// <inheritdoc />
-public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, ILiveEventBus bus, PresenceDebouncer debouncer, FriendWriter friends, ILogger<PipelineIngestor> logger, TimeProvider? time = null, VRCX.Common.Services.Live.DesktopClients? desktops = null, VRCX.Common.Services.Live.InstanceQueues? queues = null, Sessions.CurrentUserCache? currentUsers = null, VRCX.Common.Services.Presence.PresenceLocks? presenceLocks = null) : IPipelineIngestor
+public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, ILiveEventBus bus, PresenceDebouncer debouncer, FriendWriter friends, ILogger<PipelineIngestor> logger, TimeProvider time, VRCX.Common.Services.Live.DesktopClients desktops, VRCX.Common.Services.Live.InstanceQueues queues, Sessions.CurrentUserCache currentUsers, VRCX.Common.Services.Presence.PresenceLocks presenceLocks) : IPipelineIngestor
 {
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
-    private readonly VRCX.Common.Services.Presence.PresenceLocks _presenceLocks = presenceLocks ?? new();
+    private readonly TimeProvider _time = time;
+    private readonly VRCX.Common.Services.Presence.PresenceLocks _presenceLocks = presenceLocks;
 
     public async Task<string?> HandleAsync(string accountId, PipelineEvent e, CancellationToken ct)
     {
@@ -57,17 +57,14 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
                 }
                 else if (self.Type == "user-location")
                 {
-                    currentUsers?.ApplyLocation(accountId, self.Payload.Location, self.Payload.TravelingToLocation);
+                    currentUsers.ApplyLocation(accountId, self.Payload.Location, self.Payload.TravelingToLocation);
                     var user = await store.EnsureUserAsync(db, accountId, null, now, ct);
                     var presence = await store.ApplyPresenceAsync(db, user, PresenceKind.Location, self.Payload.Location, self.Payload.TravelingToLocation, null, now, ct);
                     if (presence is not null) published.Add(LiveEvents.Presence(user, presence));
-                    if (desktops is not null) await QuestGameLogAsync(db, user, self.Payload.Location, now, published, ct);
-                    if (queues is not null)
-                    {
-                        var here = VRCX.Vrchat.VrchatLocation.Parse(self.Payload.Location ?? "");
-                        foreach (var dropped in queues.RemoveAllBut(accountId, here.IsRealInstance ? here.InstanceLocation : null))
-                            published.Add(LiveEvents.InstanceQueue(accountId, dropped, left: true, removedByMove: true));
-                    }
+                    await QuestGameLogAsync(db, user, self.Payload.Location, now, published, ct);
+                    var here = VRCX.Vrchat.VrchatLocation.Parse(self.Payload.Location ?? "");
+                    foreach (var dropped in queues.RemoveAllBut(accountId, here.IsRealInstance ? here.InstanceLocation : null))
+                        published.Add(LiveEvents.InstanceQueue(accountId, dropped, left: true, removedByMove: true));
                 }
                 break;
 
@@ -107,7 +104,7 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
                 await HandleGroupAsync(db, accountId, group, now, ct);
                 break;
 
-            case InstanceEvent queue when queues is not null && queue.Type is "instance-queue-joined" or "instance-queue-position" && queue.Payload.InstanceLocation is { Length: > 0 } queueLocation:
+            case InstanceEvent queue when queue.Type is "instance-queue-joined" or "instance-queue-position" && queue.Payload.InstanceLocation is { Length: > 0 } queueLocation:
                 {
                     // The original's instanceQueueUpdate: the place and size, with the names VRCX knows.
                     var (worldName, groupName) = await LocationNamesAsync(db, queueLocation, ct);
@@ -116,13 +113,13 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
                     published.Add(LiveEvents.InstanceQueue(accountId, queued, left: false, removedByMove: false));
                     break;
                 }
-            case InstanceEvent queueLeft when queues is not null && queueLeft.Type is "instance-queue-left" && queueLeft.Payload.InstanceLocation is { Length: > 0 } leftLocation:
+            case InstanceEvent queueLeft when queueLeft.Type is "instance-queue-left" && queueLeft.Payload.InstanceLocation is { Length: > 0 } leftLocation:
                 if (queues.Remove(accountId, leftLocation) is { } leftQueue) published.Add(LiveEvents.InstanceQueue(accountId, leftQueue, left: true, removedByMove: false));
                 break;
 
             case InstanceEvent instance when instance.Type is "instance-queue-ready" or "instance-closed" && instance.Payload.InstanceLocation is { Length: > 0 } location:
                 {
-                    if (instance.Type == "instance-queue-ready" && queues?.Remove(accountId, location) is { } readyQueue)
+                    if (instance.Type == "instance-queue-ready" && queues.Remove(accountId, location) is { } readyQueue)
                         published.Add(LiveEvents.InstanceQueue(accountId, readyQueue, left: true, removedByMove: false));
                     var row = await InstanceNoticeAsync(db, accountId, instance.Type, location, now, ct);
                     db.Notifications.Add(row);
@@ -163,7 +160,7 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
     private async Task QuestGameLogAsync(VrcxContext db, User me, string? tag, DateTimeOffset now, List<ServerEvent> published, CancellationToken ct)
     {
         var clientIds = await db.GameLogClients.AsNoTracking().Where(c => c.AccountId == me.Id).Select(c => c.ClientId).ToListAsync(ct);
-        if (clientIds.Any(id => desktops!.Get(id)?.GameRunning == true)) return;
+        if (clientIds.Any(id => desktops.Get(id)?.GameRunning == true)) return;
 
         var location = VRCX.Vrchat.VrchatLocation.Parse(tag ?? "");
         var open = await db.InstanceVisits.Where(v => v.UserId == me.Id && v.LeftAt == null && v.Source == VisitSource.GameLog).ToListAsync(ct);

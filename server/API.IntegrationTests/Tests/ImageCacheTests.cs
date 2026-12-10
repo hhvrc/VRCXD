@@ -78,7 +78,7 @@ public sealed class ImageCacheTests
         {
             var cache = new ImageCache(
                 app.Services.GetRequiredService<IDbContextFactory<VrcxContext>>(), new CountingFetcher(),
-                new ImageOptions { Dir = dir }, Microsoft.Extensions.Logging.Abstractions.NullLogger<ImageCache>.Instance);
+                new ImageOptions { Dir = dir }, Microsoft.Extensions.Logging.Abstractions.NullLogger<ImageCache>.Instance, TimeProvider.System);
 
             var image = await cache.GetAsync("https://files.vrchat.cloud/relative.png", CancellationToken.None);
 

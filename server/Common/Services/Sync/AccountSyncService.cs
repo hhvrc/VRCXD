@@ -58,15 +58,15 @@ public sealed class AccountSyncService(
     ILiveEventBus bus,
     FriendWriter friendWriter,
     ILogger<AccountSyncService> logger,
-    PresenceDebouncer? debouncer = null,
-    TimeProvider? time = null,
-    VRCX.Common.Services.Presence.PresenceLocks? presenceLocks = null,
-    VrchatReadCache? readCache = null) : IAccountSyncService
+    PresenceDebouncer debouncer,
+    TimeProvider time,
+    VRCX.Common.Services.Presence.PresenceLocks presenceLocks,
+    VrchatReadCache readCache) : IAccountSyncService
 {
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly TimeProvider _time = time;
     // The same friend is another account's friend too, and that account's pipeline or sync may be
     // writing their presence right now: see PresenceLocks.
-    private readonly VRCX.Common.Services.Presence.PresenceLocks _presenceLocks = presenceLocks ?? new();
+    private readonly VRCX.Common.Services.Presence.PresenceLocks _presenceLocks = presenceLocks;
     // One profile write per user at a time, as the original's pendingProfileUpdates (upstream
     // ba3d43fb): the dialog's refresh, the background refresh and every account that has the user
     // as a friend can fetch profile/{id} together, and two writes side by side would both read the
@@ -207,7 +207,7 @@ public sealed class AccountSyncService(
         {
             if (await db.Users.FindAsync([id], ct) is not { } user) continue;
             var current = await store.GetPresenceAsync(db, id, ct);
-            if (current.State == UserState.Online && debouncer is not null && await debouncer.ScheduleAsync(id, kind, null, now, ct)) continue;
+            if (current.State == UserState.Online && await debouncer.ScheduleAsync(id, kind, null, now, ct)) continue;
             if (await store.ApplyPresenceAsync(db, user, kind, null, null, null, now, ct) is { } presence) published.Add(LiveEvents.Presence(user, presence));
         }
         return cameOnline;
@@ -265,7 +265,7 @@ public sealed class AccountSyncService(
 
         if (state == UserState.Online)
         {
-            if (debouncer is not null) await debouncer.CancelAsync(user.Id, ct);
+            await debouncer.CancelAsync(user.Id, ct);
             var location = api.Location is null or "" or "offline" ? null : api.Location;
             // Already online: a move, not a second "came online".
             var kind = current.State == UserState.Online ? PresenceKind.Location : PresenceKind.Online;
@@ -273,7 +273,7 @@ public sealed class AccountSyncService(
         }
         if (state == current.State) return null;
         var leaving = state == UserState.Active ? PresenceKind.Active : PresenceKind.Offline;
-        if (current.State == UserState.Online && debouncer is not null && await debouncer.ScheduleAsync(user.Id, leaving, api.Platform, now, ct)) return null;
+        if (current.State == UserState.Online && await debouncer.ScheduleAsync(user.Id, leaving, api.Platform, now, ct)) return null;
         return await store.ApplyPresenceAsync(db, user, leaving, null, null, api.Platform, now, ct);
     }
 
@@ -305,7 +305,7 @@ public sealed class AccountSyncService(
         using (await _presenceLocks.AcquireAsync(friends.Select(f => f.Id), ct))
         {
             diff = await friendWriter.SyncAsync(db, accountId, me, friends, stillFriends, now, ct, fetchStarted,
-                debouncer is null ? null : (id, kind, platform) => debouncer.ScheduleAsync(id, kind, platform, now, ct));
+                (id, kind, platform) => debouncer.ScheduleAsync(id, kind, platform, now, ct));
             var account = await db.Accounts.FindAsync([accountId], ct);
             if (account is not null)
             {
@@ -562,7 +562,7 @@ public sealed class AccountSyncService(
         // The user dialog's profile tab reads this same profile/{id}: the original fetches it once per
         // dialog open (updateUserDialogProfile), so the dialog's refresh, which fetched it here, does
         // not ask VRChat for it again.
-        readCache?.Keep(VrchatReadCache.Key(accountId, VrchatReadCache.PublicProfile, userId), profile);
+        readCache.Keep(VrchatReadCache.Key(accountId, VrchatReadCache.PublicProfile, userId), profile);
         // Held until the save: the next writer reads the bio this one stored and finds nothing new.
         using var held = await _profileLocks.AcquireAsync([userId], ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);

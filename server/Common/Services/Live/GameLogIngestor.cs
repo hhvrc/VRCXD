@@ -59,7 +59,7 @@ public sealed class GameLogIngestor(
     ILiveEventBus bus,
     YouTubeLookup youTube,
     ILogger<GameLogIngestor> logger,
-    DesktopClients? desktops = null)
+    DesktopClients desktops)
 {
     /// <summary>Loads (or creates) the client's game_log_clients row into the session, so a reconnect continues where it left off.</summary>
     public async Task ResumeAsync(GameLogSession session, CancellationToken ct)
@@ -734,10 +734,10 @@ public sealed class GameLogIngestor(
         await clientState.SetAsync(session.ClientId, new GameClientLive(session.CurrentInstanceLocation, DateTimeOffset.UtcNow), ct);
         foreach (var e in published) bus.Publish(e);
         if (storedKinds.Count > 0) bus.Publish(LiveEvents.GameLog(session.AccountId, session.CurrentInstanceLocation, storedKinds));
-        if (noVrChanged && desktops?.Get(session.ClientId) is { } desktop)
+        if (noVrChanged && desktops.Get(session.ClientId) is { } desktop)
             bus.Publish(LiveEvents.Desktop(session.ClientId, connected: true, desktop.GameRunning, client.GameNoVr));
         foreach (var (path, s) in pendingScreenshots) actions.Add(await ScreenshotActionAsync(db, session, path, s, ct));
-        if (pie is not null && desktops?.Get(session.ClientId) is { } pc && pc.Can(Capability.Openvr))
+        if (pie is not null && desktops.Get(session.ClientId) is { } pc && pc.Can(Capability.Openvr))
         {
             var s = await SettingsAsync();
             if (!s.OpenVr) pie = new NowPlayingPie();

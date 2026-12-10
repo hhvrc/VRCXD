@@ -38,9 +38,9 @@ public sealed class PhotonService(
     ILiveEventBus bus,
     ILogger<PhotonService> logger,
     DesktopClients desktops,
-    TimeProvider? time = null)
+    TimeProvider time)
 {
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly TimeProvider _time = time;
 
     private sealed class Pc
     {

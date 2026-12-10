@@ -27,7 +27,7 @@ namespace VRCX.Common.Services.Ingestion;
 /// when a value we already knew actually changed - a first sighting is never
 /// a "change", and an endpoint that does not carry a field never clears it.
 /// </summary>
-public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache presenceCache, IAvatarImageResolver? avatarImages = null, Sessions.CurrentUserCache? currentUsers = null)
+public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache presenceCache, IAvatarImageResolver avatarImages, Sessions.CurrentUserCache currentUsers)
 {
     // ---- preloading --------------------------------------------------------
 
@@ -134,8 +134,8 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     // the copy GET /me answers from instead of replacing it.
     public Task<User> UpsertCurrentUserAsync(VrcxContext db, CurrentUser api, DateTimeOffset now, CancellationToken ct, bool whole = true)
     {
-        if (whole) currentUsers?.Set(api);
-        else currentUsers?.ApplyUpdate(api);
+        if (whole) currentUsers.Set(api);
+        else currentUsers.ApplyUpdate(api);
         // auth/user always says offline for state, and its platform is not where the account plays;
         // presence is told separately.
         return ApplyUserAsync(db, api.Id, now, ProfileFields(api), ct);
@@ -375,7 +375,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         var usesBanner = (f.BannerType ?? user.BannerType) == "avatarBanner";
         var newImage = usesBanner ? f.BannerUrl : f.IconUrl;
         var oldImage = usesBanner ? user.BannerUrl : user.IconUrl;
-        if (!string.IsNullOrEmpty(newImage) && known && !string.IsNullOrEmpty(oldImage) && oldImage != newImage && avatarImages is not null)
+        if (!string.IsNullOrEmpty(newImage) && known && !string.IsNullOrEmpty(oldImage) && oldImage != newImage)
         {
             var current = await avatarImages.ResolveAsync(newImage, ct);
             if (current is { OwnerId.Length: > 0 })
