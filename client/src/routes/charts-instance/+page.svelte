@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { instanceChartSettings } from '#lib/settings/page-settings.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import DataTableEmpty from '#lib/components/common/data-table-empty.svelte';
 	import { onMount, tick, untrack } from 'svelte';
@@ -34,18 +34,14 @@
 	// Detail" is on) one chart per instance with every player's stays. Data comes from
 	// GET /1/accounts/{id}/activity and .../activity/dates.
 
-	const SETTINGS = {
-		barWidth: 'VRCX_InstanceActivityBarWidth',
-		detail: 'VRCX_InstanceActivityDetailVisible',
-		solo: 'VRCX_InstanceActivitySoloInstanceVisible',
-		noFriend: 'VRCX_InstanceActivityNoFriendInstanceVisible'
-	};
+	const options = instanceChartSettings();
 
-	let barWidth = $state(readSetting(SETTINGS.barWidth, 25));
-	let barWidthDraft = $state([readSetting(SETTINGS.barWidth, 25)]);
-	let isDetailVisible = $state(readSetting(SETTINGS.detail, true));
-	let isSoloInstanceVisible = $state(readSetting(SETTINGS.solo, true));
-	let isNoFriendInstanceVisible = $state(readSetting(SETTINGS.noFriend, true));
+	const barWidth = $derived(options.barWidth.value);
+	// The slider follows the drag; the chart takes the width when it is let go.
+	let barWidthDraft = $state([untrack(() => options.barWidth.value)]);
+	const isDetailVisible = $derived(options.detail.value);
+	const isSoloInstanceVisible = $derived(options.solo.value);
+	const isNoFriendInstanceVisible = $derived(options.noFriend.value);
 
 	let selectedDate = $state(new Date());
 	let allDates = $state<Set<string>>(new Set());
@@ -417,8 +413,7 @@
 											max={50}
 											min={1}
 											onValueCommit={(v) => {
-												barWidth = v[0] ?? barWidth;
-												storeSetting(SETTINGS.barWidth, barWidth);
+												options.barWidth.value = v[0] ?? barWidth;
 												drawChart();
 												handleSettingsChange();
 											}}
@@ -428,9 +423,8 @@
 								<div class="flex h-[30px] items-center justify-between px-0.5">
 									<span class="shrink-0">{m.view_charts_instance_activity_settings_show_detail()}</span>
 									<Switch
-										bind:checked={isDetailVisible}
-										onCheckedChange={(v) => {
-											storeSetting(SETTINGS.detail, v);
+										bind:checked={options.detail.value}
+										onCheckedChange={() => {
 											handleSettingsChange();
 										}}
 									/>
@@ -439,9 +433,8 @@
 									<div class="flex h-[30px] items-center justify-between px-0.5">
 										<span class="shrink-0">{m.view_charts_instance_activity_settings_show_solo_instance()}</span>
 										<Switch
-											bind:checked={isSoloInstanceVisible}
-											onCheckedChange={(v) => {
-												storeSetting(SETTINGS.solo, v);
+											bind:checked={options.solo.value}
+											onCheckedChange={() => {
 												handleSettingsChange();
 											}}
 										/>
@@ -449,9 +442,8 @@
 									<div class="flex h-[30px] items-center justify-between px-0.5">
 										<span class="shrink-0">{m.view_charts_instance_activity_settings_show_no_friend_instance()}</span>
 										<Switch
-											bind:checked={isNoFriendInstanceVisible}
-											onCheckedChange={(v) => {
-												storeSetting(SETTINGS.noFriend, v);
+											bind:checked={options.noFriend.value}
+											onCheckedChange={() => {
 												handleSettingsChange();
 											}}
 										/>

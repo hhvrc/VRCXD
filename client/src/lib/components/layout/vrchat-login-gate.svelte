@@ -23,7 +23,7 @@
 	import { setOwnerUserId, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { LoginNetworkHint, TROUBLESHOOTING_URL } from '#lib/api/login-network-hint.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { customEndpointSetting } from '#lib/settings/page-settings.svelte.js';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import { onLiveEvent } from '#lib/api/live.svelte.js';
 	import { askPrimaryPassword, loadPrimaryPassword, primaryPassword } from '#lib/api/primary-password.svelte.js';
@@ -41,13 +41,13 @@
 	let accounts = $state<Account[]>([]);
 	// The original's Login Settings: a custom development endpoint for the next password login.
 	let loginSettingsOpen = $state(false);
-	let enableCustomEndpoint = $state(readSetting<boolean>('VRCX_enableCustomEndpoint', false) === true);
+	const customEndpoint = customEndpointSetting();
+	const enableCustomEndpoint = $derived(customEndpoint.value);
 	let endpoint = $state('');
 	let websocket = $state('');
 	const loginBody = () => ({ username, password, ...(enableCustomEndpoint && (endpoint.trim() || websocket.trim()) ? { endpoint: endpoint.trim(), websocket: websocket.trim() } : {}) });
 	function toggleCustomEndpoint(on: boolean) {
-		enableCustomEndpoint = on;
-		storeSetting('VRCX_enableCustomEndpoint', on);
+		customEndpoint.value = on;
 		endpoint = '';
 		websocket = '';
 	}

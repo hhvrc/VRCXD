@@ -31,7 +31,7 @@
 	import { loadGameLog } from '#lib/activity/game-log-api.js';
 	import { mergeGameLog } from '#lib/activity/game-log-view.js';
 	import { gameLogTopic } from '#lib/live/topics/game-log.svelte.js';
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { gameLogSettings } from '#lib/settings/page-settings.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 
@@ -42,22 +42,20 @@
 	// stays in the database.
 	const FILTER_TYPES = ['Location', 'OnPlayerJoined', 'OnPlayerLeft', 'VideoPlay', 'Event', 'External', 'StringLoad', 'ImageLoad'].map((value) => ({ value, get label() { return LABELS[value]; } }));
 	const UNACTIONABLE = new Set(['OnPlayerJoined', 'OnPlayerLeft', 'Location', 'PortalSpawn']);
-	const FILTERS_KEY = 'VRCX_gameLogTableFilters';
-	const VIP_KEY = 'VRCX_gameLogTableVIPFilter';
-	const VIEW_KEY = 'VRCX_gameLogViewMode';
 	// Settings > Interface > Table Entries Settings.
 	const MAX_TABLE_SIZE = $derived(appearance.maxTableSize.value);
 	const SEARCH_LIMIT = $derived(appearance.searchLimit.value);
 
-	let viewMode = $state<'sessions' | 'table'>(readSetting<string>(VIEW_KEY, 'table') === 'sessions' ? 'sessions' : 'table');
+	const options = gameLogSettings();
+	const viewMode = $derived(options.view.value);
 	let restRows = $state.raw<GameLogRow[]>([]);
 	let liveRows = $state.raw<GameLogRow[]>([]);
 	// Hidden here before the topic's removal arrives, so the row does not come back meanwhile.
 	let removed = $state.raw(new Set<string>());
 	let loading = $state(false);
 	let loadError = $state('');
-	let filters = $state<string[]>(readSetting<string[]>(FILTERS_KEY, []));
-	let vip = $state(readSetting(VIP_KEY, false));
+	const filters = $derived(options.filters.value);
+	const vip = $derived(options.vip.value);
 	let search = $state('');
 	let searched = $state('');
 	let confirming = $state<Confirming | undefined>();
@@ -88,21 +86,18 @@
 	}
 
 	function setFilters(value: string[]) {
-		filters = value;
-		storeSetting(FILTERS_KEY, value);
+		options.filters.value = value;
 		load();
 	}
 
 	function setVip(value: boolean) {
-		vip = value;
-		storeSetting(VIP_KEY, value);
+		options.vip.value = value;
 		load();
 	}
 
 	function setView(value: string) {
 		if (value !== 'sessions' && value !== 'table') return;
-		viewMode = value;
-		storeSetting(VIEW_KEY, value);
+		options.view.value = value;
 	}
 
 	function searchChanged() {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { calendarFeaturedSetting } from '#lib/settings/page-settings.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
@@ -21,8 +21,6 @@
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
-	const FEATURED_KEY = 'vrcx.groupCalendarShowFeaturedEvents';
-
 	let calendar = $state<CalendarEvent[]>([]);
 	let following = $state<CalendarEvent[]>([]);
 	let featured = $state<CalendarEvent[]>([]);
@@ -32,11 +30,11 @@
 	let viewMode = $state<'timeline' | 'grid'>('timeline');
 	let search = $state('');
 	let collapsed = $state<Record<string, boolean>>({});
-	let showFeatured = $state(readSetting<boolean>(FEATURED_KEY, false) === true);
+	const featuredSetting = calendarFeaturedSetting();
+	const showFeatured = $derived(featuredSetting.value);
 	let message = $state('');
 	// Group id to the permissions you hold there, for the edit pencil (the original's cachedGroups).
 	let permissions = $state<Record<string, string[]>>({});
-
 
 	const dateKey = (date: Date | string) => localDayKey(new Date(date));
 	// VRChat wants the viewer's local time here, written with a Z.
@@ -101,8 +99,7 @@
 	}
 
 	function toggleFeatured(value: boolean) {
-		showFeatured = value;
-		storeSetting(FEATURED_KEY, value);
+		featuredSetting.value = value;
 		load();
 	}
 

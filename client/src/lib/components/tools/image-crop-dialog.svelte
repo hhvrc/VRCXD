@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { imageCropAutoResizeSetting } from '#lib/settings/page-settings.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import FlipHorizontal from '@lucide/svelte/icons/flip-horizontal';
 	import FlipVertical from '@lucide/svelte/icons/flip-vertical';
@@ -26,7 +26,6 @@
 		onconfirm
 	}: { open?: boolean; title: string; aspectRatio: number; file: File | null; confirmLabel?: string; onconfirm: (blob: Blob) => Promise<void> } = $props();
 
-	const AUTO_RESIZE_KEY = 'vrcx.imageCropAutoResize';
 	const MIN_ZOOM = 0.3;
 	const MAX_ZOOM = 5;
 
@@ -43,13 +42,12 @@
 	let freeMode = $state(false);
 	let loading = $state(false);
 	let error = $state('');
-	let autoResize = $state(readSetting<boolean>(AUTO_RESIZE_KEY, false) === true);
+	const autoResizeSetting = imageCropAutoResizeSetting();
+	const autoResize = $derived(autoResizeSetting.value);
 	let drag: { x: number; y: number; panX: number; panY: number } | null = null;
 
-
 	function setAutoResize(value: boolean) {
-		autoResize = value;
-		storeSetting(AUTO_RESIZE_KEY, value);
+		autoResizeSetting.value = value;
 	}
 
 	// The image is loaded and the controls reset every time the dialog opens, not only for a new

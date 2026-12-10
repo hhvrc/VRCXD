@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { mutualGraphSettings } from '#lib/activity/mutual-graph-settings.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { onMount, tick, untrack } from 'svelte';
@@ -58,14 +58,6 @@
 	// (POST /1/accounts/{id}/mutuals/fetch) and read back from GET .../mutuals; while a fetch
 	// runs the page polls its progress. The graph itself is activity/mutual-graph.ts.
 
-	const KEYS = {
-		iterations: 'VRCX_MutualGraphLayoutIterations',
-		spacing: 'VRCX_MutualGraphLayoutSpacing',
-		curvature: 'VRCX_MutualGraphEdgeCurvature',
-		separation: 'VRCX_MutualGraphCommunitySeparation',
-		excluded: 'VRCX_MutualGraphExcludedFriends'
-	};
-
 	let snapshot = $state<MutualGraphSnapshot | null>(null);
 	let fetchStatus = $state<MutualGraphFetchStatus | null>(null);
 	let isLoadingSnapshot = $state(false);
@@ -79,11 +71,13 @@
 	let isRefreshingNode = $state(false);
 	let contextMenuNodeId = $state<string | null>(null);
 
-	let layoutIterations = $state(clamp(readSetting(KEYS.iterations, LAYOUT_DEFAULTS.layoutIterations), LAYOUT_ITERATIONS_MIN, LAYOUT_ITERATIONS_MAX));
-	let layoutSpacing = $state(clamp(readSetting(KEYS.spacing, LAYOUT_DEFAULTS.layoutSpacing), LAYOUT_SPACING_MIN, LAYOUT_SPACING_MAX));
-	let edgeCurvature = $state(clamp(readSetting(KEYS.curvature, LAYOUT_DEFAULTS.edgeCurvature), EDGE_CURVATURE_MIN, EDGE_CURVATURE_MAX));
-	let communitySeparation = $state(clamp(readSetting(KEYS.separation, LAYOUT_DEFAULTS.communitySeparation), COMMUNITY_SEPARATION_MIN, COMMUNITY_SEPARATION_MAX));
-	let excludedFriendIds = $state<string[]>(readSetting<string[]>(KEYS.excluded, []));
+	// Stored as they change; the effects below re-lay the graph out.
+	const layout = mutualGraphSettings();
+	const layoutIterations = $derived(layout.iterations.value);
+	const layoutSpacing = $derived(layout.spacing.value);
+	const edgeCurvature = $derived(layout.curvature.value);
+	const communitySeparation = $derived(layout.separation.value);
+	const excludedFriendIds = $derived(layout.excluded.value);
 	let lastLayoutSpacing = untrack(() => layoutSpacing);
 
 	let selectedFriendId = $state<string | null>(null);
@@ -493,48 +487,43 @@
 	}
 
 	function handleNodeMenuHide() {
-		if (contextMenuNodeId && !excludedFriendIds.includes(contextMenuNodeId)) excludedFriendIds = [...excludedFriendIds, contextMenuNodeId];
+		if (contextMenuNodeId && !excludedFriendIds.includes(contextMenuNodeId)) layout.excluded.value = [...excludedFriendIds, contextMenuNodeId];
 		contextMenuNodeId = null;
 	}
 
 	function toggleExcluded(id: string) {
-		excludedFriendIds = excludedFriendIds.includes(id) ? excludedFriendIds.filter((x) => x !== id) : [...excludedFriendIds, id];
+		layout.excluded.value = excludedFriendIds.includes(id) ? excludedFriendIds.filter((x) => x !== id) : [...excludedFriendIds, id];
 	}
 
 	function resetLayoutSettings() {
-		layoutIterations = LAYOUT_DEFAULTS.layoutIterations;
-		layoutSpacing = LAYOUT_DEFAULTS.layoutSpacing;
-		edgeCurvature = LAYOUT_DEFAULTS.edgeCurvature;
-		communitySeparation = LAYOUT_DEFAULTS.communitySeparation;
-		excludedFriendIds = [];
+		layout.iterations.value = LAYOUT_DEFAULTS.layoutIterations;
+		layout.spacing.value = LAYOUT_DEFAULTS.layoutSpacing;
+		layout.curvature.value = LAYOUT_DEFAULTS.edgeCurvature;
+		layout.separation.value = LAYOUT_DEFAULTS.communitySeparation;
+		layout.excluded.value = [];
 	}
 
-	// Persist and re-layout on setting changes (the original's watchers).
+	// Re-layout on setting changes (the original's watchers).
 	let settingsReady = false;
 	$effect(() => {
 		void layoutIterations;
 		void layoutSpacing;
 		if (!settingsReady) return;
-		storeSetting(KEYS.iterations, layoutIterations);
-		storeSetting(KEYS.spacing, layoutSpacing);
 		untrack(() => scheduleLayoutUpdate(true));
 	});
 	$effect(() => {
 		void edgeCurvature;
 		if (!settingsReady) return;
-		storeSetting(KEYS.curvature, edgeCurvature);
 		untrack(() => scheduleLayoutUpdate(false));
 	});
 	$effect(() => {
 		void communitySeparation;
 		if (!settingsReady) return;
-		storeSetting(KEYS.separation, communitySeparation);
 		untrack(() => scheduleLayoutUpdate(true));
 	});
 	$effect(() => {
 		void excludedFriendIds;
 		if (!settingsReady) return;
-		storeSetting(KEYS.excluded, excludedFriendIds);
 		untrack(() => {
 			if (lastMutualMap) applyGraph(lastMutualMap).catch((err) => console.error('[MutualNetworkGraph] Failed to apply graph after exclude change', err));
 		});
@@ -630,7 +619,7 @@
 								<div>
 									<Label>{m.view_charts_mutual_friend_settings_layout_iterations()}</Label>
 									<div class="mt-2 flex items-center gap-3">
-										<Slider type="single" bind:value={layoutIterations} min={LAYOUT_ITERATIONS_MIN} max={LAYOUT_ITERATIONS_MAX} step={100} />
+										<Slider type="single" bind:value={layout.iterations.value} min={LAYOUT_ITERATIONS_MIN} max={LAYOUT_ITERATIONS_MAX} step={100} />
 										<span class="min-w-12 text-right text-sm text-muted-foreground tabular-nums">{layoutIterations}</span>
 									</div>
 									<p class="mt-1 text-xs text-muted-foreground">{m.view_charts_mutual_friend_settings_layout_iterations_help()}</p>
@@ -638,7 +627,7 @@
 								<div>
 									<Label>{m.view_charts_mutual_friend_settings_layout_spacing()}</Label>
 									<div class="mt-2 flex items-center gap-3">
-										<Slider type="single" bind:value={layoutSpacing} min={LAYOUT_SPACING_MIN} max={LAYOUT_SPACING_MAX} step={1} />
+										<Slider type="single" bind:value={layout.spacing.value} min={LAYOUT_SPACING_MIN} max={LAYOUT_SPACING_MAX} step={1} />
 										<span class="min-w-12 text-right text-sm text-muted-foreground tabular-nums">{layoutSpacing}</span>
 									</div>
 									<p class="mt-1 text-xs text-muted-foreground">{m.view_charts_mutual_friend_settings_layout_spacing_help()}</p>
@@ -646,7 +635,7 @@
 								<div>
 									<Label>{m.view_charts_mutual_friend_settings_edge_curvature()}</Label>
 									<div class="mt-2 flex items-center gap-3">
-										<Slider type="single" bind:value={edgeCurvature} min={EDGE_CURVATURE_MIN} max={EDGE_CURVATURE_MAX} step={0.01} />
+										<Slider type="single" bind:value={layout.curvature.value} min={EDGE_CURVATURE_MIN} max={EDGE_CURVATURE_MAX} step={0.01} />
 										<span class="min-w-12 text-right text-sm text-muted-foreground tabular-nums">{edgeCurvature.toFixed(2)}</span>
 									</div>
 									<p class="mt-1 text-xs text-muted-foreground">{m.view_charts_mutual_friend_settings_edge_curvature_help()}</p>
@@ -654,7 +643,7 @@
 								<div>
 									<Label>{m.view_charts_mutual_friend_settings_community_separation()}</Label>
 									<div class="mt-2 flex items-center gap-3">
-										<Slider type="single" bind:value={communitySeparation} min={COMMUNITY_SEPARATION_MIN} max={COMMUNITY_SEPARATION_MAX} step={0.1} />
+										<Slider type="single" bind:value={layout.separation.value} min={COMMUNITY_SEPARATION_MIN} max={COMMUNITY_SEPARATION_MAX} step={0.1} />
 										<span class="min-w-12 text-right text-sm text-muted-foreground tabular-nums">{communitySeparation.toFixed(1)}</span>
 									</div>
 									<p class="mt-1 text-xs text-muted-foreground">{m.view_charts_mutual_friend_settings_community_separation_help()}</p>

@@ -31,7 +31,7 @@
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { canInvite } from '#lib/instances/instance-launch.svelte.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { notificationFilterSetting } from '#lib/settings/page-settings.svelte.js';
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
@@ -51,7 +51,6 @@
 	// as read.
 
 	const FILTER_TYPES = NOTIFICATION_FILTER_TYPES.map((value) => ({ value, label: NOTIFICATION_LABELS[value] }));
-	const FILTERS_KEY = 'VRCX_notificationTableFilters';
 
 	/** The table as last read over REST. */
 	let restRows = $state.raw<Notification[]>([]);
@@ -59,7 +58,8 @@
 	let loading = $state(false);
 	let refreshing = $state(false);
 	let loadError = $state('');
-	let types = $state<string[]>(readSetting<string[]>(FILTERS_KEY, []));
+	const typeFilter = notificationFilterSetting();
+	const types = $derived(typeFilter.value);
 	let search = $state('');
 	let confirming = $state<Confirming | undefined>();
 	let inviteTarget = $state<string | undefined>();
@@ -89,8 +89,7 @@
 	}
 
 	function setTypes(value: string[]) {
-		types = value;
-		storeSetting(FILTERS_KEY, value);
+		typeFilter.value = value;
 	}
 
 	async function load() {

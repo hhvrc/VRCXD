@@ -27,7 +27,7 @@
 	import { parseLocation } from '#lib/instances/location.js';
 	import { worldNames } from '#lib/people/names.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { friendLocationSettings } from '#lib/settings/page-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's FriendsLocations over GET /friends and the friend favorites: the sidebar's copy
@@ -53,12 +53,12 @@
 	let search = $state('');
 	let gridWidth = $state(0);
 	let collapsed = $state<Record<string, boolean>>({});
-	let showSameInstance = $state(readSetting('VRCX_FriendLocationShowSameInstance', false));
-	// The worlds view is VRCXD's own, kept beside the original's options under a name in their style.
-	let worldsView = $state(readSetting('VRCX_FriendLocationWorldsView', false));
-	let showCosmetics = $state(readSetting('VRCX_FriendLocationShowCosmetics', true));
-	let cardScale = $state(Math.max(0.6, Number(readSetting<number | string>('VRCX_FriendLocationCardScale', 1)) || 1));
-	let cardSpacing = $state(Number(readSetting<number | string>('VRCX_FriendLocationCardSpacing', 1)) || 1);
+	const pageOptions = friendLocationSettings();
+	const showSameInstance = $derived(pageOptions.showSameInstance.value);
+	const worldsView = $derived(pageOptions.worldsView.value);
+	const showCosmetics = $derived(pageOptions.showCosmetics.value);
+	const cardScale = $derived(pageOptions.cardScale.value);
+	const cardSpacing = $derived(pageOptions.cardSpacing.value);
 	// The sidebar's group settings, live: changing them there regroups this page too.
 	const divideByGroup = $derived(sidebarSettings.divideByFriendGroup.value);
 	const selectedGroups = $derived(sidebarSettings.favoriteGroups);
@@ -176,8 +176,7 @@
 	const showLocation = $derived(segment !== 'active' && segment !== 'offline' && !worldsShown);
 
 	function setShowSameInstance(value: boolean) {
-		showSameInstance = value;
-		storeSetting('VRCX_FriendLocationShowSameInstance', value);
+		pageOptions.showSameInstance.value = value;
 		if (!value && segment === 'same-instance') segment = 'online';
 	}
 
@@ -188,14 +187,12 @@
 		cardScaleSlider = value;
 		clearTimeout(scaleTimer);
 		scaleTimer = setTimeout(() => {
-			cardScale = value;
-			storeSetting('VRCX_FriendLocationCardScale', value);
+			pageOptions.cardScale.value = value;
 		}, 500);
 	}
 
 	function setSpacing(value: number) {
-		cardSpacing = value;
-		storeSetting('VRCX_FriendLocationCardSpacing', value);
+		pageOptions.cardSpacing.value = value;
 	}
 
 	$effect(() => {
@@ -232,8 +229,7 @@
 										pressed={worldsView}
 										aria-label={m.view_friends_locations_group_by_world()}
 										onPressedChange={(value) => {
-											worldsView = value;
-											storeSetting('VRCX_FriendLocationWorldsView', value);
+											pageOptions.worldsView.value = value;
 										}}
 									>
 										<Globe />
@@ -264,8 +260,7 @@
 													<Switch
 														checked={showCosmetics}
 														onCheckedChange={(value) => {
-															showCosmetics = value;
-															storeSetting('VRCX_FriendLocationShowCosmetics', value);
+															pageOptions.showCosmetics.value = value;
 														}}
 													/>
 												</div>
