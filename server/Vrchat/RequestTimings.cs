@@ -92,7 +92,7 @@ public sealed class RequestTimings
         TimeSpan.FromTicks(Interlocked.Read(ref _paceTicks)),
         TimeSpan.FromTicks(Interlocked.Read(ref _lockTicks)),
         TimeSpan.FromTicks(Interlocked.Read(ref _vrchatTicks)), Volatile.Read(ref _vrchatCalls),
-        _endpoints.OrderByDescending(e => e.Value).ThenBy(e => e.Key, StringComparer.Ordinal).Select(e => new EndpointCount(e.Key, e.Value)).ToList(),
+        _endpoints.ToArray().OrderByDescending(e => e.Value).ThenBy(e => e.Key, StringComparer.Ordinal).Select(e => new EndpointCount(e.Key, e.Value)).ToList(),
         TimeSpan.FromTicks(Interlocked.Read(ref _dbTicks)), Volatile.Read(ref _dbCommands),
         TimeSpan.FromTicks(Interlocked.Read(ref _redisTicks)), Volatile.Read(ref _redisCommands),
         Volatile.Read(ref _image));

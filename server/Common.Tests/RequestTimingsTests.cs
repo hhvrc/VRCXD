@@ -132,7 +132,7 @@ public class RequestTimingsTests
     // reads them; Read counts the endpoints and then copies them, so one added in between
     // overruns the copy. Seen as an IndexOutOfRangeException from RequestTimingMiddleware's
     // OnStarting in QueryCountTests and SocialAggregatesTests under load.
-    [Test, Skip("Bug: RequestTimings.Read sorts the endpoints while work the request left running can still add one")]
+    [Test]
     public async Task Reading_while_calls_are_added_does_not_throw()
     {
         var timings = new RequestTimings();
