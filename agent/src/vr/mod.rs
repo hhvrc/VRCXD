@@ -10,10 +10,10 @@ mod system;
 pub mod wrist;
 
 use std::ffi::CStr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
@@ -46,10 +46,10 @@ pub struct Device {
 
 static DEVICES: Mutex<Vec<Device>> = Mutex::new(Vec::new());
 /// VRChat's log said it started in desktop mode (cleared by its OpenVR init line).
-static GAME_NO_VR: AtomicBool = AtomicBool::new(false);
+static GAME_NO_VR: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::channel(false).0);
 
 pub fn set_game_no_vr(no_vr: bool) {
-    GAME_NO_VR.store(no_vr, Ordering::Relaxed);
+    GAME_NO_VR.send_if_modified(|was| std::mem::replace(was, no_vr) != no_vr);
 }
 
 /// The device rows, empty while OpenVR is off.
@@ -71,26 +71,50 @@ fn set_afk(game: &watch::Sender<GameStatus>, afk: bool) {
     game.send_if_modified(|status| std::mem::replace(&mut status.hmd_afk, afk) != afk);
 }
 
-/// Runs on its own thread for as long as the agent does: OpenVR calls block.
-pub fn run(game: Arc<watch::Sender<GameStatus>>) {
+/// What decides whether OpenVR runs (`wanted`), each as a watch channel, so that the thread can
+/// sleep until one of them changes instead of looking every 100 ms.
+struct Inputs {
+    game: watch::Receiver<GameStatus>,
+    settings: watch::Receiver<Settings>,
+    no_vr: watch::Receiver<bool>,
+}
+
+impl Inputs {
+    /// The settings, the game's status and whether VRChat is in desktop mode, marked as seen.
+    fn read(&mut self) -> (Settings, GameStatus, bool) {
+        (self.settings.borrow_and_update().clone(), *self.game.borrow_and_update(), *self.no_vr.borrow_and_update())
+    }
+
+    /// Blocks the thread until one of them changes after the last `read`. Their senders live as
+    /// long as the agent does.
+    fn wait(&mut self, runtime: &Handle) {
+        runtime.block_on(async {
+            tokio::select! {
+                _ = self.game.changed() => {}
+                _ = self.settings.changed() => {}
+                _ = self.no_vr.changed() => {}
+            }
+        });
+    }
+}
+
+/// Runs on its own thread for as long as the agent does: OpenVR calls block. While OpenVR is not
+/// wanted the thread sleeps until the settings or the game change; `runtime` only wakes it.
+pub fn run(game: Arc<watch::Sender<GameStatus>>, runtime: Handle) {
     let mut library: Option<&'static openvr::Library> = None;
     let mut tried_library = false;
     let mut session: Option<Session> = None;
     let mut next_init = Instant::now();
-    let mut settings = Settings::load();
-    let mut settings_read = Instant::now();
+    let mut inputs = Inputs { game: game.subscribe(), settings: Settings::subscribe(), no_vr: GAME_NO_VR.subscribe() };
     loop {
         std::thread::sleep(Duration::from_millis(100));
-        if settings_read.elapsed() > Duration::from_secs(2) {
-            settings = Settings::load();
-            settings_read = Instant::now();
-        }
-        let status = *game.borrow();
-        if !wanted(&settings, status, GAME_NO_VR.load(Ordering::Relaxed)) {
+        let (settings, status, no_vr) = inputs.read();
+        if !wanted(&settings, status, no_vr) {
             if session.take().is_some() {
                 info!("OpenVR off");
                 stopped(&game);
             }
+            inputs.wait(&runtime);
             continue;
         }
         if session.is_none() {
@@ -418,6 +442,52 @@ mod tests {
             !wanted(&Settings { open_vr_always: true, ..on }, GameStatus::default(), false),
             "SteamVR is not running"
         );
+    }
+
+    /// Wakes `inputs.wait` on another thread with `change`, and gives back the inputs.
+    fn woken_by(runtime: &tokio::runtime::Runtime, mut inputs: Inputs, change: impl FnOnce()) -> Inputs {
+        let handle = runtime.handle().clone();
+        let waiting = std::thread::spawn(move || {
+            inputs.wait(&handle);
+            inputs
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!waiting.is_finished(), "nothing changed, so it sleeps");
+        change();
+        waiting.join().unwrap()
+    }
+
+    #[test]
+    fn the_thread_sleeps_until_the_settings_or_the_game_change() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let vr_game = GameStatus { running: true, steamvr_running: true, ..GameStatus::default() };
+        let (game, game_rx) = watch::channel(vr_game);
+        let (settings, settings_rx) = watch::channel(Settings::default());
+        let (no_vr, no_vr_rx) = watch::channel(false);
+        let mut inputs = Inputs { game: game_rx, settings: settings_rx, no_vr: no_vr_rx };
+        let is_wanted = |inputs: &mut Inputs| {
+            let (settings, status, no_vr) = inputs.read();
+            wanted(&settings, status, no_vr)
+        };
+        assert!(!is_wanted(&mut inputs));
+
+        let mut inputs = woken_by(&runtime, inputs, || {
+            settings.send_replace(Settings { open_vr: true, ..Settings::default() });
+        });
+        assert!(is_wanted(&mut inputs));
+        let mut inputs = woken_by(&runtime, inputs, || {
+            no_vr.send_replace(true);
+        });
+        assert!(!is_wanted(&mut inputs), "VRChat in desktop mode");
+        let mut inputs = woken_by(&runtime, inputs, || {
+            game.send_modify(|g| g.steamvr_running = false);
+        });
+        assert!(!is_wanted(&mut inputs));
+
+        // A change between reading and waiting is not missed.
+        game.send_modify(|g| g.steamvr_running = true);
+        inputs.wait(runtime.handle());
+        assert!(!is_wanted(&mut inputs), "still in desktop mode");
     }
 
     #[test]

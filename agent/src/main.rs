@@ -306,7 +306,13 @@ fn run(console: bool) -> ExitCode {
         let (game_tx, game_rx) = watch::channel(game::GameStatus::default());
         let game_tx = std::sync::Arc::new(game_tx);
         tokio::spawn(game::watch(game_tx.clone()));
-        std::thread::Builder::new().name("openvr".into()).spawn(move || vr::run(game_tx)).ok();
+        std::thread::Builder::new()
+            .name("openvr".into())
+            .spawn({
+                let runtime = tokio::runtime::Handle::current();
+                move || vr::run(game_tx, runtime)
+            })
+            .ok();
         tokio::spawn(launcher::run(game_rx.clone()));
         tokio::spawn(discord::run());
 

@@ -223,7 +223,7 @@ pub async fn run(mut game: watch::Receiver<GameStatus>) {
                     continue;
                 }
                 running = status.running;
-                let settings = Settings::load();
+                let settings = Settings::current();
                 let started = started.clone();
                 let launched = tokio::task::spawn_blocking(move || {
                     if status.running {

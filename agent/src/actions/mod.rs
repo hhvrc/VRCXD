@@ -162,7 +162,7 @@ async fn run(action: Action, ctx: &Context) -> Answer {
         Action::SetVrchatRegistryKey(set) => registry::set_key(set).await,
         Action::DeleteScreenshotMetadata(delete) => folders::delete_screenshot_metadata(delete, &ctx.config).await,
         Action::ApplyAgentSettings(settings) => {
-            blocking(move || Settings::from(settings).save().map(|()| Answer::ok()).into()).await
+            blocking(move || Settings::from(settings).apply().map(|()| Answer::ok()).into()).await
         }
     }
 }

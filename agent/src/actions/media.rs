@@ -118,7 +118,7 @@ pub fn crop_file(path: &Path) -> std::io::Result<bool> {
 }
 
 fn ugc(config: &Config) -> Option<PathBuf> {
-    folders::ugc_photos(config, &Settings::load())
+    folders::ugc_photos(config, &Settings::current())
 }
 
 pub async fn save_media(media: SaveMedia, config: &Config) -> Answer {

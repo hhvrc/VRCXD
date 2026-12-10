@@ -97,7 +97,8 @@ One thread for its own work. While VRChat runs it waits on the game's process in
 checking for it, and reads the log once a second; otherwise it looks for the game every 5
 seconds and reads the log every 10. A ping goes to the server every 30 seconds. While the
 SteamVR overlay setting is on and SteamVR runs, a second thread joins SteamVR every 100 ms for the
-headset's proximity sensor and the device batteries. On Windows the notification area icon has a
+headset's proximity sensor and the device batteries; otherwise that thread sleeps until the settings
+or the game change. On Windows the notification area icon has a
 thread of its own, asleep until the icon is clicked.
 
 ## Build and test

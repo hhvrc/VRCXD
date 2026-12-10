@@ -1,7 +1,13 @@
 //! The agent's own behaviour, set from the web client's settings (`apply_agent_settings`) and kept in
-//! `agent-settings.json` next to its logs, so it holds while the browser is closed.
+//! `agent-settings.json` next to its logs, so it holds while the browser is closed. Only this agent
+//! writes the file, so it is read once and the settings in effect are kept in a watch channel that
+//! the OpenVR thread sleeps on.
+
+use std::path::Path;
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::config;
 use crate::platform;
@@ -27,14 +33,33 @@ fn path() -> std::path::PathBuf {
     platform::data_dir().join("agent-settings.json")
 }
 
+/// The settings in effect: the file as it was when first asked for, then each set the web client
+/// sends.
+static CURRENT: LazyLock<watch::Sender<Settings>> =
+    LazyLock::new(|| watch::channel(config::load_json(&path()).unwrap_or_default()).0);
+
 impl Settings {
-    pub fn load() -> Self {
-        config::load_json(&path()).unwrap_or_default()
+    /// The settings in effect.
+    pub fn current() -> Self {
+        CURRENT.borrow().clone()
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
-        config::save_json_atomic(&path(), self)
+    /// The settings in effect, told of each change.
+    pub fn subscribe() -> watch::Receiver<Self> {
+        CURRENT.subscribe()
     }
+
+    /// Saves them and puts them in effect.
+    pub fn apply(self) -> std::io::Result<()> {
+        apply_to(&path(), &CURRENT, self)
+    }
+}
+
+/// Saved first, so that settings that could not be kept are not in effect either.
+fn apply_to(path: &Path, current: &watch::Sender<Settings>, settings: Settings) -> std::io::Result<()> {
+    config::save_json_atomic(path, &settings)?;
+    current.send_replace(settings);
+    Ok(())
 }
 
 impl From<AgentSettings> for Settings {
@@ -52,5 +77,29 @@ impl From<AgentSettings> for Settings {
             overlay_menu_button: s.overlay_menu_button,
             overlay_hand: s.overlay_hand,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applied_settings_are_saved_and_in_effect() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("agent-settings.json");
+        let (current, mut seen) = watch::channel(Settings::default());
+        let on = Settings { open_vr: true, ugc_folder: "D:/ugc".into(), ..Settings::default() };
+        apply_to(&file, &current, on.clone()).unwrap();
+        assert!(seen.has_changed().unwrap());
+        assert_eq!(*seen.borrow_and_update(), on);
+        assert_eq!(config::load_json::<Settings>(&file), Some(on.clone()));
+
+        // Settings that cannot be saved are not in effect.
+        let blocked = dir.path().join("file");
+        std::fs::write(&blocked, "").unwrap();
+        assert!(apply_to(&blocked.join("agent-settings.json"), &current, Settings::default()).is_err());
+        assert!(!seen.has_changed().unwrap());
+        assert_eq!(*current.borrow(), on);
     }
 }

@@ -84,7 +84,7 @@ fn display(path: Option<PathBuf>) -> String {
 
 /// For the hello.
 pub fn report(config: &Config) -> AgentFolders {
-    let settings = Settings::load();
+    let settings = Settings::current();
     AgentFolders {
         app_data: display(app_data(config)),
         photos: display(photos(config)),
@@ -101,7 +101,7 @@ pub fn resolve(folder: Folder, config: &Config) -> Option<PathBuf> {
         Folder::Photos => photos(config),
         Folder::Screenshots => screenshots(),
         Folder::AppData => app_data(config),
-        Folder::UgcPhotos => ugc_photos(config, &Settings::load()),
+        Folder::UgcPhotos => ugc_photos(config, &Settings::current()),
         Folder::CrashDumps => Some(crash_dumps()),
         Folder::AgentData => Some(platform::data_dir()),
         // OpenShortcutFolder: made with its desktop and vr folders first.
@@ -151,7 +151,7 @@ pub async fn pick(pick: PickPath, config: &Config) -> Answer {
                 .pick_file(),
             PickPurpose::UgcFolder => rfd::FileDialog::new()
                 .set_title("Folder for saved prints, stickers and emoji")
-                .set_directory(display(ugc_photos(&config, &Settings::load())))
+                .set_directory(display(ugc_photos(&config, &Settings::current())))
                 .pick_folder(),
             PickPurpose::Folder => {
                 let start = start.trim();
