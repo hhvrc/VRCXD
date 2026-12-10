@@ -463,6 +463,35 @@ public sealed class AgentVrchatTests
         await Assert.That(await CheckAsync(ActionStatus.NotFound)).IsTrue();
         await Assert.That(await CheckAsync(ActionStatus.NotFound)).IsFalse();
     }
+
+    // VRChat keeps its PlayerPrefs strings as binary values ending in a NUL, and the agent reads them
+    // as the original does, NUL included. Postgres' jsonb cannot hold \u0000, so every backup of a
+    // real registry failed (Postgres 22P05) and the start check answered 500.
+    [Test]
+    public async Task A_registry_string_ending_in_nul_is_backed_up_and_restored_byte_for_byte()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-nul");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+        const string registry = """{"VRC_CURRENT_LANGUAGE":{"data":"en\u0000","type":3},"LOGGING_ENABLED":{"data":1,"type":4}}""";
+
+        var check = app.Api.PostAsync(app.AccountPath("registry-backups/check"), null);
+        await pc.CompleteAsync(await pc.NextActionAsync(), json: registry);
+        await pc.CompleteAsync(await pc.NextActionAsync(), json: registry);
+        await VrcxScenario.EnsureSuccessAsync(await check, "check");
+
+        var list = await app.GetJsonAsync(app.AccountPath("registry-backups"));
+        await Assert.That(list.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(list[0].GetProperty("data").GetProperty("VRC_CURRENT_LANGUAGE").GetProperty("data").GetString()).IsEqualTo("en\0");
+
+        var restore = app.Api.PostAsJsonAsync(app.AccountPath($"registry-backups/{list[0].GetProperty("id").GetInt64()}/restore"), new { confirm = true });
+        var action = await pc.NextActionAsync();
+        var written = System.Text.Json.JsonDocument.Parse(action.WriteVrchatRegistry.Json).RootElement;
+        await Assert.That(written.GetProperty("VRC_CURRENT_LANGUAGE").GetProperty("data").GetString()).IsEqualTo("en\0");
+        await pc.CompleteAsync(action);
+        await Assert.That((await restore).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+    }
 }
 
 // runCheckVRChatDebugLoggingFlow: the game log needs VRChat's debug logging, so it is turned back on.

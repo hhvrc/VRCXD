@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261126034230_AccountNotificationSettings";
+    public override string LastMigrationId => "20261210210719_RegistryBackupsKeepNul";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2389,7 +2389,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
 
                 b.Property<JsonDocument>("Data")
                     .IsRequired()
-                    .HasColumnType("jsonb")
+                    .HasColumnType("json")
                     .HasColumnName("data");
 
                 b.Property<string>("Name")

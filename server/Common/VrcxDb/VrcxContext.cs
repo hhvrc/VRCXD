@@ -1219,7 +1219,9 @@ public class VrcxContext : DbContext
             entity.Property(x => x.AccountId).HasColumnName("account_id");
             entity.Property(x => x.Name).HasColumnName("name");
             entity.Property(x => x.CreatedAt).HasColumnName("created_at");
-            entity.Property(x => x.Data).HasColumnName("data").HasColumnType("jsonb");
+            // json and not jsonb: VRChat's PlayerPrefs strings end in a NUL, which jsonb cannot hold,
+            // and a restore has to write back the bytes that were read.
+            entity.Property(x => x.Data).HasColumnName("data").HasColumnType("json");
             entity.Property(x => x.RestoreOffered).HasColumnName("restore_offered");
 
             entity.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId)
