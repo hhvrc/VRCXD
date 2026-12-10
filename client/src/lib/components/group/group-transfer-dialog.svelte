@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { toastError } from '#lib/helpers/feedback.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { EMPTY_STATE } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';
@@ -42,8 +43,8 @@
 	let submitting = $state(false);
 	let alert = $state<string | undefined>();
 	let confirming = $state(false);
-	let searchRequest = 0;
-	let checkRequest = 0;
+	const searchRequest = new Latest();
+	const checkRequest = new Latest();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	const owner = $derived(vrchatAuth.ownerUserId);
@@ -53,8 +54,8 @@
 
 	$effect(() => {
 		void open;
-		searchRequest++;
-		checkRequest++;
+		searchRequest.cancel();
+		checkRequest.cancel();
 		clearTimeout(timer);
 		searchText = '';
 		results = [];
@@ -64,40 +65,40 @@
 
 	function onSearch(value: string) {
 		searchText = value;
-		checkRequest++;
+		checkRequest.cancel();
 		selected = undefined;
 		checking = false;
 		results = [];
-		const request = ++searchRequest;
+		const current = searchRequest.start();
 		clearTimeout(timer);
 		if (value.length < MIN_SEARCH_LENGTH) {
 			searching = false;
 			return;
 		}
 		searching = true;
-		timer = setTimeout(() => search(value, request), 200);
+		timer = setTimeout(() => search(value, current), 200);
 	}
 
-	async function search(query: string, request: number) {
+	async function search(query: string, current: () => boolean) {
 		try {
 			const found = await api.get<{ results: GroupMember[] }>(`${base}/members/search`, { query, n: 100, offset: 0 });
-			if (request !== searchRequest || query !== searchText) return;
+			if (!current() || query !== searchText) return;
 			results = found.results.filter((item) => item.userId !== ownerId);
 		} catch (err) {
 			toastError(err);
 		} finally {
-			if (request === searchRequest) searching = false;
+			if (current()) searching = false;
 		}
 	}
 
 	async function select(member: GroupMember) {
 		if (checking || submitting) return;
-		const request = ++checkRequest;
+		const current = checkRequest.start();
 		selected = undefined;
 		checking = true;
 		try {
 			const json = await api.get<{ requirements?: Record<string, boolean> }>(`${base}/transfer`, { transferTargetId: member.userId });
-			if (request !== checkRequest) return;
+			if (!current()) return;
 			const failed = Object.entries(json.requirements ?? {})
 				.filter(([, met]) => !met)
 				.map(([key]) => REQUIREMENTS[key] ?? key);
@@ -109,7 +110,7 @@
 		} catch (err) {
 			toastError(err);
 		} finally {
-			if (request === checkRequest) checking = false;
+			if (current()) checking = false;
 		}
 	}
 

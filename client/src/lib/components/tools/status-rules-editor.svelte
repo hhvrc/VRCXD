@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { onDestroy, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
@@ -172,15 +173,15 @@
 
 	// The preview follows the draft, a moment after the last change, and the clock while the dialog is open.
 	let previewTimer: ReturnType<typeof setTimeout> | undefined;
-	let previewRun = 0;
+	const previewRun = new Latest();
 	async function refreshPreview(body: StatusAutomationSettings = saveBody(draft)) {
 		if (!loaded || settingsProblem(body)) return;
-		const run = ++previewRun;
+		const current = previewRun.start();
 		try {
 			const answer = await api.post<StatusAutomationPreview>(ownPath('/status-automation/preview'), body);
-			if (run === previewRun) preview = answer;
+			if (current()) preview = answer;
 		} catch (err) {
-			if (run === previewRun) error = ApiError.from(err).message;
+			if (current()) error = ApiError.from(err).message;
 		}
 	}
 	$effect(() => {

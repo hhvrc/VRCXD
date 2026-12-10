@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { nearestPageSize, readTableState, restoredPageSize, writeTableState } from '#lib/settings/table-state.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import { COUNT_BADGE, LOADING_OVERLAY } from '#lib/styles.js';
@@ -116,11 +117,11 @@
 	const pageRows = $derived(sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize));
 	const hasActiveFilters = $derived(search.trim().length > 0 || vip || filter.length > 0 || !!dateFrom || !!dateTo || excluded.size > 0);
 
-	let requestId = 0;
+	const requestId = new Latest();
 	async function lookup() {
 		const ownerUserId = vrchatAuth.ownerUserId;
 		if (!ownerUserId) return;
-		const id = ++requestId;
+		const current = requestId.start();
 		loading = true;
 		loadError = '';
 		storeSetting(FILTERS_KEY, filter);
@@ -136,14 +137,14 @@
 				exclude: excludeParam(excluded),
 				limit: search.trim() ? appearance.searchLimit.value : MAX_TABLE_SIZE
 			});
-			if (id !== requestId) return;
+			if (!current()) return;
 			rows = result;
 			if (currentPage > Math.max(1, Math.ceil(result.length / pageSize))) currentPage = 1;
 		} catch (err) {
-			if (id !== requestId) return;
+			if (!current()) return;
 			loadError = ApiError.from(err).message;
 		} finally {
-			if (id === requestId) loading = false;
+			if (current()) loading = false;
 		}
 	}
 

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -326,11 +327,11 @@
 		viewMode = 'detail';
 	}
 
-	let searchRun = 0;
+	const searchRun = new Latest();
 	function onSearchInput() {
-		const run = ++searchRun;
+		const current = searchRun.start();
 		setTimeout(() => {
-			if (run !== searchRun) return;
+			if (!current()) return;
 			void runSearch();
 		}, 500);
 	}
@@ -348,7 +349,7 @@
 			error = 'Pick the VRChat Photos folder to search it.';
 			return;
 		}
-		const run = searchRun;
+		const current = searchRun.current();
 		searching = true;
 		try {
 			const found: Row[] = [];
@@ -369,7 +370,7 @@
 					author: read.metadata.author.displayName ?? ''
 				});
 			}
-			if (run !== searchRun) return;
+			if (!current()) return;
 			if (!found.length) {
 				results = [];
 				resultIndex = null;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { browser } from '$app/env';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { imageSrc, userHref, worldHref } from '#lib/api/links.js';
@@ -72,7 +73,7 @@
 	let inventoryArchived = $state(false);
 	// Every type seen in an unfiltered list, so choosing one type keeps the others to choose from.
 	let knownTypes = $state.raw(new Map<string, string>());
-	let inventoryRequest = 0;
+	const inventoryRequest = new Latest();
 	let message = $state('');
 	let pendingUploads = $state(0);
 
@@ -134,20 +135,20 @@
 
 	/** refreshInventoryTab: the items of the chosen type, archived or not; a newer request wins. */
 	async function refreshInventory() {
-		const request = ++inventoryRequest;
+		const current = inventoryRequest.start();
 		const type = inventoryFilter;
 		inventoryLoading = true;
 		try {
 			const query = new URLSearchParams({ archived: String(inventoryArchived) });
 			if (type !== 'all') query.set('type', type);
 			const items = await api.get<InventoryItem[]>(path(`/inventory?${query}`));
-			if (request !== inventoryRequest) return;
+			if (!current()) return;
 			inventory = items;
 			if (type === 'all') knownTypes = new Map(inventoryTypeOptions(items, knownTypes).map((o) => [o.value, o.label]));
 		} catch (err) {
-			if (request === inventoryRequest) fail(err);
+			if (current()) fail(err);
 		} finally {
-			if (request === inventoryRequest) inventoryLoading = false;
+			if (current()) inventoryLoading = false;
 		}
 	}
 

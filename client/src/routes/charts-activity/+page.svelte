@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { EMPTY_STATE } from '#lib/styles.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { untrack } from 'svelte';
@@ -32,7 +33,7 @@
 	let bestTime = $state.raw<BestTimeResult | null>(null);
 	let gridEl: HTMLDivElement | undefined = $state();
 	// A slower answer to an earlier period must not replace the one now chosen.
-	let request = 0;
+	const request = new Latest();
 
 	const dark = $derived.by(() => (typeof document === 'undefined' ? true : isDarkMode()));
 	const worlds = $derived(ranked(summary?.own.topWorlds ?? [], (w) => w.timeMs));
@@ -44,21 +45,21 @@
 
 	async function loadData() {
 		if (!vrchatAuth.ownerUserId) return;
-		const mine = ++request;
+		const current = request.start();
 		isLoading = true;
 		loadError = '';
 		try {
 			const [nextSummary, nextBestTime] = await Promise.all([fetchPeriodSummary(period), fetchBestTime(period)]);
-			if (mine !== request) return;
+			if (!current()) return;
 			summary = nextSummary;
 			bestTime = nextBestTime;
 		} catch (err) {
-			if (mine !== request) return;
+			if (!current()) return;
 			summary = null;
 			bestTime = null;
 			loadError = ApiError.from(err).message;
 		} finally {
-			if (mine === request) isLoading = false;
+			if (current()) isLoading = false;
 		}
 	}
 

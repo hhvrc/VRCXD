@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { calendarFeaturedSetting } from '#lib/settings/page-settings.svelte.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
@@ -54,21 +55,21 @@
 
 	// Only the latest load is applied: a slower answer for a month already left must not replace the
 	// current one (upstream issue 1341).
-	let loadSeq = 0;
+	const loadSeq = new Latest();
 	async function load() {
-		const seq = ++loadSeq;
+		const current = loadSeq.start();
 		isLoading = true;
 		message = '';
 		try {
 			const [all, followed, featuredEvents] = await Promise.all([fetchScope('all'), fetchScope('following'), showFeatured ? fetchScope('featured') : Promise.resolve([])]);
-			if (seq !== loadSeq) return;
+			if (!current()) return;
 			calendar = all;
 			following = followed;
 			featured = featuredEvents;
 		} catch (err) {
-			if (seq === loadSeq) message = ApiError.from(err).message;
+			if (current()) message = ApiError.from(err).message;
 		} finally {
-			if (seq === loadSeq) isLoading = false;
+			if (current()) isLoading = false;
 		}
 	}
 

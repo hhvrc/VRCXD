@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { copyText } from '#lib/helpers/feedback.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { lookupUser } from '#lib/people/user-lookup.js';
@@ -60,7 +61,7 @@
 	let searched = $state('');
 	let confirming = $state<Confirming | undefined>();
 	let infoLocation = $state<string | undefined>();
-	let generation = 0;
+	const generation = new Latest();
 
 	const query = $derived({ types: filters, vip, search: searched });
 	const limit = $derived(searched.trim() ? SEARCH_LIMIT : MAX_TABLE_SIZE);
@@ -70,18 +71,18 @@
 	async function load(quiet = false) {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
-		const mine = ++generation;
+		const current = generation.start();
 		if (!quiet) loading = true;
 		searched = search;
 		try {
 			const found = await loadGameLog(account, { types: filters, vip, search }, search.trim() ? SEARCH_LIMIT : MAX_TABLE_SIZE);
-			if (mine !== generation) return;
+			if (!current()) return;
 			restRows = found;
 			loadError = '';
 		} catch (err) {
-			if (mine === generation) loadError = ApiError.from(err).message;
+			if (current()) loadError = ApiError.from(err).message;
 		} finally {
-			if (mine === generation) loading = false;
+			if (current()) loading = false;
 		}
 	}
 

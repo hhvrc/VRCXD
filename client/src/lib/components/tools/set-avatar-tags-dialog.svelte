@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+	import { Latest } from '#lib/helpers/latest.js';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import { untrack } from 'svelte';
@@ -105,7 +106,7 @@
 		fetchOwnAvatars();
 	}
 
-	let fetchToken = 0;
+	const fetchToken = new Latest();
 
 	// The original shows the own avatars it has cached and pages through GET avatars?user=me on
 	// every opening. Here the server answers with the ones it stored, and asks VRChat for them
@@ -113,11 +114,11 @@
 	// stores what VRChat answered, so the stored tags are the current ones.
 	async function fetchOwnAvatars() {
 		if (!vrchatAuth.ownerUserId) return;
-		const token = ++fetchToken;
+		const current = fetchToken.start();
 		loading = true;
 		try {
 			const own = await api.get<OwnAvatar[]>(ownPath('/avatars'));
-			if (token !== fetchToken) return;
+			if (!current()) return;
 			ownAvatars = own.map(({ avatar }) => ({
 				id: avatar.id,
 				name: avatar.name,
@@ -128,9 +129,9 @@
 				updatedAt: avatar.updatedAt
 			}));
 		} catch (err) {
-			if (token === fetchToken) toastError(err);
+			if (current()) toastError(err);
 		} finally {
-			if (token === fetchToken) loading = false;
+			if (current()) loading = false;
 		}
 	}
 
