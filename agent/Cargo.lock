@@ -2280,6 +2280,7 @@ dependencies = [
  "base64",
  "chrono",
  "clap",
+ "crc32fast",
  "futures-util",
  "httparse",
  "libc",

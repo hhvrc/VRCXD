@@ -8,13 +8,13 @@ use serde_json::json;
 
 use super::{Answer, blocking, folders};
 use crate::config::Config;
+use crate::png_chunks;
 use crate::proto::{ActionStatus, Capability, CropPrints, MediaKind, SaveMedia};
 use crate::screenshot::pngs_under;
 use crate::settings::Settings;
 
 pub const CAPABILITIES: [Capability; 1] = [Capability::SaveMedia];
 
-const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 /// Not `.png`, so that a temporary file is never taken for a picture (`pngs_under`).
 const TEMP_EXTENSION: &str = "png.vrcxd-tmp";
 const INVALID: &str = "\"<>|:*?\\/";
@@ -60,36 +60,16 @@ pub fn save(ugc: &Path, media: &SaveMedia) -> std::io::Result<Option<PathBuf>> {
 
 /// The iTXt chunks before the image data, whole (length, type, data, CRC).
 fn text_chunks(png: &[u8]) -> Vec<&[u8]> {
-    let mut found = Vec::new();
-    let mut pos = 8;
-    while pos + 8 <= png.len() {
-        let Ok(bytes) = png[pos..pos + 4].try_into() else { break };
-        let end = pos + 12 + u32::from_be_bytes(bytes) as usize;
-        let kind = &png[pos + 4..pos + 8];
-        if end > png.len() || kind == b"IDAT" || kind == b"IEND" {
-            break;
-        }
-        if kind == b"iTXt" {
-            found.push(&png[pos..end]);
-        }
-        pos = end;
-    }
-    found
+    png_chunks::chunks(png)
+        .take_while(|c| c.end <= png.len() && c.kind != b"IDAT" && c.kind != b"IEND")
+        .filter(|c| c.kind == b"iTXt")
+        .map(|c| &png[c.start..c.end])
+        .collect()
 }
 
 /// The chunks put in before the first IDAT.
 fn with_chunks(png: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
-    let mut pos = 8;
-    let mut at = png.len();
-    while pos + 8 <= png.len() {
-        let Ok(bytes) = png[pos..pos + 4].try_into() else { break };
-        if &png[pos + 4..pos + 8] == b"IDAT" {
-            at = pos;
-            break;
-        }
-        pos += 12 + u32::from_be_bytes(bytes) as usize;
-    }
-    let at = at.min(png.len());
+    let at = png_chunks::chunks(png).find(|c| c.kind == b"IDAT").map_or(png.len(), |c| c.start);
     let mut out = png[..at].to_vec();
     for chunk in chunks {
         out.extend_from_slice(chunk);
@@ -101,7 +81,7 @@ fn with_chunks(png: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
 /// CropPrint: a 2048x1440 print cut to its 1920x1080 picture at (64, 69), keeping its iTXt
 /// chunks. None when it is not a print-sized PNG.
 pub fn crop(png: &[u8]) -> Option<Vec<u8>> {
-    if png.len() < 8 || png[..8] != SIGNATURE {
+    if !png_chunks::is_png(png) {
         return None;
     }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
@@ -224,6 +204,24 @@ mod tests {
         assert_eq!(text_chunks(&cropped).len(), 1);
         // Anything not print-sized is left alone.
         assert!(crop(&png_of(100, 50)).is_none());
+    }
+
+    #[test]
+    fn a_cut_off_png_keeps_its_chunks_in_order() {
+        let png = crate::screenshot::with_description(&png_of(4, 4), "note").unwrap();
+        let idat = png.windows(4).position(|w| w == b"IDAT").unwrap() - 4;
+        assert_eq!(text_chunks(&png[..idat + 10]).len(), 1, "the image data cut off");
+        assert!(text_chunks(&png[..idat - 3]).is_empty(), "the text chunk cut off");
+        let cut = &png[..idat + 10];
+        assert_eq!(with_chunks(cut, &[b"CHUNK"]), [&cut[..idat], b"CHUNK", &cut[idat..]].concat());
+        let head = &png[..idat];
+        assert_eq!(with_chunks(head, &[b"CHUNK"]), [head, b"CHUNK"].concat());
+        // A chunk after the image data is not the iTXt before it.
+        let mut late = png.clone();
+        late.truncate(png.len() - 12);
+        late.extend_from_slice(text_chunks(&png)[0]);
+        late.extend_from_slice(&png[png.len() - 12..]);
+        assert_eq!(text_chunks(&late).len(), 1);
     }
 
     #[test]

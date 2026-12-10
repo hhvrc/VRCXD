@@ -9,6 +9,7 @@ use std::time::Duration;
 use tracing::{info, warn};
 
 use crate::config::Config;
+use crate::png_chunks;
 use crate::proto::ProcessScreenshot;
 
 /// The original's own loop: ten tries, a second apart, while VRChat still holds the file.
@@ -95,67 +96,39 @@ fn apply(path: &Path, action: &ProcessScreenshot) {
     }
 }
 
-const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
-
 /// The PNG with an iTXt chunk holding keyword `Description` and `text` (no compression, no language
 /// tag or translated keyword) inserted before the first IDAT or IEND chunk, where the original's
 /// `PNGFile.ReadChunks` stops. `None` when it is not a PNG.
 pub fn with_description(png: &[u8], text: &str) -> Option<Vec<u8>> {
-    if png.len() < 8 || png[..8] != SIGNATURE {
+    if !png_chunks::is_png(png) {
         return None;
     }
-    let mut pos = 8;
-    let mut insert_at = png.len();
-    while pos + 8 <= png.len() {
-        let length = u32::from_be_bytes(png[pos..pos + 4].try_into().ok()?) as usize;
-        let kind = &png[pos + 4..pos + 8];
-        if kind == b"IDAT" || kind == b"IEND" {
-            insert_at = pos;
-            break;
-        }
-        pos += 8 + length + 4;
-    }
+    let insert_at =
+        png_chunks::chunks(png).find(|c| c.kind == b"IDAT" || c.kind == b"IEND").map_or(png.len(), |c| c.start);
     let mut data = b"Description".to_vec();
     // Keyword separator, compression flag, compression method, empty language tag and its
     // separator, empty translated keyword and its separator.
     data.extend_from_slice(&[0, 0, 0, 0, 0]);
     data.extend_from_slice(text.as_bytes());
 
-    let mut chunk = Vec::with_capacity(data.len() + 12);
-    chunk.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    chunk.extend_from_slice(b"iTXt");
-    chunk.extend_from_slice(&data);
-    chunk.extend_from_slice(&crc32(b"iTXt", &data).to_be_bytes());
-
-    let mut out = Vec::with_capacity(png.len() + chunk.len());
-    out.extend_from_slice(&png[..insert_at.min(png.len())]);
-    out.extend_from_slice(&chunk);
-    out.extend_from_slice(&png[insert_at.min(png.len())..]);
-    Some(out)
+    let chunk = png_chunks::chunk(b"iTXt", &data);
+    Some([&png[..insert_at], &chunk, &png[insert_at..]].concat())
 }
 
 /// The PNG without its first iTXt chunk with this keyword (the original's `PNGHelper.DeleteTextChunk`,
 /// which looks only at the chunks before the image data). `None` when it is not a PNG or has none.
 pub fn without_text_chunk(png: &[u8], keyword: &str) -> Option<Vec<u8>> {
-    if png.len() < 8 || png[..8] != SIGNATURE {
+    if !png_chunks::is_png(png) {
         return None;
     }
-    let mut pos = 8;
-    while pos + 8 <= png.len() {
-        let length = u32::from_be_bytes(png[pos..pos + 4].try_into().ok()?) as usize;
-        let kind = &png[pos + 4..pos + 8];
-        let end = pos.checked_add(12 + length).filter(|&e| e <= png.len())?;
-        if kind == b"IDAT" || kind == b"IEND" {
+    for chunk in png_chunks::chunks(png) {
+        if chunk.end > png.len() || chunk.kind == b"IDAT" || chunk.kind == b"IEND" {
             return None;
         }
-        let data = &png[pos + 8..pos + 8 + length];
-        if kind == b"iTXt" && data.split(|&b| b == 0).next() == Some(keyword.as_bytes()) {
-            let mut out = Vec::with_capacity(png.len() - (end - pos));
-            out.extend_from_slice(&png[..pos]);
-            out.extend_from_slice(&png[end..]);
-            return Some(out);
+        let data = &png[chunk.start + 8..chunk.end - 4];
+        if chunk.kind == b"iTXt" && data.split(|&b| b == 0).next() == Some(keyword.as_bytes()) {
+            return Some([&png[..chunk.start], &png[chunk.end..]].concat());
         }
-        pos = end;
     }
     None
 }
@@ -193,18 +166,6 @@ pub fn pngs_under(dir: &Path) -> Vec<std::path::PathBuf> {
         }
     }
     found
-}
-
-/// The PNG CRC-32 over the chunk type and data (`PNGChunk.Crc32`).
-fn crc32(kind: &[u8], data: &[u8]) -> u32 {
-    let mut c = 0xFFFF_FFFFu32;
-    for &b in kind.iter().chain(data) {
-        c ^= u32::from(b);
-        for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
-        }
-    }
-    c ^ 0xFFFF_FFFF
 }
 
 fn copy_to_clipboard(path: &Path) -> Result<(), String> {
@@ -271,9 +232,20 @@ mod tests {
     }
 
     #[test]
-    fn crc_matches_the_png_reference() {
-        // The IEND chunk's well-known CRC.
-        assert_eq!(crc32(b"IEND", &[]), 0xAE42_6082);
+    fn a_cut_off_png_is_read_as_far_as_it_goes() {
+        let png = tiny_png();
+        let idat = png.windows(4).position(|w| w == b"IDAT").unwrap() - 4;
+        // The image data's header is there, its data cut off: the chunk still goes before it.
+        let cut = &png[..idat + 10];
+        let out = with_description(cut, "x").unwrap();
+        assert_eq!(&out[idat + 4..idat + 8], b"iTXt");
+        assert_eq!(&out[out.len() - 10..], &cut[idat..]);
+        // No image data at all: it goes at the end.
+        assert_eq!(&with_description(&png[..idat], "x").unwrap()[idat + 4..idat + 8], b"iTXt");
+        // A text chunk cut off is not taken out.
+        let tagged = with_description(&png, "x").unwrap();
+        assert!(without_text_chunk(&tagged[..idat + 10], "Description").is_none());
+        assert!(without_text_chunk(&tagged[..idat + 29], "Description").is_some());
     }
 
     #[test]

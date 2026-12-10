@@ -121,7 +121,8 @@ screenshot chunk.
 
 - `src/log_parser.rs`, `src/log_watcher.rs`: log lines to `LogEntry`s, and tailing the files.
 - `src/live.rs`: the server connection, batches and acknowledgements, actions, the game monitor.
-- `src/game.rs`, `src/screenshot.rs`: launching and ending VRChat, and screenshot metadata.
+- `src/game.rs`, `src/screenshot.rs`, `src/png_chunks.rs`: launching and ending VRChat, and
+  screenshot metadata in a PNG's chunks.
 - `src/actions/`: the other actions the server relays, one module per family, and which of them
   this agent supports.
 - `src/launcher.rs`: the app launcher (shortcuts started with VRChat).

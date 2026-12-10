@@ -16,6 +16,7 @@ mod live;
 mod log_parser;
 mod log_watcher;
 mod platform;
+mod png_chunks;
 mod screenshot;
 mod settings;
 mod status;
