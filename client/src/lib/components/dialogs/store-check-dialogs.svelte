@@ -8,6 +8,7 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { replaceBioSymbols } from '#lib/helpers/format.js';
+	import { toastError } from '#lib/helpers/feedback.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { storeCheckSettings } from '#lib/content/store-checks.svelte.js';
 	import { failedFreeListingsKey, newBundles, newFreeListings, STORE_CHECK_INTERVAL_MS, type Bundle, type Listing } from '#lib/content/store-checks.js';
@@ -123,7 +124,7 @@
 				await api.post(accountPath(account, `/inventory/${encodeURIComponent(bundle.id)}/consume`));
 				toast.success(m.dialog_inventory_bundle_dialog_consume_success());
 			} catch (err) {
-				console.error('Error consuming inventory bundle:', err);
+				toastError(err);
 			}
 		}
 		bundles.busy = false;
@@ -140,7 +141,7 @@
 				await api.post(accountPath(account, '/search/store/purchase'), { listingId: listing.id, totalPrice: 0, quantity: 1 });
 				claimed++;
 			} catch (err) {
-				console.error('Error claiming free store item:', err);
+				toastError(err);
 				failed.push(listing.id);
 			}
 		}

@@ -10,6 +10,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { copyOrSayFailed } from '#lib/helpers/feedback.js';
 	import { imageSrc } from '#lib/api/links.js';
 	import type { Favorites } from '#lib/api/types.js';
 	import { csvField } from '#lib/helpers/csv.js';
@@ -181,12 +182,10 @@
 	});
 
 	let copied = $state('');
-	function copyExport(event: MouseEvent) {
+	async function copyExport(event: MouseEvent) {
 		(event.currentTarget as HTMLTextAreaElement).select();
-		navigator.clipboard.writeText(exportText).then(
-			() => (copied = 'Copied successfully!'),
-			() => (copied = 'Copy failed!')
-		);
+		copied = '';
+		if (await copyOrSayFailed(exportText)) copied = 'Copied successfully!';
 	}
 
 	$effect(() => {

@@ -11,6 +11,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
+	import { copyOrSayFailed } from '#lib/helpers/feedback.js';
 	import { canInvite, canOpenInGame, checkClosed, gameLaunchLink, getShortNames, instanceDialogs, launchGame, launchUrl, loadLaunchAsDesktop, openInGame, saveLaunchAsDesktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
 	import { desktop, refreshDesktop } from '#lib/agent/desktop.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
@@ -72,12 +73,7 @@
 	});
 
 	async function copy(text: string) {
-		try {
-			await navigator.clipboard.writeText(text);
-			notice = 'Instance copied to clipboard';
-		} catch {
-			error = 'Instance copied failed';
-		}
+		if (await copyOrSayFailed(text)) notice = 'Instance copied to clipboard';
 	}
 
 	async function sendSelfInvite() {

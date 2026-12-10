@@ -3,6 +3,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
 	import { api } from '#lib/api/client.js';
+	import { toastError } from '#lib/helpers/feedback.js';
 	import StoreListings, { type StoreListing } from '#lib/components/details/store-listings.svelte';
 	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
@@ -40,7 +41,7 @@
 		confirming = purchaseConfirming(listing, listing.priceTokens ?? 0, {
 			path: `${accountPath}/search/store/purchase`,
 			close: () => (confirming = undefined),
-			onError: (err) => console.error('Failed to purchase listing', err),
+			onError: toastError,
 			settle: () => refreshOwnedPurchases(buyerId)
 		});
 	}

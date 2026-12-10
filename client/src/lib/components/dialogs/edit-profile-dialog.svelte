@@ -199,7 +199,7 @@
 				draft.themeSubtextColor = newTheme.subtextColor ?? '';
 			}
 		} catch (err) {
-			console.error('Failed to create profile theme:', err);
+			toastError(err);
 		}
 	}
 
@@ -212,7 +212,7 @@
 			const index = draft.themes.findIndex((o) => o.id === id);
 			if (index !== -1) draft.themes[index] = { id, ...payload };
 		} catch (err) {
-			console.error('Failed to update profile theme:', err);
+			toastError(err);
 		}
 	}
 
@@ -228,7 +228,7 @@
 				if (draft.themes.length) chooseTheme(draft, draft.themes[draft.themes.length - 1].id);
 			}
 		} catch (err) {
-			console.error('Failed to delete profile theme:', err);
+			toastError(err);
 		}
 	}
 

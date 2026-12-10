@@ -39,7 +39,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
-	import { toastError } from '#lib/helpers/feedback.js';
+	import { copyOrSayFailed, toastError } from '#lib/helpers/feedback.js';
 	import { avatarHref, imageSrc, worldHref } from '#lib/api/links.js';
 	import type { Favorites } from '#lib/api/types.js';
 	import {
@@ -316,11 +316,10 @@
 					get description() { return `${m.view_favorite_avatars_confirm_delete_description({ count: invalid.length })}\n\n${m.view_favorite_avatars_removed_list_header()}\n${list}`; },
 					destructive: true,
 					get cancelText() { return m.view_favorite_avatars_copy_removed_ids(); },
-					oncancel: () => {
-						navigator.clipboard.writeText(list).then(
-							() => (notice = `${m.view_favorite_avatars_copied_ids()}. ${m.view_favorite_avatars_delete_cancelled()}`),
-							() => (notice = m.view_favorite_avatars_delete_cancelled())
-						);
+					oncancel: async () => {
+						notice = (await copyOrSayFailed(list))
+							? `${m.view_favorite_avatars_copied_ids()}. ${m.view_favorite_avatars_delete_cancelled()}`
+							: m.view_favorite_avatars_delete_cancelled();
 					},
 					run: () =>
 						act(async () => {

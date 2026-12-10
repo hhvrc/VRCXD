@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import { commaNumber } from '#lib/helpers/format.js';
+	import { toastError } from '#lib/helpers/feedback.js';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { credits } from '#lib/content/credits.svelte.js';
@@ -34,7 +35,7 @@
 		confirming = purchaseConfirming({ id: listing.listingId, displayName: listing.displayName }, listing.priceTokens ?? 0, {
 			path: `${accountPath}/search/store/purchase`,
 			close: () => (confirming = undefined),
-			onError: (err) => console.error('Failed to purchase listing', err),
+			onError: toastError,
 			settle: () => void refreshOwnedPurchases(owner)
 		});
 	}
