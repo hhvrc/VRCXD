@@ -79,9 +79,11 @@ Give the reason in a few words. When it is a judgement call, ask the owner.
   thing and say so in the UI text and the commit.
 - Run the checks of every part you touched (`AGENTS.md`, Commands).
 
-Keep the upstream ledger current in the same commit: `python -I server/Testing/upstream-coverage.py
---refresh`, then give every item it reports as new a test or a `NotApplicable.cs` entry (the
-`(#n)` items of the range first), then `--shrink` and `--check` (`server/Testing/README.md`).
+Keep the upstream ledger current in the same commit: `python -I upstream/coverage.py --refresh
+--add-new` (the weekly `upstream-refresh.yml` does the same between ports), then give the `(#n)`
+items of the range a test or an `upstream/not-applicable.json` entry, and any other new item you
+can; the rest stay on `upstream/untriaged.txt`. Then `--shrink` and `--check`
+(`upstream/README.md`).
 
 ## 5. Commit message
 

@@ -1,23 +1,24 @@
 ---
 name: upstream-regression-test
-description: Write a regression test for a closed vrcx-team/VRCX issue or PR in the server, web client or agent, with the tags and names server/Testing/upstream-coverage.py counts, or record it as not applicable. Use when asked to cover an upstream issue or PR, to triage upstream items, or when a port fixes one.
+description: Write a regression test for a closed vrcx-team/VRCX issue or PR in the server, web client or agent, with the tags and names upstream/coverage.py counts, or record it as not applicable. Use when asked to cover an upstream issue or PR, to triage upstream items, or when a port fixes one.
 argument-hint: "[issue-or-pr-number]"
 ---
 
 # Upstream regression test
 
-The full procedure is "Turning an upstream issue or PR into a test" in `server/Testing/README.md`.
+The procedure is "Triaging an item" in `upstream/README.md`, and for a server test "Upstream
+regression tests" in `server/Testing/README.md`.
 Read it first. These are the steps and the checks.
 
 ## 1. Find and read the item
 
-- Every closed item is in `server/Testing/upstream-items.json` (titles only). Read one with
+- Every closed item is in `upstream/items.json` (titles only). Read one with
   `gh issue view <n> -R vrcx-team/VRCX --comments` or `gh pr view <n> -R vrcx-team/VRCX --comments`
   (`gh pr diff` for the fix). Read only; never comment. Never copy bodies, comments or diffs, or
   long quotes from them, into the repo.
-- Untriaged items: `python -I server/Testing/upstream-coverage.py --todo 20 --grep friend`.
-- Already covered? `python -I server/Testing/upstream-coverage.py --item <n>`, or `git grep -n -e "Issue(<n>)" -e "Pr(<n>)" -e "upstream #<n>" -e "upstream_<n>_"`
-  and look for `[<n>] =` in `server/API.IntegrationTests/Regressions/NotApplicable.cs`.
+- Untriaged items: `python -I upstream/coverage.py --todo 20 --grep friend`.
+- Already covered? `python -I upstream/coverage.py --item <n>`, or `git grep -n -e "Issue(<n>)" -e "Pr(<n>)" -e "upstream #<n>" -e "upstream_<n>_"`
+  and look for `"number": <n>` in `upstream/not-applicable.json`.
 
 ## 2. Pick the part that owns the behaviour
 
@@ -50,9 +51,11 @@ public async Task Issue_1234_<what_must_hold>()
 ## 3. Not applicable
 
 If no part can test it (Electron/CEF packaging, a question, a dropped feature, UI with no logic),
-add `[n] = <Prefix> + "<short reason>",` to `NotApplicable.Items`, in number order, using a prefix
-constant there (`Desktop`, `Overlay`, `Packaging`, `ClientOnly`, `Question`). An item that has a
-test in any part does not go in the ledger.
+add `{"number": n, "part": "<server|client|agent|none>", "kind": "<kind>", "note": "<short reason>"}`
+to `items` in `upstream/not-applicable.json`, in number order, with a kind from its `kinds`
+(`desktop`, `overlay`, `packaging`, `client-only`, `question`, `obsolete`). `part` is the part
+that owns the behaviour, `none` when the port has no counterpart (packaging, a question). An item
+that has a test in any part does not go there.
 
 ## 4. Run it
 
@@ -62,8 +65,8 @@ cd server && dotnet test --project API.IntegrationTests --treenode-filter "/*/*/
 cd server && dotnet test --project Common.Tests --treenode-filter "/*/*/UpstreamTagTests/*"   # Common.Tests tags
 cd client && pnpm test src/lib/__tests__/<module>.test.ts
 cd agent && cargo test --locked upstream_1234
-python -I server/Testing/upstream-coverage.py --shrink      # the item leaves upstream-untriaged.txt
-python -I server/Testing/upstream-coverage.py --check       # what CI runs
+python -I upstream/coverage.py --shrink      # the item leaves upstream/untriaged.txt
+python -I upstream/coverage.py --check       # what CI runs
 ```
 
 - If it fails because the port has the bug and the task is not to fix it: keep the test, mark it

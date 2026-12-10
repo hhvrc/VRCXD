@@ -72,15 +72,16 @@ many Postgres databases; run it once at the end, not in a loop.
 - Agent: `#[cfg(test)]` modules next to the code in `agent/src`.
 - Put logic in plain modules that tests can import (`.ts`, `.svelte.ts`, a service class, a Rust
   function), not inside a component or a controller action.
-- Upstream items are tagged so `server/Testing/upstream-coverage.py` counts them: server
-  `[Test, Issue(n)]` / `Pr(n)` with a name starting `Issue_n_` or `Pr_n_` (LedgerTests and
-  UpstreamTagTests enforce it), client test titles starting `upstream #n`, agent test functions
-  named `upstream_<n>_...`. Items no part can test go in
-  `server/API.IntegrationTests/Regressions/NotApplicable.cs`. The skill
-  `upstream-regression-test` has the steps. Every closed upstream item is in
-  `server/Testing/upstream-items.json`; CI (`repo.yml`) fails unless each one is tested, not
-  applicable, closed upstream without a change, or on `server/Testing/upstream-untriaged.txt`,
-  a ratchet that only shrinks (`upstream-coverage.py --shrink` after tagging).
+- Every closed upstream issue and PR is accounted for in the ledger, `upstream/` (its
+  `README.md`), and CI (`repo.yml`) fails when one is not: it is tested, in
+  `upstream/not-applicable.json` with its owning part and reason, closed upstream without a
+  change, or on `upstream/untriaged.txt`, a ratchet that only shrinks as items are
+  triaged (`python -I upstream/coverage.py --shrink` after tagging) and only grows by the weekly
+  `upstream-refresh.yml`, which lists what upstream closed since. Tests are tagged so
+  `upstream/coverage.py` counts them: server `[Test, Issue(n)]` / `Pr(n)` with a name starting
+  `Issue_n_` or `Pr_n_` (LedgerTests and UpstreamTagTests enforce it), client test titles
+  (vitest or Playwright) starting `upstream #n`, agent test functions named `upstream_<n>_...`.
+  The skill `upstream-regression-test` has the steps.
 - A test that finds a bug the change is not about stays in, marked `[Skip("Bug: ...")]` (or
   `test.skip`, `#[ignore]`), and is reported. Do not fix unrelated production code silently.
 

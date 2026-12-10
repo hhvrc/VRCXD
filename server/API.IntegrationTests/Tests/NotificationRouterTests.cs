@@ -443,8 +443,8 @@ public sealed class NotificationRouterTests
         await Assert.That(app.Webhooks.Received.Count).IsEqualTo(2);
     }
 
-    [Test]
-    public async Task An_open_page_is_sent_the_toast_and_the_speech_the_server_decided()
+    [Test, Regressions.Issue(55)]
+    public async Task Issue_55_an_open_page_is_sent_the_toast_and_the_speech_the_server_decided()
     {
         await using var app = await VrcxScenario.StartAsync();
         var alice = app.Vrchat.Friend("usr_alice", "Alice");

@@ -1,0 +1,76 @@
+name: Upstream ledger refresh
+
+# The ledger (upstream/README.md) lists every closed vrcx-team/VRCX issue and PR. Upstream keeps
+# closing them, so once a week this reads the list again, puts the newly closed items on
+# upstream/untriaged.txt (never on not-applicable.json: that is a decision for whoever triages
+# them), and commits the two files to develop when anything changed.
+#
+# The commit is made through GitHub's API (createCommitOnBranch), which GitHub signs, because
+# commits on develop must be signed and the runner has no key; no branch is created. A commit
+# made with the workflow's token starts no other workflow, so this job runs the ledger's check
+# itself before it commits.
+
+on:
+  schedule:
+    # Wednesdays at 05:41 UTC; off the hour, when scheduled runs are delayed least.
+    - cron: '41 5 * * 3'
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          persist-credentials: false
+
+      - name: Read upstream's closed items and list the new ones
+        env:
+          # Public data; the workflow's token only lifts the anonymous rate limit.
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I upstream/coverage.py --refresh --add-new --check
+
+      - name: Commit the ledger to develop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if git diff --quiet -- upstream/items.json upstream/untriaged.txt; then
+            echo "The ledger is up to date."
+            exit 0
+          fi
+          added=$(git diff --unified=0 -- upstream/untriaged.txt | grep -c '^+#' || true)
+          python3 -I - "$REPOSITORY" "$(git rev-parse HEAD)" "$added" > request.json <<'EOF'
+          import base64, json, sys
+          repository, head, added = sys.argv[1], sys.argv[2], int(sys.argv[3])
+          files = ["upstream/items.json", "upstream/untriaged.txt"]
+          items = "1 item" if added == 1 else f"{added} items"
+          body = (f"Brings in the {items} vrcx-team/VRCX closed since the last refresh. They stay on\n"
+                  "upstream/untriaged.txt until each has a test or a not-applicable entry.") if added else \
+                 "Takes in upstream's changes to items already in the ledger (titles, how they closed)."
+          print(json.dumps({
+              "query": "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }",
+              "variables": {"input": {
+                  "branch": {"repositoryNameWithOwner": repository, "branchName": "develop"},
+                  "expectedHeadOid": head,
+                  "message": {"headline": "test: refresh the upstream ledger", "body": body},
+                  "fileChanges": {"additions": [
+                      {"path": f, "contents": base64.b64encode(open(f, "rb").read()).decode()} for f in files
+                  ]},
+              }},
+          }))
+          EOF
+          gh api graphql --input request.json --jq '.data.createCommitOnBranch.commit.url'
+
+      - name: Coverage
+        if: always()
+        run: python3 -I upstream/coverage.py --markdown >> "$GITHUB_STEP_SUMMARY"

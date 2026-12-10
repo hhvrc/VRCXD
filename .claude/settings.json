@@ -26,7 +26,7 @@
       "Bash(cargo clippy *)",
       "Bash(cargo test *)",
       "Bash(cargo check *)",
-      "Bash(python -I server/Testing/upstream-coverage.py *)"
+      "Bash(python -I upstream/coverage.py *)"
     ],
     "deny": [
       "Bash(git push *)",

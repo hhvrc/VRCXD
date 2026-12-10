@@ -18,7 +18,8 @@ upstream, from where they are ported.
 - `AGENTS.md` has the commands each part's CI runs, the testing rules, the architecture rules and
   the commit message format. It is written for AI coding agents, and it applies to people as well.
 - Every feature and fix comes with tests. Every upstream VRCX bug that applies to the port gets
-  a regression test (`server/Testing/README.md`, "Turning an upstream issue or PR into a test").
+  a regression test, and every closed upstream issue and PR is accounted for in the ledger
+  (`upstream/README.md`).
 - Development setup: `server/README.md`, `client/README.md`, `agent/README.md`.
 - `legacy/` is the original's code, kept for reference. Do not change it.
 

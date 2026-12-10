@@ -88,84 +88,34 @@ pnpm exec playwright install chromium             # once
 pnpm run test:e2e                                 # builds, starts both servers, runs the tests
 ```
 
-## Turning an upstream issue or PR into a test
+## Upstream regression tests
 
-Every closed issue and PR of vrcx-team/VRCX is accounted for in a ledger that lives in the repo
-and is checked in CI (`repo.yml`, job `upstream-ledger`):
+Which upstream issues and PRs are tested, and how to triage one, is the ledger's:
+`upstream/README.md` at the repository root. This is how a server test for one is written.
 
-- `upstream-items.json` lists them all: number, issue or PR, how upstream closed it (completed,
-  not planned, duplicate, merged, unmerged), the title, and for a merged PR the issues its body
-  says it fixes. Titles only; never copy bodies, comments or diffs into the repo.
-- An item is accounted for when a test carries its tag (step 4), when it has an entry in
-  `API.IntegrationTests/Regressions/NotApplicable.cs`, when upstream closed it without a change
-  (not planned, duplicate, a PR never merged), or when it is a merged PR and an issue it fixes
-  (or the other way round) where one of the two is tested.
-- `upstream-untriaged.txt` is the ratchet of the rest. CI fails when an item is untriaged and not
-  on it (a new upstream item, or a tag that went away), and when an item on it has since been
-  accounted for. It only ever shrinks.
-
-```sh
-python -I server/Testing/upstream-coverage.py                    # coverage: accounted for / to account for
-python -I server/Testing/upstream-coverage.py --todo 20 --grep friend   # untriaged, oldest first
-python -I server/Testing/upstream-coverage.py --item 1455        # where one item is tested, or why not
-python -I server/Testing/upstream-coverage.py --shrink           # after tagging: drop it from the ratchet
-python -I server/Testing/upstream-coverage.py --check            # what CI runs
-python -I server/Testing/upstream-coverage.py --refresh          # re-read upstream's closed items (gh)
-```
-
-A refresh brings in items upstream closed since the last one; `--check` then fails until each has
-a test or a not-applicable entry. Read an item's body and comments with
-`gh issue view <n> -R vrcx-team/VRCX --comments` (or `gh pr view` / `gh pr diff`).
-
-1. **Pick one.** `--todo 20 --grep friend` lists items with neither a test nor a not-applicable
-   entry.
-2. **Read it.** The issue body and comments say what users saw. For a PR, `gh pr diff` shows
-   what the fix changed, which is usually the clearest statement of the expected behaviour.
-   Then find where the port does the same thing (`server/Common/Services/...` for ingestion
-   and stores, `server/API/Controller/...` for endpoints, `client/src` for UI).
-3. **Decide whether it applies.** It does not when the behaviour lives entirely in:
-   - the PC's agent (`agent/`: game log parsing, launching VRChat, Discord presence, screenshots
-     on disk, the VR overlay). Log-line parsing regressions belong in the agent's own tests;
-     the server side starts at a parsed `LogEntry`, so test what the server does with it;
-   - the original's Electron/CEF shell, installer or updater;
-   - pure UI with no server behaviour (a Playwright test in `client/e2e` if worth it);
-   - a question, a duplicate, or a feature the port deliberately dropped.
-
-   When the agent's or the web client's own tests can cover it (a log line the parser gets
-   wrong, logic in a client module), write that test instead (step 4) and leave it out of the
-   ledger. Otherwise record it in `server/API.IntegrationTests/Regressions/NotApplicable.cs` with
-   a short reason using one of the prefixes there. `LedgerTests` checks the ledger stays
-   consistent: nothing in it may also carry a server tag.
-4. **Write the test** in `server/API.IntegrationTests/Regressions/`, in the file for its area
-   (`FriendRegressions.cs`, `NotificationRegressions.cs`, `GameLogRegressions.cs`, or a new
-   `<Area>Regressions.cs` with `[Category("Regression")]` on the class).
-   - Name: `Issue_1234_<what must hold>` or `Pr_1234_<what must hold>`, in words, for example
-     `Issue_1228_a_friend_changing_their_name_is_a_name_change_not_an_unfriend`.
-   - Tag it `[Test, Issue(1234)]` (add `Pr(n)` too when a PR fixed that issue).
-   - One line of comment: what users saw, in your own words.
-   - Arrange with the fakes, act the way VRChat, the agent or the browser would (a pipeline
-     frame, a game log line, an API call), and assert on what a user would see: the API's
-     response, a live event, or a row. Assert on the calls made to VRChat with
-     `app.Vrchat.AssertCalled` / `AssertNotCalled` / `Bodies`.
-   - Reproduce the original's trigger, not only the fixed code path: if the bug came from
-     ordering (a restart, a refresh, a sync after a pipeline event), do those steps.
-   - Outside `Regressions/` (a feature's own test class) the same holds: `[Test, Regressions.Issue(1234)]`
-     and the `Issue_1234_` name. `server/Common.Tests` has its own `Issue`/`Pr` attributes
-     (`Upstream.cs`) and the same naming check. A comment alone ("Upstream issue 1234") is not counted.
-   - **Web client** (vitest, `client/src/**/*.test.ts`, or Playwright, `client/e2e/*.test.ts`): a `describe`, `test` or `it` title that starts
-     with `upstream #1234`, then what must hold, for example
-     `test('upstream #1610 private to bottom puts private locations last', ...)`. Several items:
-     `upstream #1611 #1758 ...`. Issues and PRs share GitHub's numbers, so `#n` names either.
-   - **Agent** (Rust, `agent/src/**/*.rs` or `agent/tests/`): the test function is named `upstream_1234_<what must hold>`
-     (`upstream_1611_1758_...` for several), for example
-     `fn upstream_1020_names_with_zero_width_or_combining_characters_split_at_the_last_paren()`.
-
-   `upstream-coverage.py` counts all three. Then run `--shrink` so the item leaves the ratchet.
-5. **Run it.** If it fails because the port has the bug, keep the test, mark it
-   `[Skip("Bug: <one line>, see <file>")]` and report it. Do not change production code from a
-   regression test change. If it fails because the fake does not model something, extend the
-   fake (`FakeVrchatApi` or the fixtures); model VRChat's real response shape, taken from
-   `server/Vrchat/Models` and the original's code, not what makes the test pass.
+- Put it in `API.IntegrationTests/Regressions/`, in the file for its area
+  (`FriendRegressions.cs`, `NotificationRegressions.cs`, `GameLogRegressions.cs`, or a new
+  `<Area>Regressions.cs` with `[Category("Regression")]` on the class), or in the feature's own
+  test class with `[Test, Regressions.Issue(1234)]`. Pure logic goes in `Common.Tests`, which has
+  its own `Issue`/`Pr` attributes (`Upstream.cs`).
+- Name it `Issue_1234_<what must hold>` or `Pr_1234_<what must hold>`, in words, for example
+  `Issue_1228_a_friend_changing_their_name_is_a_name_change_not_an_unfriend`, and tag it
+  `[Test, Issue(1234)]` (add `Pr(n)` too when a PR fixed that issue). `LedgerTests` and
+  `UpstreamTagTests` check the names.
+- One line of comment: what users saw, in your own words.
+- Arrange with the fakes, act the way VRChat, the agent or the browser would (a pipeline frame,
+  a game log line, an API call), and assert on what a user would see: the API's response, a live
+  event, or a row. Assert on the calls made to VRChat with `app.Vrchat.AssertCalled` /
+  `AssertNotCalled` / `Bodies`.
+- Reproduce the original's trigger, not only the fixed code path: if the bug came from ordering
+  (a restart, a refresh, a sync after a pipeline event), do those steps.
+- The server side of the game log starts at a parsed `LogEntry`; a log line the parser gets wrong
+  is the agent's test.
+- If it fails because the port has the bug, keep the test, mark it
+  `[Skip("Bug: <one line>, see <file>")]` and report it. Do not change production code from a
+  regression test change. If it fails because the fake does not model something, extend the
+  fake (`FakeVrchatApi` or the fixtures); model VRChat's real response shape, taken from
+  `server/Vrchat/Models` and the original's code, not what makes the test pass.
 
 ### Time
 

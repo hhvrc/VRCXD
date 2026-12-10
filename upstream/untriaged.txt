@@ -1,5 +1,6 @@
-// Closed upstream items nobody has triaged yet. Only ever remove lines: run
-// upstream-coverage.py --shrink once an item has a test or a NotApplicable entry.
+// Closed upstream items nobody has triaged yet. Remove a line with upstream/coverage.py
+// --shrink once its item has a test or a not-applicable.json entry. Lines are only added
+// by --refresh --add-new, for items upstream closed since the last refresh.
 #2 pr Show name color by trust level when display name
 #4 issue Using UUIDv4 instead of random 64 hex-char string for instance nonce
 #6 issue [Feature request] Dark theme
@@ -10,7 +11,6 @@
 #25 issue More favorite avatars stored locally
 #26 issue [Feature request] Notify if a friend is about to join the instance you're currently in
 #27 issue [Feature request] View and edit bios
-#32 issue [Feature request] Disable in-VR notifications if status is set to busy
 #33 issue [Feature Request] Filter Private
 #35 issue [Feature Request] Show yourself in worlds
 #38 issue [Feature request] Sort friends by number
@@ -24,7 +24,6 @@
 #52 issue Show date in event feed
 #53 issue Show timeline graph of who is in which world with who.
 #54 issue visitor and legendary user too close in color
-#55 issue notification tts
 #56 issue [feature request] account switcher
 #57 issue [feature request] copy image
 #59 issue [feature request] overall timers
@@ -35,7 +34,6 @@
 #80 issue [Feature Request] Export Friend List
 #81 issue [Feature request] Go to avatar page by ID
 #84 pr Remove current user from shared feed
-#85 pr Add an option to hide private worlds from wrist feed
 #88 issue [Feature Request] Desktop Notification
 #94 issue current world no longer shown for logged in user
 #99 issue [Bug - 2020.10.25] Launching an instance from VRCX fails, redirecting you to a different instance.

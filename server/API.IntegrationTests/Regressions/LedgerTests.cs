@@ -1,8 +1,13 @@
 using System.Reflection;
+using System.Text.Json;
 
 namespace VRCX.API.IntegrationTests.Regressions;
 
-/// <summary>The bookkeeping around the regression tests stays consistent.</summary>
+/// <summary>
+/// The bookkeeping around the regression tests stays consistent. The ledger of upstream items is
+/// upstream/ at the repository root (upstream/README.md); upstream/coverage.py checks it across
+/// all three parts, and these tests hold this project's tags to it.
+/// </summary>
 public sealed class LedgerTests
 {
     private static IEnumerable<(MethodInfo Method, int Number)> Tagged() =>
@@ -12,10 +17,14 @@ public sealed class LedgerTests
                 .Where(a => a.Name == "Upstream")
                 .Select(a => (m, int.Parse(a.Value.Split('#')[1]))));
 
+    private static JsonElement Ledger() =>
+        JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "not-applicable.json"))).RootElement;
+
     [Test]
     public async Task Nothing_is_both_tested_and_marked_not_applicable()
     {
-        var both = Tagged().Select(t => t.Number).Where(NotApplicable.Items.ContainsKey).Distinct().ToList();
+        var skipped = Ledger().GetProperty("items").EnumerateArray().Select(i => i.GetProperty("number").GetInt32()).ToHashSet();
+        var both = Tagged().Select(t => t.Number).Where(skipped.Contains).Distinct().ToList();
         await Assert.That(both).IsEmpty();
     }
 
@@ -31,8 +40,17 @@ public sealed class LedgerTests
     }
 
     [Test]
-    public async Task Every_not_applicable_item_has_a_reason()
+    public async Task Every_not_applicable_item_names_its_part_its_kind_and_why()
     {
-        await Assert.That(NotApplicable.Items.Where(i => i.Value.Trim().EndsWith(':')).Select(i => i.Key)).IsEmpty();
+        var ledger = Ledger();
+        var parts = ledger.GetProperty("parts").EnumerateArray().Select(p => p.GetString()).ToHashSet();
+        var kinds = ledger.GetProperty("kinds").EnumerateObject().Select(k => k.Name).ToHashSet();
+        var wrong = ledger.GetProperty("items").EnumerateArray()
+            .Where(i => !parts.Contains(i.GetProperty("part").GetString())
+                || !kinds.Contains(i.GetProperty("kind").GetString())
+                || string.IsNullOrWhiteSpace(i.GetProperty("note").GetString()))
+            .Select(i => i.GetProperty("number").GetInt32())
+            .ToList();
+        await Assert.That(wrong).IsEmpty();
     }
 }

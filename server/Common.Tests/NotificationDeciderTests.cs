@@ -160,8 +160,8 @@ public class NotificationDeciderTests
         await Assert.That(NotificationDecider.Explicit(settings.Dnd, Now.AddYears(1))).IsTrue();
     }
 
-    [Test]
-    public async Task A_busy_status_is_do_not_disturb_unless_the_setting_says_otherwise()
+    [Test, Issue(32)]
+    public async Task Issue_32_a_busy_status_is_do_not_disturb_unless_the_setting_says_otherwise()
     {
         // The original's playNoty: nothing plays while the status is busy.
         var settings = With("Online", "Friends");
@@ -362,8 +362,8 @@ public class NotificationDeciderTests
         await Assert.That(fresh.Goes("desktop")).IsTrue();
     }
 
-    [Test]
-    public async Task A_move_to_a_private_instance_is_dropped_everywhere_when_private_is_hidden()
+    [Test, Pr(85)]
+    public async Task Pr_85_a_move_to_a_private_instance_is_dropped_everywhere_when_private_is_hidden()
     {
         var settings = With("GPS", "Friends") with { HidePrivateFromFeed = true };
         var hidden = NotificationDecider.Decide(Event("GPS") with { Location = "private" }, settings, Context(friend: true));

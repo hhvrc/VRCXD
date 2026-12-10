@@ -10,6 +10,11 @@
     <None Include="..\Common\Protos\notification-kinds.json" Link="notification-kinds.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The upstream items no part tests, and why; UpstreamTagTests holds this project's tags to it. -->
+  <ItemGroup>
+    <None Include="..\..\upstream\not-applicable.json" Link="not-applicable.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Props -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

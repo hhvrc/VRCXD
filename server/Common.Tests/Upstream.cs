@@ -1,8 +1,10 @@
+using System.Text.Json;
+
 namespace VRCX.Common.Tests;
 
 /// <summary>
 /// The same tags as API.IntegrationTests' Regressions/Upstream.cs, for unit tests that cover a closed
-/// vrcx-team/VRCX issue or PR (server/Testing/README.md). Names start with Issue_n_ or Pr_n_.
+/// vrcx-team/VRCX issue or PR (upstream/README.md). Names start with Issue_n_ or Pr_n_.
 /// </summary>
 public sealed class IssueAttribute(int number) : PropertyAttribute("Upstream", $"vrcx-team/VRCX#{number}");
 
@@ -22,5 +24,21 @@ public sealed class UpstreamTagTests
             .Select(t => t.Method.DeclaringType!.Name + "." + t.Method.Name)
             .ToList();
         await Assert.That(wrong).IsEmpty();
+    }
+
+    [Test]
+    public async Task Nothing_tagged_here_is_marked_not_applicable()
+    {
+        var ledger = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "not-applicable.json"))).RootElement;
+        var skipped = ledger.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("number").GetInt32()).ToHashSet();
+        var both = typeof(UpstreamTagTests).Assembly.GetTypes()
+            .SelectMany(t => t.GetMethods())
+            .SelectMany(m => m.GetCustomAttributes(typeof(PropertyAttribute), false).Cast<PropertyAttribute>())
+            .Where(a => a.Name == "Upstream")
+            .Select(a => int.Parse(a.Value.Split('#')[1]))
+            .Where(skipped.Contains)
+            .Distinct()
+            .ToList();
+        await Assert.That(both).IsEmpty();
     }
 }

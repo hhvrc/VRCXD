@@ -9,6 +9,11 @@
     <None Include="..\Common\Protos\vrchat-limits.json" Link="vrchat-limits.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The upstream items no part tests, and why; LedgerTests holds this project's tags to it. -->
+  <ItemGroup>
+    <None Include="..\..\upstream\not-applicable.json" Link="not-applicable.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Props -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

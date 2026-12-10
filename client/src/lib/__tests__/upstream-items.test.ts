@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 // Upstream issues and PRs whose behaviour lives in a client module. A describe or test title
-// starting "upstream #n" is what server/Testing/upstream-coverage.py counts.
+// starting "upstream #n" is what upstream/coverage.py counts.
 
 vi.mock('#lib/api/client.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#lib/api/client.js')>();

@@ -28,3 +28,6 @@ bin/
 # client: SvelteKit build cache + generated gRPC-Web clients
 client/.svelte-kit/
 client/src/lib/gen/
+
+# Python bytecode (upstream/coverage.py)
+__pycache__/
