@@ -60,6 +60,9 @@ export type Group = {
 	iconId?: string;
 	bannerUrl?: string;
 	bannerId?: string;
+	nameplateId?: string | null;
+	nameplateUrl?: string | null;
+	nameplateAnchor?: NameplateAnchor | null;
 	ownerId?: string;
 	/** Who the owner has asked to take the group over, while that is pending. */
 	transferTargetId?: string | null;
@@ -236,6 +239,28 @@ export function notifyGroupChanged(groupId: string): void {
 	groupChanges.revision++;
 }
 
+/** Where VRChat places the nameplate banner: centred, or anchored to the bottom left. */
+export type NameplateAnchor = 'centered' | 'anchored';
+/** What POST groups/{id}/nameplate answers: VRChat's GroupNameplate. */
+export type GroupNameplate = { nameplateId?: string | null; nameplateUrl?: string | null; nameplateAnchor?: NameplateAnchor | null };
+
+/** The aspect ratio VRChat's nameplate banner is cropped to, 2048 by 472 as in the original. */
+export const NAMEPLATE_ASPECT = 2048 / 472;
+/** The original's nameplateTemplates: a template picture for each anchor. */
+export const NAMEPLATE_TEMPLATES: Record<NameplateAnchor, string> = {
+	centered: 'https://dtuitjyhwcl5y.cloudfront.net/393c8ed7f8a44bd1-2048w.png',
+	anchored: 'https://dtuitjyhwcl5y.cloudfront.net/37b3db8842abb3b0-2048w.png'
+};
+
+/**
+ * Edit Group after a nameplate upload, as the original's onNameplateCropConfirm reads the group
+ * VRChat answered with (upstream 8895f06b): the new picture, and the anchor VRChat kept.
+ */
+export function applyNameplate(form: GroupEditForm, nameplate: GroupNameplate): void {
+	form.nameplateUrl = nameplate.nameplateUrl ?? '';
+	form.nameplateAnchor = nameplate.nameplateAnchor ?? form.nameplateAnchor;
+}
+
 export type GroupEditForm = {
 	mode: 'create' | 'edit';
 	groupId: string;
@@ -252,6 +277,8 @@ export type GroupEditForm = {
 	bannerUrl: string;
 	iconId: string;
 	iconUrl: string;
+	nameplateUrl: string;
+	nameplateAnchor: NameplateAnchor;
 	allowGroupJoinPrompt: boolean;
 };
 
@@ -272,6 +299,8 @@ function blankGroupEdit(): GroupEditForm {
 		bannerUrl: '',
 		iconId: '',
 		iconUrl: '',
+		nameplateUrl: '',
+		nameplateAnchor: 'centered',
 		allowGroupJoinPrompt: false
 	};
 }
@@ -305,6 +334,8 @@ class GroupEditState {
 			bannerUrl: group.bannerUrl ?? '',
 			iconId: group.iconId ?? '',
 			iconUrl: group.iconUrl ?? '',
+			nameplateUrl: group.nameplateUrl ?? '',
+			nameplateAnchor: group.nameplateAnchor ?? 'centered',
 			allowGroupJoinPrompt: !!group.allowGroupJoinPrompt
 		};
 		this.open = true;

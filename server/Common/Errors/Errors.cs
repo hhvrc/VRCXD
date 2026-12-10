@@ -58,6 +58,7 @@ public static class AvatarError
 public static class GroupError
 {
     public static VrcxProblem GroupNotFound => new("Group.NotFound", "Group not found", HttpStatusCode.NotFound);
+    public static VrcxProblem OverLimits(string detail) => new("Group.OverLimits", "The group has more links or languages than VRChat allows", HttpStatusCode.BadRequest, detail);
 }
 
 public static class InstanceError

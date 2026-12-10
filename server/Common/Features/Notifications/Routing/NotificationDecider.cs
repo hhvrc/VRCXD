@@ -316,6 +316,7 @@ public static class NotificationDecider
             "Online" => string.IsNullOrEmpty(e.WorldName) ? (name, "has logged in") : (name, $"has logged in to {At()}"),
             "Offline" => (name, "has logged out"),
             "Status" => (name, $"status is now {e.Status} {e.StatusDescription}"),
+            "Bio" => (name, "updated their bio"),
             "invite" => (sender, $"has invited you to {DisplayLocation(e.DetailsWorldId, e.DetailsWorldName)} {message}"),
             "requestInvite" => (sender, $"has requested an invite {message}"),
             "inviteResponse" => (sender, $"has responded to your invite {message}"),

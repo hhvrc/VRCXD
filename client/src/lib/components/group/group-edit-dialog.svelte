@@ -4,6 +4,7 @@
 	import { toast } from 'svelte-sonner';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import GallerySelectDialog from '#lib/components/dialogs/gallery-select-dialog.svelte';
+	import ImageCropDialog from '#lib/components/tools/image-crop-dialog.svelte';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import CountedInput from '#lib/components/group/counted-input.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -13,7 +14,20 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { getFaviconUrl } from '#lib/helpers/format.js';
-	import { groupEdit, languageOptions, notifyGroupChanged, type Group } from '#lib/groups/group-dialog.svelte.js';
+	import {
+		applyNameplate,
+		groupEdit,
+		languageOptions,
+		NAMEPLATE_ASPECT,
+		NAMEPLATE_TEMPLATES,
+		notifyGroupChanged,
+		type Group,
+		type GroupNameplate,
+		type NameplateAnchor
+	} from '#lib/groups/group-dialog.svelte.js';
+	import { DEFAULT_GROUP_LIMITS, groupLimits } from '#lib/groups/group-limits.js';
+	import { fitImage, imageFileProblem } from '#lib/content/image-upload.js';
+	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -38,6 +52,16 @@
 	let roleTemplatesLoading = $state(false);
 	let languageNames = $state<Record<string, string>>({});
 	let gallery = $state({ open: false, icon: false });
+	let limits = $state(DEFAULT_GROUP_LIMITS);
+	let nameplateInput = $state<HTMLInputElement | null>(null);
+	let nameplateFile = $state<File | null>(null);
+	let nameplateCropOpen = $state(false);
+	let nameplateUploading = $state(false);
+	const nameplateDisabled = $derived(loading || nameplateUploading);
+	const NAMEPLATE_ANCHORS: { value: NameplateAnchor; label: () => string }[] = [
+		{ value: 'centered', label: () => m.dialog_group_edit_nameplate_anchor_centered() },
+		{ value: 'anchored', label: () => m.dialog_group_edit_nameplate_anchor_anchored() }
+	];
 
 	const owner = $derived(vrchatAuth.ownerUserId);
 	const D = $derived(groupEdit.form);
@@ -56,6 +80,8 @@
 	$effect(() => {
 		if (!groupEdit.open || !owner) return;
 		languageOptions(owner).then((names) => (languageNames = names));
+		// As the original's cached config: the links, languages and roles a group may have (upstream 0eff8ee2).
+		if (groupEdit.form.mode === 'edit') groupLimits(owner).then((got) => (limits = got), toastError);
 		if (groupEdit.form.mode !== 'create') return;
 		roleTemplates = [];
 		roleTemplatesLoading = true;
@@ -87,6 +113,43 @@
 		}
 	}
 
+	function nameplateChosen(e: Event) {
+		const target = e.currentTarget as HTMLInputElement;
+		const file = target.files?.[0];
+		target.value = '';
+		if (!file) return;
+		const problem = imageFileProblem(file);
+		if (problem) {
+			toast.error(problem);
+			return;
+		}
+		nameplateFile = file;
+		nameplateCropOpen = true;
+	}
+
+	// The original's onNameplateCropConfirm: the cropped picture, fitted to VRChat's limits, with the
+	// chosen anchor; the pop-up then reloads the group, as its refetchActiveGroupScope.
+	async function uploadNameplate(blob: Blob) {
+		const form = D;
+		nameplateUploading = true;
+		const uploading = (async () => {
+			const body = new FormData();
+			body.append('file', await fitImage(blob, false), 'blob');
+			body.append('nameplateAnchor', form.nameplateAnchor);
+			return api.upload<GroupNameplate>(accountPath(owner, `/groups/${encodeURIComponent(form.groupId)}/nameplate`), body);
+		})();
+		toast.promise(uploading, { loading: m.message_upload_loading(), success: m.message_upload_success(), error: m.message_upload_error() });
+		try {
+			applyNameplate(form, await uploading);
+			notifyGroupChanged(form.groupId);
+		} catch (err) {
+			console.error('Failed to upload nameplate image', err);
+		} finally {
+			nameplateUploading = false;
+			nameplateCropOpen = false;
+		}
+	}
+
 	async function save() {
 		if (!canSubmit) return;
 		loading = true;
@@ -102,7 +165,7 @@
 			const group = isEditMode
 				? await api.put<Group>(accountPath(owner, `/groups/${encodeURIComponent(D.groupId)}`), {
 						...common,
-						languages: D.languages.slice(0, 3),
+						languages: D.languages.slice(0, limits.maxLanguages),
 						rules: D.rules.trim(),
 						links: D.links.map((link) => link.trim()).filter(Boolean),
 						allowGroupJoinPrompt: D.allowGroupJoinPrompt
@@ -184,7 +247,7 @@
 				{:else}
 					<div class="flex flex-col gap-2">
 						{@render field('Languages')}
-						<MultiSelect disabled={loading} values={D.languages} options={languageList} placeholder={m.dialog_group_edit_no_language()} class="h-8 w-full" onchange={(values) => (D.languages = values.slice(0, 3))} />
+						<MultiSelect disabled={loading} values={D.languages} options={languageList} placeholder={m.dialog_group_edit_no_language()} class="h-8 w-full" onchange={(values) => (D.languages = values.slice(0, limits.maxLanguages))} />
 					</div>
 					<div class="flex flex-col gap-2">
 						{@render field('Rules')}
@@ -208,16 +271,19 @@
 									</InputGroup.Addon>
 								</InputGroup.Root>
 							{/each}
-							<Button variant="outline" size="sm" disabled={loading || D.links.length >= 3} onclick={() => D.links.push('')}>{m.dialog_group_edit_add_link()}</Button>
+							<Button variant="outline" size="sm" disabled={loading || D.links.length >= limits.maxLinks} onclick={() => D.links.push('')}>{m.dialog_group_edit_add_link()}</Button>
 						</div>
 					</div>
-					<label class="inline-flex items-start gap-2">
-						<Checkbox bind:checked={D.allowGroupJoinPrompt} disabled={loading || D.joinState !== 'open'} />
-						<span class="space-y-1">
-							<span class="block text-sm">{m.dialog_group_edit_allow_join_prompt()}</span>
-							<span class="block text-xs text-muted-foreground">{m.dialog_group_edit_allow_join_prompt_description()}</span>
-						</span>
-					</label>
+					<!-- Only open groups have Automatic Group Invites, so the original hides it for the others (upstream 8ed59151). -->
+					{#if D.joinState === 'open'}
+						<label class="inline-flex items-start gap-2">
+							<Checkbox bind:checked={D.allowGroupJoinPrompt} disabled={loading} />
+							<span class="space-y-1">
+								<span class="block text-sm">{m.dialog_group_edit_allow_join_prompt()}</span>
+								<span class="block text-xs text-muted-foreground">{m.dialog_group_edit_allow_join_prompt_description()}</span>
+							</span>
+						</label>
+					{/if}
 				{/if}
 
 				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -242,6 +308,33 @@
 						</div>
 					</div>
 				</div>
+
+				{#if isEditMode}
+					<div class="flex flex-col gap-2">
+						{@render field(m.dialog_group_edit_nameplate())}
+						<div class="space-y-2">
+							{#if D.nameplateUrl}<img src={D.nameplateUrl} alt={m.dialog_group_edit_nameplate()} class="aspect-2048/472 w-full rounded-md object-cover" />{/if}
+							<div class="flex gap-2">
+								<Select.Root type="single" bind:value={D.nameplateAnchor} disabled={nameplateDisabled}>
+									<Select.Trigger size="sm">{NAMEPLATE_ANCHORS.find((a) => a.value === D.nameplateAnchor)?.label() ?? m.dialog_group_edit_nameplate_anchor()}</Select.Trigger>
+									<Select.Content>
+										{#each NAMEPLATE_ANCHORS as anchor (anchor.value)}
+											<Select.Item value={anchor.value} label={anchor.label()}>{anchor.label()}</Select.Item>
+										{/each}
+									</Select.Content>
+								</Select.Root>
+								<Button variant="outline" size="sm" disabled={nameplateDisabled} onclick={() => nameplateInput?.click()}>{m.dialog_group_edit_upload_image()}</Button>
+							</div>
+							<div class="flex gap-3 text-xs">
+								<span class="text-muted-foreground">{m.dialog_group_edit_nameplate_templates()}</span>
+								{#each NAMEPLATE_ANCHORS as anchor (anchor.value)}
+									<button type="button" class="cursor-pointer underline" onclick={() => openExternalLink(NAMEPLATE_TEMPLATES[anchor.value])}>{anchor.label()}</button>
+								{/each}
+							</div>
+							<input bind:this={nameplateInput} type="file" accept="image/*" class="hidden" onchange={nameplateChosen} />
+						</div>
+					</div>
+				{/if}
 			</div>
 		</div>
 
@@ -253,3 +346,4 @@
 </Dialog.Root>
 
 <GallerySelectDialog bind:open={gallery.open} icon={gallery.icon} onselect={selectImage} />
+<ImageCropDialog bind:open={nameplateCropOpen} title={m.dialog_group_edit_nameplate()} aspectRatio={NAMEPLATE_ASPECT} file={nameplateFile} onconfirm={uploadNameplate} />

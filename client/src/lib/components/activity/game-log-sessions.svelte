@@ -35,6 +35,7 @@
 	import { formatDateFilter, timeToText } from '#lib/helpers/format.js';
 	import { buildGameLogSessions, isGroup, searchSessions, type GameLogRow, type SessionMember, type SessionEvent, type SessionSegment } from '#lib/activity/game-log-sessions.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
+	import { horizontalScroll } from '#lib/helpers/horizontal-scroll.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -315,7 +316,8 @@
 
 <div class="flex h-full min-h-0 flex-col overflow-hidden">
 	<div class="flex shrink-0 items-center gap-2 border-b border-border pb-4">
-		<div class="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap">
+		<!-- Upstream abf9e821: the wheel scrolls the filters sideways and the hidden side fades. -->
+		<div use:horizontalScroll class="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
 			{@render leading()}
 			<FavoritesOnlyToggle class="shrink-0" pressed={vip} onPressedChange={(value) => (vip = value)} />
 			<Popover.Root bind:open={dateOpen}>

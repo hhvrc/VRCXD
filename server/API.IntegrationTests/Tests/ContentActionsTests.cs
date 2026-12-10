@@ -182,4 +182,43 @@ public sealed class ContentActionsTests
         await Assert.That(bio.GetProperty("bioLinks")[0].GetString()).IsEqualTo("https://new.example");
         await Assert.That(bio.GetProperty("previousBioLinks")[0].GetString()).IsEqualTo("https://old.example");
     }
+
+    [Test]
+    public async Task Two_refreshes_of_one_profile_side_by_side_record_its_bio_change_once()
+    {
+        // Upstream ba3d43fb (Fix double apply of updateUserProfile): two profile updates of one user
+        // that overlap must not both see the old bio and both write the change.
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_bio_twice", "Alice", u => u.Bio("old bio"));
+        await app.LoginAsync();
+        await OkAsync(app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "first load");
+
+        // users/{id} carries a blank bio, as VRChat's does now: only profile/{id} tells the change.
+        app.Vrchat.On("GET", $"users/{alice.Id}", _ =>
+        {
+            var json = alice.Json.DeepClone().AsObject();
+            json["bio"] = "";
+            json["bioLinks"] = new System.Text.Json.Nodes.JsonArray();
+            return VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(json);
+        });
+        // Both refreshes wait at profile/{id} and are answered together.
+        var answer = new ManualResetEventSlim();
+        alice.Bio("new bio");
+        app.Vrchat.On("GET", $"profile/{alice.Id}", _ =>
+        {
+            answer.Wait(TimeSpan.FromSeconds(10));
+            return VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(new System.Text.Json.Nodes.JsonObject { ["id"] = alice.Id, ["bio"] = "new bio", ["bioLinks"] = new System.Text.Json.Nodes.JsonArray(), ["badges"] = new System.Text.Json.Nodes.JsonArray() });
+        });
+
+        var first = app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null);
+        var second = app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (app.Vrchat.CountOf("GET", $"profile/{alice.Id}") < 2 && waited.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(20);
+        answer.Set();
+        await OkAsync(first, "second load");
+        await OkAsync(second, "third load");
+
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.UserBioChanges.CountAsync(c => c.UserId == alice.Id)).IsEqualTo(1);
+    }
 }

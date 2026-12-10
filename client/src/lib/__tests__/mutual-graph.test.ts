@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import {
 	applyCommunitySeparation,
 	applyEdgeCurvature,
@@ -6,6 +6,7 @@ import {
 	buildMutualGraph,
 	clamp,
 	COLORS_PALETTE,
+	ensureMutualSharing,
 	pickerItems,
 	serializeGraph,
 	toMutualMap,
@@ -103,5 +104,32 @@ describe('mutual graph pickers', () => {
 	test('nothing before the snapshot is read', () => {
 		expect(pickerItems(null, {}, 'usr_me')).toEqual([]);
 		expect(pickerItems(map({ usr_b: [] }), undefined, 'usr_me')).toEqual([]);
+	});
+});
+
+// Upstream 8bccac4e: opening the graph or starting a fetch while opted out asks to turn sharing on.
+describe('mutual sharing prompt', () => {
+	test('sharing on: no question, the fetch goes ahead', async () => {
+		const ask = vi.fn(async () => true);
+		const enable = vi.fn(async () => {});
+		expect(await ensureMutualSharing(false, ask, enable)).toBe(true);
+		expect(ask).not.toHaveBeenCalled();
+		expect(enable).not.toHaveBeenCalled();
+	});
+
+	test('opted out and the user agrees: sharing is turned on, then the fetch goes ahead', async () => {
+		const enable = vi.fn(async () => {});
+		expect(await ensureMutualSharing(true, async () => true, enable)).toBe(true);
+		expect(enable).toHaveBeenCalledOnce();
+	});
+
+	test('opted out and the user declines: nothing changes and no fetch', async () => {
+		const enable = vi.fn(async () => {});
+		expect(await ensureMutualSharing(true, async () => false, enable)).toBe(false);
+		expect(enable).not.toHaveBeenCalled();
+	});
+
+	test('a failure to turn sharing on reaches the caller', async () => {
+		await expect(ensureMutualSharing(true, async () => true, async () => { throw new Error('refused'); })).rejects.toThrow('refused');
 	});
 });

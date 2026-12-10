@@ -682,4 +682,51 @@ public sealed class VrchatRequestBudgetTests
             "GET infoPush/ip_budget_events/content?n=5&languageCode=en",
         ]);
     }
+
+    // Upstream 0eff8ee2 holds Edit Group's links and languages to the config the original keeps
+    // cached. The server reads it only for an edit past VRChat's default of three, so a save of an
+    // ordinary group is the one PUT the original sends.
+    [Test]
+    public async Task An_ordinary_group_edit_reads_no_config()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json("PUT", "groups/grp_budget", """{"id":"grp_budget","name":"Edited"}""");
+        await app.LoginAsync(sync: false);
+        app.Vrchat.ClearRequests();
+
+        for (var i = 0; i < 3; i++)
+        {
+            var saved = await app.Api.PutAsJsonAsync(app.AccountPath("groups/grp_budget"),
+                new { name = "Edited", shortCode = "EDIT", joinState = "open", links = new[] { "https://a", "https://b", "https://c" }, languages = new[] { "eng", "jpn", "kor" } });
+            await Assert.That(saved.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
+
+        await Assert.That(app.Vrchat.CountOf("PUT", "groups/grp_budget")).IsEqualTo(3);
+        app.Vrchat.AssertNotCalled("GET", "config");
+    }
+
+    // Upstream 71e5dce7 reads the emoji and sticker lists from the inventory, page by page as its
+    // fetchAllInventoryItems does: an open is the pages up to the first empty one, and nothing else.
+    // The Inventory tab's filtered list is the same, plus the global items when it is not archived.
+    [Test]
+    public async Task An_emoji_list_or_inventory_tab_open_reads_its_pages_once()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var full = "{\"data\":[" + string.Join(",", Enumerable.Range(0, 100).Select(i => $"{{\"id\":\"inv_{i}\",\"flags\":[\"ugc\"]}}")) + "]}";
+        app.Vrchat
+            .Json("inventory?n=100&offset=0&order=newest&types=emoji&archived=false", full)
+            .Json("inventory?n=100&offset=100&order=newest&types=emoji&archived=false", """{"data":[]}""")
+            .Json("inventory?n=100&offset=0&order=newest&notFlags=ugc&archived=false&types=bundle", """{"data":[]}""")
+            .Json("inventory/global", "[]");
+        await app.LoginAsync(sync: false);
+        app.Vrchat.ClearRequests();
+
+        var emojis = await app.GetJsonAsync(app.AccountPath("gallery/items/emoji"));
+        await app.GetJsonAsync(app.AccountPath("inventory?type=bundle&archived=false"));
+
+        await Assert.That(emojis.GetArrayLength()).IsEqualTo(100);
+        await Assert.That(app.Vrchat.CountOf("GET", "inventory")).IsEqualTo(3);
+        await Assert.That(app.Vrchat.CountOf("GET", "inventory/global")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", "files")).IsEqualTo(0);
+    }
 }

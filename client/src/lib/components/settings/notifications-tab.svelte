@@ -83,6 +83,7 @@
 				<Slider type="single" value={notySettings.settings.notificationAlarmVolume} min={0} max={100} step={1} disabled={!notySettings.loaded} onValueChange={(v) => notySettings.hearNotificationAlarmVolume(v)} onValueCommit={(v) => notySettings.setNotificationAlarmVolume(v)} />
 			</div>
 		</SettingsItem>
+		<SettingsSwitch label={m.view_settings_notifications_notifications_notification_alarm_repeat()} description={m.view_settings_notifications_notifications_notification_alarm_repeat_description()} checked={notySettings.settings.notificationAlarmRepeat} disabled={!notySettings.loaded} onchange={(v) => notySettings.set('notificationAlarmRepeat', v)} />
 		<SettingsItem label={m.view_settings_notifications_notifications_test_notification()}>
 			<Button size="sm" variant="outline" onclick={testNotification}><Play />{m.view_settings_notifications_notifications_test_notification()}</Button>
 		</SettingsItem>

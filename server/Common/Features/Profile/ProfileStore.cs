@@ -15,6 +15,11 @@ public sealed class ProfileStore(VrcxContext db, VrchatStore store)
     public async Task StoreAsync(CurrentUser me, CancellationToken cancellationToken)
     {
         await store.UpsertCurrentUserAsync(db, me, cancellationToken);
+        // The mutual graph reads the opt-out from the account row. Without this only the next
+        // friend sync would carry a change made on the user page, and the graph's "enable sharing,
+        // then fetch" (upstream 8bccac4e) would still find the account opted out.
+        if (await db.Accounts.FindAsync([me.Id], cancellationToken) is { } account)
+            account.SharedConnectionsOptOut = me.HasSharedConnectionsOptOut;
         await db.SaveChangesAsync(cancellationToken);
     }
 

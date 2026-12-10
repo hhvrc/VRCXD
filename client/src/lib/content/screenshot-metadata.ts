@@ -16,6 +16,9 @@ export type ScreenshotMetadata = {
 	error?: string;
 };
 
+/** What a file that is not a PNG reads as: the carousel steps past these (upstream 0dfb3344). */
+export const INVALID_FILE = 'Invalid file selected. Please select a valid VRChat screenshot.';
+
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 export type PngChunk = { type: string; start: number; end: number; data: Uint8Array };
@@ -199,7 +202,7 @@ export function parseVrcxJson(source: string): ScreenshotMetadata {
 
 /** GetScreenshotMetadata: the metadata, or an error saying there is none. */
 export function getScreenshotMetadata(bytes: Uint8Array): ScreenshotMetadata {
-	if (!isPng(bytes)) return { ...empty(), error: 'Invalid file selected. Please select a valid VRChat screenshot.' };
+	if (!isPng(bytes)) return { ...empty(), error: INVALID_FILE };
 	const texts = readTextMetadata(bytes);
 	let result = empty();
 	try {
@@ -290,3 +293,166 @@ export function searchMatch(metadata: ScreenshotMetadata, query: string, type: S
 
 /** GetLastScreenshot's rule: prints, stickers and emoji folders don't count. */
 export const isScreenshotPath = (path: string) => !/(^|[\\/])(Prints|Stickers|Emoji)[\\/]/i.test(path);
+
+// The picked Photos folder as the page holds it: every PNG under it by its path relative to the
+// folder, '/' separated ("2026-08/VRChat_....png", "Prints/2026-08/....png"). The functions below
+// stand in for what the original asks the disk (Dotnet/AppApi/Common/Screenshot.cs).
+
+/** The upstream ScreenshotMetadata.vue's IMAGE_CATEGORIES: what the Photos/Prints/Stickers/Emoji switch picks. */
+export const IMAGE_KINDS = ['Photos', 'Prints', 'Stickers', 'Emoji'] as const;
+export type ImageKind = (typeof IMAGE_KINDS)[number];
+
+/** The folder a path is in, '' for a file directly in the picked folder. */
+export const folderOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+
+/** The name shown above the picture: its folder's, or the picked folder's for a file directly in it (the original's currentFolderName). */
+export function folderName(path: string, rootName: string): string {
+	const folder = folderOf(path);
+	return folder ? folder.slice(folder.lastIndexOf('/') + 1) : rootName;
+}
+
+/** Which kind a picture is: a Prints, Stickers or Emoji folder anywhere in its path, else a photo (the same rule as isScreenshotPath). */
+export function imageKind(path: string): ImageKind {
+	const folders = path.split('/').slice(0, -1);
+	for (const kind of IMAGE_KINDS.slice(1)) if (folders.some((f) => f.toLowerCase() === kind.toLowerCase())) return kind;
+	return 'Photos';
+}
+
+/**
+ * The newest picture of a kind: GetLastScreenshot for photos and GetLastUGCImage for the others.
+ * The original orders by the file's creation time; a browser only knows when it was last written.
+ */
+export function newestOfKind<T extends { path: string; time: number }>(files: readonly T[], kind: ImageKind): T | undefined {
+	let newest: T | undefined;
+	for (const f of files) if (imageKind(f.path) === kind && (!newest || f.time > newest.time)) newest = f;
+	return newest;
+}
+
+const compareFolder = (a: string, b: string) => {
+	const la = a.toLowerCase();
+	const lb = b.toLowerCase();
+	return la < lb ? -1 : la > lb ? 1 : 0;
+};
+
+/** The PNGs directly in a folder, in the order the page lists them (GetScreenshotFolderFiles). */
+export const filesInFolder = (paths: readonly string[], folder: string) => paths.filter((p) => folderOf(p) === folder);
+
+/**
+ * GetAdjacentFolderScreenshots: the PNGs of the nearest folder beside this one that has any, walking
+ * its siblings in name order and skipping the Prints, Stickers and Emoji folders. A file directly in
+ * the picked folder has no siblings to walk, as the original's photos root has none.
+ */
+export function adjacentFolderFiles(paths: readonly string[], folder: string, direction: 1 | -1): string[] | null {
+	if (!folder) return null;
+	const parent = folderOf(folder);
+	const excluded = IMAGE_KINDS.slice(1).map((k) => k.toLowerCase());
+	const siblings = [...new Set(paths.map(folderOf))]
+		.filter((f) => f && folderOf(f) === parent && !excluded.includes(f.slice(f.lastIndexOf('/') + 1).toLowerCase()))
+		.sort(compareFolder);
+	const index = siblings.indexOf(folder);
+	if (index < 0) return null;
+	const next = siblings[index + direction];
+	// Only folders that hold a PNG are in the list, so the first sibling is the one the original stops at.
+	return next === undefined ? null : filesInFolder(paths, next);
+}
+
+export type Neighbours = { previousFilePath?: string; nextFilePath?: string; previousFolderFilePath?: string; nextFolderFilePath?: string };
+
+/**
+ * GetExtraScreenshotData's carousel paths: the files beside this one, going on into the last file of
+ * the folder before or the first of the folder after at an edge, and the first file of each of those
+ * folders for the folder buttons.
+ */
+export function carouselNeighbours(paths: readonly string[], path: string): Neighbours {
+	const folder = folderOf(path);
+	const files = filesInFolder(paths, folder);
+	const index = files.indexOf(path);
+	if (index < 0) return {};
+	const previousFolder = adjacentFolderFiles(paths, folder, -1);
+	const nextFolder = adjacentFolderFiles(paths, folder, 1);
+	const result: Neighbours = {};
+	const previous = index > 0 ? files[index - 1] : previousFolder?.at(-1);
+	const next = index < files.length - 1 ? files[index + 1] : nextFolder?.[0];
+	if (previous) result.previousFilePath = previous;
+	if (next) result.nextFilePath = next;
+	if (previousFolder?.[0]) result.previousFolderFilePath = previousFolder[0];
+	if (nextFolder?.[0]) result.nextFolderFilePath = nextFolder[0];
+	return result;
+}
+
+/**
+ * The upstream navigateCarousel: from a target, the first file that can be read, moving on in
+ * skipDirection past those that cannot (the folder buttons skip forward, as upstream's do).
+ * Stops when the paths run out or come round again.
+ */
+export async function firstReadable(
+	paths: readonly string[],
+	start: string | undefined,
+	skipDirection: 'previousFilePath' | 'nextFilePath',
+	canRead: (path: string) => Promise<boolean>
+): Promise<string | null> {
+	const seen = new Set<string>();
+	for (let path = start; path && !seen.has(path); path = carouselNeighbours(paths, path)[skipDirection]) {
+		seen.add(path);
+		if (await canRead(path)) return path;
+	}
+	return null;
+}
+
+/** A player's badge in the Players list, as the original's: a star for a favorite friend, a heart for a friend. */
+export function friendBadge(userId: string, isFriend: (id: string) => boolean, favorites: ReadonlySet<string>): string {
+	if (!userId || !isFriend(userId)) return '';
+	return favorites.has(userId) ? '⭐' : '💚';
+}
+
+/**
+ * The upstream ScreenshotGrid's thumbnail queue: each path asked for once, at most `max` at a
+ * time, the rest waiting their turn. A failed load is reported as null so the tile shows a broken
+ * picture instead of the error; one that ends after stop() goes to onDiscard so its URL is freed.
+ */
+export function createThumbnailQueue(
+	load: (path: string) => Promise<string | null>,
+	onLoaded: (path: string, url: string | null) => void,
+	onDiscard: (url: string) => void,
+	max = 4
+) {
+	const requested = new Set<string>();
+	const waiting: string[] = [];
+	let active = 0;
+	let stopped = false;
+	async function run(path: string) {
+		let url: string | null;
+		try {
+			url = await load(path);
+		} catch {
+			url = null; // shown as the tile's broken-picture icon
+		}
+		active--;
+		if (stopped) {
+			if (url) onDiscard(url);
+		} else onLoaded(path, url);
+		pump();
+	}
+	function pump() {
+		while (!stopped && active < max && waiting.length) {
+			active++;
+			void run(waiting.shift()!);
+		}
+	}
+	return {
+		request(path: string) {
+			if (!path || requested.has(path)) return;
+			requested.add(path);
+			waiting.push(path);
+			pump();
+		},
+		/** Forgets what waits; loads under way finish but are not reported. */
+		stop() {
+			stopped = true;
+			waiting.length = 0;
+		},
+		get active() {
+			return active;
+		}
+	};
+}

@@ -29,6 +29,7 @@
 	import { isDarkMode } from '#lib/activity/charts.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import {
 		applyCommunitySeparation,
 		applyEdgeCurvature,
@@ -39,6 +40,7 @@
 		COMMUNITY_SEPARATION_MIN,
 		EDGE_CURVATURE_MAX,
 		EDGE_CURVATURE_MIN,
+		ensureMutualSharing,
 		LAYOUT_DEFAULTS,
 		LAYOUT_ITERATIONS_MAX,
 		LAYOUT_ITERATIONS_MIN,
@@ -72,6 +74,7 @@
 	let graphNodeCount = $state(0);
 	let hasFetched = $state(false);
 	let promptOpen = $state(false);
+	let sharingPrompt = $state<((ok: boolean) => void) | null>(null);
 	let confirmNonFriendId = $state<string | null>(null);
 	let isRefreshingNode = $state(false);
 	let contextMenuNodeId = $state<string | null>(null);
@@ -106,7 +109,7 @@
 	const totalFriends = $derived(snapshot ? Object.keys(snapshot.friends).length : 0);
 	const isOptOut = $derived(snapshot?.optedOut ?? false);
 	const graphReady = $derived(graphNodeCount > 0);
-	const fetchButtonDisabled = $derived(isFetching || isOptOut || totalFriends === 0 || isLoadingSnapshot);
+	const fetchButtonDisabled = $derived(isFetching || totalFriends === 0 || isLoadingSnapshot);
 	const fetchButtonLabel = $derived(hasFetched ? 'Fetch Again' : 'Start Fetch');
 
 	const progressPercent = $derived(fetchStatus && fetchStatus.total
@@ -363,6 +366,7 @@
 		if (!accountId || isLoadingSnapshot) return;
 		isLoadingSnapshot = true;
 		loadError = '';
+		let askSharing = false;
 		try {
 			snapshot = await api.get<MutualGraphSnapshot>(accountPath(accountId, '/mutuals'));
 			fetchStatus = snapshot.fetch;
@@ -371,6 +375,7 @@
 			if (!hasLinks) {
 				graphNodeCount = 0;
 				if (totalFriends === 0) statusMessage = 'You have no friends to process';
+				else if (isOptOut && prompt && !isFetching) askSharing = true;
 				else if (isOptOut) statusMessage = 'Mutual friends sharing is currently disabled for this account; enable it in VRChat to fetch the graph.';
 				else if (prompt && !isFetching && !hasFetched) promptOpen = true;
 			} else {
@@ -382,6 +387,34 @@
 		} finally {
 			isLoadingSnapshot = false;
 		}
+		// As the original's loadGraphFromDatabase: with nothing fetched and sharing off, ask to turn
+		// it on, and once it is on, offer the first fetch.
+		if (askSharing && (await enableSharing())) {
+			await loadSnapshot({ prompt: false });
+			if (!isFetching && !hasFetched && totalFriends > 0) promptOpen = true;
+		}
+	}
+
+	/** Asks to turn mutual friends sharing on when it is off; whether a fetch may go ahead. */
+	async function enableSharing(): Promise<boolean> {
+		try {
+			const ok = await ensureMutualSharing(
+				isOptOut,
+				() => new Promise<boolean>((resolve) => (sharingPrompt = resolve)),
+				() => sidebarData.saveOptions({ hasSharedConnectionsOptOut: false })
+			);
+			if (ok && snapshot) snapshot = { ...snapshot, optedOut: false };
+			return ok;
+		} catch (err) {
+			statusMessage = ApiError.from(err).message;
+			return false;
+		}
+	}
+
+	function answerSharing(ok: boolean) {
+		const resolve = sharingPrompt;
+		sharingPrompt = null;
+		resolve?.(ok);
 	}
 
 	function startPolling() {
@@ -407,8 +440,9 @@
 
 	async function startFetch() {
 		const accountId = vrchatAuth.ownerUserId;
-		if (!accountId || isFetching || isOptOut) return;
+		if (!accountId || isFetching) return;
 		promptOpen = false;
+		if (!(await enableSharing())) return;
 		try {
 			await api.post(accountPath(accountId, '/mutuals/fetch'));
 			statusMessage = 'Started fetching';
@@ -736,6 +770,19 @@
 					>{m.view_charts_mutual_friend_prompt_cancel()}</Button>
 
 					<Button onclick={startFetch}>{m.view_charts_mutual_friend_prompt_confirm()}</Button>
+				</Dialog.Footer>
+			</Dialog.Content>
+		</Dialog.Root>
+
+		<Dialog.Root open={sharingPrompt !== null} onOpenChange={(open) => !open && answerSharing(false)}>
+			<Dialog.Content>
+				<Dialog.Header>
+					<Dialog.Title>{m.view_charts_mutual_friend_enable_sharing_prompt_title()}</Dialog.Title>
+					<Dialog.Description>{m.view_charts_mutual_friend_enable_sharing_prompt_message()}</Dialog.Description>
+				</Dialog.Header>
+				<Dialog.Footer>
+					<Button variant="outline" onclick={() => answerSharing(false)}>{m.view_charts_mutual_friend_enable_sharing_prompt_cancel()}</Button>
+					<Button onclick={() => answerSharing(true)}>{m.view_charts_mutual_friend_enable_sharing_prompt_confirm()}</Button>
 				</Dialog.Footer>
 			</Dialog.Content>
 		</Dialog.Root>

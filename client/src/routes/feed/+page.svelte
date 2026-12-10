@@ -15,9 +15,12 @@
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import ListFilter from '@lucide/svelte/icons/list-filter';
+	import EyeOff from '@lucide/svelte/icons/eye-off';
+	import Info from '@lucide/svelte/icons/info';
+	import UserX from '@lucide/svelte/icons/user-x';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
@@ -31,6 +34,17 @@
 	import AvatarInfo from '#lib/components/details/avatar-info.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import UserContextMenu from '#lib/components/common/user-context-menu.svelte';
+	import MultiSelect from '#lib/components/common/multi-select.svelte';
+	import {
+		FEED_EXCLUDED_USERS_KEY,
+		excludeParam,
+		excludePickerOptions,
+		excludeUser,
+		readExcludedUsers,
+		setExcludedUsers,
+		storedExcludedUsers,
+		type ExcludedUsers
+	} from '#lib/activity/feed-filters.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { FEED_TYPES, type FeedEntry, type FeedType } from '#lib/api/types.js';
 	import { formatDateFilter, formatDifference, getFaviconUrl, replaceBioSymbols, timeToText } from '#lib/helpers/format.js';
@@ -55,6 +69,8 @@
 
 	let filter = $state<FeedType[]>(readSetting<FeedType[]>(FILTERS_KEY, []).filter((t) => FEED_TYPES.includes(t)));
 	let vip = $state(readSetting<boolean>(VIP_KEY, false));
+	// The original's excluded users (feedTable.excludedUserIds): left out of every type, by the server.
+	let excluded = $state.raw<ExcludedUsers>(readExcludedUsers(readSetting<unknown>(FEED_EXCLUDED_USERS_KEY, {})));
 	let search = $state('');
 	let dateFrom = $state('');
 	let dateTo = $state('');
@@ -98,7 +114,7 @@
 	const totalItems = $derived(rows.length > MAX_TABLE_SIZE && rows.length < MAX_TABLE_SIZE + 51 ? MAX_TABLE_SIZE : rows.length);
 	const pageCount = $derived(Math.max(1, Math.ceil(totalItems / pageSize)));
 	const pageRows = $derived(sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize));
-	const hasActiveFilters = $derived(search.trim().length > 0 || vip || filter.length > 0 || !!dateFrom || !!dateTo);
+	const hasActiveFilters = $derived(search.trim().length > 0 || vip || filter.length > 0 || !!dateFrom || !!dateTo || excluded.size > 0);
 
 	let requestId = 0;
 	async function lookup() {
@@ -109,6 +125,7 @@
 		loadError = '';
 		storeSetting(FILTERS_KEY, filter);
 		storeSetting(VIP_KEY, vip);
+		storeSetting(FEED_EXCLUDED_USERS_KEY, storedExcludedUsers(excluded));
 		try {
 			const result = await api.get<FeedEntry[]>(accountPath(ownerUserId, '/feed'), {
 				types: filter.join(','),
@@ -116,6 +133,7 @@
 				vip,
 				from: dateFrom,
 				to: dateTo,
+				exclude: excludeParam(excluded),
 				limit: search.trim() ? appearance.searchLimit.value : MAX_TABLE_SIZE
 			});
 			if (id !== requestId) return;
@@ -149,6 +167,23 @@
 		else if (wasAll && types.length) filter = types;
 		else filter = types.length === FEED_TYPES.length ? [] : types;
 		currentPage = 1;
+		lookup();
+	}
+
+	const friendName = (id: string) => friendOf(id)?.displayName;
+	const pickerOptions = $derived(excludePickerOptions(excluded, sidebarData.friends, friendName));
+
+	function setExcluded(ids: string[]) {
+		excluded = setExcludedUsers(excluded, ids, friendName);
+		currentPage = 1;
+		lookup();
+	}
+
+	/** The original's excludeFeedUser: Hide from feed in a row's context menu. */
+	function hideFromFeed(userId: string, displayName: string) {
+		const next = excludeUser(excluded, userId, displayName);
+		if (next === excluded) return;
+		excluded = next;
 		lookup();
 	}
 
@@ -232,9 +267,8 @@
 					<Popover.Root bind:open={popoverOpen}>
 						<Popover.Trigger>
 							{#snippet child({ props })}
-								<Button {...props} variant="outline" size="sm" class="mx-2 h-8 gap-1.5">
-									<ListFilter class="size-4" />
-									Filter
+								<Button {...props} variant="outline" size="sm" class="mx-2 h-8 gap-1.5 {activeFilterCount ? 'bg-accent text-accent-foreground' : ''}" title={m.view_feed_date_filter_tooltip()} aria-label={m.view_feed_date_filter_tooltip()}>
+									<CalendarDays class="size-4" />
 									{#if activeFilterCount}
 										<Badge variant="secondary" class={COUNT_BADGE}>{activeFilterCount}</Badge>
 									{/if}
@@ -257,6 +291,10 @@
 							lookup();
 						}}
 					/>
+					<div class="ml-2 flex items-center gap-1" title={m.view_feed_user_filter_placeholder()}>
+						<UserX class="size-4 text-muted-foreground" />
+						<MultiSelect class="h-8 w-40" compact values={[...excluded.keys()]} options={pickerOptions} placeholder={m.view_feed_user_filter_placeholder()} onchange={setExcluded} />
+					</div>
 				</div>
 				<ToggleGroup.Root
 					type="multiple"
@@ -358,6 +396,10 @@
 														if (e.key === 'Enter') userDialog.open(row.userId);
 													}}>{row.displayName}</span
 												>
+												{#snippet append(M)}
+													<M.Separator />
+													<M.Item onSelect={() => hideFromFeed(row.userId, row.displayName)}><EyeOff class="size-4" />{m.view_feed_exclude_user()}</M.Item>
+												{/snippet}
 											</UserContextMenu>
 										</Table.Cell>
 										<Table.Cell class="min-w-0">
@@ -453,6 +495,10 @@
 												{:else if row.type === 'Bio'}
 													{@const links = bioLinkDifference(row.previousBioLinks, row.bioLinks)}
 													<div class="pl-5 text-sm">
+														<div class="mb-2 flex w-fit items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs text-muted-foreground">
+															<Info class="size-3.5 shrink-0" />
+															<span>{m.view_feed_bio_time_inaccurate()}</span>
+														</div>
 														<!-- eslint-disable-next-line svelte/no-at-html-tags -- formatDifference escapes its input -->
 														<pre class="font-[inherit] text-xs leading-5.5 whitespace-pre-wrap">{@html formatDifference(replaceBioSymbols(row.previousBio), replaceBioSymbols(row.bio))}</pre>
 														{#if links.length}

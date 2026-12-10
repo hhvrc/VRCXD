@@ -740,16 +740,27 @@ public sealed class VrchatApiClient : IDisposable
     public Task<List<UserFile>> GetFilesAsync(string tag, CancellationToken ct = default) =>
         GetRequiredAsync<List<UserFile>>($"files?tag={Escape(tag)}&n=100", ct);
 
-    public async Task<UserFile> UploadImageAsync(Stream image, IReadOnlyDictionary<string, string> fields, CancellationToken ct = default)
+    public Task<UserFile> UploadImageAsync(Stream image, IReadOnlyDictionary<string, string> fields, CancellationToken ct = default) =>
+        PostImageAsync<UserFile>("file/image", image, fields, ct);
+
+    /// <summary>
+    /// POST groups/{id}/nameplate/image: the original's uploadGroupNameplateImage (upstream 8ed59151),
+    /// the picture with the anchor as a form field. Answers with the group's new nameplate.
+    /// </summary>
+    public Task<GroupNameplate> UploadGroupNameplateAsync(string groupId, Stream image, string nameplateAnchor, CancellationToken ct = default) =>
+        PostImageAsync<GroupNameplate>($"groups/{Escape(groupId)}/nameplate/image", image, new Dictionary<string, string> { ["nameplateAnchor"] = nameplateAnchor }, ct);
+
+    /// <summary>The original's uploadImage request: its postData as form fields, then the picture as "blob".</summary>
+    private async Task<T> PostImageAsync<T>(string path, Stream image, IReadOnlyDictionary<string, string> fields, CancellationToken ct)
     {
         using var content = new MultipartFormDataContent();
         foreach (var (key, value) in fields) content.Add(new StringContent(value), key);
         var file = new StreamContent(image);
         file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
         content.Add(file, "file", "blob");
-        using var response = await _http.PostAsync("file/image", content, ct);
-        await EnsureSuccessAsync(response, "POST", "file/image", ct);
-        return await ReadAsync<UserFile>(response, ct);
+        using var response = await _http.PostAsync(path, content, ct);
+        await EnsureSuccessAsync(response, "POST", path, ct);
+        return await ReadAsync<T>(response, ct);
     }
 
     /// <summary>PUT files/order: a gallery's order, as the original's setAvatarGalleryOrder.</summary>
@@ -813,19 +824,65 @@ public sealed class VrchatApiClient : IDisposable
     public Task DeletePrintAsync(string printId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Delete, $"prints/{Escape(printId)}", ct);
 
+    /// <summary>
+    /// The account's inventory without what it made itself, newest first, then VRChat's global
+    /// items: the original's getInventory.
+    /// </summary>
     public async Task<IReadOnlyList<InventoryItem>> GetAllInventoryAsync(CancellationToken ct = default)
+    {
+        var all = await GetInventoryPagesAsync("order=newest&notFlags=ugc", ct);
+        all.AddRange(await GetGlobalInventoryAsync(ct));
+        return all;
+    }
+
+    /// <summary>
+    /// The Inventory tab's list, as the original's refreshInventoryTab asks for it: the items of
+    /// one type (or all), archived or not, without what the account made itself, followed by the
+    /// global items of that type when the archived ones are not asked for.
+    /// </summary>
+    public async Task<IReadOnlyList<InventoryItem>> GetInventoryTabAsync(string? type, bool archived, CancellationToken ct = default)
+    {
+        var query = $"order=newest&notFlags=ugc&archived={(archived ? "true" : "false")}";
+        if (!string.IsNullOrEmpty(type)) query += $"&types={Escape(type)}";
+        var all = await GetInventoryPagesAsync(query, ct);
+        if (!archived) all.AddRange((await GetGlobalInventoryAsync(ct)).Where(i => string.IsNullOrEmpty(type) || i.ItemType == type));
+        return all;
+    }
+
+    /// <summary>
+    /// Every emoji or sticker the account has, its own uploads (flag ugc) and VRChat's, newest first:
+    /// the original's refreshEmojiTable and refreshStickerTable since upstream 71e5dce7.
+    /// </summary>
+    public Task<List<InventoryItem>> GetInventoryOfTypeAsync(string type, CancellationToken ct = default) =>
+        GetInventoryPagesAsync($"order=newest&types={Escape(type)}&archived=false", ct);
+
+    /// <summary>The original's fetchAllInventoryItems: pages of 100 until an empty one, at most 100 pages.</summary>
+    private async Task<List<InventoryItem>> GetInventoryPagesAsync(string query, CancellationToken ct)
     {
         const int pageSize = 100;
         var all = new List<InventoryItem>();
         for (var page = 0; page < 100; page++)
         {
-            var items = await GetRequiredAsync<InventoryPage>($"inventory?n={pageSize}&offset={page * pageSize}&order=newest&notFlags=ugc", ct);
+            var items = await GetRequiredAsync<InventoryPage>($"inventory?n={pageSize}&offset={page * pageSize}&{query}", ct);
             if (items.Data.Count == 0) break;
             all.AddRange(items.Data);
         }
-        all.AddRange(await GetRequiredAsync<List<InventoryItem>>("inventory/global", ct));
         return all;
     }
+
+    private async Task<IEnumerable<InventoryItem>> GetGlobalInventoryAsync(CancellationToken ct)
+    {
+        var items = await GetRequiredAsync<List<InventoryItem>>("inventory/global", ct);
+        foreach (var item in items) item.IsGlobal = true;
+        return items;
+    }
+
+    /// <summary>
+    /// PUT inventory/{id} with the fields to change: the original's markItemSeen (isSeen), archiveItem
+    /// and unArchiveItem (isArchived). Answers with the item.
+    /// </summary>
+    public Task<InventoryItem> UpdateInventoryItemAsync(string inventoryId, IReadOnlyDictionary<string, bool> changes, CancellationToken ct = default) =>
+        SendJsonAsync<InventoryItem>(HttpMethod.Put, $"inventory/{Escape(inventoryId)}", changes, ct);
 
     public Task ConsumeInventoryBundleAsync(string inventoryId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Put, $"inventory/{Escape(inventoryId)}/consume", ct);

@@ -16,6 +16,7 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { hasGroupPermission, hasPermission, notifyGroupChanged, type Group, type GroupRole } from '#lib/groups/group-dialog.svelte.js';
+	import { DEFAULT_MAX_ROLES, groupLimits } from '#lib/groups/group-limits.js';
 	import { replaceBioSymbols } from '#lib/helpers/format.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -55,6 +56,8 @@
 
 	let group = $state<Group | undefined>();
 	let roles = $state<GroupRole[]>([]);
+	// The config's MAX_ROLES, as the original's isAtMaxRoles reads it (upstream 0eff8ee2).
+	let maxRoles = $state(DEFAULT_MAX_ROLES);
 	let permissions = $state<Permission[]>([]);
 	let loading = $state(true);
 	let form = $state<Form>(blank());
@@ -169,6 +172,10 @@
 
 	$effect(() => {
 		if (owner && groupId) open();
+	});
+
+	$effect(() => {
+		if (owner) groupLimits(owner).then((limits) => (maxRoles = limits.maxRoles), toastError);
 	});
 
 	function formOf(role: GroupRole): Form {
@@ -322,7 +329,7 @@
 	<div class="mt-2 flex min-h-0 flex-1 gap-4">
 		<div class="flex min-h-0 w-80 shrink-0 flex-col border-r pr-4">
 			<div class="mb-2 flex items-center gap-2">
-				<Button size="sm" disabled={!canManage || loading} onclick={() => (form = { ...blank(), mode: 'create' })}><Plus /> {m.dialog_group_roles_new_role()}</Button>
+				<Button size="sm" disabled={!canManage || loading || roles.length >= maxRoles} onclick={() => (form = { ...blank(), mode: 'create' })}><Plus /> {m.dialog_group_roles_new_role()}</Button>
 				<Button class="ml-auto" variant="ghost" size="icon-sm" aria-label={m.dialog_group_actions_refresh()} disabled={loading} onclick={loadRoles}><RefreshCw class={loading ? 'animate-spin' : ''} /></Button>
 			</div>
 			<div class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">

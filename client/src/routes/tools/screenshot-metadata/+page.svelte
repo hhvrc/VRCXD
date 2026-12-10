@@ -8,10 +8,14 @@
 	import Camera from '@lucide/svelte/icons/camera';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import ChevronsLeft from '@lucide/svelte/icons/chevrons-left';
+	import ChevronsRight from '@lucide/svelte/icons/chevrons-right';
 	import Copy from '@lucide/svelte/icons/copy';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import FolderSearch from '@lucide/svelte/icons/folder-search';
 	import ImageIcon from '@lucide/svelte/icons/image';
+	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
+	import List from '@lucide/svelte/icons/list';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Upload from '@lucide/svelte/icons/upload';
 	import Users from '@lucide/svelte/icons/users';
@@ -22,10 +26,34 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
+	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
+	import ScreenshotGrid from '#lib/components/tools/screenshot-grid.svelte';
 	import { loadHandle, saveHandle } from '#lib/content/handle-store.js';
 	import { fitImage } from '#lib/content/image-upload.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
-	import { deleteTextMetadata, getScreenshotMetadata, isScreenshotPath, readResolution, screenshotDate, searchMatch, SEARCH_TYPES, type ScreenshotMetadata, type SearchType } from '#lib/content/screenshot-metadata.js';
+	import {
+		carouselNeighbours,
+		deleteTextMetadata,
+		filesInFolder,
+		firstReadable,
+		folderName,
+		folderOf,
+		friendBadge,
+		getScreenshotMetadata,
+		IMAGE_KINDS,
+		imageKind,
+		INVALID_FILE,
+		newestOfKind,
+		readResolution,
+		screenshotDate,
+		searchMatch,
+		SEARCH_TYPES,
+		type ImageKind,
+		type Neighbours,
+		type ScreenshotMetadata,
+		type SearchType
+	} from '#lib/content/screenshot-metadata.js';
+	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { lookupUser } from '#lib/people/user-lookup.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -34,6 +62,8 @@
 	// (remembered by this browser) adds what the original does with the disk: the last screenshot,
 	// previous/next through the folder, and searching every picture by player or world. Delete
 	// Metadata rewrites the file in place when the browser was given it as a file, else saves a copy.
+	// Upstream 3db59411's folder walking, grid and Photos/Prints/Stickers/Emoji switch work on that
+	// picked folder too: the original reads the disk, a browser only what it was given.
 
 	type Entry = { path: string; handle: FileSystemFileHandle };
 	type Shown = {
@@ -61,7 +91,9 @@
 	let searching = $state(false);
 	let results = $state.raw<Row[]>([]);
 	let resultIndex = $state<number | null>(null);
-	let viewMode = $state<'detail' | 'table'>('detail');
+	let viewMode = $state<'detail' | 'grid' | 'table'>('detail');
+	/** The list view the search results and Back go to: the last of grid and table picked (upstream's listViewMode). */
+	let listViewMode = $state<'grid' | 'table'>('table');
 	let sort = $state<{ key: keyof Row; asc: boolean }>({ key: 'dateTime', asc: false });
 	let supporter = $state(false);
 	let uploading = $state(false);
@@ -83,6 +115,23 @@
 			return 0;
 		});
 	});
+
+	const folderIndex = $derived(new Map(folderFiles.map((f) => [f.path, f])));
+	const folderPaths = $derived(folderFiles.map((f) => f.path));
+	const inFolder = $derived(!!shown && folderIndex.has(shown.path));
+	const neighbours = $derived<Neighbours>(shown && inFolder ? carouselNeighbours(folderPaths, shown.path) : {});
+	const currentFolderName = $derived(shown && inFolder && folder ? folderName(shown.path, folder.name) : '');
+	const currentFolderFiles = $derived(shown && inFolder ? filesInFolder(folderPaths, folderOf(shown.path)) : []);
+	const currentKind = $derived<ImageKind>(shown && inFolder ? imageKind(shown.path) : 'Photos');
+	const favorites = $derived(sidebarData.vipIds);
+	const isSearchGrid = $derived(results.length > 0);
+	const gridItems = $derived(isSearchGrid ? sortedResults.map((row) => ({ path: row.path, caption: [row.dateFormatted, row.world].filter(Boolean).join(' · ') })) : currentFolderFiles.map((path) => ({ path })));
+	const KIND_LABELS: Record<ImageKind, () => string> = {
+		Photos: () => m.dialog_screenshot_metadata_category_photos(),
+		Prints: () => m.dialog_screenshot_metadata_category_prints(),
+		Stickers: () => m.dialog_screenshot_metadata_category_stickers(),
+		Emoji: () => m.dialog_screenshot_metadata_category_emoji()
+	};
 
 	async function listPngs(dir: FileSystemDirectoryHandle, prefix = ''): Promise<Entry[]> {
 		const out: Entry[] = [];
@@ -140,20 +189,40 @@
 		return value;
 	}
 
-	async function display(path: string, file: File, handle?: FileSystemFileHandle) {
+	async function display(path: string, file: File, handle?: FileSystemFileHandle, fresh = true) {
 		if (!file.name.toLowerCase().endsWith('.png')) {
-			error = 'Invalid file selected. Please select a valid VRChat screenshot.';
+			error = INVALID_FILE;
 			return;
 		}
-		cache.delete(path);
+		if (fresh) cache.delete(path);
 		const read = await readEntry(path, file);
 		if (shown) URL.revokeObjectURL(shown.url);
 		shown = { path, name: file.name.replace(/\.png$/i, ''), url: URL.createObjectURL(file), file, handle, ...read };
 		error = read.metadata.error ?? '';
 	}
 
-	async function displayEntry(entry: Entry) {
-		await display(entry.path, await entry.handle.getFile(), entry.handle);
+	async function displayEntry(entry: Entry, fresh = true) {
+		await display(entry.path, await entry.handle.getFile(), entry.handle, fresh);
+	}
+
+	/** Whether a file in the folder can be shown: upstream 0dfb3344's carousel steps past those that cannot. */
+	async function canRead(path: string): Promise<boolean> {
+		const entry = folderIndex.get(path);
+		if (!entry) return false;
+		try {
+			cache.delete(path);
+			const read = await readEntry(path, await entry.handle.getFile());
+			return read.metadata.error !== INVALID_FILE;
+		} catch {
+			return false; // a file gone or locked is stepped past, as one that is not a PNG
+		}
+	}
+
+	/** The upstream navigateCarousel: to a neighbour, or on past it when it cannot be read. */
+	async function navigateCarousel(target: keyof Neighbours, skipDirection: 'previousFilePath' | 'nextFilePath') {
+		const path = await firstReadable(folderPaths, neighbours[target], skipDirection, canRead);
+		const entry = path ? folderIndex.get(path) : undefined;
+		if (entry) await displayEntry(entry, false);
 	}
 
 	async function browse() {
@@ -166,23 +235,46 @@
 		try {
 			const [handle] = await picker.call(window, { id: FOLDER_KEY, types: [{ description: 'PNG Files', accept: { 'image/png': ['.png'] } }] });
 			const file = await handle.getFile();
-			const inFolder = folderFiles.find((f) => f.handle.name === file.name);
-			await display(inFolder?.path ?? file.name, file, handle);
+			const match = folderFiles.find((f) => f.handle.name === file.name);
+			await display(match?.path ?? file.name, file, handle);
 		} catch (err) {
 			if ((err as DOMException)?.name !== 'AbortError') toast.error(String(err));
 		}
 	}
 
-	async function lastScreenshot(ask = true) {
-		resetSearch();
+	/** Last Screenshot and the Photos/Prints/Stickers/Emoji switch: the newest picture of a kind in the folder. */
+	async function openNewest(kind: ImageKind, ask = true) {
 		if (!(await ensureFolder(ask))) return;
-		let newest: { entry: Entry; time: number } | null = null;
+		const candidates: { path: string; time: number; entry: Entry }[] = [];
 		for (const entry of folderFiles) {
-			if (!isScreenshotPath(entry.path)) continue;
-			const time = (await entry.handle.getFile()).lastModified;
-			if (!newest || time > newest.time) newest = { entry, time };
+			if (imageKind(entry.path) !== kind) continue;
+			candidates.push({ path: entry.path, time: (await entry.handle.getFile()).lastModified, entry });
 		}
-		if (newest) await displayEntry(newest.entry);
+		const newest = newestOfKind(candidates, kind);
+		if (!newest) {
+			if (ask) toast.info(m.dialog_screenshot_metadata_no_images());
+			return;
+		}
+		const keepGrid = viewMode === 'grid';
+		resetSearch();
+		await displayEntry(newest.entry);
+		if (keepGrid) setViewMode('grid');
+	}
+
+	const lastScreenshot = (ask = true) => openNewest('Photos', ask);
+
+	function setViewMode(mode: string) {
+		if (mode !== 'detail' && mode !== 'grid' && mode !== 'table') return;
+		if (mode !== 'detail') listViewMode = mode;
+		viewMode = mode;
+	}
+
+	async function selectGridItem(index: number) {
+		if (isSearchGrid) return selectResult(index);
+		const entry = folderIndex.get(currentFolderFiles[index]);
+		if (!entry) return;
+		viewMode = 'detail';
+		await displayEntry(entry);
 	}
 
 	async function onDrop(event: DragEvent) {
@@ -201,22 +293,18 @@
 		if (file) await display(file.name, file);
 	}
 
-	// Previous/next: through the search results while there are any, else the picture's folder.
+	// Previous/next: through the search results while there are any, else the picture's folder and on
+	// into the folder beside it at an edge (upstream 3db59411).
 	async function step(delta: 1 | -1) {
 		if (resultIndex !== null && sortedResults.length) {
 			const next = (resultIndex + delta + sortedResults.length) % sortedResults.length;
 			resultIndex = next;
-			const entry = folderFiles.find((f) => f.path === sortedResults[next].path);
+			const entry = folderIndex.get(sortedResults[next].path);
 			if (entry) await displayEntry(entry);
 			return;
 		}
-		if (!shown) return;
-		const current = shown.path;
-		const dir = current.includes('/') ? current.slice(0, current.lastIndexOf('/') + 1) : '';
-		const siblings = folderFiles.filter((f) => f.path.startsWith(dir) && !f.path.slice(dir.length).includes('/'));
-		const index = siblings.findIndex((f) => f.path === current);
-		const target = index < 0 ? undefined : siblings[index + delta];
-		if (target) await displayEntry(target);
+		const direction = delta < 0 ? 'previousFilePath' : 'nextFilePath';
+		await navigateCarousel(direction, direction);
 	}
 
 	function onKey(event: KeyboardEvent) {
@@ -291,7 +379,7 @@
 			}
 			results = found;
 			resultIndex = 0;
-			viewMode = 'table';
+			viewMode = listViewMode;
 		} finally {
 			searching = false;
 		}
@@ -303,7 +391,7 @@
 
 	async function selectResult(index: number) {
 		const row = sortedResults[index];
-		const entry = row && folderFiles.find((f) => f.path === row.path);
+		const entry = row && folderIndex.get(row.path);
 		if (!entry) return;
 		resultIndex = index;
 		viewMode = 'detail';
@@ -368,6 +456,8 @@
 	}
 
 	onMount(() => {
+		// The Players list marks friends and favorite friends, as upstream 0dfb3344 does.
+		sidebarData.start();
 		if (vrchatAuth.ownerUserId) {
 			api.get<{ tags?: string[] }>(`/1/users/${encodeURIComponent(vrchatAuth.ownerUserId)}`).then(
 				(me) => (supporter = me.tags?.includes('system_supporter') ?? false),
@@ -412,6 +502,11 @@
 		<Button size="sm" variant="outline" onclick={() => lastScreenshot(true)} disabled={!canPickFolder}><ImageIcon />{m.dialog_screenshot_metadata_last_screenshot()}</Button>
 		{#if canPickFolder}
 			<Button size="sm" variant="outline" onclick={pickFolder} title="The VRChat Photos folder, for Last Screenshot, previous/next and search"><FolderOpen />{folder ? folder.name : 'Photos Folder'}</Button>
+			<ToggleGroup.Root type="single" variant="outline" size="sm" value={currentKind} onValueChange={(v) => v && void openNewest(v as ImageKind)} title={m.dialog_screenshot_metadata_category_hint()}>
+				{#each IMAGE_KINDS as kind (kind)}
+					<ToggleGroup.Item value={kind} class="px-2.5">{KIND_LABELS[kind]()}</ToggleGroup.Item>
+				{/each}
+			</ToggleGroup.Root>
 		{/if}
 		<div class="flex-1"></div>
 		<Input bind:value={search} placeholder={m.view_favorite_worlds_search()} class="h-8 w-[200px]" oninput={onSearchInput} disabled={!canPickFolder} />
@@ -430,12 +525,34 @@
 		</Select.Root>
 		{#if searching}
 			<span class="text-xs text-muted-foreground">Searching…</span>
-		{:else if viewMode === 'table' && results.length}
-			<span class="text-xs whitespace-pre-wrap">{results.length} results</span>
+		{:else if viewMode !== 'detail' && results.length}
+			<span class="text-xs whitespace-pre-wrap">{m.dialog_screenshot_metadata_result_count({ count: results.length })}</span>
 		{:else if resultIndex !== null}
 			<span class="text-xs whitespace-pre-wrap">{resultIndex + 1}/{results.length}</span>
 		{/if}
+		<ToggleGroup.Root type="single" variant="outline" size="sm" value={viewMode} onValueChange={(v) => v && setViewMode(v)}>
+			<ToggleGroup.Item value="detail" title={m.dialog_screenshot_metadata_view_detail()} aria-label={m.dialog_screenshot_metadata_view_detail()}><ImageIcon /></ToggleGroup.Item>
+			<ToggleGroup.Item value="grid" title={m.dialog_screenshot_metadata_view_grid()} aria-label={m.dialog_screenshot_metadata_view_grid()}><LayoutGrid /></ToggleGroup.Item>
+			{#if results.length}
+				<ToggleGroup.Item value="table" title={m.dialog_screenshot_metadata_view_table()} aria-label={m.dialog_screenshot_metadata_view_table()}><List /></ToggleGroup.Item>
+			{/if}
+		</ToggleGroup.Root>
 	</div>
+
+	{#snippet folderButton(target: 'previousFolderFilePath' | 'nextFolderFilePath')}
+		{@const previous = target === 'previousFolderFilePath'}
+		<Button
+			variant="outline"
+			size="sm"
+			class={previous ? 'rounded-r-none' : 'rounded-l-none border-l-0'}
+			disabled={!neighbours[target]}
+			title={previous ? m.dialog_screenshot_metadata_previous_folder() : m.dialog_screenshot_metadata_next_folder()}
+			aria-label={previous ? m.dialog_screenshot_metadata_previous_folder() : m.dialog_screenshot_metadata_next_folder()}
+			onclick={() => navigateCarousel(target, 'nextFilePath')}
+		>
+			{#if previous}<ChevronsLeft /><FolderOpen />{:else}<FolderOpen /><ChevronsRight />{/if}
+		</Button>
+	{/snippet}
 
 	{#if viewMode === 'table'}
 		<div class="min-h-0 flex-1 overflow-auto">
@@ -464,6 +581,22 @@
 				</tbody>
 			</table>
 		</div>
+	{:else if viewMode === 'grid'}
+		<div class="flex min-h-0 flex-1 flex-col gap-2">
+			{#if !isSearchGrid && currentFolderName}
+				<div class="flex items-center gap-2">
+					<div class="flex">
+						{@render folderButton('previousFolderFilePath')}
+						{@render folderButton('nextFolderFilePath')}
+					</div>
+					<span class="flex items-center gap-1 text-sm text-muted-foreground">
+						<FolderOpen class="size-3.5" />{currentFolderName}
+						<Badge variant="secondary" class="ml-1">{currentFolderFiles.length}</Badge>
+					</span>
+				</div>
+			{/if}
+			<ScreenshotGrid items={gridItems} current={shown?.path ?? ''} getFile={async (path) => (await folderIndex.get(path)?.handle.getFile()) ?? null} onselect={selectGridItem} />
+		</div>
 	{:else}
 		<div class="grid min-h-0 flex-1 gap-4 overflow-hidden" style="grid-template-columns: 1fr 380px">
 			<div class="flex min-h-0 flex-col items-center" role="region" aria-label="Screenshot" ondragover={(e) => e.preventDefault()} ondragenter={(e) => e.preventDefault()} ondrop={onDrop}>
@@ -478,16 +611,21 @@
 						<span class="text-sm text-muted-foreground">{m.dialog_screenshot_metadata_drag()}</span>
 					{/if}
 				</div>
-				<div class="flex h-[50px] shrink-0 items-center justify-center">
+				<div class="flex shrink-0 flex-col items-center justify-center gap-1 py-2">
+					{#if currentFolderName}
+						<span class="flex items-center gap-1 text-xs text-muted-foreground"><FolderOpen class="size-3.5" />{currentFolderName}</span>
+					{/if}
 					<div class="flex rounded-lg shadow-lg">
-						<Button variant="outline" size="sm" class="rounded-r-none" onclick={() => step(-1)}><ArrowLeft /><kbd class="ml-1 rounded border px-1 text-3xs">{isMac ? '⌥' : 'Alt'}</kbd><kbd class="rounded border px-1 text-3xs">←</kbd></Button>
-						<Button variant="outline" size="sm" class="rounded-l-none border-l-0" onclick={() => step(1)}><kbd class="ml-1 rounded border px-1 text-3xs">{isMac ? '⌥' : 'Alt'}</kbd><kbd class="rounded border px-1 text-3xs">→</kbd><ArrowRight /></Button>
+						{#if resultIndex === null}{@render folderButton('previousFolderFilePath')}{/if}
+						<Button variant="outline" size="sm" class={['rounded-none', resultIndex === null ? 'border-l-0' : 'rounded-l-md']} onclick={() => step(-1)}><ArrowLeft /><kbd class="ml-1 rounded border px-1 text-3xs">{isMac ? '⌥' : 'Alt'}</kbd><kbd class="rounded border px-1 text-3xs">←</kbd></Button>
+						<Button variant="outline" size="sm" class={['rounded-none border-l-0', resultIndex !== null && 'rounded-r-md']} onclick={() => step(1)}><kbd class="ml-1 rounded border px-1 text-3xs">{isMac ? '⌥' : 'Alt'}</kbd><kbd class="rounded border px-1 text-3xs">→</kbd><ArrowRight /></Button>
+						{#if resultIndex === null}{@render folderButton('nextFolderFilePath')}{/if}
 					</div>
 				</div>
 			</div>
 			<div class="overflow-y-auto pr-1">
 				{#if results.length}
-					<Button variant="ghost" size="sm" class="mb-2" onclick={() => (viewMode = 'table')}><ArrowLeft class="size-3.5" />Back to {results.length} results</Button>
+					<Button variant="ghost" size="sm" class="mb-2" onclick={() => (viewMode = listViewMode)}><ArrowLeft class="size-3.5" />{m.dialog_screenshot_metadata_back_to_results({ count: results.length })}</Button>
 				{/if}
 				{#if error}
 					<pre class="text-xs whitespace-pre-wrap">{error}</pre>
@@ -504,16 +642,6 @@
 									<button type="button" class="truncate hover:underline" onclick={() => lookupUser({ userId: meta.author.id || null, displayName: meta.author.displayName })}>{meta.author.displayName || meta.author.id}</button>
 								</div>
 							{/if}
-						</div>
-					{/if}
-					{#if !error && meta.players.length}
-						<div class="border-t pt-4 pb-4">
-							<h4 class={SECTION}>Players ({meta.players.length})</h4>
-							<div class="flex max-h-[180px] flex-wrap gap-1 overflow-y-auto">
-								{#each meta.players as user, i (`${user.id}:${i}`)}
-									<Badge variant="secondary" class="cursor-pointer transition-colors hover:bg-accent" onclick={() => lookupUser({ userId: user.id || null, displayName: user.displayName })}>{user.displayName}</Badge>
-								{/each}
-							</div>
 						</div>
 					{/if}
 					<div class="border-t pt-4 pb-4">
@@ -535,9 +663,19 @@
 						<div class="flex flex-wrap gap-2">
 							<Button size="sm" variant="outline" onclick={copyImage}><Copy />{m.dialog_screenshot_metadata_copy_image()}</Button>
 							{#if supporter}<Button size="sm" variant="outline" disabled={uploading} onclick={upload}><Upload />{m.dialog_gallery_icons_upload()}</Button>{/if}
-							<Button size="sm" variant="destructive" onclick={deleteMetadata}><Trash2 />{m.dialog_screenshot_metadata_delete_metadata()}</Button>
+							{#if !error}<Button size="sm" variant="destructive" onclick={deleteMetadata}><Trash2 />{m.dialog_screenshot_metadata_delete_metadata()}</Button>{/if}
 						</div>
 					</div>
+					{#if meta.players.length}
+						<div class="border-t pt-4 pb-4">
+							<h4 class={SECTION}>{m.dialog_screenshot_metadata_section_players()} ({meta.players.length})</h4>
+							<div class="flex flex-wrap gap-1">
+								{#each meta.players as user, i (`${user.id}:${i}`)}
+									<Badge variant="secondary" class="cursor-pointer transition-colors hover:bg-accent" onclick={() => lookupUser({ userId: user.id || null, displayName: user.displayName })}>{user.displayName}{#if friendBadge(user.id, (id) => sidebarData.isFriend(id), favorites)}<span>{friendBadge(user.id, (id) => sidebarData.isFriend(id), favorites)}</span>{/if}</Badge>
+								{/each}
+							</div>
+						</div>
+					{/if}
 				{/if}
 			</div>
 		</div>

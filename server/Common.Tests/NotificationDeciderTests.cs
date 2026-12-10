@@ -97,7 +97,7 @@ public class NotificationDeciderTests
     [Test]
     public async Task The_table_is_the_originals_kinds_scopes_and_defaults()
     {
-        await Assert.That(NotificationKinds.All.Length).IsEqualTo(42);
+        await Assert.That(NotificationKinds.All.Length).IsEqualTo(43);
         var defaults = NotificationKinds.Defaults();
         await Assert.That(defaults.Channels.Keys.Order().ToArray()).IsEquivalentTo(NotificationChannels.All.Order().ToArray());
         // sharedFeedFiltersDefaults: a sample of each column, and every default is one of its kind's options.
@@ -108,12 +108,14 @@ public class NotificationDeciderTests
         await Assert.That(defaults.Channels["wrist"]["Location"]).IsEqualTo("On");
         await Assert.That(defaults.Channels["wrist"]["group.joinRequest"]).IsEqualTo("On");
         await Assert.That(defaults.Channels["desktop"]["group.joinRequest"]).IsEqualTo("Off");
+        // Upstream 8be7d6ce: Bio is Off in the noty, wrist and alarm columns alike.
+        await Assert.That(NotificationChannels.All.Select(c => defaults.Channels[c]["Bio"]).Distinct().ToArray()).IsEquivalentTo(new[] { "Off" });
         await Assert.That(defaults.Channels["desktop"].ContainsKey("Location")).IsFalse();
-        // sharedFeedFiltersDefaults.alarm: the noty column's 41 kinds, every one Off.
-        await Assert.That(defaults.Channels["alarm"].Count).IsEqualTo(41);
+        // sharedFeedFiltersDefaults.alarm: the noty column's 42 kinds, every one Off.
+        await Assert.That(defaults.Channels["alarm"].Count).IsEqualTo(42);
         await Assert.That(defaults.Channels["alarm"].Values.Distinct().ToArray()).IsEquivalentTo(new[] { "Off" });
         await Assert.That(defaults.Channels["alarm"].ContainsKey("Location")).IsFalse();
-        await Assert.That((defaults.NotificationAlarmVolume, defaults.NotificationAlarmSound)).IsEqualTo((100, ""));
+        await Assert.That((defaults.NotificationAlarmVolume, defaults.NotificationAlarmSound, defaults.NotificationAlarmRepeat)).IsEqualTo((100, "", false));
         foreach (var kind in NotificationKinds.All)
         {
             await Assert.That(kind.Scopes).Contains(kind.Toast);
@@ -432,6 +434,7 @@ public class NotificationDeciderTests
         await Assert.That(Words(Event("Online"))).IsEqualTo(("Alice", "has logged in", "Alice has logged in"));
         await Assert.That(Words(Event("Online") with { Location = "wrld_1:1~hidden(usr_x)", WorldName = "Home" })).IsEqualTo(("Alice", "has logged in to Home friends+", "Alice has logged in to Home friends+"));
         await Assert.That(Words(Event("Status") with { Status = "busy", StatusDescription = "afk" }).Body).IsEqualTo("status is now busy afk");
+        await Assert.That(Words(Event("Bio"))).IsEqualTo(("Alice", "updated their bio", "Alice updated their bio"));
         await Assert.That(Words(Event("invite") with { Message = null, InviteMessage = "come over", DetailsWorldId = "wrld_1:1", DetailsWorldName = "Home" }).Body)
             .IsEqualTo("has invited you to Home public , come over");
         await Assert.That(Words(Event("requestInvite") with { Message = null }).Body).IsEqualTo("has requested an invite ");
@@ -514,7 +517,7 @@ public class NotificationDeciderTests
         var current = NotificationSettingsStore.FromBrowser(new NotificationSettingsImport
         {
             Alarm = new() { ["invite"] = "VIP", ["GPS"] = "Everyone", ["Location"] = "On" },
-            Settings = new NotificationSettings { QueueReadyAlarm = true, NotificationAlarmVolume = 40 },
+            Settings = new NotificationSettings { QueueReadyAlarm = true, NotificationAlarmVolume = 40, NotificationAlarmRepeat = true },
         });
         await Assert.That(current.Channels["alarm"]["group.queueReady"]).IsEqualTo("Off");
         await Assert.That(current.Channels["alarm"]["invite"]).IsEqualTo("VIP");
@@ -522,7 +525,7 @@ public class NotificationDeciderTests
         await Assert.That(current.Channels["alarm"]["GPS"]).IsEqualTo("Off");
         await Assert.That(current.Channels["alarm"].ContainsKey("Location")).IsFalse();
         await Assert.That(current.Channels["desktop"]["invite"]).IsEqualTo("Friends");
-        await Assert.That(current.NotificationAlarmVolume).IsEqualTo(40);
+        await Assert.That((current.NotificationAlarmVolume, current.NotificationAlarmRepeat)).IsEqualTo((40, true));
 
         var off = NotificationSettingsStore.FromBrowser(new NotificationSettingsImport { Settings = new NotificationSettings { QueueReadyAlarm = false } });
         await Assert.That(off.Channels["alarm"]["group.queueReady"]).IsEqualTo("Off");

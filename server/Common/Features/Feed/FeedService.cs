@@ -60,6 +60,11 @@ public sealed class FeedQuery
     public int Limit { get; init; } = 500;
     /// <summary>Only this user's rows.</summary>
     public string? UserId { get; init; }
+    /// <summary>
+    /// None of these users' rows: the original's excluded users (feedTable.excludedUserIds, upstream
+    /// b948a39d). At most <see cref="FeedService.MaxExcludedUsers"/> are read; the rest are ignored.
+    /// </summary>
+    public IReadOnlyCollection<string> ExcludeUserIds { get; init; } = [];
     /// <summary>Only the rows that come after this one in the feed's order: where a page continues, however deep it is.</summary>
     public FeedCursor? After { get; init; }
 }
@@ -110,6 +115,12 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
 
     private const int PresenceSource = 3, StatusSource = 2, BioSource = 1, AvatarSource = 0;
 
+    /// <summary>
+    /// The most users the feed leaves out. The original has no cap; the list travels in the query
+    /// string here, so it is bounded, and the client's picker stops at the same number.
+    /// </summary>
+    public const int MaxExcludedUsers = 500;
+
     /// <summary>Which table a feed type's rows are in: what orders two rows with the same time and id.</summary>
     public static int SourceOf(string type) => type switch { "Status" => StatusSource, "Bio" => BioSource, "Avatar" => AvatarSource, _ => PresenceSource };
 
@@ -121,6 +132,12 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
         (types ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(t => AllTypes.FirstOrDefault(a => string.Equals(a, t, StringComparison.OrdinalIgnoreCase)))
             .OfType<string>().Distinct().ToArray();
+
+    /// <summary>The user ids in a comma separated list, as GET feed's exclude takes them: usr_ ids only, each once, at most <see cref="MaxExcludedUsers"/>.</summary>
+    public static string[] ParseUserIds(string? ids) =>
+        (ids ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(id => id.StartsWith("usr_", StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal).Take(MaxExcludedUsers).ToArray();
 
     public async Task<IReadOnlyList<FeedEntry>> QueryAsync(string accountId, FeedQuery query, CancellationToken ct)
     {
@@ -137,6 +154,12 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFee
         {
             var groups = await FavoriteFriends.GroupsAsync(db, accountId, ct);
             friendIds = friendIds.Intersect(FavoriteFriends.Ids(db, accountId, groups));
+        }
+        // Every source reads its rows through friendIds, so one filter here leaves the excluded users out of all of them.
+        if (query.ExcludeUserIds.Count > 0)
+        {
+            var excluded = query.ExcludeUserIds.Take(MaxExcludedUsers).ToArray();
+            friendIds = friendIds.Where(id => !excluded.Contains(id));
         }
 
         var rows = new List<FeedEntry>();

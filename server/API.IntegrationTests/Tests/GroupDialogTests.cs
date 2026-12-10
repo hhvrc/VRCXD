@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
@@ -112,6 +114,79 @@ public sealed class GroupDialogTests
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         await Assert.That(app.Vrchat.Bodies.ContainsKey($"PUT groups/{Group}")).IsFalse();
+    }
+
+    // Upstream 0eff8ee2: links and languages are held to the config's MAX_LINKS and MAX_LANGUAGES,
+    // three when it has none. Only an edit past three reads the config.
+    [Test]
+    public async Task Edit_group_reads_the_config_only_for_more_than_three_links_or_languages()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat
+            .Json("PUT", $"groups/{Group}", $$"""{"id":"{{Group}}","name":"Edited"}""")
+            .Json("GET", "config", """{"constants":{"GROUPS":{"MAX_LINKS":5}}}""");
+        object Edit(int links, int languages) => new
+        {
+            name = "Edited", shortCode = "EDIT", joinState = "open",
+            links = Enumerable.Range(0, links).Select(i => $"https://example.com/{i}").ToArray(),
+            languages = new[] { "eng", "jpn", "kor", "fra" }.Take(languages).ToArray(),
+        };
+
+        var ordinary = await app.Api.PutAsJsonAsync(app.AccountPath($"groups/{Group}"), Edit(3, 3));
+        await Assert.That(ordinary.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        app.Vrchat.AssertNotCalled("GET", "config");
+
+        var allowed = await app.Api.PutAsJsonAsync(app.AccountPath($"groups/{Group}"), Edit(5, 3));
+        await Assert.That(allowed.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.CountOf("GET", "config")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("PUT", $"groups/{Group}")).IsEqualTo(2);
+
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.PutAsJsonAsync(app.AccountPath($"groups/{Group}"), Edit(6, 3)))).IsEqualTo((HttpStatusCode.BadRequest, "Group.OverLimits"));
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.PutAsJsonAsync(app.AccountPath($"groups/{Group}"), Edit(1, 4)))).IsEqualTo((HttpStatusCode.BadRequest, "Group.OverLimits"));
+        await Assert.That(app.Vrchat.CountOf("PUT", $"groups/{Group}")).IsEqualTo(2);
+    }
+
+    // Upstream 8ed59151 and 8895f06b: Edit Group uploads the nameplate banner as the original's
+    // uploadImage request, the anchor as a form field and then the picture, and answers with the
+    // group's new nameplate.
+    [Test]
+    public async Task The_nameplate_banner_is_uploaded_with_its_anchor()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Json("POST", $"groups/{Group}/nameplate/image", """{"nameplateAnchor":"anchored","nameplateId":"file_np","nameplateUrl":"https://api.vrchat.cloud/api/1/file/file_np/1/file"}""");
+        var form = new MultipartFormDataContent();
+        var image = new ByteArrayContent([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2]);
+        image.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        form.Add(image, "file", "blob");
+        form.Add(new StringContent("anchored"), "nameplateAnchor");
+
+        var response = await app.Api.PostAsync(app.AccountPath($"groups/{Group}/nameplate"), form);
+
+        await VrcxScenario.EnsureSuccessAsync(response, "nameplate upload");
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        await Assert.That(json.GetProperty("nameplateId").GetString()).IsEqualTo("file_np");
+        await Assert.That(json.GetProperty("nameplateUrl").GetString()).IsEqualTo("https://api.vrchat.cloud/api/1/file/file_np/1/file");
+        await Assert.That(json.GetProperty("nameplateAnchor").GetString()).IsEqualTo("anchored");
+        var body = app.Vrchat.Bodies[$"POST groups/{Group}/nameplate/image"];
+        var anchor = body.IndexOf("name=nameplateAnchor", StringComparison.Ordinal);
+        await Assert.That(anchor).IsGreaterThan(-1);
+        await Assert.That(body.IndexOf("filename=blob", StringComparison.Ordinal)).IsGreaterThan(anchor);
+    }
+
+    [Test]
+    public async Task A_nameplate_with_an_unknown_anchor_is_refused_without_calling_VRChat()
+    {
+        await using var app = await StartAsync();
+        var form = new MultipartFormDataContent();
+        var image = new ByteArrayContent([0x89, 0x50, 0x4E, 0x47]);
+        image.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        form.Add(image, "file", "blob");
+        form.Add(new StringContent("stretched"), "nameplateAnchor");
+
+        var response = await app.Api.PostAsync(app.AccountPath($"groups/{Group}/nameplate"), form);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        app.Vrchat.AssertNotCalled("POST", $"groups/{Group}/nameplate/image");
     }
 
     [Test]

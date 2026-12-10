@@ -66,6 +66,8 @@ export type AlarmSoundStore = {
 export type AlarmAudio = {
 	volume: number;
 	currentTime: number;
+	/** Plays again from the start when it ends, while the alarm repeats. */
+	loop: boolean;
 	onended: (() => void) | null;
 	play(): Promise<void>;
 	pause(): void;
@@ -84,6 +86,25 @@ export type AlarmDeps = {
 	playChime(gain: number, onEnded: () => void): AlarmChime | null;
 	/** Told whenever the alarm starts or stops sounding, for the Preview and Stop buttons. */
 	onPlaying(playing: boolean): void;
+	/** Whether this tab has the focus; the page's own by default. */
+	hasFocus?(): boolean;
+	/** Calls `handler` when this tab gets the focus, until the function it returns is called; the window's focus event by default. */
+	onFocus?(handler: () => void): () => void;
+};
+
+/**
+ * The longest the alarm repeats: the original's ALARM_REPEAT_MAX_MS, which it chose because how
+ * long VRChat holds a ready queue slot is not known.
+ */
+export const ALARM_REPEAT_MAX_MS = 60_000;
+/** The pause before the default chime plays again, as the original's startAlarmChime waits. */
+export const ALARM_CHIME_REPEAT_GAP_MS = 1000;
+
+const pageHasFocus = () => typeof document === 'undefined' || document.hasFocus();
+const onWindowFocus = (handler: () => void) => {
+	if (typeof window === 'undefined') return () => {};
+	window.addEventListener('focus', handler);
+	return () => window.removeEventListener('focus', handler);
 };
 
 /**
@@ -95,6 +116,12 @@ export class AlarmPlayer {
 	private chime: AlarmChime | null = null;
 	/** Counts every start and stop, so a start that was still reading its file when the next came does not play over it. */
 	private run = 0;
+	/** While the alarm repeats: the timer that ends it at ALARM_REPEAT_MAX_MS. */
+	private repeatCap: ReturnType<typeof setTimeout> | null = null;
+	/** While the alarm repeats: stops listening for the tab's focus. */
+	private stopListening: (() => void) | null = null;
+	/** The gain the next repeat of the chime plays at, so the slider is heard in it. */
+	private gain = 1;
 
 	constructor(private deps: AlarmDeps) {}
 
@@ -132,11 +159,18 @@ export class AlarmPlayer {
 	 * The original's playNotificationAlarm. `custom` is whether the account has a sound of its own
 	 * set: then the file this browser keeps for it plays, and the default chime plays when there
 	 * is none, when it cannot be read or when the browser will not play it.
+	 *
+	 * `repeat` is the original's playNotificationAlarm({ repeat: true }) with its Repeat Alarm
+	 * switch on (the server sends it only then): when this tab does not have the focus, the file
+	 * loops, or the chime plays again a second after it ends, until the tab gets the focus or a
+	 * minute has passed. The original waits for its window's focus; a page can only see its own
+	 * tab's. The Preview button plays once.
 	 */
-	async play(accountId: string, volume: number, custom: boolean): Promise<void> {
+	async play(accountId: string, volume: number, custom: boolean, repeat = false): Promise<void> {
 		this.stop();
 		const run = this.run;
 		const gain = alarmGain(volume);
+		this.gain = gain;
 		let audio: AlarmAudio | null = null;
 		if (custom) {
 			try {
@@ -151,12 +185,18 @@ export class AlarmPlayer {
 				return;
 			}
 		}
+		if (repeat && !(this.deps.hasFocus ?? pageHasFocus)()) {
+			const stop = () => this.stop();
+			this.repeatCap = setTimeout(stop, ALARM_REPEAT_MAX_MS);
+			this.stopListening = (this.deps.onFocus ?? onWindowFocus)(stop);
+		}
 		if (!audio) {
 			this.startChime(gain);
 			return;
 		}
 		this.audio = audio;
 		audio.volume = gain;
+		audio.loop = this.repeatCap !== null;
 		audio.onended = () => {
 			if (this.audio === audio) this.finish();
 		};
@@ -174,6 +214,10 @@ export class AlarmPlayer {
 	/** The original's stopNotificationAlarm. */
 	stop(): void {
 		this.run++;
+		if (this.repeatCap !== null) clearTimeout(this.repeatCap);
+		this.repeatCap = null;
+		this.stopListening?.();
+		this.stopListening = null;
 		this.chime?.stop();
 		this.chime = null;
 		if (this.audio) {
@@ -187,6 +231,7 @@ export class AlarmPlayer {
 	/** The original's setNotificationAlarmVolume, for what is sounding now: the slider is heard as it moves. */
 	setVolume(volume: number): void {
 		const gain = alarmGain(volume);
+		this.gain = gain;
 		if (this.audio) this.audio.volume = gain;
 		this.chime?.setVolume(gain);
 	}
@@ -194,6 +239,14 @@ export class AlarmPlayer {
 	private startChime(gain: number): void {
 		const chime = this.deps.playChime(gain, () => {
 			if (this.chime !== chime) return;
+			if (this.repeatCap !== null) {
+				// Still the alarm's chime a second later (no stop, no other alarm): play it again.
+				// It stays this.chime meanwhile, so the page still shows the alarm as sounding.
+				setTimeout(() => {
+					if (this.chime === chime) this.startChime(this.gain);
+				}, ALARM_CHIME_REPEAT_GAP_MS);
+				return;
+			}
 			this.chime = null;
 			this.deps.onPlaying(false);
 		});
@@ -263,6 +316,8 @@ export function browserAlarmAudio(sound: StoredAlarmSound): AlarmAudio | null {
 		set volume(value) { element.volume = value; },
 		get currentTime() { return element.currentTime; },
 		set currentTime(value) { element.currentTime = value; },
+		get loop() { return element.loop; },
+		set loop(value) { element.loop = value; },
 		get onended() { return element.onended as (() => void) | null; },
 		set onended(handler) { element.onended = handler; },
 		play: () => element.play(),

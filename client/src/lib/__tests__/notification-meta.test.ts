@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Notification } from '../api/types.js';
-import { NOTIFICATION_LABELS, boopView, canOpenModeration, detailsOf, notificationCategory, notificationGroupId, notificationLabel } from '../notifications/notification-meta.js';
+import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canOpenModeration, detailsOf, notificationCategory, notificationGroupId, notificationLabel } from '../notifications/notification-meta.js';
 
 const row = (fields: Partial<Notification>): Notification => ({ id: 'not_1', version: 1, type: 'message', message: '', seen: false, hidden: false, createdAt: '', ...fields });
 
@@ -106,8 +106,14 @@ describe('notification labels', () => {
 		expect(notificationLabel('group.joinRequest')).toBe('Group Join Request');
 		expect(notificationLabel('moderation.contentrestriction')).toBe('Moderation Content Restriction');
 		expect(notificationLabel('twitchdrop.fulfilled')).toBe('Twitch Drop Fulfilled');
-		expect(Object.keys(NOTIFICATION_LABELS)).toHaveLength(29);
+		expect(Object.keys(NOTIFICATION_LABELS)).toHaveLength(30);
 		for (const label of Object.values(NOTIFICATION_LABELS)) expect(label).toBeTruthy();
+	});
+
+	test("the page's type filter offers the original's types, each with its name, hypetrain.reward last (upstream 94025319)", () => {
+		expect(NOTIFICATION_FILTER_TYPES.at(-1)).toBe('hypetrain.reward');
+		expect(notificationLabel('hypetrain.reward')).toBe('Hype Train Reward');
+		for (const type of NOTIFICATION_FILTER_TYPES) expect(NOTIFICATION_LABELS[type]).toBeTruthy();
 	});
 
 	test('an unknown type shows itself', () => {

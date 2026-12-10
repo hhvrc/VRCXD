@@ -11,7 +11,8 @@ import { translation } from '#lib/settings/translation.svelte.js';
 import { toast } from 'svelte-sonner';
 import { agentCan } from '#lib/agent/desktop.svelte.js';
 import { readRegistryKey, setRegistryKey } from '#lib/agent/agent.js';
-import { compareInGame, groupOrderKey, moveGroupInOrder, normalizeGroupOrder, parseGroupOrder } from '#lib/groups/group-order.js';
+import { untrack } from 'svelte';
+import { compareByGroupVisibility, compareInGame, groupOrderKey, groupSortFor, moveGroupInOrder, normalizeGroupOrder, parseGroupOrder } from '#lib/groups/group-order.js';
 
 export type RepresentedGroup = { groupId: string; name: string; iconUrl?: string; bannerUrl?: string; ownerId?: string; memberCount: number; isRepresenting: boolean; mutualGroup?: boolean | null; memberVisibility?: string | null; privacy?: string | null };
 export type TabRow = { id: string; name: string; image?: string | null; iconFrame?: string | null; detail?: string; href?: string; sort?: Record<string, string | number | undefined>; group?: string; groupInfo?: RepresentedGroup };
@@ -54,11 +55,19 @@ export class UserTabs {
 	inGameOrder = $state<string[]>([]);
 	groupSelected = $state<string[]>([]);
 	groupBulkValue = $state('');
+	// Upstream #1310: your own groups split into Everyone, Friends and Hidden, each in the chosen sort.
+	groupByVisibility = $state(false);
 
+	/** Every group of yours once, as edit mode lists them. */
 	editGroups = $derived.by(() => {
 		const seen = new Set<string>();
-		const rows = (this.lists.groups?.rows ?? []).filter((row) => row.groupInfo && !seen.has(row.id) && seen.add(row.id));
-		return this.inGameOrder.length ? rows.sort((a, b) => compareInGame(this.inGameOrder, a.id, b.id)) : rows;
+		return (this.lists.groups?.rows ?? []).filter((row) => row.groupInfo && !seen.has(row.id) && seen.add(row.id));
+	});
+
+	/** Upstream #1976 (issue #1969): edit mode's list, searched and in the chosen sort. */
+	visibleEditGroups = $derived.by(() => {
+		const needle = this.tabFilter.trim().toLowerCase();
+		return this.sortRows('groups', this.editGroups.filter((row) => !needle || row.name.toLowerCase().includes(needle)));
 	});
 
 	readonly #userId: () => string;
@@ -69,6 +78,13 @@ export class UserTabs {
 		this.#userId = options.userId;
 		this.#friendNumbers = options.friendNumbers;
 		this.#actions = options.actions;
+		// A new search clears the selection, so Select All and the bulk actions only touch groups shown.
+		$effect(() => {
+			void this.tabFilter;
+			untrack(() => {
+				if (this.groupSelected.length) this.groupSelected = [];
+			});
+		});
 		$effect(() => {
 			if (options.activeTab() !== 'groups' || this.#groupLimitsAsked || !vrchatAuth.ownerUserId) return;
 			this.#groupLimitsAsked = true;
@@ -111,6 +127,7 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 	sortRows(tab: string, rows: TabRow[]): TabRow[] {
 		const key = this.tabSort[tab];
 		if (key === 'inGame') return [...rows].sort((a, b) => compareInGame(this.inGameOrder, a.id, b.id));
+		if (key === 'visibility') return [...rows].sort((a, b) => compareByGroupVisibility({ ...a.groupInfo, name: a.name }, { ...b.groupInfo, name: b.name }));
 		const byName = (a: TabRow, b: TabRow) => a.name.localeCompare(b.name);
 		if (key === 'alphabetical' || key === 'name') {
 			const sorted = [...rows].sort(byName);
@@ -165,6 +182,7 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 				await this.loadInGameOrder();
 				this.tabSort.groups = 'inGame';
 			} else if (this.tabSort.groups === 'inGame') this.tabSort.groups = 'alphabetical';
+			else this.tabSort.groups = groupSortFor(this.tabSort.groups, self);
 			return groups.flatMap((g) => {
 				const row = { id: g.groupId, name: g.name, href: groupHref(g.groupId), image: g.iconUrl, detail: `(${g.memberCount})`, sort: { members: g.memberCount }, groupInfo: g };
 				const own = g.ownerId === userId;
@@ -302,7 +320,8 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 	}
 
 	selectAllGroups() {
-		this.groupSelected = this.groupSelected.length === this.editGroups.length ? [] : this.editGroups.map((row) => row.id);
+		const shown = this.visibleEditGroups;
+		this.groupSelected = this.groupSelected.length === shown.length ? [] : shown.map((row) => row.id);
 	}
 
 	exitGroupEdit() {
@@ -325,8 +344,34 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 		if (agentCan('registry')) {
 			await this.loadInGameOrder();
 			this.inGameOrder = normalizeGroupOrder(this.inGameOrder, this.editGroups.map((row) => row.id));
+			// Upstream #1976: edit mode opens in the in-game order.
+			this.tabSort.groups = 'inGame';
 		}
 		this.groupEditMode = true;
+	}
+
+	/**
+	 * Upstream #1976's Reset Order: the shown order, after a confirm, becomes the in-game order and is
+	 * saved to VRChat's registry as the move arrows save it; the list then shows it.
+	 */
+	resetGroupOrder() {
+		this.#actions.confirming = {
+			get title() { return m.confirm_title(); },
+			get description() { return m.dialog_user_groups_reset_order_confirm(); },
+			run: async () => {
+				this.inGameOrder = this.visibleEditGroups.map((row) => row.id);
+				await this.#saveInGameOrder();
+				this.tabSort.groups = 'inGame';
+			}
+		};
+	}
+
+	async #saveInGameOrder() {
+		try {
+			await setRegistryKey(groupOrderKey(vrchatAuth.ownerUserId), JSON.stringify(this.inGameOrder), 3);
+		} catch {
+			toast.error('Failed to save in-game group order');
+		}
 	}
 
 	/** moveGroupTop/Up/Down/Bottom, saved to VRChat's registry as the original does (a binary string). */
@@ -336,10 +381,6 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 		const target = to === 'top' ? 0 : to === 'bottom' ? order.length - 1 : to === 'up' ? index - 1 : index + 1;
 		if (!moveGroupInOrder(order, groupId, target)) return;
 		this.inGameOrder = order;
-		try {
-			await setRegistryKey(groupOrderKey(vrchatAuth.ownerUserId), JSON.stringify(order), 3);
-		} catch {
-			toast.error('Failed to save in-game group order');
-		}
+		await this.#saveInGameOrder();
 	}
 }

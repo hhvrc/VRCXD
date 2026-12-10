@@ -62,6 +62,8 @@ public class NotificationMessageTests
         await Assert.That(online).IsEqualTo(("Alice", "has logged in to Lobby"));
         await Assert.That(Message(Of("Online") with { DisplayName = "Alice", WorldName = "" })).IsEqualTo(("Alice", "has logged in"));
         await Assert.That(Message(Of("Status") with { DisplayName = "Alice", Status = "busy", StatusDescription = "working" })).IsEqualTo(("Alice", "status is now busy working"));
+        // Upstream 8be7d6ce: notifications.bio.
+        await Assert.That(Message(Of("Bio") with { DisplayName = "Alice" })).IsEqualTo(("Alice", "updated their bio"));
     }
 
     [Test]

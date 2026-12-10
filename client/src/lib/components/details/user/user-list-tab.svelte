@@ -10,6 +10,7 @@
 	import { PERSON_NAME, PERSON_SUBTEXT, ROW, TAB_PANE } from '#lib/details.js';
 	import { iconSrc, imageSrc } from '#lib/api/links.js';
 	import { groupEdit } from '#lib/groups/group-dialog.svelte.js';
+	import { canMoveGroups, canResetGroupOrder, selfOnlyGroupSort, visibilitySections } from '#lib/groups/group-order.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import Eye from '@lucide/svelte/icons/eye';
@@ -44,7 +45,8 @@
 		groups: [
 			{ value: 'alphabetical', get label() { return m.dialog_user_groups_sorting_alphabetical(); } },
 			{ value: 'members', get label() { return m.dialog_user_groups_sorting_members(); } },
-			{ value: 'inGame', get label() { return m.dialog_user_groups_sorting_in_game(); } }
+			{ value: 'inGame', get label() { return m.dialog_user_groups_sorting_in_game(); } },
+			{ value: 'visibility', get label() { return m.dialog_user_groups_sorting_visibility(); } }
 		],
 		worlds: [
 			{ value: 'name', get label() { return m.dialog_user_worlds_sorting_name(); } },
@@ -64,11 +66,20 @@
 	const needle = $derived(tabs.tabFilter.trim().toLowerCase());
 	const grouped = $derived(tab === 'avatars' && isSelf ? (state?.rows ?? []).filter((row) => (tabs.avatarGroup === 'all' ? row.group !== 'licensed' : row.group === tabs.avatarGroup)) : (state?.rows ?? []));
 	const rows = $derived(tabs.sortRows(tab, grouped.filter((row) => !needle || row.name.toLowerCase().includes(needle))));
+	const VISIBILITY_LABELS: Record<string, () => string> = {
+		visible: () => m.dialog_group_actions_visibility_everyone(),
+		friends: () => m.dialog_group_actions_visibility_friends(),
+		hidden: () => m.dialog_group_actions_visibility_hidden()
+	};
+	// Upstream #1976: in edit mode the arrows show only in the in-game order with no search, and
+	// Reset Order only in another sort with no search. Both need VRChat's registry, through the agent.
+	const groupMoves = $derived(agentCan('registry') && canMoveGroups(tabs.tabSort.groups, tabs.tabFilter));
+	const groupReset = $derived(agentCan('registry') && canResetGroupOrder(tabs.tabSort.groups, tabs.tabFilter));
 </script>
 
 <div class="overflow-hidden {TAB_PANE}">
-	<div class="flex shrink-0 items-center justify-between">
-		<div class="flex items-center">
+	<div class="flex shrink-0 flex-wrap items-center justify-between gap-y-1">
+		<div class="flex items-center whitespace-nowrap">
 			<RefreshButton label={m.dialog_user_actions_refresh()} loading={!!state?.loading} onclick={() => tabs.loadTab(tab, true)} />
 			<span class="ml-1.5 inline-flex items-center gap-1 text-sm">
 				{#if tab === 'mutuals'}<Users class="size-3.5 text-muted-foreground" />{/if}
@@ -76,16 +87,17 @@
 			</span>
 			{#if tab === 'groups' && tabs.groupEditMode}<span class="ml-2 text-3xs">{m.dialog_user_groups_hold_shift()}</span>{/if}
 		</div>
-		<div class="flex items-center">
+		<div class="ml-auto flex items-center">
 			{#if tab === 'avatars'}<Input bind:value={tabs.tabFilter} class="mr-2 h-8 w-40" placeholder={m.dialog_user_avatars_search_placeholder()} />{/if}
 			<!-- The original sorts and groups avatars only on your own page. -->
-			{#if (tab !== 'avatars' || isSelf) && !(tab === 'groups' && tabs.groupEditMode)}
-			<span class="mr-1.5 text-sm">{m.dialog_user_groups_sort_by()}</span>
+			{#if tab === 'groups'}<Input bind:value={tabs.tabFilter} class="mr-2 h-8 w-40" placeholder={m.dialog_user_groups_search_placeholder()} />{/if}
+			{#if tab !== 'avatars' || isSelf}
+			<span class="mr-1.5 text-sm whitespace-nowrap">{m.dialog_user_groups_sort_by()}</span>
 			<Select.Root type="single" bind:value={tabs.tabSort[tab]}>
 				<Select.Trigger size="sm" class="mr-2">{SORT_OPTIONS[tab].find((option) => option.value === tabs.tabSort[tab])?.label}</Select.Trigger>
 				<Select.Content>
 					{#each SORT_OPTIONS[tab] as option (option.value)}
-						<Select.Item value={option.value} label={option.label} disabled={option.value === 'inGame' && (!isSelf || !agentCan('registry'))}>{option.label}</Select.Item>
+						<Select.Item value={option.value} label={option.label} disabled={(selfOnlyGroupSort(option.value) && !isSelf) || (option.value === 'inGame' && !agentCan('registry'))}>{option.label}</Select.Item>
 					{/each}
 				</Select.Content>
 			</Select.Root>
@@ -110,7 +122,13 @@
 					</Select.Content>
 				</Select.Root>
 			{/if}
-			{#if tab !== 'avatars' && !(tab === 'groups' && tabs.groupEditMode)}<Input bind:value={tabs.tabFilter} class="mr-2 h-8 w-40" placeholder={m.view_favorite_worlds_search()} />{/if}
+			{#if tab === 'groups' && isSelf && !tabs.groupEditMode}
+				<label class="mr-2 inline-flex items-center gap-2 text-sm whitespace-nowrap">
+					<Checkbox bind:checked={tabs.groupByVisibility} />
+					<span>{m.dialog_user_groups_group_by_visibility()}</span>
+				</label>
+			{/if}
+			{#if tab !== 'avatars' && tab !== 'groups'}<Input bind:value={tabs.tabFilter} class="mr-2 h-8 w-40" placeholder={m.view_favorite_worlds_search()} />{/if}
 			{#if tab === 'groups' && tabs.groupEditMode}
 				<Button variant="outline" size="sm" onclick={() => tabs.exitGroupEdit()}>{m.dialog_user_groups_exit_edit_mode()}</Button>
 			{:else if tab === 'groups' && isSelf}
@@ -148,13 +166,14 @@
 								<Select.Item value="leave">{m.dialog_user_groups_leave_group_tooltip()}</Select.Item>
 							</Select.Content>
 						</Select.Root>
-						<Button size="sm" variant="outline" onclick={() => tabs.selectAllGroups()}>{tabs.groupSelected.length === tabs.editGroups.length && tabs.editGroups.length ? m.dialog_group_actions_deselect_all() : m.dialog_group_actions_select_all()}</Button>
+						<Button size="sm" variant="outline" onclick={() => tabs.selectAllGroups()}>{tabs.groupSelected.length === tabs.visibleEditGroups.length && tabs.visibleEditGroups.length ? m.dialog_group_actions_deselect_all() : m.dialog_group_actions_select_all()}</Button>
+						{#if groupReset}<Button size="sm" variant="outline" onclick={() => tabs.resetGroupOrder()}>{m.dialog_user_groups_reset_order()}</Button>{/if}
 					</div>
-					{#each tabs.editGroups as row (row.id)}
+					{#each tabs.visibleEditGroups as row (row.id)}
 						{@const g = row.groupInfo!}
 						{@const sole = soleOwner(g)}
 						<div class="box-border flex w-full items-center p-1.5 text-compact hover:rounded-[25px_5px_5px_25px] hover:bg-muted">
-							{#if agentCan('registry')}
+							{#if groupMoves}
 								<!-- The original's in-game order arrows: top and bottom, then up and down. -->
 								<div class="mr-1 flex flex-col gap-1">
 									<Button size="icon-sm" variant="outline" class="size-6" aria-label="Move to top" title="Move to top" onclick={() => tabs.moveGroup(row.id, 'top')}><Download class="size-3.5 rotate-180" /></Button>
@@ -230,7 +249,15 @@
 							{#each mutual as row (row.id)}{@render rowItem(row)}{/each}
 						</div>
 					{/if}
-					{#if other.length}
+					{#if isSelf && tabs.groupByVisibility}
+						{#each visibilitySections(other, (row) => ({ ...row.groupInfo, name: row.name })) as section (section.visibility)}
+							<span class="text-base font-bold">{VISIBILITY_LABELS[section.visibility]()}</span>
+							<span class="ml-1.5 text-xs">{section.items.length}</span>
+							<div class="flex flex-wrap items-start" style="margin-top: 8px; margin-bottom: 16px">
+								{#each section.items as row (row.id)}{@render rowItem(row)}{/each}
+							</div>
+						{/each}
+					{:else if other.length}
 						<span class="text-base font-bold">{m.dialog_user_groups_header()}</span>
 						<span class="ml-1.5 text-xs">{other.length}{#if isSelf} / {sidebarData.me?.isVrcPlus ? tabs.groupLimits.maxJoinedPlus : tabs.groupLimits.maxJoined}{/if}</span>
 						<div class="flex flex-wrap items-start" style="margin-top: 8px; margin-bottom: 16px">

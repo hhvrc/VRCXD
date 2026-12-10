@@ -54,6 +54,7 @@ const EMPTY: NotificationSettings = {
 	overlayDark: true,
 	notificationAlarmVolume: 100,
 	notificationAlarmSound: '',
+	notificationAlarmRepeat: false,
 	hidePrivateFromFeed: false,
 	wrist: { background: false, hideDevices: false, minimal: true, cpuUsage: false, hideUptime: false, pcUptime: false, hour12: false },
 	dnd: { indefinite: false, until: null, endOnGameStart: false, followStatus: true }
@@ -201,7 +202,7 @@ class NotySettings {
 		}
 	}
 
-	/** The Preview button: the alarm as it would sound now. The click also lets the browser play sound from this tab later. */
+	/** The Preview button: the alarm as it would sound now, played once whether or not it repeats. The click also lets the browser play sound from this tab later. */
 	previewAlarm() {
 		playAlarm(this.settings.notificationAlarmVolume, this.settings.notificationAlarmSound !== '');
 	}
@@ -270,10 +271,10 @@ const alarm = new AlarmPlayer({
 	onPlaying: (playing) => (notySettings.alarmPlaying = playing)
 });
 
-/** Carries out the sound: the file this browser keeps for the account when it has a sound of its own, else the default chime. */
-function playAlarm(volume: number, custom: boolean) {
+/** Carries out the sound: the file this browser keeps for the account when it has a sound of its own, else the default chime; repeated while this tab is not focused when `repeat`. */
+function playAlarm(volume: number, custom: boolean, repeat = false) {
 	if (!browser) return;
-	alarm.play(vrchatAuth.ownerUserId ?? '', volume, custom).catch((err) => console.error('Failed to play the notification alarm:', err));
+	alarm.play(vrchatAuth.ownerUserId ?? '', volume, custom, repeat).catch((err) => console.error('Failed to play the notification alarm:', err));
 }
 
 /** Carries out one notification the server sent: the toast, the speech and the alarm it asks for. */
@@ -283,7 +284,7 @@ export function show(n: ShownNotification) {
 	if (p.native) new Notification(p.title, { body: p.body, icon: p.icon ? imageSrc(p.icon) : undefined, tag: `${n.kind},${n.title}` });
 	else if (p.inPage) toast(p.title, { description: p.body });
 	if (p.speech) notySettings.speak(p.speech);
-	if (p.alarm) playAlarm(p.alarm.volume, p.alarm.custom);
+	if (p.alarm) playAlarm(p.alarm.volume, p.alarm.custom, p.alarm.repeat);
 }
 
 /** The original's Send Test Notification: the server sends one through the account's channels. */

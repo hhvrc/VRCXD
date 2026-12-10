@@ -133,4 +133,81 @@ public sealed class InventoryTests
         await Assert.That((await client.PostAsJsonAsync($"{Base}/inventory/redeem", new { code = " ABC " })).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await Assert.That(Called(app, "POST reward/redeem")).IsTrue();
     }
+
+    // Upstream 71e5dce7: the Inventory tab asks VRChat for one type and for the archived items or
+    // the others, and adds only the global items of that type, and none to the archived list.
+    [Test]
+    public async Task Inventory_tab_filters_by_type_and_archived_as_the_original()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat
+            .Json("inventory?n=100&offset=0&order=newest&notFlags=ugc&archived=false&types=iconFrame", """{"data":[{"id":"inv_frame","itemType":"iconFrame","isSeen":false,"metadata":{"assets":[{"type":"base","url":"https://img/frame"}]}}]}""")
+            .Json("inventory?n=100&offset=100&order=newest&notFlags=ugc&archived=false&types=iconFrame", """{"data":[]}""")
+            .Json("inventory?n=100&offset=0&order=newest&notFlags=ugc&archived=true", """{"data":[{"id":"inv_old","itemType":"sticker","isArchived":true}]}""")
+            .Json("inventory?n=100&offset=100&order=newest&notFlags=ugc&archived=true", """{"data":[]}""")
+            .Json("inventory/global", """[{"id":"inv_g_frame","itemType":"iconFrame"},{"id":"inv_g_drone","itemType":"droneSkin"}]""");
+        using var client = await LoginAsync(app);
+
+        var frames = await client.GetFromJsonAsync<JsonElement>($"{Base}/inventory?type=iconFrame&archived=false");
+        await Assert.That(frames.EnumerateArray().Select(i => i.GetProperty("id").GetString()!)).IsEquivalentTo(new[] { "inv_frame", "inv_g_frame" });
+        await Assert.That(frames[0].GetProperty("isSeen").GetBoolean()).IsFalse();
+        await Assert.That(frames[0].GetProperty("isGlobal").GetBoolean()).IsFalse();
+        await Assert.That(frames[1].GetProperty("isGlobal").GetBoolean()).IsTrue();
+        // The cosmetic's own images, for the hover preview.
+        await Assert.That(frames[0].GetProperty("metadata").GetProperty("assets")[0].GetProperty("url").GetString()).IsEqualTo("https://img/frame");
+
+        app.Vrchat.ClearRequests();
+        var archived = await client.GetFromJsonAsync<JsonElement>($"{Base}/inventory?archived=true");
+        await Assert.That(archived.EnumerateArray().Select(i => i.GetProperty("id").GetString()!)).IsEquivalentTo(new[] { "inv_old" });
+        await Assert.That(Called(app, "GET inventory/global")).IsFalse();
+    }
+
+    [Test]
+    public async Task Inventory_items_are_marked_seen_and_archived_through_put_inventory()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
+
+        await Assert.That((await client.PutAsync($"{Base}/inventory/inv_1/seen", null)).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(app.Vrchat.Bodies["PUT inventory/inv_1"]).IsEqualTo("""{"isSeen":true}""");
+
+        await Assert.That((await client.PutAsJsonAsync($"{Base}/inventory/inv_1/archived", new { archived = true })).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(app.Vrchat.Bodies["PUT inventory/inv_1"]).IsEqualTo("""{"isArchived":true}""");
+
+        await Assert.That((await client.PutAsJsonAsync($"{Base}/inventory/inv_1/archived", new { archived = false })).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(app.Vrchat.Bodies["PUT inventory/inv_1"]).IsEqualTo("""{"isArchived":false}""");
+    }
+
+    // Upstream 71e5dce7: emojis and stickers are read from the inventory, VRChat's own with the
+    // user's, and each keeps the file id its image lives in, which is what deleting removes.
+    [Test]
+    public async Task Emojis_come_from_the_inventory_with_their_file_ids()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat
+            .Json("inventory?n=100&offset=0&order=newest&types=emoji&archived=false", """
+                {"data":[
+                  {"id":"inv_mine","name":"Mine","flags":["ugc"],"imageUrl":"https://api.vrchat.cloud/api/1/file/file_fromurl/1/file","metadata":{"fileId":"file_mine","imageUrl":"https://img/mine","frames":4,"framesOverTime":10,"loopStyle":"pingpong","animationStyle":"bats"}},
+                  {"id":"inv_vrc","name":"Wave","imageUrl":"https://api.vrchat.cloud/api/1/file/file_wave/1/file"}
+                ]}
+                """)
+            .Json("inventory?n=100&offset=100&order=newest&types=emoji&archived=false", """{"data":[]}""");
+        using var client = await LoginAsync(app);
+
+        var emojis = await client.GetFromJsonAsync<JsonElement>($"{Base}/gallery/items/emoji");
+
+        await Assert.That(emojis.GetArrayLength()).IsEqualTo(2);
+        var mine = emojis[0];
+        await Assert.That(mine.GetProperty("id").GetString()).IsEqualTo("inv_mine");
+        await Assert.That(mine.GetProperty("fileId").GetString()).IsEqualTo("file_mine");
+        await Assert.That(mine.GetProperty("imageUrl").GetString()).IsEqualTo("https://img/mine");
+        await Assert.That(mine.GetProperty("isUgc").GetBoolean()).IsTrue();
+        await Assert.That(mine.GetProperty("frames").GetInt32()).IsEqualTo(4);
+        await Assert.That(mine.GetProperty("framesOverTime").GetInt32()).IsEqualTo(10);
+        await Assert.That(mine.GetProperty("loopStyle").GetString()).IsEqualTo("pingpong");
+        var vrc = emojis[1];
+        await Assert.That(vrc.GetProperty("fileId").GetString()).IsEqualTo("file_wave");
+        await Assert.That(vrc.GetProperty("isUgc").GetBoolean()).IsFalse();
+        await Assert.That(Called(app, "GET files?tag=emoji&n=100")).IsFalse();
+    }
 }

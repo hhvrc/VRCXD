@@ -68,6 +68,66 @@ public sealed class FeedEndpointTests
     }
 
     [Test]
+    public async Task Excluded_users_are_left_out_of_every_source_and_of_a_location_search()
+    {
+        // Upstream b948a39d: the Feed's exclude filter, applied to every feed table as its buildUserIdQuery is.
+        await using var app = await VrcxScenario.StartAsync();
+        var club = app.Vrchat.World("wrld_feed_club", "Club");
+        var lounge = app.Vrchat.World("wrld_feed_lounge", "Lounge");
+        var alice = app.Vrchat.Friend("usr_feed_hidden", "Alice", u => u.Bio("old bio"));
+        var bob = app.Vrchat.Friend("usr_feed_shown", "Bob", u => u.Bio("old bio"));
+        await app.LoginAsync();
+        foreach (var friend in new[] { alice, bob })
+        {
+            await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{friend.Id}/load"), null), "first load");
+            friend.Bio("new bio");
+            await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{friend.Id}/load"), null), "second load");
+            await app.Pipeline.FriendOnlineAsync(friend, "wrld_feed_club:1~region(eu)", club);
+            await app.Pipeline.FriendLocationAsync(friend, "wrld_feed_lounge:2~region(eu)", lounge);
+        }
+
+        string[] Users(JsonElement rows) => rows.EnumerateArray().Select(r => r.GetProperty("userId").GetString()!).Distinct().Order().ToArray();
+        string[] Types(JsonElement rows, string userId) => rows.EnumerateArray().Where(r => r.GetProperty("userId").GetString() == userId).Select(r => r.GetProperty("type").GetString()!).Distinct().Order().ToArray();
+
+        var all = await app.GetJsonAsync(app.AccountPath("feed"));
+        await Assert.That(Types(all, alice.Id)).IsEquivalentTo(new[] { "Bio", "GPS", "Online" });
+        await Assert.That(Users(all)).IsEquivalentTo(new[] { bob.Id, alice.Id }.Order().ToArray());
+
+        var hidden = await app.GetJsonAsync(app.AccountPath($"feed?exclude={alice.Id},usr_feed_nobody"));
+        await Assert.That(Users(hidden)).IsEquivalentTo(new[] { bob.Id });
+        await Assert.That(Types(hidden, bob.Id)).IsEquivalentTo(new[] { "Bio", "GPS", "Online" });
+        // A search by place reads the presence rows another way; the excluded stay out of it too.
+        await Assert.That(Users(await app.GetJsonAsync(app.AccountPath($"feed?search=wrld_feed_lounge&exclude={alice.Id}")))).IsEquivalentTo(new[] { bob.Id });
+        // A name search too (all but Bio, whose text search is broken: see the skipped test below).
+        await Assert.That(Users(await app.GetJsonAsync(app.AccountPath($"feed?search=Alice&types=GPS,Online,Offline,Status,Avatar")))).IsEquivalentTo(new[] { alice.Id });
+        await Assert.That(Users(await app.GetJsonAsync(app.AccountPath($"feed?search=Alice&types=GPS,Online,Offline,Status,Avatar&exclude={alice.Id}")))).IsEmpty();
+    }
+
+    [Test]
+    [Skip("Bug: a text search over the Bio rows (GET feed?search=...&types=Bio) answers 500. Found while porting upstream b948a39d; not caused by it, and the cause is not yet looked into (the BioLinks.Any(ILike) filter is the likely one).")]
+    public async Task A_text_search_finds_bio_rows()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_feed_bio_search", "Alice", u => u.Bio("old bio"));
+        await app.LoginAsync();
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "first load");
+        alice.Bio("new bio");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "second load");
+
+        var found = await app.GetJsonAsync(app.AccountPath("feed?search=Alice&types=Bio"));
+        await Assert.That(found.EnumerateArray().Any(r => r.GetProperty("userId").GetString() == alice.Id)).IsTrue();
+    }
+
+    [Test]
+    public async Task Excluded_user_ids_are_parsed_once_each_and_bounded()
+    {
+        await Assert.That(FeedService.ParseUserIds(null)).IsEmpty();
+        await Assert.That(FeedService.ParseUserIds(" usr_a, usr_b,,usr_a,wrld_x,nope")).IsEquivalentTo(new[] { "usr_a", "usr_b" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        var many = string.Join(',', Enumerable.Range(0, FeedService.MaxExcludedUsers + 20).Select(i => $"usr_{i}"));
+        await Assert.That(FeedService.ParseUserIds(many).Length).IsEqualTo(FeedService.MaxExcludedUsers);
+    }
+
+    [Test]
     public async Task Feed_types_are_parsed_as_the_endpoint_takes_them()
     {
         await Assert.That(FeedService.ParseTypes(null)).IsEmpty();

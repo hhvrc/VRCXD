@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	ALARM_AUDIO_TYPES,
+	ALARM_REPEAT_MAX_MS,
 	ALARM_SOUND_ACCEPT,
 	ALARM_SOUND_MAX_BYTES,
 	AlarmPlayer,
@@ -34,11 +35,12 @@ function memoryStore(initial: Record<string, StoredAlarmSound> = {}) {
 type FakeAudio = AlarmAudio & { sound: StoredAlarmSound; playing: boolean; disposed: boolean; end(): void };
 
 /** A player over fakes: what was started, at what gain, and what the buttons were told. */
-function setup(options: { kept?: Record<string, StoredAlarmSound>; playFails?: boolean; noAudio?: boolean; noChime?: boolean } = {}) {
+function setup(options: { kept?: Record<string, StoredAlarmSound>; playFails?: boolean; noAudio?: boolean; noChime?: boolean; focused?: boolean } = {}) {
 	const { kept, store } = memoryStore(options.kept);
 	const audios: FakeAudio[] = [];
 	const chimes: { gain: number; stopped: boolean; end(): void }[] = [];
 	const playing: boolean[] = [];
+	const focus = { has: options.focused ?? true, listeners: new Set<() => void>() };
 	const player = new AlarmPlayer({
 		store,
 		createAudio: (sound) => {
@@ -47,6 +49,7 @@ function setup(options: { kept?: Record<string, StoredAlarmSound>; playFails?: b
 				sound,
 				volume: 1,
 				currentTime: 7,
+				loop: false,
 				onended: null,
 				playing: false,
 				disposed: false,
@@ -67,9 +70,18 @@ function setup(options: { kept?: Record<string, StoredAlarmSound>; playFails?: b
 			chimes.push(chime);
 			return { setVolume: (value) => void (chime.gain = value), stop: () => void (chime.stopped = true) };
 		},
-		onPlaying: (value) => void playing.push(value)
+		onPlaying: (value) => void playing.push(value),
+		hasFocus: () => focus.has,
+		onFocus: (handler) => {
+			focus.listeners.add(handler);
+			return () => void focus.listeners.delete(handler);
+		}
 	});
-	return { player, kept, audios, chimes, playing, isPlaying: () => playing.at(-1) ?? false };
+	const gainFocus = () => {
+		focus.has = true;
+		for (const handler of [...focus.listeners]) handler();
+	};
+	return { player, kept, audios, chimes, playing, focus, gainFocus, isPlaying: () => playing.at(-1) ?? false };
 }
 
 // The player reads only a file's name and size and hands the rest to the store, so a test's file needs no bytes.
@@ -264,7 +276,7 @@ describe('playing the alarm', () => {
 			store: { load: () => new Promise((resolve) => (release = resolve)), save: async () => {}, remove: async () => {} },
 			createAudio: (sound) => {
 				created.push(sound);
-				return { volume: 1, currentTime: 0, onended: null, play: async () => {}, pause: () => {}, dispose: () => {} };
+				return { volume: 1, currentTime: 0, loop: false, onended: null, play: async () => {}, pause: () => {}, dispose: () => {} };
 			},
 			playChime: (gain) => {
 				chimes.push(gain);
@@ -294,5 +306,102 @@ describe('playing the alarm', () => {
 		const idle = setup();
 		idle.player.setVolume(10);
 		expect(idle.chimes).toHaveLength(0);
+	});
+});
+
+// The original's Repeat Alarm (playNotificationAlarm({ repeat: true }) and its notificationsAlarm
+// tests): the server sends repeat only when the account turned it on; the page repeats only while
+// its tab is not focused, as the original does while its window is not.
+describe('upstream #1979 repeating the alarm until the tab is focused', () => {
+	beforeEach(() => void vi.useFakeTimers());
+	afterEach(() => void vi.useRealTimers());
+
+	it('upstream #1979 replays the chime a second after it ends while unfocused, and stops on focus', async () => {
+		const { player, chimes, focus, gainFocus, isPlaying } = setup({ focused: false });
+		await player.play(ME, 100, false, true);
+		chimes[0].end();
+		// Between two chimes it is still sounding, so the page keeps its Stop button.
+		expect(isPlaying()).toBe(true);
+		vi.advanceTimersByTime(999);
+		expect(chimes).toHaveLength(1);
+		vi.advanceTimersByTime(1);
+		expect(chimes).toHaveLength(2);
+		expect(isPlaying()).toBe(true);
+
+		gainFocus();
+		expect(isPlaying()).toBe(false);
+		expect(chimes[1].stopped).toBe(true);
+		expect(focus.listeners.size).toBe(0);
+		chimes[1].end();
+		vi.advanceTimersByTime(5000);
+		expect(chimes).toHaveLength(2);
+	});
+
+	it('upstream #1979 loops the chosen file while unfocused, and the loop ends on focus', async () => {
+		const { player, audios, gainFocus, isPlaying } = setup({ kept: { [ME]: ding }, focused: false });
+		await player.play(ME, 100, true, true);
+		expect(audios[0]).toMatchObject({ loop: true, playing: true });
+		gainFocus();
+		expect(audios[0]).toMatchObject({ playing: false, disposed: true });
+		expect(isPlaying()).toBe(false);
+	});
+
+	it('upstream #1979 stops at the one minute cap', async () => {
+		const { player, chimes, focus, isPlaying } = setup({ focused: false });
+		await player.play(ME, 100, false, true);
+		for (let elapsed = 0; elapsed < ALARM_REPEAT_MAX_MS; elapsed += 1000) {
+			chimes.at(-1)!.end();
+			vi.advanceTimersByTime(1000);
+		}
+		expect(isPlaying()).toBe(false);
+		expect(focus.listeners.size).toBe(0);
+		const played = chimes.length;
+		chimes.at(-1)!.end();
+		vi.advanceTimersByTime(5000);
+		expect(chimes).toHaveLength(played);
+	});
+
+	it('upstream #1979 plays once when the tab is focused, or when repeat is not asked for (the preview)', async () => {
+		const focused = setup({ kept: { [ME]: ding } });
+		await focused.player.play(ME, 100, false, true);
+		focused.chimes[0].end();
+		vi.advanceTimersByTime(5000);
+		expect(focused.chimes).toHaveLength(1);
+		expect(focused.isPlaying()).toBe(false);
+		await focused.player.play(ME, 100, true, true);
+		expect(focused.audios[0].loop).toBe(false);
+
+		const preview = setup({ focused: false });
+		await preview.player.play(ME, 100, false);
+		preview.chimes[0].end();
+		vi.advanceTimersByTime(5000);
+		expect(preview.chimes).toHaveLength(1);
+		expect(preview.focus.listeners.size).toBe(0);
+	});
+
+	it('upstream #1979 a stop between two chimes cancels the replay, and a later alarm is not repeated by the earlier one', async () => {
+		const { player, chimes, isPlaying } = setup({ focused: false });
+		await player.play(ME, 100, false, true);
+		chimes[0].end();
+		player.stop();
+		vi.advanceTimersByTime(5000);
+		expect(chimes).toHaveLength(1);
+		expect(isPlaying()).toBe(false);
+
+		await player.play(ME, 100, false, true);
+		chimes[1].end();
+		await player.play(ME, 100, false, false);
+		vi.advanceTimersByTime(5000);
+		// The pending replay of the first belongs to an alarm that was replaced.
+		expect(chimes).toHaveLength(3);
+	});
+
+	it('upstream #1979 a repeat takes the volume the slider moved to', async () => {
+		const { player, chimes } = setup({ focused: false });
+		await player.play(ME, 100, false, true);
+		player.setVolume(30);
+		chimes[0].end();
+		vi.advanceTimersByTime(1000);
+		expect(chimes[1].gain).toBe(0.3);
 	});
 });

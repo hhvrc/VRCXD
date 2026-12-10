@@ -1066,6 +1066,9 @@ message BrowserNotification {
     // With chime: the name of the sound the account chose, which the page plays when its browser
     // keeps a file for it. Empty, or no such file: the default chime.
     string alarm_sound = 10;
+    // With chime: the account's Repeat Alarm is on, so a page that is not focused plays the alarm
+    // again until it is, for at most a minute (the original's playNotificationAlarm({ repeat: true })).
+    bool alarm_repeat = 11;
 }
 
 // The PC's Photon lobby changed: pages showing it fetch it again. Notys carries what the original

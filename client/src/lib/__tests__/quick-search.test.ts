@@ -116,3 +116,38 @@ describe('quick search matching', () => {
 		expect(search('Alice').friends).toEqual([]);
 	});
 });
+
+// Upstream 340e2176: the original's quick search history, in memory only.
+describe('quick search history', () => {
+	beforeEach(() => quickSearch.clear());
+
+	test('newest first, one entry per id, the image kept or empty', () => {
+		quickSearch.addToHistory({ id: 'usr_a', type: 'friend', name: 'Alice', imageUrl: 'https://img/a' });
+		quickSearch.addToHistory({ id: 'wrld_1', type: 'world', name: 'World', imageUrl: null });
+		quickSearch.addToHistory({ id: 'usr_a', type: 'friend', name: 'Alice', imageUrl: 'https://img/a' });
+		expect(quickSearch.history).toEqual([
+			{ id: 'usr_a', type: 'friend', name: 'Alice', imageUrl: 'https://img/a' },
+			{ id: 'wrld_1', type: 'world', name: 'World', imageUrl: '' }
+		]);
+	});
+
+	test('keeps the ten most recent', () => {
+		for (let i = 0; i < 12; i++) quickSearch.addToHistory({ id: `avtr_${i}`, type: 'avatar', name: `A${i}` });
+		expect(quickSearch.history.map((h) => h.id)).toEqual(Array.from({ length: 10 }, (_, i) => `avtr_${11 - i}`));
+	});
+
+	test('one entry can be removed, or all cleared', () => {
+		quickSearch.addToHistory({ id: 'grp_1', type: 'group', name: 'G1' });
+		quickSearch.addToHistory({ id: 'grp_2', type: 'group', name: 'G2' });
+		quickSearch.removeFromHistory('grp_1');
+		expect(quickSearch.history.map((h) => h.id)).toEqual(['grp_2']);
+		quickSearch.clearHistory();
+		expect(quickSearch.history).toEqual([]);
+	});
+
+	test('another account starts with no history', () => {
+		quickSearch.addToHistory({ id: 'usr_a', type: 'friend', name: 'Alice' });
+		quickSearch.clear();
+		expect(quickSearch.history).toEqual([]);
+	});
+});

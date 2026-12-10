@@ -69,6 +69,40 @@ public sealed class RedeemRewardBody
     [Required] public required string Code { get; set; }
 }
 
+public sealed class ArchiveInventoryItemBody
+{
+    public bool Archived { get; set; }
+}
+
+/// <summary>
+/// An emoji or sticker from the account's inventory, as the original's toInventoryImageEntry shapes
+/// it: the inventory item's id (what VRChat's emoji and sticker slots hold), the file id its image
+/// lives in (what a boop sends and what deleting removes), and the flipbook settings.
+/// </summary>
+public sealed record InventoryImage(
+    string Id,
+    string? FileId,
+    string? Name,
+    string ImageUrl,
+    int? Frames,
+    int? FramesOverTime,
+    string? LoopStyle,
+    string? AnimationStyle,
+    bool IsUgc,
+    [property: System.Text.Json.Serialization.JsonPropertyName("created_at")] DateTimeOffset? CreatedAt)
+{
+    public static InventoryImage From(InventoryItem item)
+    {
+        var metadata = item.Metadata is { ValueKind: JsonValueKind.Object } m ? m : default;
+        string? Text(string name) => metadata.ValueKind == JsonValueKind.Object ? metadata.StringOrNull(name) : null;
+        int? Number(string name) => metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : null;
+        var imageUrl = Text("imageUrl") ?? item.ImageUrl ?? "";
+        return new InventoryImage(item.Id, Text("fileId") ?? VrchatFileUrl.FileId(imageUrl), item.Name, imageUrl,
+            Number("frames"), Number("framesOverTime"), Text("loopStyle"), Text("animationStyle"),
+            item.Flags?.Contains("ugc") ?? false, item.CreatedAt);
+    }
+}
+
 // The original's Inventory page. Everything but print favorites is live VRChat data.
 public sealed record EmojiFileResponse(int? Frames, int? FramesOverTime, string? LoopStyle);
 
@@ -76,8 +110,13 @@ public sealed record EmojiFileResponse(int? Frames, int? FramesOverTime, string?
 public sealed record CosmeticAsset(string Type, string Url, int? TotalDurationMs);
 
 /// <summary>A cosmetic template from VRChat's index, as the original's IconFrame and ProfileEffect use it.</summary>
-/// <remarks>A nameplate effect also has the two hex colours (no #) of the gradient behind it.</remarks>
-public sealed record CosmeticResponse(string Id, string? Name, IReadOnlyList<CosmeticAsset> Assets, string? GradientStart, string? GradientEnd);
+/// <remarks>
+/// A nameplate effect also has the two hex colours (no #) of the gradient behind it. The product and
+/// listings that sell it are what the original's useStoreShelves.getListingCosmetics matches a store
+/// listing to, for the listing's hover preview (upstream 71e5dce7).
+/// </remarks>
+public sealed record CosmeticResponse(string Id, string? Name, IReadOnlyList<CosmeticAsset> Assets, string? GradientStart, string? GradientEnd,
+    string ItemType, string? ProductId, IReadOnlyList<string> PublishedListings);
 
 public sealed partial class AccountToolsController
 {
@@ -158,10 +197,10 @@ public sealed partial class AccountToolsController
     {
         // The catalogue changes with VRChat releases, not by the minute.
         Response.Headers.CacheControl = "private, max-age=3600";
-        return await ReadLiveAsync(accountId, async client => ReadCosmetics(await client.GetCosmeticsIndexAsync(kind, cancellationToken)));
+        return await ReadLiveAsync(accountId, async client => ReadCosmetics(await client.GetCosmeticsIndexAsync(kind, cancellationToken), kind));
     }
 
-    private static List<CosmeticResponse> ReadCosmetics(JsonElement index)
+    private static List<CosmeticResponse> ReadCosmetics(JsonElement index, string kind)
     {
         var found = new List<CosmeticResponse>();
         if (index.ValueKind != JsonValueKind.Array) return found;
@@ -179,8 +218,20 @@ public sealed partial class AccountToolsController
                     assets.Add(new CosmeticAsset(type, url, duration));
                 }
             }
+            var listings = new List<string>();
+            if (item.TryGetArray("publishedListings", out var published))
+            {
+                // Ids, or listings that carry theirs.
+                foreach (var listing in published.EnumerateArray())
+                {
+                    var listingId = listing.ValueKind == JsonValueKind.String ? listing.GetString()
+                        : listing.ValueKind == JsonValueKind.Object ? listing.StringOrNull("listingId") ?? listing.StringOrNull("id") : null;
+                    if (!string.IsNullOrEmpty(listingId)) listings.Add(listingId);
+                }
+            }
             found.Add(new CosmeticResponse(id, item.StringOrNull("name"), assets,
-                hasMetadata ? metadata.StringOrNull("gradientStart") : null, hasMetadata ? metadata.StringOrNull("gradientEnd") : null));
+                hasMetadata ? metadata.StringOrNull("gradientStart") : null, hasMetadata ? metadata.StringOrNull("gradientEnd") : null,
+                item.StringOrNull("itemType") ?? kind, item.StringOrNull("productId"), listings));
         }
         return found;
     }
@@ -306,15 +357,58 @@ public sealed partial class AccountToolsController
         return NoContent();
     }
 
-    /// <summary>The account's inventory, newest first, followed by VRChat's global items.</summary>
+    /// <summary>
+    /// The account's inventory, newest first, followed by VRChat's global items. With a type or
+    /// archived, the Inventory tab's filtered list: only that type, and only the archived items (with
+    /// no global ones) or only the others.
+    /// </summary>
+    /// <param name="accountId">The account.</param>
+    /// <param name="type">One itemType (bundle, emoji, iconFrame, ...); every type when left out.</param>
+    /// <param name="archived">The archived items rather than the others.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
     /// <response code="200">The items</response>
     /// <response code="409">No live session</response>
     [HttpGet("{accountId}/inventory")]
     [ProducesResponseType<IEnumerable<InventoryItem>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> ListInventory([FromRoute] string accountId, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => client.GetAllInventoryAsync(cancellationToken));
+    public Task<IActionResult> ListInventory([FromRoute] string accountId, [FromQuery] string? type, [FromQuery] bool? archived, CancellationToken cancellationToken) =>
+        type is null && archived is null
+            ? ReadLiveAsync(accountId, client => client.GetAllInventoryAsync(cancellationToken))
+            : ReadLiveAsync(accountId, client => client.GetInventoryTabAsync(type, archived ?? false, cancellationToken));
+
+    /// <summary>
+    /// The account's emojis or stickers from its inventory, its own and VRChat's, newest first: the
+    /// original's emoji and sticker tables since upstream 71e5dce7.
+    /// </summary>
+    /// <response code="200">The emojis or stickers</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/gallery/items/{kind:regex(^(emoji|sticker)$)}")]
+    [ProducesResponseType<IEnumerable<InventoryImage>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> ListInventoryImages([FromRoute] string accountId, [FromRoute] string kind, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, async client => (await client.GetInventoryOfTypeAsync(kind, cancellationToken)).Select(InventoryImage.From).ToList());
+
+    /// <summary>Marks an item seen, so it is no longer New: the original's markInventoryItemSeen.</summary>
+    /// <response code="204">Marked</response>
+    /// <response code="409">No live session</response>
+    [HttpPut("{accountId}/inventory/{inventoryId}/seen")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> MarkInventoryItemSeen([FromRoute] string accountId, [FromRoute] string inventoryId, CancellationToken cancellationToken) =>
+        RunAsync(accountId, client => client.UpdateInventoryItemAsync(inventoryId, new Dictionary<string, bool> { ["isSeen"] = true }, cancellationToken));
+
+    /// <summary>Archives an item or brings it back: the original's archiveItem and unArchiveItem.</summary>
+    /// <response code="204">Changed</response>
+    /// <response code="409">No live session</response>
+    [HttpPut("{accountId}/inventory/{inventoryId}/archived")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> ArchiveInventoryItem([FromRoute] string accountId, [FromRoute] string inventoryId, [FromBody] ArchiveInventoryItemBody body, CancellationToken cancellationToken) =>
+        RunAsync(accountId, client => client.UpdateInventoryItemAsync(inventoryId, new Dictionary<string, bool> { ["isArchived"] = body.Archived }, cancellationToken));
 
     /// <summary>Opens a bundle.</summary>
     /// <response code="204">Opened</response>

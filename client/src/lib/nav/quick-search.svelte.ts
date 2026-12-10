@@ -19,6 +19,10 @@ export type Results = {
 };
 
 const LIMIT = 10;
+// The original's HISTORY_LIMIT. Its history lives in memory only, as it does here.
+const HISTORY_LIMIT = 10;
+export type HistoryKind = 'friend' | 'avatar' | 'world' | 'group';
+export type HistoryEntry = { id: string; type: HistoryKind; name: string; imageUrl: string };
 const EMPTY: Results = { friends: [], ownAvatars: [], favAvatars: [], ownWorlds: [], favWorlds: [], ownGroups: [], joinedGroups: [] };
 
 function localeIncludes(text: string, search: string, comparer: Intl.Collator): boolean {
@@ -69,15 +73,35 @@ class QuickSearch {
 		};
 	}
 
+	history: HistoryEntry[] = $state.raw([]);
+
+	/** The original's `addToHistory`: newest first, one entry per id, at most ten. */
+	addToHistory(item: { id: string; type: HistoryKind; name: string; imageUrl?: string | null }) {
+		const entry: HistoryEntry = { id: item.id, type: item.type, name: item.name, imageUrl: item.imageUrl || '' };
+		this.history = [entry, ...this.history.filter((h) => h.id !== item.id)].slice(0, HISTORY_LIMIT);
+	}
+
+	removeFromHistory(id: string) {
+		this.history = this.history.filter((h) => h.id !== id);
+	}
+
+	clearHistory() {
+		this.history = [];
+	}
+
 	show() {
 		this.open = true;
 		this.load();
 	}
 
-	/** Another account's index is no use: forget it, as the original's worker restarts. */
+	/**
+	 * Another account's index is no use: forget it, as the original's worker restarts. Its history
+	 * goes too, since what one account opened is not the next account's to see.
+	 */
 	clear() {
 		this.#index = null;
 		this.query = '';
+		this.history = [];
 	}
 
 	results: Results = $derived.by(() => {

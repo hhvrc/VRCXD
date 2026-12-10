@@ -51,6 +51,11 @@ public sealed record NotificationSettings
     /// </summary>
     public string NotificationAlarmSound { get; init; } = "";
     /// <summary>
+    /// The original's Repeat Alarm (notificationAlarmRepeat): an open page that is not focused keeps
+    /// playing the alarm until it is, for at most a minute. Off by default, as the original's.
+    /// </summary>
+    public bool NotificationAlarmRepeat { get; init; }
+    /// <summary>
     /// The switch the alarm column replaced, read only from settings stored (or kept by a browser)
     /// before it: true becomes group.queueReady = On in the alarm column, as the original's
     /// initSharedFeedFilters does with VRCX_queueReadyAlarm. Never stored again.

@@ -93,6 +93,8 @@ public static class NotificationKinds
         new("Offline", Vf, NotificationSource.Feed, Vip, Friends),
         new("GPS", Vf, NotificationSource.Feed, Off, Friends),
         new("Status", Vf, NotificationSource.Feed, Off, Friends),
+        // A friend's bio changed (upstream 8be7d6ce): Off in every column, the wrist's too.
+        new("Bio", Vf, NotificationSource.Feed, Off, Off),
         new("invite", Vf, NotificationSource.Notification, Friends, Friends),
         new("requestInvite", Vf, NotificationSource.Notification, Friends, Friends),
         new("inviteResponse", Vf, NotificationSource.Notification, Friends, Friends),

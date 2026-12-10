@@ -25,9 +25,9 @@
       "client": [{ "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "bind:value={D.rules}" }]
     },
     {
-      "name": "group links", "kind": "count", "max": 3, "source": "VRChat; the original's GroupEditDialog",
-      "server": ["VRCX.API.Controller.Groups.UpdateGroupBody.Links"],
-      "client": [{ "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "D.links.length >= 3" }]
+      "name": "group links", "kind": "count", "max": 3, "source": "VRChat's config constants.GROUPS.MAX_LINKS; this is the default the original falls back to when the config has none (upstream 0eff8ee2). Edit Group and PUT groups/{id} read the config's",
+      "server": ["VRCX.API.Controller.Groups.GroupLimits.DefaultMaxLinks"],
+      "client": [{ "module": "src/lib/groups/group-limits.ts", "export": "DEFAULT_MAX_LINKS" }]
     },
     {
       "name": "group link", "kind": "length", "max": 1000, "source": "VRChat; the original's GroupEditDialog",
@@ -35,12 +35,14 @@
       "client": [{ "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "bind:value={D.links[index]}" }]
     },
     {
-      "name": "group languages", "kind": "count", "max": 3, "source": "VRChat; the original's GroupEditDialog",
-      "server": ["VRCX.API.Controller.Groups.UpdateGroupBody.Languages"],
-      "client": [
-        { "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "languages: D.languages.slice(0, 3)" },
-        { "file": "src/lib/components/group/group-edit-dialog.svelte", "near": "(D.languages = values.slice(0, 3))" }
-      ]
+      "name": "group languages", "kind": "count", "max": 3, "source": "VRChat's config constants.GROUPS.MAX_LANGUAGES; this is the default the original falls back to when the config has none (upstream 0eff8ee2). Edit Group and PUT groups/{id} read the config's",
+      "server": ["VRCX.API.Controller.Groups.GroupLimits.DefaultMaxLanguages"],
+      "client": [{ "module": "src/lib/groups/group-limits.ts", "export": "DEFAULT_MAX_LANGUAGES" }]
+    },
+    {
+      "name": "group roles", "kind": "count", "max": 50, "source": "VRChat's config constants.GROUPS.MAX_ROLES; this is the default the original falls back to when the config has none (upstream 0eff8ee2). The Roles dialog reads the config's",
+      "server": ["VRCX.API.Controller.Groups.GroupLimits.DefaultMaxRoles"],
+      "client": [{ "module": "src/lib/groups/group-limits.ts", "export": "DEFAULT_MAX_ROLES" }]
     },
     {
       "name": "group event title", "kind": "length", "min": 1, "max": 64, "source": "VRChat; the original's GroupEventEditDialog",
@@ -152,7 +154,7 @@
     {
       "name": "print note", "kind": "length", "max": 32, "source": "VRChat's prints",
       "server": [],
-      "client": [{ "file": "src/routes/tools/gallery/+page.svelte", "near": "bind:value={printNote}" }]
+      "client": [{ "file": "src/lib/components/tools/gallery-upload-dialog.svelte", "near": "bind:value={note}" }]
     },
     {
       "name": "instance display name", "kind": "length", "max": 128, "source": "VRChat; the original's NewInstanceDialog",
@@ -243,6 +245,11 @@
       "name": "status rule choices in a condition", "kind": "count", "max": 50, "source": "the port's",
       "server": ["VRCX.Common.Features.StatusAutomation.StatusAutomationStore.MaxPicked"],
       "client": []
+    },
+    {
+      "name": "users excluded from the feed", "kind": "count", "max": 500, "source": "the port's; the original's Feed exclude filter has no cap, here the list travels in GET feed's query string",
+      "server": ["VRCX.Common.Features.Feed.FeedService.MaxExcludedUsers"],
+      "client": [{ "module": "src/lib/activity/feed-filters.ts", "export": "MAX_FEED_EXCLUDED_USERS" }]
     }
   ]
 }

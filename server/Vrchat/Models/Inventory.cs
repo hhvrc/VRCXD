@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace VRCX.Vrchat.Models;
@@ -61,6 +62,18 @@ public sealed class InventoryItem
     /// <summary>What a profile stores to wear the item: nameplate effects, profile effects and icon frames.</summary>
     public string? TemplateId { get; set; }
     [JsonPropertyName("created_at")] public DateTimeOffset? CreatedAt { get; set; }
+    /// <summary>VRChat's own flags: "ugc" marks what the user made (their emojis and stickers).</summary>
+    public List<string>? Flags { get; set; }
+    /// <summary>Whether the item has been looked at; the Inventory tab marks unseen ones New.</summary>
+    public bool? IsSeen { get; set; }
+    public bool? IsArchived { get; set; }
+    /// <summary>
+    /// The item's type-specific data, passed on as VRChat sends it: a cosmetic's assets and
+    /// gradient, an emoji's flipbook settings and file id, a bundle's inventoryItemsToInstantiate.
+    /// </summary>
+    public JsonElement? Metadata { get; set; }
+    /// <summary>One of VRChat's global items (inventory/global), which can be neither seen nor archived.</summary>
+    public bool IsGlobal { get; set; }
 }
 
 public sealed class InventoryPage

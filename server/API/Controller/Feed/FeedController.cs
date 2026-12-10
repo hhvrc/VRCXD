@@ -37,6 +37,7 @@ public sealed class FeedController(IFeedService feed, AvatarFeedCleanup cleanup)
     /// <param name="from"></param>
     /// <param name="to"></param>
     /// <param name="limit">Rows to return (default 500, max 100000)</param>
+    /// <param name="exclude">Comma-separated usr_ ids whose rows are left out (at most 500 are read)</param>
     /// <param name="cancellationToken"></param>
     /// <response code="200">The feed rows</response>
     /// <response code="404">No such account</response>
@@ -53,11 +54,13 @@ public sealed class FeedController(IFeedService feed, AvatarFeedCleanup cleanup)
         [FromQuery] DateTimeOffset? from,
         [FromQuery] DateTimeOffset? to,
         [FromQuery] int limit,
+        [FromQuery] string? exclude,
         CancellationToken cancellationToken)
     {
         return Ok(await feed.QueryAsync(accountId, new FeedQuery
         {
             Types = FeedService.ParseTypes(types), Search = search ?? "", Vip = vip, From = from, To = to, Limit = limit <= 0 ? 500 : limit,
+            ExcludeUserIds = FeedService.ParseUserIds(exclude),
         }, cancellationToken));
     }
 

@@ -3,21 +3,24 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import DataTableEmpty from '#lib/components/common/data-table-empty.svelte';
 	import ExploreEvents from '#lib/components/explore/explore-events.svelte';
 	import ExploreInstanceCard from '#lib/components/explore/explore-instance-card.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+	import { horizontalScroll, pageStep, type ScrollEdges } from '#lib/helpers/horizontal-scroll.js';
 	import { friendNamesByLocation, shelfTitle, type ExploreEvent, type ExploreInstance } from '#lib/instances/explore-instances.js';
 	import { exploreInstances as explore } from '#lib/instances/explore-instances.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 
 	// The original's ExploreInstances view (upstream 0ab47294): VRChat's discover shelves. A shelf
-	// of instances is a tab; a shelf of events is a button beside the tabs. What they hold is read
+	// of instances is a pill in one row that scrolls sideways (upstream 355fd3c2); a shelf of events
+	// is a button beside the row. What they hold is read
 	// from VRChat when asked for (opening a shelf, Refresh, Load more) and is not live. Which friends
 	// are in a listed instance comes from the friend list the sidebar keeps (sidebarData).
 	const friendNames = $derived(friendNamesByLocation(sidebarData.friends));
@@ -28,6 +31,21 @@
 	// read itself changes must not start it again.
 	$effect(() => {
 		if (vrchatAuth.ownerUserId) untrack(() => explore.ensureLoaded());
+	});
+
+	let shelfScroller = $state<HTMLDivElement>();
+	let edges = $state<ScrollEdges>({ left: false, right: false });
+	const hasShelfOverflow = $derived(edges.left || edges.right);
+
+	function scrollShelves(direction: 1 | -1) {
+		shelfScroller?.scrollBy({ left: pageStep(shelfScroller.clientWidth, direction), behavior: 'smooth' });
+	}
+
+	// The picked shelf is brought into view, as upstream's scrollActiveShelfIntoView.
+	$effect(() => {
+		void explore.activeShelfId;
+		const row = shelfScroller;
+		queueMicrotask(() => row?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }));
 	});
 </script>
 
@@ -40,20 +58,28 @@
 		<LoginRequired>{m.view_explore_instances_login()}</LoginRequired>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col overflow-hidden">
-			<div class="mb-2 flex min-w-0 shrink-0 items-start gap-2 px-0.5 pt-2">
+			<div class="mb-2 flex min-w-0 shrink-0 items-center gap-2 px-0.5 pt-2">
 				{#if explore.shelves.length}
-					<Tabs.Root value={explore.isEventShelfActive ? '' : explore.activeShelfId} onValueChange={(id) => explore.selectShelf(id)} class="min-w-0 flex-1 gap-0">
-						<Tabs.List class="h-auto max-w-full flex-wrap justify-start">
+					<div class="flex min-w-0 flex-1 items-center gap-1">
+						{#if hasShelfOverflow}
+							<Button variant="ghost" size="icon-sm" class="shrink-0 rounded-full text-muted-foreground disabled:text-muted-foreground/30" aria-label={m.common_tabs_scroll_left()} disabled={!edges.left} onclick={() => scrollShelves(-1)}><ChevronLeft /></Button>
+						{/if}
+						<div bind:this={shelfScroller} use:horizontalScroll={(e) => (edges = e)} role="group" class="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none]">
 							{#each explore.instanceShelves as entry (entry.shelf.id)}
-								<Tabs.Trigger value={entry.shelf.id} class="flex-none">{entry.shelf.data?.title}</Tabs.Trigger>
+								{@const selected = explore.activeShelfId === entry.shelf.id}
+								<Button size="sm" variant={selected ? 'default' : 'outline'} aria-pressed={selected} class={['h-7 shrink-0 rounded-full px-3', selected && 'border border-transparent']} onclick={() => explore.selectShelf(entry.shelf.id)}>{shelfTitle(entry)}</Button>
 							{/each}
-						</Tabs.List>
-					</Tabs.Root>
+						</div>
+						{#if hasShelfOverflow}
+							<Button variant="ghost" size="icon-sm" class="shrink-0 rounded-full text-muted-foreground disabled:text-muted-foreground/30" aria-label={m.common_tabs_scroll_right()} disabled={!edges.right} onclick={() => scrollShelves(1)}><ChevronRight /></Button>
+						{/if}
+					</div>
 				{:else}
 					<span class="ml-2 flex-1 text-lg font-semibold">{m.nav_tooltip_explore_instances()}</span>
 				{/if}
 				{#each explore.eventShelves as entry (entry.shelf.id)}
-					<Button size="sm" variant={explore.activeShelfId === entry.shelf.id ? 'default' : 'outline'} class="shrink-0" onclick={() => explore.selectShelf(entry.shelf.id)}>
+					{@const selected = explore.activeShelfId === entry.shelf.id}
+					<Button size="sm" variant={selected ? 'default' : 'outline'} aria-pressed={selected} class={['h-7 shrink-0 rounded-full px-3', selected && 'border border-transparent']} onclick={() => explore.selectShelf(entry.shelf.id)}>
 						<CalendarClock />
 						{shelfTitle(entry)}
 					</Button>

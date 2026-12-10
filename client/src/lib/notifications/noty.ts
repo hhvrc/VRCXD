@@ -49,6 +49,7 @@ export const NOTY_FILTER_OPTIONS: FilterOption[] = [
 	{ key: 'Offline', get name() { return m.location_offline(); }, options: VF },
 	{ key: 'GPS', get name() { return m.view_feed_filters_GPS(); }, options: VF },
 	{ key: 'Status', get name() { return m.table_import_status(); }, options: VF },
+	{ key: 'Bio', name: 'Bio Change', options: VF },
 	{ key: 'invite', get name() { return m.dialog_launch_invite(); }, options: VF },
 	{ key: 'requestInvite', get name() { return m.dialog_user_actions_request_invite(); }, options: VF },
 	{ key: 'inviteResponse', get name() { return m.view_notification_filters_inviteResponse(); }, options: VF },
@@ -158,6 +159,8 @@ export type NotificationSettings = {
 	notificationAlarmVolume: number;
 	/** The name of the sound chosen for the alarm, empty for the default chime. The file itself is kept in the browser it was chosen in. */
 	notificationAlarmSound: string;
+	/** The original's Repeat Alarm: an alarm repeats until the tab is focused, for at most a minute. */
+	notificationAlarmRepeat: boolean;
 	hidePrivateFromFeed: boolean;
 	wrist: { background: boolean; hideDevices: boolean; minimal: boolean; cpuUsage: boolean; hideUptime: boolean; pcUptime: boolean; hour12: boolean };
 	dnd: { indefinite: boolean; until?: string | null; endOnGameStart: boolean; followStatus: boolean };
@@ -225,6 +228,7 @@ export function browserNotificationSettings(read: <T>(key: string, fallback: T) 
 			overlayDark: now.dark,
 			queueReadyAlarm: flag('VRCX_queueReadyAlarm', false),
 			notificationAlarmVolume: Number(read<unknown>('VRCX_notificationAlarmVolume', 100)) || 0,
+			notificationAlarmRepeat: flag('VRCX_notificationAlarmRepeat', false),
 			hidePrivateFromFeed: flag('VRCX_hidePrivateFromFeed', false),
 			wrist: {
 				background: flag('VRCX_vrBackgroundEnabled', false),
@@ -240,13 +244,13 @@ export function browserNotificationSettings(read: <T>(key: string, fallback: T) 
 }
 
 /** A notification the server tells this page to show (the BrowserNotification live event). */
-export type ShownNotification = { kind: string; title: string; body: string; imageUrl: string; toast: boolean; speech: string; chime: boolean; alarmVolume: number; alarmSound: string };
+export type ShownNotification = { kind: string; title: string; body: string; imageUrl: string; toast: boolean; speech: string; chime: boolean; alarmVolume: number; alarmSound: string; alarmRepeat: boolean };
 
 /**
  * How the page carries out a notification the server sent: the browser's own notification when the
  * user allowed them (it shows over other windows, as the original's desktop toast), else a toast
  * inside the page; the line to speak; and the alarm, as loud as it was sent and with the account's
- * own sound when it names one. It renders what it was sent and decides nothing about whether
+ * own sound when it names one, repeating when the account turned Repeat Alarm on. It renders what it was sent and decides nothing about whether
  * there should be a notification.
  */
 export function presentation(n: ShownNotification, permission: 'default' | 'denied' | 'granted' | 'unsupported') {
@@ -257,6 +261,6 @@ export function presentation(n: ShownNotification, permission: 'default' | 'deni
 		body: n.body,
 		icon: n.imageUrl || undefined,
 		speech: n.speech,
-		alarm: n.chime ? { volume: n.alarmVolume, custom: n.alarmSound !== '' } : null
+		alarm: n.chime ? { volume: n.alarmVolume, custom: n.alarmSound !== '', repeat: n.alarmRepeat } : null
 	};
 }

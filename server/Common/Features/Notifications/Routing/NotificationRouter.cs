@@ -376,6 +376,9 @@ public sealed class NotificationRouter : IDisposable
                             candidates.Add(new(account.Id, about with { Kind = "DisplayName", DisplayName = change.DisplayName, PreviousDisplayName = change.PreviousDisplayName }));
                         if (u.Changed.Contains("status"))
                             candidates.Add(new(account.Id, about with { Kind = "Status", Status = user.Status, StatusDescription = user.StatusDescription ?? "" }));
+                        // A new UserBioChange row: the original's Bio feed entry, which it notifies of since 8be7d6ce.
+                        if (u.Changed.Contains("bio"))
+                            candidates.Add(new(account.Id, about with { Kind = "Bio" }));
                         if (u.Changed.Contains("trust"))
                             candidates.Add(new(account.Id, about with { Kind = "TrustLevel", TrustLevel = user.TrustLevel }));
                     }
@@ -578,6 +581,7 @@ public sealed class NotificationRouter : IDisposable
                         Chime = alarm,
                         AlarmVolume = alarm ? Unsigned.Of(account.Settings.NotificationAlarmVolume) : 0,
                         AlarmSound = alarm ? account.Settings.NotificationAlarmSound : "",
+                        AlarmRepeat = alarm && account.Settings.NotificationAlarmRepeat,
                     },
                 });
                 if (toast) delivered.Add(NotificationChannels.Browser);

@@ -175,3 +175,16 @@ export function pickerItems(mutualMap: MutualMap | null, names: Record<string, s
 	items.sort((a, b) => a.label.localeCompare(b.label));
 	return items;
 }
+
+/**
+ * The original's promptEnableMutualFriendsSharing (upstream 8bccac4e): an account that opted out
+ * of mutual friends sharing is asked to turn it back on instead of being stopped. Whether the
+ * fetch may go ahead: yes when sharing is on, or when the user said yes and it was turned on. A
+ * failure to turn it on is thrown to the caller, which shows it.
+ */
+export async function ensureMutualSharing(optedOut: boolean, ask: () => Promise<boolean>, enable: () => Promise<void>): Promise<boolean> {
+	if (!optedOut) return true;
+	if (!(await ask())) return false;
+	await enable();
+	return true;
+}

@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
-import { canCancelGroupTransfer, mergeGroupMemberSearchResults, splitCalendar, type GroupMember } from '../groups/group-dialog.svelte.js';
+import { applyNameplate, canCancelGroupTransfer, groupEdit, mergeGroupMemberSearchResults, splitCalendar, type GroupMember } from '../groups/group-dialog.svelte.js';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
 const event = (id: string, startsAt: string, endsAt: string, seriesId: string | null = null) => ({ id, startsAt, endsAt, seriesId });
@@ -64,5 +64,23 @@ describe('upstream #1963 cancel group transfer', () => {
 		expect(canCancelGroupTransfer(group({ ownerId: 'usr_owner', transferTargetId: 'usr_me' }), 'usr_me')).toBe(false);
 		expect(canCancelGroupTransfer(undefined, 'usr_me')).toBe(false);
 		expect(canCancelGroupTransfer(group({ transferTargetId: 'usr_target' }), '')).toBe(false);
+	});
+});
+
+// Upstream 8ed59151 and 8895f06b: Edit Group's nameplate banner.
+describe('group nameplate', () => {
+	test('Edit Group opens with the group nameplate, centred when it has none', () => {
+		groupEdit.showEdit({ id: 'grp_1', name: 'G', nameplateUrl: 'https://img/np', nameplateAnchor: 'anchored' });
+		expect([groupEdit.form.nameplateUrl, groupEdit.form.nameplateAnchor]).toEqual(['https://img/np', 'anchored']);
+		groupEdit.showEdit({ id: 'grp_2', name: 'H' });
+		expect([groupEdit.form.nameplateUrl, groupEdit.form.nameplateAnchor]).toEqual(['', 'centered']);
+	});
+
+	test('an upload puts the new picture and the anchor VRChat kept into the form', () => {
+		groupEdit.showEdit({ id: 'grp_1', name: 'G' });
+		applyNameplate(groupEdit.form, { nameplateId: 'file_1', nameplateUrl: 'https://api.vrchat.cloud/api/1/file/file_1/1/file', nameplateAnchor: 'anchored' });
+		expect([groupEdit.form.nameplateUrl, groupEdit.form.nameplateAnchor]).toEqual(['https://api.vrchat.cloud/api/1/file/file_1/1/file', 'anchored']);
+		applyNameplate(groupEdit.form, { nameplateUrl: null });
+		expect([groupEdit.form.nameplateUrl, groupEdit.form.nameplateAnchor]).toEqual(['', 'anchored']);
 	});
 });

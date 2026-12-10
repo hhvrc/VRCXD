@@ -3,9 +3,11 @@
 	import { browser } from '$app/env';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { imageSrc, userHref, worldHref } from '#lib/api/links.js';
+	import ArchiveRestore from '@lucide/svelte/icons/archive-restore';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Check from '@lucide/svelte/icons/check';
 	import Gift from '@lucide/svelte/icons/gift';
+	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Star from '@lucide/svelte/icons/star';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -16,43 +18,71 @@
 	import { page } from '$app/state';
 	import ImageCropDialog from '#lib/components/tools/image-crop-dialog.svelte';
 	import EmojiImage from '#lib/components/tools/emoji-image.svelte';
+	import GalleryUploadDialog from '#lib/components/tools/gallery-upload-dialog.svelte';
+	import ItemSlotsDialog from '#lib/components/tools/item-slots-dialog.svelte';
+	import CosmeticPreviewCard from '#lib/components/cosmetics/cosmetic-preview-card.svelte';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import * as HoverCard from '#lib/components/ui/hover-card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
-	import { EMOJI_STYLE_URL, EMOJI_STYLES, fitImage, fitPrint, imageFileProblem, isImageType } from '#lib/content/image-upload.js';
+	import { fitImage, fitPrint, imageFileProblem, isImageType } from '#lib/content/image-upload.js';
+	import { emojiUploadFields, localAsUtc, printTimestamp, type EmojiOptions, type UploadKind } from '#lib/content/gallery-upload.js';
+	import {
+		canDeleteImage,
+		inventoryTypeOptions,
+		isNewItem,
+		previewCosmetics,
+		shownImages,
+		ugcCount,
+		type InventoryImage,
+		type InventoryItem
+	} from '#lib/content/inventory.js';
+	import { inventorySettings } from '#lib/content/inventory-settings.svelte.js';
+	import { cosmetics } from '#lib/settings/cosmetics.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
-	// The original's Gallery.vue: photos, icons, emojis, stickers, prints and inventory.
+	// The original's Gallery.vue: photos, icons, emojis, stickers, prints and inventory. Since
+	// upstream 71e5dce7 emojis and stickers come from the inventory (the user's and VRChat's), are
+	// uploaded through one dialog with prints, and arranged into VRChat's radial slots; the
+	// Inventory tab filters by type and archived, marks new items and previews cosmetics.
 
 	type UserFile = { id: string; name: string | null; animationStyle: string | null; frames: number | null; framesOverTime: number | null; loopStyle: string | null; url: string | null };
+	type ImageKind = 'emoji' | 'sticker';
 	type Print = { id: string; authorId: string | null; authorName: string | null; note: string | null; worldId: string | null; worldName: string | null; createdAt: string | null; timestamp: string | null; files: { image: string | null } | null };
-	type InventoryItem = { id: string; name: string | null; description: string | null; imageUrl: string | null; itemType: string | null; itemTypeLabel: string | null; created_at: string | null };
 	type GalleryInfo = { limits: { gallery: number; icons: number; emoji: number; stickers: number; prints: number }; isSupporter: boolean; userIcon: string | null; currentAvatarImageUrl: string | null };
-	type FileTab = 'gallery' | 'icon' | 'emoji' | 'sticker';
+	type FileTab = 'gallery' | 'icon';
 
 	const path = ownPath;
 
 	let activeTab = $state((browser && page.url.searchParams.get('tab')) || 'gallery');
 	let info = $state<GalleryInfo | null>(null);
-	let files = $state<Record<FileTab, UserFile[]>>({ gallery: [], icon: [], emoji: [], sticker: [] });
+	let files = $state<Record<FileTab, UserFile[]>>({ gallery: [], icon: [] });
+	let images = $state<Record<ImageKind, InventoryImage[]>>({ emoji: [], sticker: [] });
+	let imagesLoading = $state<Record<ImageKind, boolean>>({ emoji: false, sticker: false });
 	let prints = $state<Print[]>([]);
 	let favoritePrints = $state<string[]>([]);
 	let inventory = $state<InventoryItem[]>([]);
+	let inventoryLoading = $state(false);
 	let inventoryFilter = $state('all');
+	let inventoryArchived = $state(false);
+	// Every type seen in an unfiltered list, so choosing one type keeps the others to choose from.
+	let knownTypes = $state.raw(new Map<string, string>());
+	let inventoryRequest = 0;
 	let message = $state('');
 	let pendingUploads = $state(0);
 
-	let emojiAnimated = $state(false);
-	let emojiStyle = $state('Stop');
-	let emojiFps = $state(15);
-	let emojiFrames = $state(4);
-	let emojiPingPong = $state(false);
 	let printNote = $state('');
 	let printCropBorder = $state(true);
+	let uploadOpen = $state(false);
+	let uploadKind = $state<UploadKind>('emoji');
+	let uploadPicked = $state<File | null>(null);
+	let slotsOpen = $state(false);
+	let slotsKind = $state<ImageKind>('emoji');
 
 	let cropOpen = $state(false);
 	let cropFile = $state<File | null>(null);
@@ -64,8 +94,10 @@
 
 	const isUploading = $derived(pendingUploads > 0);
 	const canUpload = $derived(Boolean(info?.isSupporter) && !isUploading);
-	const inventoryTypes = $derived([...new Set(inventory.map((i) => i.itemTypeLabel ?? ''))].filter(Boolean).sort((a, b) => a.localeCompare(b)));
-	const filteredInventory = $derived(inventoryFilter === 'all' ? inventory : inventory.filter((i) => i.itemTypeLabel === inventoryFilter));
+	const inventoryTypes = $derived(inventoryTypeOptions(inventory, knownTypes));
+	const inventoryFilterLabel = $derived(inventoryFilter === 'all' ? m.dialog_gallery_icons_all_types() : (inventoryTypes.find((t) => t.value === inventoryFilter)?.label ?? inventoryFilter));
+	const shownEmojis = $derived(shownImages(images.emoji, inventorySettings.showVrcEmojis.value));
+	const shownStickers = $derived(shownImages(images.sticker, inventorySettings.showVrcStickers.value));
 
 	const fileId = (value: string | null | undefined) => /file_[0-9A-Za-z-]+/.exec(value ?? '')?.[0] ?? '';
 	const fail = (err: unknown) => (message = ApiError.from(err).message);
@@ -88,10 +120,64 @@
 		}
 	}
 
-	async function refreshInventory() {
-		inventory = [];
+	/** refreshEmojiTable and refreshStickerTable: every one in the inventory, the user's and VRChat's. */
+	async function refreshImages(kind: ImageKind) {
+		imagesLoading[kind] = true;
 		try {
-			inventory = await api.get<InventoryItem[]>(path('/inventory'));
+			images[kind] = await api.get<InventoryImage[]>(path(`/gallery/items/${kind}`));
+		} catch (err) {
+			fail(err);
+		} finally {
+			imagesLoading[kind] = false;
+		}
+	}
+
+	/** refreshInventoryTab: the items of the chosen type, archived or not; a newer request wins. */
+	async function refreshInventory() {
+		const request = ++inventoryRequest;
+		const type = inventoryFilter;
+		inventoryLoading = true;
+		try {
+			const query = new URLSearchParams({ archived: String(inventoryArchived) });
+			if (type !== 'all') query.set('type', type);
+			const items = await api.get<InventoryItem[]>(path(`/inventory?${query}`));
+			if (request !== inventoryRequest) return;
+			inventory = items;
+			if (type === 'all') knownTypes = new Map(inventoryTypeOptions(items, knownTypes).map((o) => [o.value, o.label]));
+		} catch (err) {
+			if (request === inventoryRequest) fail(err);
+		} finally {
+			if (request === inventoryRequest) inventoryLoading = false;
+		}
+	}
+
+	// The original's watch on the tab's filters.
+	let filtersShown = '';
+	$effect(() => {
+		const filters = `${inventoryFilter}:${inventoryArchived}`;
+		if (!vrchatAuth.ownerUserId || filters === filtersShown) return;
+		const first = !filtersShown;
+		filtersShown = filters;
+		if (!first) void refreshInventory();
+	});
+
+	/** markInventoryItemSeen: the first hover over a New item tells VRChat it has been seen. */
+	async function markSeen(item: InventoryItem) {
+		if (!isNewItem(item)) return;
+		item.isSeen = true;
+		try {
+			await api.put(path(`/inventory/${encodeURIComponent(item.id)}/seen`));
+		} catch (err) {
+			item.isSeen = false;
+			fail(err);
+		}
+	}
+
+	async function setArchived(item: InventoryItem, archived: boolean) {
+		try {
+			await api.put(path(`/inventory/${encodeURIComponent(item.id)}/archived`), { archived });
+			inventory = inventory.filter((i) => i.id !== item.id);
+			message = archived ? m.dialog_gallery_icons_archived() : m.dialog_gallery_icons_unarchived();
 		} catch (err) {
 			fail(err);
 		}
@@ -103,7 +189,8 @@
 		onLiveEvent((event) => {
 			if (event.event.case !== 'contentRefresh' || event.event.value.accountId !== vrchatAuth.ownerUserId) return;
 			const { contentType, actionType } = event.event.value;
-			if (contentType === 'icon' || contentType === 'gallery' || contentType === 'emoji') void refreshFiles(contentType);
+			if (contentType === 'icon' || contentType === 'gallery') void refreshFiles(contentType);
+			else if (contentType === 'emoji') void refreshImages('emoji');
 			else if (contentType === 'print' && actionType !== 'created') void refreshPrints();
 			else if (contentType === 'inventory') void refreshInventory();
 		})
@@ -121,8 +208,8 @@
 		}
 		refreshFiles('gallery');
 		refreshFiles('icon');
-		refreshFiles('emoji');
-		refreshFiles('sticker');
+		refreshImages('emoji');
+		refreshImages('sticker');
 		refreshPrints();
 		refreshInventory();
 	});
@@ -142,32 +229,54 @@
 
 	const uploadGallery = (blob: Blob) => uploadFile('gallery', blob, false, 'gallery');
 	const uploadIcon = (blob: Blob) => uploadFile('icon', blob, true, 'icon');
-	const uploadSticker = (blob: Blob) => uploadFile('sticker', blob, true, 'sticker', { maskTag: 'square' });
 
-	function uploadEmoji(blob: Blob) {
-		const extra: Record<string, string | number> = { animationStyle: emojiStyle.toLowerCase(), maskTag: 'square' };
-		if (emojiAnimated) {
-			extra.frames = emojiFrames;
-			extra.framesOverTime = emojiFps;
+	/** The upload dialog's upload: an emoji or sticker then reloads its list, as the original does. */
+	async function uploadFromDialog(blob: Blob, emoji: EmojiOptions): Promise<boolean> {
+		const kind = uploadKind;
+		try {
+			await runUpload(async () => {
+				if (kind === 'print') {
+					const form = new FormData();
+					form.append('image', await fitPrint(blob, printCropBorder), 'image');
+					form.append('note', printNote);
+					form.append('timestamp', printTimestamp(new Date()));
+					const created = await api.upload<Print>(path('/gallery/prints'), form);
+					prints = [created, ...prints];
+					return;
+				}
+				const fields = kind === 'emoji' ? emojiUploadFields(emoji) : { tag: 'sticker', maskTag: 'square' };
+				const { tag, ...extra } = fields;
+				await api.upload<UserFile>(path('/gallery/files'), fileForm(await fitImage(blob, true), String(tag), extra));
+				void refreshImages(kind);
+			});
+			return true;
+		} catch {
+			// runUpload has said why.
+			return false;
 		}
-		if (emojiPingPong) extra.loopStyle = 'pingpong';
-		return uploadFile('emoji', blob, true, emojiAnimated ? 'emojianimated' : 'emoji', extra);
 	}
 
-	async function uploadPrint(blob: Blob, date: Date) {
-		const form = new FormData();
-		form.append('image', await fitPrint(blob, printCropBorder), 'image');
-		form.append('note', printNote);
-		form.append('timestamp', date.toISOString().slice(0, 19));
-		const created = await api.upload<Print>(path('/gallery/prints'), form);
-		prints = [created, ...prints];
+	function openUpload(kind: UploadKind, file: File | null = null) {
+		uploadKind = kind;
+		uploadPicked = file;
+		uploadOpen = true;
 	}
 
-	/** The time on the viewer's clock, written as if it were UTC, which is what VRChat wants for a print. */
-	function localAsUtc(date = new Date()): Date {
-		const shifted = new Date(date);
-		shifted.setMinutes(shifted.getMinutes() - shifted.getTimezoneOffset());
-		return shifted;
+	function openSlots(kind: ImageKind) {
+		slotsKind = kind;
+		slotsOpen = true;
+	}
+
+	/** A picture dropped on the emoji, sticker or print tab opens the upload dialog with it. */
+	function onDropToDialog(e: DragEvent, kind: UploadKind) {
+		e.preventDefault();
+		const file = e.dataTransfer?.files?.[0];
+		if (!file) return;
+		if (!isImageType(file.type)) {
+			message = m.message_file_not_image();
+			return;
+		}
+		openUpload(kind, file);
 	}
 
 	async function runUpload(upload: () => Promise<void>) {
@@ -184,23 +293,7 @@
 		}
 	}
 
-	function parseEmojiFileName(name: string) {
-		for (const value of name.replace(/\.[^/.]+$/, '').split('_')) {
-			if (value.endsWith('animationStyle')) {
-				emojiAnimated = false;
-				const style = value.replace('animationStyle', '').toLowerCase();
-				emojiStyle = Object.keys(EMOJI_STYLES).find((s) => s.toLowerCase() === style) ?? emojiStyle;
-			}
-			if (value.endsWith('frames')) {
-				emojiAnimated = true;
-				emojiFrames = parseInt(value.replace('frames', '')) || emojiFrames;
-			}
-			if (value.endsWith('fps')) emojiFps = parseInt(value.replace('fps', '')) || emojiFps;
-			if (value.endsWith('loopStyle')) emojiPingPong = value.replace('loopStyle', '').toLowerCase() === 'pingpong';
-		}
-	}
-
-	function onFileChosen(e: Event, aspect: number, upload: (blob: Blob) => Promise<void>, before?: (file: File) => void) {
+	function onFileChosen(e: Event, aspect: number, upload: (blob: Blob) => Promise<void>) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		input.value = '';
@@ -210,7 +303,6 @@
 			message = problem;
 			return;
 		}
-		before?.(file);
 		cropFile = file;
 		cropAspect = aspect;
 		cropUpload = upload;
@@ -233,6 +325,16 @@
 		try {
 			await api.delete(path(`/gallery/files/${encodeURIComponent(id)}`));
 			files[tab] = files[tab].filter((f) => f.id !== id);
+		} catch (err) {
+			fail(err);
+		}
+	}
+
+	/** deleteInventoryImage: an emoji or sticker is deleted by the file its image lives in, not its inventory id. */
+	async function deleteImage(kind: ImageKind, fileId: string) {
+		try {
+			await api.delete(path(`/gallery/files/${encodeURIComponent(fileId)}`));
+			images[kind] = images[kind].filter((image) => image.fileId !== fileId);
 		} catch (err) {
 			fail(err);
 		}
@@ -305,7 +407,7 @@
 		}
 	}
 
-	function emojiFileName(emoji: UserFile): string {
+	function emojiFileName(emoji: InventoryImage): string {
 		if (emoji.frames) return `${emoji.name}_${emoji.animationStyle}animationStyle_${emoji.frames}frames_${emoji.framesOverTime}fps_${emoji.loopStyle || 'linear'}loopStyle.png`;
 		return `${emoji.name}_${emoji.animationStyle}animationStyle.png`;
 	}
@@ -330,6 +432,17 @@
 	<span>{label}<span class="ml-[5px] text-xs">{count}{limit === undefined ? '' : `/${limit}`}</span></span>
 {/snippet}
 
+{#snippet imageToolbar(kind: ImageKind, showVrc: { value: boolean }, slotsLabel: string, showLabel: string)}
+	<div class="flex flex-wrap items-center gap-2">
+		<div class="flex">
+			<Button variant="outline" size="sm" class="rounded-r-none" disabled={imagesLoading[kind]} onclick={() => refreshImages(kind)}><RefreshCw class={['size-4', imagesLoading[kind] && 'animate-spin']} />{m.dialog_gallery_icons_refresh()}</Button>
+			<Button variant="outline" size="sm" class="-ml-px rounded-none" disabled={!canUpload} onclick={() => openUpload(kind)}><Upload class="size-4" />{m.dialog_gallery_icons_upload()}</Button>
+			<Button variant="outline" size="sm" class="-ml-px rounded-l-none" onclick={() => openSlots(kind)}><LayoutGrid class="size-4" />{slotsLabel}</Button>
+		</div>
+		<label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" class="accent-primary" bind:checked={showVrc.value} />{showLabel}</label>
+	</div>
+{/snippet}
+
 {#snippet deleteButton(onclick: () => void)}
 	<Button size="icon-sm" variant="ghost" class="rounded-full text-destructive" aria-label={m.dialog_world_actions_delete()} {onclick}><Trash2 class="size-4" /></Button>
 {/snippet}
@@ -337,7 +450,7 @@
 <div class="h-full overflow-y-auto p-4">
 	<div class="ml-2 flex items-center gap-2">
 		<Button variant="ghost" size="sm" class="mr-3" href="/tools"><ArrowLeft class="size-4" />{m.view_tools_header()}</Button>
-		<span class="text-lg font-semibold">{m.dialog_gallery_icons_header()}</span>
+		<span class="text-lg font-semibold">{m.view_tools_pictures_gallery()}</span>
 	</div>
 	{#if message}<p class="mt-2 ml-2 text-xs text-muted-foreground">{message}</p>{/if}
 
@@ -345,8 +458,8 @@
 		<Tabs.List>
 			<Tabs.Trigger value="gallery">{@render tabLabel('Photos', files.gallery.length, info?.limits.gallery)}</Tabs.Trigger>
 			<Tabs.Trigger value="icons">{@render tabLabel('Icons', files.icon.length, info?.limits.icons)}</Tabs.Trigger>
-			<Tabs.Trigger value="emojis">{@render tabLabel('Emojis', files.emoji.length, info?.limits.emoji)}</Tabs.Trigger>
-			<Tabs.Trigger value="stickers">{@render tabLabel('Stickers', files.sticker.length, info?.limits.stickers)}</Tabs.Trigger>
+			<Tabs.Trigger value="emojis">{@render tabLabel('Emojis', ugcCount(images.emoji), info?.limits.emoji)}</Tabs.Trigger>
+			<Tabs.Trigger value="stickers">{@render tabLabel('Stickers', ugcCount(images.sticker), info?.limits.stickers)}</Tabs.Trigger>
 			<Tabs.Trigger value="prints">{@render tabLabel('Prints', prints.length, info?.limits.prints)}</Tabs.Trigger>
 			<Tabs.Trigger value="inventory">{@render tabLabel('Inventory', inventory.length)}</Tabs.Trigger>
 		</Tabs.List>
@@ -389,46 +502,19 @@
 		</Tabs.Content>
 
 		<Tabs.Content value="emojis">
-			<div role="presentation" ondragover={(e) => e.preventDefault()} ondrop={(e) => onDrop(e, uploadEmoji)}>
-				<input id="EmojiUploadButton" type="file" accept="image/*" class="hidden" onchange={(e) => onFileChosen(e, 1, uploadEmoji, (file) => parseEmojiFileName(file.name))} />
-				<div class="flex flex-col gap-2">
-					<div class="flex items-center gap-2">
-						{@render refreshUpload(() => refreshFiles('emoji'), 'EmojiUploadButton')}
-						<Select.Root type="single" bind:value={emojiStyle}>
-							<Select.Trigger size="sm" class="w-60" aria-label={m.dialog_gallery_icons_emoji_animation_styles()}>{emojiStyle}</Select.Trigger>
-							<Select.Content class="max-h-80">
-								{#each Object.entries(EMOJI_STYLES) as [name, fileName] (name)}
-									<Select.Item value={name}>
-										<span class="flex items-center gap-2"><img src={imageSrc(EMOJI_STYLE_URL + fileName)} alt="" loading="lazy" class="size-10 rounded-sm object-cover" />{name}</span>
-									</Select.Item>
-								{/each}
-							</Select.Content>
-						</Select.Root>
-						<label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" class="accent-primary" bind:checked={emojiAnimated} />{m.dialog_gallery_icons_emoji_animation_type()}</label>
-					</div>
-					{#if emojiAnimated}
-						<div class="flex items-center gap-2 text-sm">
-							<Button size="sm" variant="outline" href="https://vrcemoji.com" target="_blank" rel="noopener noreferrer">{m.dialog_gallery_icons_create_animated_emoji()}</Button>
-							<span>{m.dialog_gallery_icons_emoji_animation_fps()}</span>
-							<Input type="number" min="1" max="64" step="1" class="h-8 w-28" bind:value={emojiFps} />
-							<span>{m.dialog_gallery_icons_emoji_animation_frame_count()}</span>
-							<Input type="number" min="2" max="64" step="1" class="h-8 w-28" bind:value={emojiFrames} />
-							<label class="inline-flex items-center gap-2"><input type="checkbox" class="accent-primary" bind:checked={emojiPingPong} />{m.dialog_gallery_icons_emoji_loop_pingpong()}</label>
-						</div>
-						<span class="text-sm text-muted-foreground">{m.dialog_gallery_icons_flipbook_info()}</span>
-					{/if}
-				</div>
-				<div class="mt-3 grid gap-3" style="grid-template-columns: repeat(auto-fill, minmax(160px, 1fr))">
-					{#each files.emoji.filter((f) => f.url) as image (image.id)}
+			<div role="presentation" ondragover={(e) => e.preventDefault()} ondrop={(e) => onDropToDialog(e, 'emoji')}>
+				{@render imageToolbar('emoji', inventorySettings.showVrcEmojis, m.dialog_gallery_icons_emoji_slots_header(), m.dialog_gallery_icons_show_vrc_emojis())}
+				<div class={['mt-3 grid gap-3 transition-opacity', imagesLoading.emoji && 'pointer-events-none opacity-50']} style="grid-template-columns: repeat(auto-fill, minmax(160px, 1fr))">
+					{#each shownEmojis as image (image.id)}
 						<div class="overflow-hidden rounded-md border hover:bg-accent hover:shadow-sm">
-							<ViewableImage src={image.url} fileName={emojiFileName(image)}><EmojiImage url={imageSrc(image.url!)} frames={image.frames} fps={image.framesOverTime} loopStyle={image.loopStyle} /></ViewableImage>
+							<ViewableImage src={image.imageUrl} fileName={emojiFileName(image)}><EmojiImage url={imageSrc(image.imageUrl) ?? image.imageUrl} frames={image.frames} fps={image.framesOverTime} loopStyle={image.loopStyle} /></ViewableImage>
 							<div class="flex flex-wrap items-center gap-1 px-2.5 pt-1.5 text-xs text-muted-foreground">
-								{#if image.loopStyle === 'pingpong'}<RefreshCw class="size-3" />{/if}
+								{#if image.loopStyle === 'pingpong'}<span title={m.dialog_gallery_icons_emoji_loop_pingpong()}><RefreshCw class="size-3" /></span>{/if}
 								<span>{image.animationStyle}</span>
 								{#if image.framesOverTime}<span>{image.framesOverTime}fps</span>{/if}
 								{#if image.frames}<span>{image.frames}frames</span>{/if}
 							</div>
-							<div class="flex gap-1 p-2">{@render deleteButton(() => deleteFile('emoji', image.id))}</div>
+							{#if canDeleteImage(image)}<div class="flex gap-1 p-2">{@render deleteButton(() => deleteImage('emoji', image.fileId!))}</div>{:else}<div class="h-2"></div>{/if}
 						</div>
 					{/each}
 				</div>
@@ -436,14 +522,17 @@
 		</Tabs.Content>
 
 		<Tabs.Content value="stickers">
-			<div role="presentation" ondragover={(e) => e.preventDefault()} ondrop={(e) => onDrop(e, uploadSticker)}>
-				<input id="StickerUploadButton" type="file" accept="image/*" class="hidden" onchange={(e) => onFileChosen(e, 1, uploadSticker)} />
-				{@render refreshUpload(() => refreshFiles('sticker'), 'StickerUploadButton')}
-				<div class="mt-3 grid gap-3" style="grid-template-columns: repeat(auto-fill, minmax(160px, 1fr))">
-					{#each files.sticker.filter((f) => f.url) as image (image.id)}
+			<div role="presentation" ondragover={(e) => e.preventDefault()} ondrop={(e) => onDropToDialog(e, 'sticker')}>
+				{@render imageToolbar('sticker', inventorySettings.showVrcStickers, m.dialog_gallery_icons_sticker_slots_header(), m.dialog_gallery_icons_show_vrc_stickers())}
+				<div class={['mt-3 grid gap-3 transition-opacity', imagesLoading.sticker && 'pointer-events-none opacity-50']} style="grid-template-columns: repeat(auto-fill, minmax(160px, 1fr))">
+					{#each shownStickers as image (image.id)}
 						<div class="overflow-hidden rounded-md border hover:bg-accent hover:shadow-sm">
-							<ViewableImage src={image.url} imageClass="aspect-square w-full rounded-t-md object-cover" />
-							<div class="flex gap-1 p-2">{@render deleteButton(() => deleteFile('sticker', image.id))}</div>
+							{#if image.frames}
+								<ViewableImage src={image.imageUrl}><EmojiImage url={imageSrc(image.imageUrl) ?? image.imageUrl} frames={image.frames} fps={image.framesOverTime} loopStyle={image.loopStyle} /></ViewableImage>
+							{:else}
+								<ViewableImage src={image.imageUrl} imageClass="aspect-square w-full rounded-t-md object-cover" />
+							{/if}
+							{#if canDeleteImage(image)}<div class="flex gap-1 p-2">{@render deleteButton(() => deleteImage('sticker', image.fileId!))}</div>{:else}<div class="h-2"></div>{/if}
 						</div>
 					{/each}
 				</div>
@@ -451,12 +540,10 @@
 		</Tabs.Content>
 
 		<Tabs.Content value="prints">
-			<div role="presentation" ondragover={(e) => e.preventDefault()} ondrop={(e) => onDrop(e, (file) => uploadPrint(file, new Date(file.lastModified)))}>
-				<input id="PrintUploadButton" type="file" accept="image/*" class="hidden" onchange={(e) => onFileChosen(e, 16 / 9, (blob) => uploadPrint(blob, localAsUtc()))} />
-				<div class="flex items-center">
-					{@render refreshUpload(refreshPrints, 'PrintUploadButton')}
-					<Input class="ml-2 h-8 w-75" maxlength={32} placeholder={m.dialog_user_info_note()} bind:value={printNote} />
-					<label class="mx-2 inline-flex items-center gap-2 text-sm"><input type="checkbox" class="accent-primary" bind:checked={printCropBorder} />{m.dialog_gallery_icons_crop_print_border()}</label>
+			<div role="presentation" ondragover={(e) => e.preventDefault()} ondrop={(e) => onDropToDialog(e, 'print')}>
+				<div class="flex">
+					<Button variant="outline" size="sm" class="rounded-r-none" onclick={refreshPrints}><RefreshCw class="size-4" />{m.dialog_gallery_icons_refresh()}</Button>
+					<Button variant="outline" size="sm" class="-ml-px rounded-l-none" disabled={!canUpload} onclick={() => openUpload('print')}><Upload class="size-4" />{m.dialog_gallery_icons_upload()}</Button>
 				</div>
 				<div class="mt-3 grid gap-3" style="grid-template-columns: repeat(auto-fill, minmax(200px, 1fr))">
 					{#each prints as print (print.id)}
@@ -486,38 +573,58 @@
 		<Tabs.Content value="inventory">
 			<div class="flex flex-wrap items-center gap-2">
 				<div class="flex">
-					<Button variant="outline" size="sm" class="rounded-r-none" onclick={refreshInventory}><RefreshCw class="size-4" />{m.dialog_note_export_refresh()}</Button>
+					<Button variant="outline" size="sm" class="rounded-r-none" disabled={inventoryLoading} onclick={refreshInventory}><RefreshCw class={['size-4', inventoryLoading && 'animate-spin']} />{m.dialog_note_export_refresh()}</Button>
 					<Button variant="outline" size="sm" class="-ml-px rounded-l-none" onclick={() => (redeemOpen = true)}><Gift class="size-4" />{m.dialog_gallery_icons_redeem()}</Button>
 				</div>
 				<Select.Root type="single" bind:value={inventoryFilter}>
-					<Select.Trigger size="sm" class="w-44">{inventoryFilter === 'all' ? 'All types' : inventoryFilter}</Select.Trigger>
+					<Select.Trigger size="sm" class="w-44">{inventoryFilterLabel}</Select.Trigger>
 					<Select.Content>
 						<Select.Item value="all">{m.dialog_gallery_icons_all_types()}</Select.Item>
-						{#each inventoryTypes as type (type)}
-							<Select.Item value={type}>{type}</Select.Item>
+						{#each inventoryTypes as type (type.value)}
+							<Select.Item value={type.value}>{type.label}</Select.Item>
 						{/each}
 					</Select.Content>
 				</Select.Root>
+				<label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" class="accent-primary" bind:checked={inventoryArchived} />{m.dialog_gallery_icons_show_archived()}</label>
 			</div>
-			<div class="mt-3 grid gap-3" style="grid-template-columns: repeat(auto-fill, minmax(180px, 1fr))">
-				{#each filteredInventory as item (item.id)}
-					<div class="overflow-hidden rounded-md border pb-4 hover:bg-accent hover:shadow-sm">
-						<ViewableImage src={item.imageUrl} imageClass="aspect-square w-full rounded-t-md object-cover" />
+			<div class={['mt-3 grid gap-3 transition-opacity', inventoryLoading && 'pointer-events-none opacity-50']} style="grid-template-columns: repeat(auto-fill, minmax(180px, 1fr))">
+				{#each inventory as item (item.id)}
+					{@const preview = previewCosmetics(item, (id) => cosmetics.template(id))}
+					<div class="relative overflow-hidden rounded-md border hover:bg-accent hover:shadow-sm" role="listitem" data-testid="inventory-item" onmouseenter={() => markSeen(item)}>
+						{#if isNewItem(item)}<Badge class="absolute top-2 right-2 z-1">{m.dialog_gallery_icons_new_item()}</Badge>{/if}
+						<HoverCard.Root openDelay={300} closeDelay={0}>
+							<HoverCard.Trigger>
+								{#snippet child({ props })}
+									<div {...props}><ViewableImage src={item.imageUrl} imageClass="aspect-square w-full rounded-t-md object-cover" /></div>
+								{/snippet}
+							</HoverCard.Trigger>
+							{#if preview.length}
+								<HoverCard.Content side="right" class="w-auto overflow-hidden rounded-[15px] p-0"><CosmeticPreviewCard items={preview} /></HoverCard.Content>
+							{/if}
+						</HoverCard.Root>
 						<div class="min-w-0 px-2.5 pt-1.5 text-xs text-muted-foreground">
 							<div class="truncate text-sm font-medium text-foreground">{item.name}</div>
 							{#if item.description}<div class="truncate">{item.description}</div>{/if}
 							<div class="truncate font-mono text-2xs">{formatDateFilter(item.created_at, 'long')}</div>
 							<div>{item.itemTypeLabel || item.itemType}</div>
 						</div>
-						{#if item.itemType === 'bundle'}
-							<div class="p-2"><Button size="sm" onclick={() => consumeBundle(item.id)}>{m.dialog_gallery_icons_consume_bundle()}</Button></div>
-						{/if}
+						<div class="flex items-center gap-1 p-2">
+							{#if item.itemType === 'bundle'}<Button size="sm" onclick={() => consumeBundle(item.id)}>{m.dialog_gallery_icons_consume_bundle()}</Button>{/if}
+							{#if item.isArchived}
+								<Button size="icon-sm" variant="ghost" class="ml-auto rounded-full" title={m.dialog_gallery_icons_unarchive()} aria-label={m.dialog_gallery_icons_unarchive()} onclick={() => setArchived(item, false)}><ArchiveRestore class="size-4" /></Button>
+							{:else if !item.isGlobal}
+								<Button size="icon-sm" variant="ghost" class="ml-auto rounded-full text-destructive" title={m.dialog_gallery_icons_archive()} aria-label={m.dialog_gallery_icons_archive()} onclick={() => setArchived(item, true)}><Trash2 class="size-4" /></Button>
+							{/if}
+						</div>
 					</div>
 				{/each}
 			</div>
 		</Tabs.Content>
 	</Tabs.Root>
 </div>
+
+<GalleryUploadDialog bind:open={uploadOpen} kind={uploadKind} bind:file={uploadPicked} bind:note={printNote} bind:cropBorder={printCropBorder} onupload={uploadFromDialog} />
+<ItemSlotsDialog bind:open={slotsOpen} kind={slotsKind} items={images[slotsKind]} onrefresh={() => refreshImages(slotsKind)} />
 
 <ImageCropDialog bind:open={cropOpen} title={m.dialog_gallery_icons_upload()} aspectRatio={cropAspect} file={cropFile} onconfirm={(blob) => runUpload(() => cropUpload(blob))} />
 

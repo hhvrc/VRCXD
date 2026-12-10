@@ -12,6 +12,11 @@ public sealed record Group
     public string? IconId { get; init; }
     public string? BannerUrl { get; init; }
     public string? BannerId { get; init; }
+    /// <summary>The nameplate banner, which Edit Group uploads (upstream 8ed59151).</summary>
+    public string? NameplateId { get; init; }
+    public string? NameplateUrl { get; init; }
+    /// <summary>centered or anchored (to the bottom left).</summary>
+    public string? NameplateAnchor { get; init; }
     public string? OwnerId { get; init; }
     /// <summary>Who the owner has asked to take the group over, while that request is pending.</summary>
     public string? TransferTargetId { get; init; }
@@ -37,6 +42,14 @@ public sealed record Group
     public DateTimeOffset? LastPostCreatedAt { get; init; }
     public DateTimeOffset? CreatedAt { get; init; }
     public DateTimeOffset? UpdatedAt { get; init; }
+}
+
+/// <summary>POST groups/{id}/nameplate/image: the group's nameplate after the upload (VRChat's GroupNameplate).</summary>
+public sealed record GroupNameplate
+{
+    public string? NameplateId { get; init; }
+    public string? NameplateUrl { get; init; }
+    public string? NameplateAnchor { get; init; }
 }
 
 public sealed record GroupRole

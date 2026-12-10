@@ -35,7 +35,7 @@
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
+	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { mergeNotificationLog } from '#lib/notifications/notification-log.js';
@@ -50,32 +50,7 @@
 	// the newest ones, so nothing is read again on an event. Rows older than the topic carries stay
 	// as read.
 
-	const FILTER_TYPES = [
-		'requestInvite',
-		'invite',
-		'requestInviteResponse',
-		'inviteResponse',
-		'friendRequest',
-		'ignoredFriendRequest',
-		'message',
-		'boop',
-		'event.announcement',
-		'groupChange',
-		'group.announcement',
-		'group.informative',
-		'group.invite',
-		'group.joinRequest',
-		'group.transfer',
-		'group.queueReady',
-		'group.event.created',
-		'group.event.starting',
-		'moderation.warning.group',
-		'moderation.report.closed',
-		'moderation.contentrestriction',
-		'instance.closed',
-		'economy.alert',
-		'twitchdrop.fulfilled'
-	].map((value) => ({ value, label: NOTIFICATION_LABELS[value] }));
+	const FILTER_TYPES = NOTIFICATION_FILTER_TYPES.map((value) => ({ value, label: NOTIFICATION_LABELS[value] }));
 	const FILTERS_KEY = 'VRCX_notificationTableFilters';
 
 	/** The table as last read over REST. */

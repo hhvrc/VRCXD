@@ -27,6 +27,35 @@ export type NotificationDetails = {
 	responseMessage?: string;
 };
 
+/** The types the Notifications page's filter offers, in the original's order (Notification.vue). */
+export const NOTIFICATION_FILTER_TYPES = [
+	'requestInvite',
+	'invite',
+	'requestInviteResponse',
+	'inviteResponse',
+	'friendRequest',
+	'ignoredFriendRequest',
+	'message',
+	'boop',
+	'event.announcement',
+	'groupChange',
+	'group.announcement',
+	'group.informative',
+	'group.invite',
+	'group.joinRequest',
+	'group.transfer',
+	'group.queueReady',
+	'group.event.created',
+	'group.event.starting',
+	'moderation.warning.group',
+	'moderation.report.closed',
+	'moderation.contentrestriction',
+	'instance.closed',
+	'economy.alert',
+	'twitchdrop.fulfilled',
+	'hypetrain.reward'
+];
+
 // The original's view.notification.filters names. Each is read when it is shown, so it follows the
 // language.
 export const NOTIFICATION_LABELS: Record<string, string> = {
@@ -58,7 +87,8 @@ export const NOTIFICATION_LABELS: Record<string, string> = {
 	get 'vrcplus.gift'() { return m.view_notification_filters_vrcplus_gift(); },
 	get 'economy.received.gift'() { return m.view_notification_filters_economy_received_gift(); },
 	get 'economy.alert'() { return m.view_notification_filters_economy_alert(); },
-	get 'twitchdrop.fulfilled'() { return m.view_notification_filters_twitchdrop_fulfilled(); }
+	get 'twitchdrop.fulfilled'() { return m.view_notification_filters_twitchdrop_fulfilled(); },
+	get 'hypetrain.reward'() { return m.view_notification_filters_hypetrain_reward(); }
 };
 
 export const notificationLabel = (type: string) => NOTIFICATION_LABELS[type] ?? type;

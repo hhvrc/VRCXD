@@ -28,7 +28,10 @@ const storage = (values: Record<string, unknown>) =>
 describe('the filter table the dialog draws', () => {
 	it("has the original's kinds, each with the scopes its options allow", () => {
 		const scopes = (key: string) => [...WRIST_FILTER_OPTIONS, ...PHOTON_FILTER_OPTIONS].find((o) => o.key === key)?.options;
-		expect(NOTY_FILTER_OPTIONS).toHaveLength(35);
+		expect(NOTY_FILTER_OPTIONS).toHaveLength(36);
+		// Upstream 8be7d6ce: Bio Change, after Status, with Status's scopes.
+		expect(NOTY_FILTER_OPTIONS.findIndex((o) => o.key === 'Bio')).toBe(NOTY_FILTER_OPTIONS.findIndex((o) => o.key === 'Status') + 1);
+		expect(scopes('Bio')).toEqual(['Off', 'VIP', 'Friends']);
 		expect(PHOTON_FILTER_OPTIONS.map((o) => o.key)).toEqual(['PortalSpawn', 'ChatBoxMessage', 'Blocked', 'Unblocked', 'Muted', 'Unmuted']);
 		expect(scopes('OnPlayerJoined')).toEqual(['Off', 'VIP', 'Friends', 'Everyone']);
 		expect(scopes('GPS')).toEqual(['Off', 'VIP', 'Friends']);
@@ -100,7 +103,12 @@ describe('the one-time import of what the browser kept', () => {
 		expect(body.settings).toMatchObject({ desktopToast: 'Never', notificationTts: 'Never', overlayToast: 'Game Running', notificationTimeout: 3000, notificationOpacity: 100, notificationPosition: 'topCenter' });
 		expect(body.settings.wrist.minimal).toBe(true);
 		expect(body.alarm).toBeUndefined();
-		expect(body.settings).toMatchObject({ queueReadyAlarm: false, notificationAlarmVolume: 100 });
+		expect(body.settings).toMatchObject({ queueReadyAlarm: false, notificationAlarmVolume: 100, notificationAlarmRepeat: false });
+	});
+
+	it('upstream #1979 sends the Repeat Alarm switch the browser kept', () => {
+		expect(browserNotificationSettings(storage({ VRCX_notificationAlarmRepeat: true }), { dark: true, hour12: false }).settings.notificationAlarmRepeat).toBe(true);
+		expect(browserNotificationSettings(storage({ VRCX_notificationAlarmRepeat: 'yes' }), { dark: true, hour12: false }).settings.notificationAlarmRepeat).toBe(false);
 	});
 
 	it("sends the old Queue Ready Alarm switch as it was stored, for the server to turn into the alarm's row", () => {
@@ -132,7 +140,7 @@ describe('the one-time import of what the browser kept', () => {
 });
 
 describe('carrying out what the server sends', () => {
-	const sent = (over: Partial<ShownNotification>): ShownNotification => ({ kind: 'Online', title: 'Ann', body: 'has logged in', imageUrl: '', toast: true, speech: '', chime: false, alarmVolume: 0, alarmSound: '', ...over });
+	const sent = (over: Partial<ShownNotification>): ShownNotification => ({ kind: 'Online', title: 'Ann', body: 'has logged in', imageUrl: '', toast: true, speech: '', chime: false, alarmVolume: 0, alarmSound: '', alarmRepeat: false, ...over });
 
 	it("shows a toast as the browser's own notification when allowed, else inside the page", () => {
 		expect(presentation(sent({}), 'granted')).toMatchObject({ native: true, inPage: false, title: 'Ann', body: 'has logged in' });
@@ -149,9 +157,14 @@ describe('carrying out what the server sends', () => {
 	it("plays the alarm as loud as it was sent, with the account's own sound when it names one", () => {
 		expect(presentation(sent({ chime: true, alarmVolume: 35, alarmSound: 'ding.mp3' }), 'granted')).toMatchObject({ native: true, alarm: { volume: 35, custom: true } });
 		// Silent is a volume too: the page does not make it louder.
-		expect(presentation(sent({ chime: true, alarmVolume: 0 }), 'granted').alarm).toEqual({ volume: 0, custom: false });
+		expect(presentation(sent({ chime: true, alarmVolume: 0 }), 'granted').alarm).toEqual({ volume: 0, custom: false, repeat: false });
 		// A volume or a sound with no alarm asked for sounds nothing.
 		expect(presentation(sent({ chime: false, alarmVolume: 80, alarmSound: 'ding.mp3' }), 'granted').alarm).toBeNull();
+	});
+
+	it('upstream #1979 repeats the alarm when the server says the account turned Repeat Alarm on', () => {
+		expect(presentation(sent({ chime: true, alarmVolume: 50, alarmRepeat: true }), 'granted').alarm).toEqual({ volume: 50, custom: false, repeat: true });
+		expect(presentation(sent({ chime: true, alarmVolume: 50 }), 'granted').alarm).toEqual({ volume: 50, custom: false, repeat: false });
 	});
 });
 

@@ -10,11 +10,13 @@ namespace VRCX.API.Services;
 
 /// <summary>
 /// Keeps friends' bios current. VRChat only serves bios from profile/{id}, one user at a time,
-/// and nothing announces a change, so the original refetched a friend's profile once a week
-/// whenever it saw them update; a change found that way is what feeds the Bio feed. Here one
-/// friend every 15 seconds is fetched through their friend's own session, never-fetched first.
-/// Each friend's week is a day longer or shorter, fixed by their id, so a friend list first read
-/// on one day does not come due all on one day a week later and keep the loop busy from then on.
+/// and nothing announces a change, so the original refetches a friend's profile once a day
+/// whenever it sees them update (PROFILE_REFRESH_INTERVAL in its userCoordinator.js, a week until
+/// upstream 71e5dce7); a change found that way is what feeds the Bio feed. Here one friend every
+/// 15 seconds is fetched through their friend's own session, never-fetched first. Each friend's
+/// day is up to three hours longer or shorter, fixed by their id, so a friend list first read at
+/// one moment does not come due all at once a day later and keep the loop busy from then on. The
+/// spread is an eighth of the interval, near the share the day either side of the week had.
 /// Players in the instance the account's game is in come before friends, and sooner: the original
 /// fetched everyone it saw join (getUser and getPublicProfile, upstream db7cb63b), so the Player
 /// List has their rank, status and bio links; here one never-fetched player every 5 seconds, so a
@@ -26,8 +28,8 @@ public sealed class ProfileRefreshService(
     IAccountSyncService sync,
     ILogger<ProfileRefreshService> logger) : BackgroundService
 {
-    public static readonly TimeSpan StaleAfter = TimeSpan.FromDays(7);
-    public static readonly TimeSpan StaleJitter = TimeSpan.FromDays(1);
+    public static readonly TimeSpan StaleAfter = TimeSpan.FromDays(1);
+    public static readonly TimeSpan StaleJitter = TimeSpan.FromHours(3);
     /// <summary>The loop's tick, and how often a player in the account's instance may be fetched.</summary>
     public static readonly TimeSpan PlayerInterval = TimeSpan.FromSeconds(5);
     /// <summary>How often a friend's profile may be fetched, per account.</summary>
@@ -118,7 +120,7 @@ public sealed class ProfileRefreshService(
     {
         var now = DateTimeOffset.UtcNow;
         var skip = Skip(now);
-        // Everyone who could be due (older than the shortest week); then each by their own week.
+        // Everyone who could be due (older than the shortest day); then each by their own day.
         var mayBeStaleBefore = now - (StaleAfter - StaleJitter);
         string? userId;
         await using (var db = await dbFactory.CreateDbContextAsync(ct))

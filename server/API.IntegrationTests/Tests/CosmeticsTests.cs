@@ -46,7 +46,7 @@ public sealed class CosmeticsTests
         await app.LoginAsync();
         app.Vrchat.Json("cosmetics/index/iconFrame", """
             [
-              {"id":"invt_frame","name":"Gold","metadata":{"assets":[
+              {"id":"invt_frame","name":"Gold","itemType":"iconFrame","productId":"prod_gold","publishedListings":["prod_listing","",{"listingId":"prod_obj"}],"metadata":{"assets":[
                 {"type":"base","url":"https://img/base.png"},
                 {"type":"introAnimation","url":"https://img/intro.webp","totalDurationMs":1500},
                 {"type":"mainAnimation","url":"https://img/main.webp"},
@@ -67,6 +67,12 @@ public sealed class CosmeticsTests
         await Assert.That(index[1].GetProperty("assets").GetArrayLength()).IsEqualTo(0);
         await Assert.That(index[1].GetProperty("gradientStart").GetString()).IsEqualTo("ff0000");
         await Assert.That(index[1].GetProperty("gradientEnd").GetString()).IsEqualTo("0000ff");
+        // What a store listing's hover preview is matched by (upstream 71e5dce7); the kind asked
+        // for stands in for a template that names no type.
+        await Assert.That(frame.GetProperty("itemType").GetString()).IsEqualTo("iconFrame");
+        await Assert.That(frame.GetProperty("productId").GetString()).IsEqualTo("prod_gold");
+        await Assert.That(frame.GetProperty("publishedListings").EnumerateArray().Select(l => l.GetString()!)).IsEquivalentTo(new[] { "prod_listing", "prod_obj" });
+        await Assert.That(index[1].GetProperty("itemType").GetString()).IsEqualTo("iconFrame");
     }
 
     [Test]

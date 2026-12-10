@@ -11,6 +11,7 @@
     {"key": "Offline", "scopes": ["Off", "VIP", "Friends"]},
     {"key": "GPS", "scopes": ["Off", "VIP", "Friends"]},
     {"key": "Status", "scopes": ["Off", "VIP", "Friends"]},
+    {"key": "Bio", "scopes": ["Off", "VIP", "Friends"]},
     {"key": "invite", "scopes": ["Off", "VIP", "Friends"]},
     {"key": "requestInvite", "scopes": ["Off", "VIP", "Friends"]},
     {"key": "inviteResponse", "scopes": ["Off", "VIP", "Friends"]},

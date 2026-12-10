@@ -17,6 +17,10 @@
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { onLiveEvent } from '#lib/api/live.svelte.js';
+	import * as HoverCard from '#lib/components/ui/hover-card/index.js';
+	import CosmeticPreviewCard from '#lib/components/cosmetics/cosmetic-preview-card.svelte';
+	import { listingCosmetics } from '#lib/content/inventory.js';
+	import { cosmetics } from '#lib/settings/cosmetics.svelte.js';
 
 	// The original's VRChat Store tool (Tools/VRChatStore.vue with useStoreShelves.js): VRChat's
 	// official store shelves, filtered by the search box, with Buy or Owned on each listing.
@@ -176,19 +180,30 @@
 									{#each shelf.listings as listing (listing.id)}
 										{@const image = listingImageUrl(listing)}
 										{@const days = daysLeft(listing)}
+										{@const sells = listingCosmetics(listing as Listing, cosmetics.all())}
 										<div class="overflow-hidden rounded-lg border p-3">
 											<div class="relative">
 												{#if days !== null}
 													<Badge variant="outline" class="absolute top-2 right-2 border-transparent bg-black/50 text-white/90 backdrop-blur-sm">{m.view_tools_marketplace_days_left({ days })}</Badge>
 												{/if}
 												{#if image}
-													<button type="button" class="block w-full cursor-pointer" aria-label={listing.displayName} onclick={() => imageViewer.show(imageSrc(image))}>
-														<img src={imageSrc(image)} alt={listing.displayName} loading="lazy" class="aspect-square w-full rounded-lg object-cover" />
-													</button>
+													<!-- Upstream 71e5dce7: a hover over a cosmetic's listing previews it on the user's own card. -->
+													<HoverCard.Root openDelay={300} closeDelay={0}>
+														<HoverCard.Trigger>
+															{#snippet child({ props })}
+																<button {...props} type="button" class="block w-full cursor-pointer" aria-label={listing.displayName} onclick={() => imageViewer.show(imageSrc(image))}>
+																	<img src={imageSrc(image)} alt={listing.displayName} loading="lazy" class="aspect-square w-full rounded-lg object-cover" />
+																</button>
+															{/snippet}
+														</HoverCard.Trigger>
+														{#if sells.length}
+															<HoverCard.Content side="right" class="w-auto overflow-hidden rounded-[15px] p-0"><CosmeticPreviewCard items={sells} /></HoverCard.Content>
+														{/if}
+													</HoverCard.Root>
 												{/if}
 											</div>
 											<Tooltip.Root>
-												<Tooltip.Trigger class="mt-2 block w-full truncate text-left text-sm font-medium">{listing.displayName}</Tooltip.Trigger>
+												<Tooltip.Trigger class="mt-2 line-clamp-2 block w-full text-left text-sm font-medium break-words">{listing.displayName}</Tooltip.Trigger>
 												<Tooltip.Content side="top" class="max-w-80">{listing.description}</Tooltip.Content>
 											</Tooltip.Root>
 											<p class="line-clamp-1 text-xs text-muted-foreground">{listing.subtitle}</p>

@@ -947,7 +947,6 @@
 #1306 pr fix path.join failing due to undefined process.env.DOTNET_ROOT
 #1308 issue [Feature Request] Hide username from my own profile
 #1309 issue [Feature Request] Set Discord Presence name for every World
-#1310 issue Feature request self-view group sorting by visibility
 #1311 pr feat: Rewrite png metadata handling, new VRC metadata
 #1312 issue [Bug] Duplicate toggle "OVR Toolkit Wrist Notifications"
 #1313 issue [Bug] Word-breaking Erroneously Splits Words
@@ -1334,8 +1333,5 @@
 #1954 issue [Feature Request] Opt-in queue ready alarm
 #1955 pr Add opt-in queue ready alarm
 #1957 pr Update localization
-#1969 issue [Feature Request] Search and sort in the Groups tab edit mode
 #1975 issue New notification type: hypetrain.reward
-#1976 pr Groups tab: search, sort and Reset Order in edit mode, group by visibility
 #1978 issue [Feature Request] add a tooltip when "Fetch Again" button being disabled in Mutual Friend Network modules
-#1979 pr Repeat notification alarm until VRCX is focused

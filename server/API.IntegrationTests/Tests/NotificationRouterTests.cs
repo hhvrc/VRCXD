@@ -481,6 +481,38 @@ public sealed class NotificationRouterTests
     }
 
     [Test]
+    public async Task A_friends_bio_change_is_announced_once_its_kind_is_on_and_is_off_by_default()
+    {
+        // Upstream 8be7d6ce: the original notifies of a friend's Bio feed entry, Off in every column until picked.
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice", u => u.Bio("old bio"));
+        await LoginAsync(app);
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "first load");
+        await app.Jobs.NotificationsAsync();
+        await SaveAsync(app, s => s["browserToast"] = "Always");
+        await using var live = await app.ConnectLiveAsync();
+
+        alice.Bio("second bio");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "second load");
+        var quiet = await app.Jobs.NotificationsAsync();
+        await Assert.That(quiet.Any(r => r.Kind == "Bio")).IsFalse();
+        await live.AssertNoneAsync<BrowserNotification>();
+
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "Bio", "Friends");
+            s["browserToast"] = "Always";
+        });
+        alice.Bio("third bio");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "third load");
+        var routed = await app.Jobs.NotificationsAsync();
+
+        var shown = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "Bio");
+        await Assert.That((shown.Title, shown.Body, shown.Toast)).IsEqualTo(("Alice", "updated their bio", true));
+        await Assert.That(routed.Single(r => r.Kind == "Bio").Channels).Contains("wrist");
+    }
+
+    [Test]
     public async Task Do_not_disturb_silences_everything_but_the_wrist_and_ends_when_the_game_starts()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -584,6 +616,8 @@ public sealed class NotificationRouterTests
             s["browserToast"] = "Always";
             s["notificationAlarmVolume"] = 40;
             s["notificationAlarmSound"] = "ding.mp3";
+            // Upstream #1979: Repeat Alarm goes to the page with the alarm it plays.
+            s["notificationAlarmRepeat"] = true;
         });
         await using var live = await app.ConnectLiveAsync();
         var callsBefore = app.Vrchat.Calls.Count;
@@ -593,14 +627,14 @@ public sealed class NotificationRouterTests
 
         var sounded = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "group.queueReady");
         await Assert.That((sounded.Chime, sounded.Toast, sounded.Speech)).IsEqualTo((true, false, ""));
-        await Assert.That((sounded.AlarmVolume, sounded.AlarmSound)).IsEqualTo((40u, "ding.mp3"));
+        await Assert.That((sounded.AlarmVolume, sounded.AlarmSound, sounded.AlarmRepeat)).IsEqualTo((40u, "ding.mp3", true));
         await Assert.That(routed.Single().Channels.ToArray()).IsEquivalentTo(new[] { "alarm" });
 
         // A kind the alarm filter leaves Off is toasted without it.
         await app.Pipeline.NotificationAsync(app.Vrchat.Notification("invite", alice, n => n.Message("come over")));
         await app.Jobs.NotificationsAsync();
         var toasted = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "invite");
-        await Assert.That((toasted.Toast, toasted.Chime, toasted.AlarmVolume, toasted.AlarmSound)).IsEqualTo((true, false, 0u, ""));
+        await Assert.That((toasted.Toast, toasted.Chime, toasted.AlarmVolume, toasted.AlarmSound, toasted.AlarmRepeat)).IsEqualTo((true, false, 0u, "", false));
         // The Send Test Notification button does not sound it either, and VRChat was asked nothing.
         await SaveAsync(app, s =>
         {

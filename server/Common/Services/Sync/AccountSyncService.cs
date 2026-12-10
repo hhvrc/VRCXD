@@ -67,6 +67,11 @@ public sealed class AccountSyncService(
     // The same friend is another account's friend too, and that account's pipeline or sync may be
     // writing their presence right now: see PresenceLocks.
     private readonly VRCX.Common.Services.Presence.PresenceLocks _presenceLocks = presenceLocks ?? new();
+    // One profile write per user at a time, as the original's pendingProfileUpdates (upstream
+    // ba3d43fb): the dialog's refresh, the background refresh and every account that has the user
+    // as a friend can fetch profile/{id} together, and two writes side by side would both read the
+    // old bio and both record the change. The same keyed lock as presence's, a set of its own.
+    private readonly VRCX.Common.Services.Presence.PresenceLocks _profileLocks = new();
 
     // One sync per account at a time: a manual sync, the login-triggered one and the Hangfire
     // jobs can overlap, and two of them inserting the same new users race on the primary key.
@@ -522,6 +527,8 @@ public sealed class AccountSyncService(
         // dialog open (updateUserDialogProfile), so the dialog's refresh, which fetched it here, does
         // not ask VRChat for it again.
         readCache?.Keep(VrchatReadCache.Key(accountId, VrchatReadCache.PublicProfile, userId), profile);
+        // Held until the save: the next writer reads the bio this one stored and finds nothing new.
+        using var held = await _profileLocks.AcquireAsync([userId], ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (profile is not null) await store.ApplyProfileAsync(db, userId, profile, DateTimeOffset.UtcNow, ct);
         else if (await db.Users.FindAsync([userId], ct) is { } user) user.ProfileFetchedAt = DateTimeOffset.UtcNow;

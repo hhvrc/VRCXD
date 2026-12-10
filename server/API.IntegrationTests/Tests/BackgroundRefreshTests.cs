@@ -114,7 +114,7 @@ public sealed class BackgroundRefreshTests
     // ---- friends' profiles -----------------------------------------------------
 
     [Test]
-    public async Task A_friends_profile_week_is_fixed_by_their_id_and_spread_over_two_days()
+    public async Task A_friends_profile_day_is_fixed_by_their_id_and_spread_over_six_hours()
     {
         var ids = Enumerable.Range(0, 1000).Select(i => $"usr_{Guid.NewGuid()}").ToArray();
         var ages = ids.Select(ProfileRefreshService.StaleAfterFor).ToArray();
@@ -124,11 +124,13 @@ public sealed class BackgroundRefreshTests
         await Assert.That(ProfileRefreshService.StaleAfterFor("usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469"))
             .IsEqualTo(ProfileRefreshService.StaleAfterFor("usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469"));
 
-        await Assert.That(ages.Min()).IsGreaterThanOrEqualTo(TimeSpan.FromDays(6));
-        await Assert.That(ages.Max()).IsLessThanOrEqualTo(TimeSpan.FromDays(8));
-        // Spread: every quarter-day of the two days gets some of them.
-        var buckets = ages.GroupBy(a => (int)((a - TimeSpan.FromDays(6)).TotalHours / 6)).ToDictionary(g => g.Key, g => g.Count());
-        for (var b = 0; b < 8; b++) await Assert.That(buckets.GetValueOrDefault(b)).IsGreaterThan(50);
+        // Upstream 71e5dce7: the original refreshes a profile once a day (it was a week).
+        await Assert.That(ProfileRefreshService.StaleAfter).IsEqualTo(TimeSpan.FromDays(1));
+        await Assert.That(ages.Min()).IsGreaterThanOrEqualTo(TimeSpan.FromHours(21));
+        await Assert.That(ages.Max()).IsLessThanOrEqualTo(TimeSpan.FromHours(27));
+        // Spread: every hour of the six gets some of them.
+        var buckets = ages.GroupBy(a => (int)(a - TimeSpan.FromHours(21)).TotalHours).ToDictionary(g => g.Key, g => g.Count());
+        for (var b = 0; b < 6; b++) await Assert.That(buckets.GetValueOrDefault(b)).IsGreaterThan(50);
     }
 
     [Test]

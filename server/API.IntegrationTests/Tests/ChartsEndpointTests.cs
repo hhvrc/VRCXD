@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using VRCX.Testing;
 
@@ -46,5 +47,21 @@ public sealed class ChartsEndpointTests
         var activity = await app.GetJsonAsync(app.AccountPath("users/usr_someone/activity?days=30"));
         await Assert.That(activity.GetProperty("events").GetArrayLength()).IsEqualTo(0);
         await Assert.That(activity.GetProperty("selfVisits").GetArrayLength()).IsEqualTo(0);
+    }
+    // Upstream 8bccac4e: the mutual graph asks to turn sharing back on and then fetches. The graph
+    // reads the account's stored opt-out, which only a friend sync used to write, so the fetch
+    // still saw "opted out" right after the user said yes.
+    [Test]
+    public async Task Turning_mutual_sharing_on_in_the_options_reaches_the_graph_at_once()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(configure: me => me.Set("hasSharedConnectionsOptOut", true));
+        await app.LoginAsync();
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("mutuals"))).GetProperty("optedOut").GetBoolean()).IsTrue();
+
+        var saved = await app.Api.PutAsJsonAsync(app.AccountPath("me/options"), new { hasSharedConnectionsOptOut = false });
+
+        await Assert.That(saved.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("mutuals"))).GetProperty("optedOut").GetBoolean()).IsFalse();
     }
 }
