@@ -91,6 +91,19 @@ public sealed class MetricsOptions
 }
 
 /// <summary>
+/// VRCX:Profiling - how the server reports where an API request's time went. On by default: the
+/// server has one owner, and the header names only phases and counts, never what was asked for.
+/// </summary>
+public sealed class ProfilingOptions
+{
+    /// <summary>Send a Server-Timing header (pace, lock, vrchat, db, redis, total) with every API response.</summary>
+    public bool ServerTiming { get; init; } = true;
+
+    /// <summary>Log a warning with the breakdown for requests that took at least this many milliseconds; 0 turns it off.</summary>
+    public int SlowRequestMs { get; init; } = 1000;
+}
+
+/// <summary>
 /// VRCX:Mcp - the Model Context Protocol endpoint at /1/mcp, for AI assistants. Off unless enabled:
 /// it hands the stored friend history to whatever client holds the API token.
 /// </summary>

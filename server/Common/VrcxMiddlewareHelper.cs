@@ -64,6 +64,10 @@ public static class VrcxMiddlewareHelper
 
         app.UseCors();
 
+        // After CORS, so a preflight is not timed; inside the exception handler, so a failed
+        // request still answers with its timings.
+        app.UseMiddleware<VRCX.Common.Profiling.RequestTimingMiddleware>(app.Services.GetService<ProfilingOptions>() ?? new ProfilingOptions());
+
         app.UseWebSockets(new WebSocketOptions
         {
             KeepAliveInterval = TimeSpan.FromMinutes(1)

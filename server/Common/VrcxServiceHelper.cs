@@ -46,6 +46,7 @@ public static class VrcxServiceHelper
         services.AddSingleton<AfterCommit>();
         services.AddSingleton<PresenceFlushInterceptor>();
         services.AddSingleton<LiveChangeInterceptor>();
+        services.AddSingleton<VRCX.Common.Profiling.DbTimingInterceptor>();
         services.AddSingleton(sp => new FriendWriter.CommitHook(new Lazy<FriendWriter>(sp.GetRequiredService<FriendWriter>), sp.GetRequiredService<AfterCommit>()));
         services.AddSingleton(sp => new NotificationWriter.CommitHook(new Lazy<NotificationWriter>(sp.GetRequiredService<NotificationWriter>), sp.GetRequiredService<AfterCommit>()));
         services.AddSingleton(sp => new CurrentInstanceWriter.CommitHook(new Lazy<CurrentInstanceWriter>(sp.GetRequiredService<CurrentInstanceWriter>), sp.GetRequiredService<AfterCommit>()));
@@ -57,7 +58,7 @@ public static class VrcxServiceHelper
         {
             VrcxContext.ConfigureOptionsBuilder(builder, sp.GetRequiredService<Npgsql.NpgsqlDataSource>(), options.Debug);
             // The friend and current instance writers' hooks after the presence flush: they announce changes that rows read from Redis show.
-            builder.AddInterceptors(sp.GetRequiredService<PresenceFlushInterceptor>(), sp.GetRequiredService<LiveChangeInterceptor>(), sp.GetRequiredService<FriendWriter.CommitHook>(),
+            builder.AddInterceptors(sp.GetRequiredService<VRCX.Common.Profiling.DbTimingInterceptor>(), sp.GetRequiredService<PresenceFlushInterceptor>(), sp.GetRequiredService<LiveChangeInterceptor>(), sp.GetRequiredService<FriendWriter.CommitHook>(),
                 sp.GetRequiredService<NotificationWriter.CommitHook>(), sp.GetRequiredService<CurrentInstanceWriter.CommitHook>(),
                 sp.GetRequiredService<GameLogWriter.CommitHook>(),
                 // What those do "once committed" waits here while an explicit transaction is open.
@@ -87,7 +88,12 @@ public static class VrcxServiceHelper
         // Built by the container, so the container closes it with the host. An instance handed in
         // ready-made is never disposed: its sockets stay open and its event handlers keep every
         // singleton of a stopped host alive, which is what a test run piled up host after host.
-        services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(configuration));
+        services.AddSingleton<IConnectionMultiplexer>(_ =>
+        {
+            var multiplexer = ConnectionMultiplexer.Connect(configuration);
+            VRCX.Common.Profiling.RedisRequestProfiler.Register(multiplexer);
+            return multiplexer;
+        });
         services.AddSingleton<PresenceEventReader>();
         services.AddSingleton(sp =>
         {
@@ -203,6 +209,8 @@ public static class VrcxServiceHelper
                 builder.SetIsOriginAllowed(_ => true);
                 builder.AllowAnyHeader();
                 builder.AllowCredentials();
+                // A page on another origin reads the timings the server reports (RequestTimingMiddleware).
+                builder.WithExposedHeaders(VRCX.Common.Profiling.RequestTimingMiddleware.HeaderName);
                 builder.AllowAnyMethod();
                 builder.SetPreflightMaxAge(TimeSpan.FromHours(24));
             });
@@ -224,6 +232,7 @@ public static class VrcxServiceHelper
             {
                 metrics
                     .AddMeter(VRCX.Common.Services.Live.GameLogMetrics.MeterName)
+                    .AddMeter(VRCX.Common.Profiling.RequestMetrics.MeterName)
                     .AddRuntimeInstrumentation()
                     .AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()

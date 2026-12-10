@@ -80,7 +80,11 @@ public sealed class AccountSyncService(
     private async Task<IDisposable> LockAsync(string accountId, CancellationToken ct)
     {
         var gate = _locks.GetOrAdd(accountId, _ => new SemaphoreSlim(1, 1));
+        // A refresh asked for in a request waits here behind a sync already running: the
+        // Server-Timing header's "lock" phase.
+        var waiting = VRCX.Vrchat.RequestTimings.Now();
         await gate.WaitAsync(ct);
+        VRCX.Vrchat.RequestTimings.Current?.AddSyncLock(VRCX.Vrchat.RequestTimings.Since(waiting));
         return new Releaser(gate);
     }
 

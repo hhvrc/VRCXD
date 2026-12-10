@@ -55,6 +55,8 @@ The `VRCX:*` configuration schema, as environment variables:
 | `VRCX__DB__DEBUG`         |          | `false`         | Sensitive data logging + detailed errors                     |
 | `VRCX__AUTH__TOKEN`       | x        |                 | The one API token; `VrcxToken:` header or `Authorization: Bearer` |
 | `VRCX__METRICS__ALLOWEDNETWORKS` |   | private ranges  | Who may read `/metrics` and `/1/health` (CIDR list)          |
+| `VRCX__PROFILING__SERVERTIMING` |    | `true`          | Send a `Server-Timing` header (pace, lock, vrchat, db, redis, total) with every API response |
+| `VRCX__PROFILING__SLOWREQUESTMS` |   | `1000`          | Log a warning with that breakdown for API requests at least this slow; `0` turns it off |
 | `VRCX__API__PATHBASE`     |          |                 | e.g. `/api` when reverse-proxied on a shared host            |
 | `VRCX__MCP__ENABLED`      |          | `false`         | Serve the MCP endpoint `/1/mcp` for AI assistants (see MCP below) |
 | `VRCX__WEBHOOKS__ALLOWPRIVATEADDRESSES` | | `false`    | Let an account's webhook point at loopback and private addresses, also over plain http (see Webhook below) |

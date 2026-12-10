@@ -103,6 +103,13 @@ public static class ConfigurationExtensions
         return options;
     }
 
+    public static ProfilingOptions RegisterProfilingOptions(this WebApplicationBuilder builder)
+    {
+        var options = builder.Configuration.GetSection("VRCX:Profiling").Get<ProfilingOptions>() ?? new ProfilingOptions();
+        builder.Services.AddSingleton(options);
+        return options;
+    }
+
     public static MetricsOptions RegisterMetricsOptions(this WebApplicationBuilder builder)
     {
         var options = builder.Configuration.GetSection("VRCX:Metrics").Get<MetricsOptions>();

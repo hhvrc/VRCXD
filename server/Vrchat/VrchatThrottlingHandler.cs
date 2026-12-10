@@ -15,13 +15,26 @@ public sealed class VrchatThrottlingHandler(HttpMessageHandler inner, VrchatRate
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var rule = policy.For(request.RequestUri);
+        // Null outside an API request: a sync or the pipeline is not timed.
+        var timings = RequestTimings.Current;
         var retries = 0;
         var paused = 0;
         while (true)
         {
+            var waiting = RequestTimings.Now();
             await policy.WaitForPauseAsync(cancellationToken);
             if (rule is not null) await rule.Limiter.AcquireAsync(cancellationToken);
+            timings?.AddPace(RequestTimings.Since(waiting));
+
+            var sending = RequestTimings.Now();
             var response = await base.SendAsync(request, cancellationToken);
+            if (timings is not null)
+            {
+                // Every caller of VrchatApiClient reads the whole body (HttpClient's default), so
+                // reading it here moves that time into the call it belongs to and changes nothing else.
+                if (response.StatusCode != HttpStatusCode.TooManyRequests) await response.Content.LoadIntoBufferAsync(cancellationToken);
+                timings.AddVrchatCall(request.Method.Method, request.RequestUri, RequestTimings.Since(sending));
+            }
             if (response.StatusCode != HttpStatusCode.TooManyRequests) return response;
 
             if (RetryAfter(response) is { } retryAfter && paused < VrchatRatePolicy.RetryAfterRetries)
@@ -38,7 +51,9 @@ public sealed class VrchatThrottlingHandler(HttpMessageHandler inner, VrchatRate
             // other requests wait it out too, whichever account they are for.
             var backoff = rule.RetryBaseDelay * Math.Pow(2, retries++);
             rule.Limiter.Hold(backoff);
+            var backingOff = RequestTimings.Now();
             await Task.Delay(backoff, cancellationToken);
+            timings?.AddPace(RequestTimings.Since(backingOff));
         }
     }
 

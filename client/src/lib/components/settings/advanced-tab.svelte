@@ -10,6 +10,7 @@
 	import SettingsItem from '#lib/components/settings/settings-item.svelte';
 	import SettingsSelect from '#lib/components/settings/settings-select.svelte';
 	import SettingsSwitch from '#lib/components/settings/settings-switch.svelte';
+	import SlowRequests from '#lib/components/settings/slow-requests.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
@@ -181,6 +182,7 @@
 					<Button size="sm" variant="outline" disabled={!vrchatAuth.ownerUserId} onclick={refreshOnlineUsers}>{m.dialog_note_export_refresh()}</Button>
 				</div>
 			</SettingsItem>
+			<SlowRequests />
 		</SettingsGroup>
 	{/if}
 	{#if errorReporting.available}

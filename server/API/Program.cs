@@ -26,6 +26,7 @@ builder.RegisterErrorReportingOptions();
 builder.RegisterAgentUpdateOptions();
 builder.RegisterAuthOptions();
 builder.RegisterMetricsOptions();
+builder.RegisterProfilingOptions();
 builder.RegisterWebhookOptions();
 var mcpOptions = builder.RegisterMcpOptions();
 

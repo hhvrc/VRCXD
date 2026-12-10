@@ -6,6 +6,7 @@
 // handlers, $effect), never at module top level.
 
 import { recentActions } from './recent-actions.svelte';
+import { slowRequests } from './slow-requests.svelte';
 import { serverAuth } from './server-auth.svelte';
 import { readText, storeText } from '../settings/settings-storage';
 
@@ -106,6 +107,7 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
 	if (token) headers['VrcxToken'] = token;
 	if (body !== undefined) headers['content-type'] = 'application/json';
 
+	const started = performance.now();
 	let response: Response;
 	try {
 		response = await fetch(withQuery(path, query), {
@@ -116,7 +118,15 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
 	} catch (err) {
 		throw new ApiError(0, undefined, `Couldn't reach the server: ${(err as Error).message}`);
 	}
+	try {
+		return await readResponse<T>(method, path, body, response);
+	} finally {
+		// Timed until the body is read, as the page waits for it; the server says where its part went.
+		slowRequests.note(method, path, response.status, performance.now() - started, response.headers.get('server-timing'));
+	}
+}
 
+async function readResponse<T>(method: string, path: string, body: unknown, response: Response): Promise<T> {
 	if (response.status === 401) {
 		serverAuth.needsToken = true;
 	}
