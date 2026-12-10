@@ -59,13 +59,14 @@ public sealed class GameLogIngestor(
     ILiveEventBus bus,
     YouTubeLookup youTube,
     ILogger<GameLogIngestor> logger,
-    DesktopClients desktops)
+    DesktopClients desktops,
+    TimeProvider time)
 {
     /// <summary>Loads (or creates) the client's game_log_clients row into the session, so a reconnect continues where it left off.</summary>
     public async Task ResumeAsync(GameLogSession session, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var now = DateTimeOffset.UtcNow;
+        var now = time.GetUtcNow();
         var row = await ClientRowAsync(db, session, ct);
         row.LastSeenAt = now;
         await db.SaveChangesAsync(ct);
@@ -237,12 +238,12 @@ public sealed class GameLogIngestor(
     }
 
     /// <summary>The PC's game_log_clients row, added when it has none, with the name it goes by now.</summary>
-    private static async Task<GameLogClient> ClientRowAsync(VrcxContext db, GameLogSession session, CancellationToken ct)
+    private async Task<GameLogClient> ClientRowAsync(VrcxContext db, GameLogSession session, CancellationToken ct)
     {
         var row = await db.GameLogClients.FindAsync([session.ClientId], ct);
         if (row is null)
         {
-            var now = DateTimeOffset.UtcNow;
+            var now = time.GetUtcNow();
             row = new GameLogClient { ClientId = session.ClientId, FirstSeenAt = now, LastSeenAt = now };
             db.GameLogClients.Add(row);
         }
@@ -254,7 +255,7 @@ public sealed class GameLogIngestor(
     /// A line logged within <paramref name="within"/> (five minutes unless said) of now, not one read
     /// while catching up on old log: only a fresh line may act on the PC or tell the page.
     /// </summary>
-    private static bool IsFresh(DateTimeOffset at, TimeSpan? within = null) => DateTimeOffset.UtcNow - at < (within ?? TimeSpan.FromMinutes(5));
+    private bool IsFresh(DateTimeOffset at, TimeSpan? within = null) => time.GetUtcNow() - at < (within ?? TimeSpan.FromMinutes(5));
 
     private static bool IsDuplicate(DbUpdateException ex) => ex.InnerException is Npgsql.PostgresException { SqlState: "23505" };
 
@@ -459,7 +460,7 @@ public sealed class GameLogIngestor(
             return true;
         }
 
-        var currentAt = DateTimeOffset.UtcNow;
+        var currentAt = time.GetUtcNow();
         VideoPlay? lastSpecPlay = null;
         // The original's addGameLogVideo / setNowPlaying: a YouTube video is named by the YouTube API when
         // the account has a key; a world's own line already carries the name.
@@ -496,7 +497,7 @@ public sealed class GameLogIngestor(
 
         foreach (var entry in entries)
         {
-            var at = entry.CreatedAt?.ToDateTimeOffset() ?? DateTimeOffset.UtcNow;
+            var at = entry.CreatedAt?.ToDateTimeOffset() ?? time.GetUtcNow();
             currentAt = at;
             if (ResumeTime(entry) is { } resume && (newest is null || resume > newest)) newest = resume;
             switch (entry.EntryCase)
@@ -731,7 +732,7 @@ public sealed class GameLogIngestor(
         await db.SaveChangesAsync(ct);
 
         session.LastEntryAt = newest;
-        await clientState.SetAsync(session.ClientId, new GameClientLive(session.CurrentInstanceLocation, DateTimeOffset.UtcNow), ct);
+        await clientState.SetAsync(session.ClientId, new GameClientLive(session.CurrentInstanceLocation, time.GetUtcNow()), ct);
         foreach (var e in published) bus.Publish(e);
         if (storedKinds.Count > 0) bus.Publish(LiveEvents.GameLog(session.AccountId, session.CurrentInstanceLocation, storedKinds));
         if (noVrChanged && desktops.Get(session.ClientId) is { } desktop)
@@ -796,7 +797,7 @@ public sealed class GameLogIngestor(
         var published = new List<ServerEvent>();
         await LeaveAllAsync(db, session, at, published, ct);
         await db.SaveChangesAsync(ct);
-        await clientState.SetAsync(session.ClientId, new GameClientLive(null, DateTimeOffset.UtcNow), ct);
+        await clientState.SetAsync(session.ClientId, new GameClientLive(null, time.GetUtcNow()), ct);
         foreach (var e in published) bus.Publish(e);
     }
 

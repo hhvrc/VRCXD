@@ -11,14 +11,14 @@ namespace VRCX.Common.Features.Friends;
 /// session and then recorded through <see cref="FriendWriter"/>, so the friends endpoints hold no
 /// session or database code. A method returns null when it worked, else the problem to answer with.
 /// </summary>
-public sealed class FriendActions(VrcxContext db, AccountSessionRunner runner, IAccountSyncService sync, FriendWriter writer)
+public sealed class FriendActions(VrcxContext db, AccountSessionRunner runner, IAccountSyncService sync, FriendWriter writer, TimeProvider time)
 {
     /// <summary>Sends a friend request and logs it in the friend log.</summary>
     public Task<VrcxProblem?> SendRequestAsync(string accountId, string userId, CancellationToken ct) =>
         runner.RunAsync(accountId, async client =>
         {
             await client.SendFriendRequestAsync(userId, ct);
-            await FriendWriter.LogRequestAsync(db, accountId, userId, "FriendRequest", DateTimeOffset.UtcNow, ct);
+            await FriendWriter.LogRequestAsync(db, accountId, userId, "FriendRequest", time.GetUtcNow(), ct);
         }, ct);
 
     /// <summary>Withdraws a friend request the account sent and logs it in the friend log.</summary>
@@ -26,7 +26,7 @@ public sealed class FriendActions(VrcxContext db, AccountSessionRunner runner, I
         runner.RunAsync(accountId, async client =>
         {
             await client.CancelFriendRequestAsync(userId, ct);
-            await FriendWriter.LogRequestAsync(db, accountId, userId, "CancelFriendRequest", DateTimeOffset.UtcNow, ct);
+            await FriendWriter.LogRequestAsync(db, accountId, userId, "CancelFriendRequest", time.GetUtcNow(), ct);
         }, ct);
 
     /// <summary>
@@ -37,7 +37,7 @@ public sealed class FriendActions(VrcxContext db, AccountSessionRunner runner, I
         runner.RunAsync(accountId, async client =>
         {
             await client.UnfriendAsync(userId, ct);
-            await writer.UnfriendAsync(db, accountId, userId, DateTimeOffset.UtcNow, ct);
+            await writer.UnfriendAsync(db, accountId, userId, time.GetUtcNow(), ct);
         }, ct);
 
     /// <summary>Fetches a friend's full user object and profile from VRChat now: the Friend List's load missing entries.</summary>
@@ -50,5 +50,5 @@ public sealed class FriendActions(VrcxContext db, AccountSessionRunner runner, I
 
     /// <summary>Removes a row from the account's friend log view.</summary>
     public Task HideLogEntryAsync(string accountId, string key, CancellationToken ct) =>
-        FriendWriter.HideLogEntryAsync(db, accountId, key, DateTimeOffset.UtcNow, ct);
+        FriendWriter.HideLogEntryAsync(db, accountId, key, time.GetUtcNow(), ct);
 }

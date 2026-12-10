@@ -32,7 +32,8 @@ public sealed class LiveSocketHandler(
     IpcIngestor ipcIngestor,
     TopicHub topicHub,
     VRCX.Common.Features.GameLog.CurrentInstanceWriter currentInstance,
-    ILogger<LiveSocketHandler> logger)
+    ILogger<LiveSocketHandler> logger,
+    TimeProvider time)
 {
     private const int MaxFrameBytes = 4 * 1024 * 1024;
     // The process's own start: the server's runtime, which a page that opened later cannot know.
@@ -235,7 +236,7 @@ public sealed class LiveSocketHandler(
                     case ClientMessage.MessageOneofCase.GameState:
                         // Session times first: the desktop event makes pages read them.
                         await ingestLock.WaitAsync(ct);
-                        try { await gameLog.GameStateAsync(session, message.GameState.Running, DateTimeOffset.UtcNow, ct, message.GameState.NoVr); }
+                        try { await gameLog.GameStateAsync(session, message.GameState.Running, time.GetUtcNow(), ct, message.GameState.NoVr); }
                         finally { ingestLock.Release(); }
                         if (desktopConnection is not null) desktops.SetGameState(session.ClientId, desktopConnection, message.GameState);
                         var wasRunning = session.GameRunning;
@@ -260,19 +261,19 @@ public sealed class LiveSocketHandler(
                             var (crashedClient, crashedAccount, crashedAt) = (session.ClientId, session.AccountId, session.CurrentInstanceLocation);
                             _ = Task.Run(() => crashRelaunch.GameCrashedAsync(crashedClient, crashedAccount, crashedAt, CancellationToken.None), CancellationToken.None);
                         }
-                        if (wasRunning == true && session.LastEntryAt is { } read && DateTimeOffset.UtcNow - read > CaughtUpWithin)
+                        if (wasRunning == true && session.LastEntryAt is { } read && time.GetUtcNow() - read > CaughtUpWithin)
                         {
                             // Stopped while the app is still sending older log (after the server was down,
                             // say). Ending the stays now would leave the rest of that backlog without an
                             // instance; they end at this moment once reading has gone quiet.
-                            stoppedAt = DateTimeOffset.UtcNow;
+                            stoppedAt = time.GetUtcNow();
                             ScheduleQuietClose();
                         }
                         else if (wasRunning == true)
                         {
                             // Seen stopping: its stays end now, as the original's runLastLocationResetFlow does.
                             await ingestLock.WaitAsync(ct);
-                            try { await gameLog.GameStoppedAsync(session, DateTimeOffset.UtcNow, ct); }
+                            try { await gameLog.GameStoppedAsync(session, time.GetUtcNow(), ct); }
                             finally { ingestLock.Release(); }
                         }
                         // Already stopped when the app connected: when is unknown, so its stays end with the
@@ -332,9 +333,9 @@ public sealed class LiveSocketHandler(
     public static readonly TimeSpan CaughtUpWithin = TimeSpan.FromMinutes(2);
 
     /// <summary>The last log line's time, never later than now; now when there was none.</summary>
-    private static DateTimeOffset Earlier(DateTimeOffset? lastEntryAt)
+    private DateTimeOffset Earlier(DateTimeOffset? lastEntryAt)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = time.GetUtcNow();
         return lastEntryAt is { } last && last < now ? last : now;
     }
 

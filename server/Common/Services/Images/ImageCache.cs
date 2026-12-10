@@ -180,7 +180,7 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
             }
 
             await using var db = await dbFactory.CreateDbContextAsync();
-            var now = DateTimeOffset.UtcNow;
+            var now = _time.GetUtcNow();
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO cached_images (url, sha256, content_type, size_bytes, fetched_at)
                 VALUES ({url}, {sha256}, {contentType}, {size}, {now})

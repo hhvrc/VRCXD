@@ -121,8 +121,9 @@ Which upstream issues and PRs are tested, and how to triage one, is the ledger's
 
 `app.Time` drives what reads the server's `TimeProvider`: the pipeline ingestor, the fake
 desktop's log timestamps, the fake VRChat's notification times, and
-`app.Jobs.SweepPendingPresenceAsync()`. Code that reads `DateTimeOffset.UtcNow` directly (most
-controllers and the sync service, for now) sees only the wall clock, which the scenario clock
+`app.Jobs.SweepPendingPresenceAsync()`, the sync service, the game log ingest and the socket
+handler, and the friend, favorite, notification and own-avatar actions. Code that still reads
+`DateTimeOffset.UtcNow` directly sees only the wall clock, which the scenario clock
 also follows, so both agree until a test calls `Advance`. After that, rows written by the
 clock-aware parts are ahead of the rest. Tests that compare times across both kinds of code
 should do so before advancing.

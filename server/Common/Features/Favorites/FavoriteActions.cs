@@ -15,7 +15,7 @@ namespace VRCX.Common.Features.Favorites;
 /// the account's own session; the local groups are only this server's. A method that goes to VRChat
 /// returns null when it worked, else the problem to answer with.
 /// </summary>
-public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner, IAccountSyncService sync, VrchatStore store, FavoriteQueries queries)
+public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner, IAccountSyncService sync, VrchatStore store, FavoriteQueries queries, TimeProvider time)
 {
     /// <summary>What the favorite dialog offers for one thing: every group slot with its count, and the local groups.</summary>
     public async Task<Result<FavoritePickerResponse>> PickerAsync(string accountId, FavoriteType type, string? targetId, CancellationToken ct)
@@ -109,7 +109,7 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
             }
             row.DisplayName = saved.DisplayName ?? displayName ?? row.DisplayName;
             row.Visibility = saved.Visibility ?? visibility ?? row.Visibility;
-            row.FetchedAt = DateTimeOffset.UtcNow;
+            row.FetchedAt = time.GetUtcNow();
             await db.SaveChangesAsync(ct);
         }, ct);
 
@@ -132,7 +132,7 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
     public Task<Result<LocalFavoriteRefreshResponse>> RefreshLocalAsync(string accountId, FavoriteType type, string targetId, CancellationToken ct) =>
         runner.ReadAsync(accountId, async client =>
         {
-            var now = DateTimeOffset.UtcNow;
+            var now = time.GetUtcNow();
             try
             {
                 switch (type)
@@ -167,7 +167,7 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
     {
         name = name.Trim();
         if (name.Length == 0 || await db.LocalFavoriteGroups.AnyAsync(g => g.OwnerUserId == accountId && g.Type == type && g.Name == name, ct)) return;
-        db.LocalFavoriteGroups.Add(new LocalFavoriteGroup { OwnerUserId = accountId, Type = type, Name = name, CreatedAt = DateTimeOffset.UtcNow });
+        db.LocalFavoriteGroups.Add(new LocalFavoriteGroup { OwnerUserId = accountId, Type = type, Name = name, CreatedAt = time.GetUtcNow() });
         await db.SaveChangesAsync(ct);
     }
 
@@ -184,7 +184,7 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
         db.LocalFavorites.RemoveRange(moving);
         await db.LocalFavoriteGroups.Where(g => g.OwnerUserId == accountId && g.Type == type && g.Name == name).ExecuteDeleteAsync(ct);
         if (!await db.LocalFavoriteGroups.AnyAsync(g => g.OwnerUserId == accountId && g.Type == type && g.Name == newName, ct))
-            db.LocalFavoriteGroups.Add(new LocalFavoriteGroup { OwnerUserId = accountId, Type = type, Name = newName, CreatedAt = DateTimeOffset.UtcNow });
+            db.LocalFavoriteGroups.Add(new LocalFavoriteGroup { OwnerUserId = accountId, Type = type, Name = newName, CreatedAt = time.GetUtcNow() });
         if (type == FavoriteType.Friend) await RenameFavoriteFriendGroupAsync(accountId, name, newName, ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

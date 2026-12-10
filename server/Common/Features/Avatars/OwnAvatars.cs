@@ -40,7 +40,7 @@ public sealed class AvatarLookupResponse
 /// original offered. What only forwards to VRChat is in API/Controller/Avatars.
 /// </summary>
 public sealed class OwnAvatars(
-    VrcxContext db, AccountSessionRunner runner, VrchatStore store, OwnAvatarsFetchLog fetchLog, IAvatarImageResolver resolver, ILogger<OwnAvatars> logger)
+    VrcxContext db, AccountSessionRunner runner, VrchatStore store, OwnAvatarsFetchLog fetchLog, IAvatarImageResolver resolver, ILogger<OwnAvatars> logger, TimeProvider time)
 {
     private static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(10);
 
@@ -56,7 +56,7 @@ public sealed class OwnAvatars(
 
         // As the original, which loads them once at startup and on Refresh: paging through a large
         // list on every visit runs into VRChat's rate limit (upstream issues 1611 and 1758).
-        var stale = !fetchLog.FetchedAt.TryGetValue(accountId, out var fetchedAt) || DateTimeOffset.UtcNow - fetchedAt > MaxAge;
+        var stale = !fetchLog.FetchedAt.TryGetValue(accountId, out var fetchedAt) || time.GetUtcNow() - fetchedAt > MaxAge;
         if (refresh || stale)
         {
             // Without a session, or with one VRChat no longer accepts, the stored ones are served.
@@ -64,7 +64,7 @@ public sealed class OwnAvatars(
             {
                 try
                 {
-                    var now = DateTimeOffset.UtcNow;
+                    var now = time.GetUtcNow();
                     var fetched = await client.GetOwnAvatarsAsync(cancellationToken);
                     foreach (var api in fetched)
                         await store.UpsertAvatarAsync(db, api, now, cancellationToken);
@@ -88,7 +88,7 @@ public sealed class OwnAvatars(
         var avatarIds = avatars.Select(a => a.Id).ToList();
         var tags = await db.AvatarTags.AsNoTracking().Where(t => avatarIds.Contains(t.AvatarId)).OrderBy(t => t.Tag).ToListAsync(cancellationToken);
         var usages = await db.AvatarUsages.AsNoTracking().Where(u => u.OwnerUserId == accountId).ToDictionaryAsync(u => u.AvatarId, u => u.TimeSpent, cancellationToken);
-        var nowUtc = DateTimeOffset.UtcNow;
+        var nowUtc = time.GetUtcNow();
         long TimeSpent(string id)
         {
             var total = usages.GetValueOrDefault(id);
@@ -113,7 +113,7 @@ public sealed class OwnAvatars(
             .Select(u => u.TimeSpent)
             .FirstOrDefaultAsync(cancellationToken);
         var isCurrent = account.CurrentAvatarId == avatarId;
-        if (isCurrent && account.CurrentAvatarSince is { } since) usage += DateTimeOffset.UtcNow - since;
+        if (isCurrent && account.CurrentAvatarSince is { } since) usage += time.GetUtcNow() - since;
         return new AvatarStanding(isCurrent, usage);
     }
 
@@ -125,7 +125,7 @@ public sealed class OwnAvatars(
         return await runner.RunAsync(accountId, async client =>
         {
             var me = await client.SelectAvatarAsync(avatarId, cancellationToken);
-            var now = DateTimeOffset.UtcNow;
+            var now = time.GetUtcNow();
             await store.UpsertCurrentUserAsync(db, me, now, cancellationToken);
             await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar ?? avatarId, now, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
@@ -146,7 +146,7 @@ public sealed class OwnAvatars(
         return await runner.ReadAsync(accountId, async client =>
         {
             var api = await client.SaveAvatarAsync(avatarId, changes, cancellationToken);
-            var avatar = await store.UpsertAvatarAsync(db, api, DateTimeOffset.UtcNow, cancellationToken);
+            var avatar = await store.UpsertAvatarAsync(db, api, time.GetUtcNow(), cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             return avatar;
         }, cancellationToken);
@@ -167,7 +167,7 @@ public sealed class OwnAvatars(
             try
             {
                 var api = await client.SaveAvatarAsync(avatarId, changes, cancellationToken);
-                await store.UpsertAvatarAsync(db, api, DateTimeOffset.UtcNow, cancellationToken);
+                await store.UpsertAvatarAsync(db, api, time.GetUtcNow(), cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
             }
             catch (VrchatApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
@@ -242,7 +242,7 @@ public sealed class OwnAvatars(
                 {
                     try
                     {
-                        var now = DateTimeOffset.UtcNow;
+                        var now = time.GetUtcNow();
                         foreach (var api in await client.GetOwnAvatarsAsync(cancellationToken))
                         {
                             await store.UpsertAvatarAsync(db, api, now, cancellationToken);
@@ -263,7 +263,7 @@ public sealed class OwnAvatars(
     /// <summary>Stores avatars VRChat just listed (the ones the account bought), and answers them as stored.</summary>
     public async Task<List<Avatar>> StoreAsync(IEnumerable<VRCX.Vrchat.Models.Avatar> listed, CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = time.GetUtcNow();
         var stored = new List<Avatar>();
         foreach (var api in listed) stored.Add(await store.UpsertAvatarAsync(db, api, now, cancellationToken));
         await db.SaveChangesAsync(cancellationToken);

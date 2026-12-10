@@ -26,7 +26,8 @@ public sealed class ProfileRefreshService(
     IDbContextFactory<VrcxContext> dbFactory,
     IAccountSessionManager sessions,
     IAccountSyncService sync,
-    ILogger<ProfileRefreshService> logger) : BackgroundService
+    ILogger<ProfileRefreshService> logger,
+    TimeProvider time) : BackgroundService
 {
     public static readonly TimeSpan StaleAfter = TimeSpan.FromDays(1);
     public static readonly TimeSpan StaleJitter = TimeSpan.FromHours(3);
@@ -67,7 +68,7 @@ public sealed class ProfileRefreshService(
                     // At most one request per account per tick: a player when one is waiting, else a
                     // friend when the last friend was a while ago.
                     if (await RefreshPlayerAsync(accountId, stoppingToken) is not null) continue;
-                    var now = DateTimeOffset.UtcNow;
+                    var now = time.GetUtcNow();
                     if (_lastFriendAt.TryGetValue(accountId, out var last) && now - last < FriendInterval) continue;
                     if (await RefreshFriendAsync(accountId, stoppingToken) is not null) _lastFriendAt[accountId] = now;
                 }
@@ -93,7 +94,7 @@ public sealed class ProfileRefreshService(
     /// <summary>Fetches a never-fetched player in the account's instance, if there is one. Returns whose.</summary>
     public async Task<string?> RefreshPlayerAsync(string accountId, CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = time.GetUtcNow();
         var skip = Skip(now);
         string? playerId;
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
@@ -118,7 +119,7 @@ public sealed class ProfileRefreshService(
     /// <summary>Fetches the profile most overdue among the account's friends, if any is. Returns whose.</summary>
     public async Task<string?> RefreshFriendAsync(string accountId, CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = time.GetUtcNow();
         var skip = Skip(now);
         // Everyone who could be due (older than the shortest day); then each by their own day.
         var mayBeStaleBefore = now - (StaleAfter - StaleJitter);

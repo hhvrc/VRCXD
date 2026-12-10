@@ -271,14 +271,14 @@ public sealed class AccountSessionManager(
         var account = await db.Accounts.FindAsync([user.Id], ct);
         if (account is null)
         {
-            account = new Account { UserId = user.Id, LoggedInAt = DateTimeOffset.UtcNow };
+            account = new Account { UserId = user.Id, LoggedInAt = time.GetUtcNow() };
             db.Accounts.Add(account);
         }
         var wasLost = account.SessionLostAt is not null;
         account.Username = username ?? account.Username ?? user.Username;
         account.SessionValid = true;
         account.SessionLostAt = null;
-        account.LoggedInAt = DateTimeOffset.UtcNow;
+        account.LoggedInAt = time.GetUtcNow();
         account.Cookies = Snapshot(client.Cookies);
         account.ApiEndpoint = client.Endpoint.IsDefault ? null : client.Endpoint.Api.ToString();
         account.PipelineEndpoint = client.Endpoint.IsDefault ? null : client.Endpoint.Pipeline.ToString();

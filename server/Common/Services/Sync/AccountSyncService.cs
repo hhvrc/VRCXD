@@ -409,15 +409,15 @@ public sealed class AccountSyncService(
             await using (var db = await dbFactory.CreateDbContextAsync(ct))
             {
                 before = await GroupSnapshotAsync(db, accountId, ct);
-                stale = await GroupsToFetchAsync(db, groups, before, DateTimeOffset.UtcNow, ct);
+                stale = await GroupsToFetchAsync(db, groups, before, _time.GetUtcNow(), ct);
                 var listed = groups.Select(g => g.GroupId).ToHashSet(StringComparer.Ordinal);
                 // Upstream #1455: a group the list leaves out is asked about on its own before it counts
                 // as left. That GET is the membership check, apart from the daily full-record refetch.
                 var stillMember = await FindMissedGroupsAsync(db, client, accountId, listed, ct);
-                await store.SyncUserGroupsAsync(db, accountId, groups, DateTimeOffset.UtcNow, ct, stillMember);
+                await store.SyncUserGroupsAsync(db, accountId, groups, _time.GetUtcNow(), ct, stillMember);
                 // The original's onGroupLeft: a group the account was in and VRChat no longer lists.
                 foreach (var left in before.Values.Where(b => !listed.Contains(b.GroupId) && !stillMember.Contains(b.GroupId)))
-                    db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, left.GroupId, left.Name, left.IconUrl, "Left group", DateTimeOffset.UtcNow));
+                    db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, left.GroupId, left.Name, left.IconUrl, "Left group", _time.GetUtcNow()));
                 await db.SaveChangesAsync(ct);
             }
 
@@ -442,7 +442,7 @@ public sealed class AccountSyncService(
         {
             var moderations = await client.GetPlayerModerationsAsync(ct);
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            await store.SyncPlayerModerationsAsync(db, accountId, moderations, DateTimeOffset.UtcNow, ct);
+            await store.SyncPlayerModerationsAsync(db, accountId, moderations, _time.GetUtcNow(), ct);
             await db.SaveChangesAsync(ct);
         });
 
@@ -456,7 +456,7 @@ public sealed class AccountSyncService(
                 if (page.Count < 100) break;
             }
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            await store.SyncUserNotesAsync(db, accountId, notes, DateTimeOffset.UtcNow, ct);
+            await store.SyncUserNotesAsync(db, accountId, notes, _time.GetUtcNow(), ct);
             await db.SaveChangesAsync(ct);
         });
 
@@ -465,7 +465,7 @@ public sealed class AccountSyncService(
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
             await db.Accounts.Where(a => a.UserId == accountId)
-                .ExecuteUpdateAsync(s => s.SetProperty(a => a.LastFullSyncAt, DateTimeOffset.UtcNow), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.LastFullSyncAt, _time.GetUtcNow()), ct);
         }
         await sessions.PersistCookiesAsync(accountId, ct);
 
@@ -491,7 +491,7 @@ public sealed class AccountSyncService(
         var client = sessions.Require(accountId);
         var v1 = await client.GetNotificationsAsync(100, 0, false, ct);
         var v2 = await client.GetNotificationsV2Async(100, 0, ct);
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await VrchatStore.PreloadNotificationsAsync(db, accountId, v1.Select(n => n.Id).Concat(v2.Select(n => n.Id)), ct);
         await VrchatStore.PreloadUsersAsync(db, v1.Select(n => n.SenderUserId).Concat(v2.Select(n => n.SenderUserId)), ct);
@@ -529,11 +529,11 @@ public sealed class AccountSyncService(
         // would find nothing left to do.
         var user = await store.UpsertUserAsync(db, api, _time.GetUtcNow(), ct);
         var presence = await ApplyFetchedPresenceAsync(db, user, api, fetchStarted, _time.GetUtcNow(), ct);
-        if (await store.ApplySeenNoteAsync(db, accountId, userId, api.Note, DateTimeOffset.UtcNow, ct))
+        if (await store.ApplySeenNoteAsync(db, accountId, userId, api.Note, _time.GetUtcNow(), ct))
         {
             // As the original's getLatestUserNotes: the newest notes hold the one just written.
             var latest = await sessions.Require(accountId).GetUserNotesAsync(10, 0, ct);
-            await store.SyncUserNotesAsync(db, accountId, latest, DateTimeOffset.UtcNow, ct, complete: false);
+            await store.SyncUserNotesAsync(db, accountId, latest, _time.GetUtcNow(), ct, complete: false);
         }
         await db.SaveChangesAsync(ct);
         if (presence is not null) bus.Publish(LiveEvents.Presence(user, presence));
@@ -566,8 +566,8 @@ public sealed class AccountSyncService(
         // Held until the save: the next writer reads the bio this one stored and finds nothing new.
         using var held = await _profileLocks.AcquireAsync([userId], ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        if (profile is not null) await store.ApplyProfileAsync(db, userId, profile, DateTimeOffset.UtcNow, ct);
-        else if (await db.Users.FindAsync([userId], ct) is { } user) user.ProfileFetchedAt = DateTimeOffset.UtcNow;
+        if (profile is not null) await store.ApplyProfileAsync(db, userId, profile, _time.GetUtcNow(), ct);
+        else if (await db.Users.FindAsync([userId], ct) is { } user) user.ProfileFetchedAt = _time.GetUtcNow();
         await db.SaveChangesAsync(ct);
     }
 
@@ -576,7 +576,7 @@ public sealed class AccountSyncService(
         var api = await sessions.Require(accountId).GetWorldAsync(worldId, ct);
         if (api is null) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var world = await store.UpsertWorldAsync(db, api, DateTimeOffset.UtcNow, ct);
+        var world = await store.UpsertWorldAsync(db, api, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
         return world;
     }
@@ -594,11 +594,11 @@ public sealed class AccountSyncService(
         var groups = await client.GetFavoriteGroupsAsync(ct);
         var favorites = await client.GetAllFavoritesAsync(ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await store.SyncFavoritesAsync(db, accountId, groups, favorites.DistinctBy(f => f.Id).ToList(), DateTimeOffset.UtcNow, ct);
+        await store.SyncFavoritesAsync(db, accountId, groups, favorites.DistinctBy(f => f.Id).ToList(), _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
 
         // The cards need names and pictures. Only these lists give them for avatars that are not public.
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         var avatars = (await client.GetFavoriteAvatarsAsync(ct)).Where(a => a.Name != "???").DistinctBy(a => a.Id).ToList();
         var worlds = (await client.GetFavoriteWorldsAsync(ct)).DistinctBy(w => w.Id).ToList();
         await VrchatStore.PreloadAvatarsAsync(db, avatars.Select(a => a.Id), ct);
@@ -615,7 +615,7 @@ public sealed class AccountSyncService(
     {
         var favorite = await sessions.Require(accountId).AddFavoriteAsync(type, targetId, group, ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await store.UpsertFavoriteAsync(db, accountId, favorite, DateTimeOffset.UtcNow, ct);
+        await store.UpsertFavoriteAsync(db, accountId, favorite, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
     }
 
@@ -637,7 +637,7 @@ public sealed class AccountSyncService(
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (await db.LocalFavorites.AnyAsync(f => f.OwnerUserId == accountId && f.Type == type && f.GroupName == group && f.TargetId == targetId, ct)) return;
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         await store.EnsureFavoriteTargetAsync(db, type, targetId, now, ct);
         db.LocalFavorites.Add(new LocalFavorite { OwnerUserId = accountId, Type = type, GroupName = group, TargetId = targetId, CreatedAt = now });
         await db.SaveChangesAsync(ct);
@@ -648,7 +648,7 @@ public sealed class AccountSyncService(
         var api = await sessions.Require(accountId).GetAvatarAsync(avatarId, ct);
         if (api is null) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var avatar = await store.UpsertAvatarAsync(db, api, DateTimeOffset.UtcNow, ct);
+        var avatar = await store.UpsertAvatarAsync(db, api, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
         return avatar;
     }
@@ -658,7 +658,7 @@ public sealed class AccountSyncService(
         var api = await sessions.Require(accountId).GetGroupAsync(groupId, true, ct);
         if (api is null) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var group = await store.UpsertGroupAsync(db, api, DateTimeOffset.UtcNow, ct);
+        var group = await store.UpsertGroupAsync(db, api, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
         return group;
     }
@@ -668,7 +668,7 @@ public sealed class AccountSyncService(
         var api = await sessions.Require(accountId).GetInstanceAsync(location, ct);
         if (api is null) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var instance = await store.UpsertInstanceAsync(db, api, DateTimeOffset.UtcNow, ct);
+        var instance = await store.UpsertInstanceAsync(db, api, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
         return instance;
     }
@@ -709,7 +709,7 @@ public sealed class AccountSyncService(
 
     private async Task StoreFullGroupsAsync(string accountId, IReadOnlyList<VRCX.Vrchat.Models.Group> fetched, IReadOnlyDictionary<string, GroupBefore> before, CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await VrchatStore.PreloadGroupsAsync(db, fetched.Select(g => g.Id), ct);
         await VrchatStore.PreloadUsersAsync(db, fetched.Select(g => g.OwnerId).Concat(fetched.Select(g => g.MyMember?.UserId)), ct);
@@ -741,9 +741,9 @@ public sealed class AccountSyncService(
     }
 
     /// <summary>The original's applyGroup comparisons: name, owner, and the account's own roles.</summary>
-    private static async Task AddGroupChangesAsync(VrcxContext db, string accountId, GroupBefore old, VRCX.Vrchat.Models.Group full, CancellationToken ct)
+    private async Task AddGroupChangesAsync(VrcxContext db, string accountId, GroupBefore old, VRCX.Vrchat.Models.Group full, CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         void Notice(string message) => db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, full.Id, full.Name, full.IconUrl, message, now));
 
         if (!string.IsNullOrEmpty(old.OwnerUserId) && !string.IsNullOrEmpty(full.OwnerId) && old.OwnerUserId != full.OwnerId)

@@ -15,7 +15,7 @@ namespace VRCX.Common.Features.Notifications;
 /// from the log only takes it off the page. A method returns null when it worked, else the problem
 /// to answer with.
 /// </summary>
-public sealed class NotificationActions(VrcxContext db, AccountSessionRunner runner, VrchatStore store, NotificationRefreshGate gate, NotificationWriter writer)
+public sealed class NotificationActions(VrcxContext db, AccountSessionRunner runner, VrchatStore store, NotificationRefreshGate gate, NotificationWriter writer, TimeProvider time)
 {
     private const int PageSize = 100;
     private const int Pages = 50;
@@ -40,7 +40,7 @@ public sealed class NotificationActions(VrcxContext db, AccountSessionRunner run
 
     private async Task FetchAllAsync(VrchatApiClient client, string accountId, CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = time.GetUtcNow();
         var requests = new HashSet<string>();
         async Task PageAsync<T>(Func<int, Task<IReadOnlyList<T>>> fetch, Func<T, Task> save)
         {
@@ -168,7 +168,7 @@ public sealed class NotificationActions(VrcxContext db, AccountSessionRunner run
             var row = await db.Notifications.FirstOrDefaultAsync(n => n.OwnerUserId == accountId && n.Id == notificationId, ct);
             if (row is not null)
             {
-                row.ExpiresAt = DateTimeOffset.UtcNow;
+                row.ExpiresAt = time.GetUtcNow();
                 row.Seen = true;
                 await db.SaveChangesAsync(ct);
             }
@@ -202,7 +202,7 @@ public sealed class NotificationActions(VrcxContext db, AccountSessionRunner run
     public Task<VrcxProblem?> SendBoopAsync(string accountId, string userId, string? emojiId, CancellationToken ct) =>
         runner.RunAsync(accountId, async client =>
         {
-            var now = DateTimeOffset.UtcNow;
+            var now = time.GetUtcNow();
             var link = $"user:{userId}";
             var open = await db.Notifications
                 .Where(n => n.OwnerUserId == accountId && n.Type == "boop" && n.Link == link && !n.Hidden && (n.ExpiresAt == null || n.ExpiresAt > now))
