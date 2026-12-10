@@ -114,7 +114,7 @@
 	// The original's deleteFavoriteNoConfirm closes the dialog.
 	const removeVrchat = () => run(() => api.delete(`${base}/${encodeURIComponent(targetId)}`), true);
 	const addLocal = (group: string) => run(() => api.post(`${base}/local`, { type, targetId, group }));
-	const removeLocal = (group: string) => run(() => api.delete(`${base}/local?type=${type}&targetId=${encodeURIComponent(targetId)}&group=${encodeURIComponent(group)}`));
+	const removeLocal = (group: string) => run(() => api.delete(`${base}/local`, { type, targetId, group }));
 </script>
 
 {#if showButton && (!onlyIfFavorite || isFavorite)}

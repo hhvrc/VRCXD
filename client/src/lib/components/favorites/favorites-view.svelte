@@ -236,7 +236,7 @@
 			destructive: true,
 			run: () => {
 				if (selected?.kind === 'local' && selected.key === name) selected = null;
-				return act(() => api.delete(`${base}/local/groups?type=${TYPE_ENUM[type]}&name=${encodeURIComponent(name)}`));
+				return act(() => api.delete(`${base}/local/groups`, { type: TYPE_ENUM[type], name }));
 			}
 		};
 	}
@@ -324,7 +324,7 @@
 					run: () =>
 						act(async () => {
 							confirming = undefined;
-							for (const id of invalid) await api.delete(`${base}/local?type=Avatar&targetId=${encodeURIComponent(id)}&group=${encodeURIComponent(group)}`);
+							for (const id of invalid) await api.delete(`${base}/local`, { type: 'Avatar', targetId: id, group });
 						}, m.view_favorite_avatars_delete_summary({ removed: invalid.length }))
 				};
 			}
@@ -343,7 +343,7 @@
 	const removeOne = (card: Card) =>
 		act(() =>
 			card.local && activeLocal !== undefined
-				? api.delete(`${base}/local?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(card.id)}&group=${encodeURIComponent(activeLocal)}`)
+				? api.delete(`${base}/local`, { type: TYPE_ENUM[type], targetId: card.id, group: activeLocal })
 				: api.delete(`${base}/${encodeURIComponent(card.id)}`)
 		);
 
@@ -357,7 +357,7 @@
 			run: () =>
 				act(async () => {
 					for (const id of ids) {
-						if (activeLocal !== undefined) await api.delete(`${base}/local?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(id)}&group=${encodeURIComponent(activeLocal)}`);
+						if (activeLocal !== undefined) await api.delete(`${base}/local`, { type: TYPE_ENUM[type], targetId: id, group: activeLocal });
 						else await api.delete(`${base}/${encodeURIComponent(id)}`);
 					}
 					chosen = [];
