@@ -608,18 +608,27 @@ public sealed class VrchatApiClient : IDisposable
     /// </summary>
     public async Task<IReadOnlyList<LimitedUserGroup>> GetUserGroupsWithRepresentationAsync(string userId, CancellationToken ct = default)
     {
-        var groups = await GetUserGroupsAsync(userId, ct);
-        RepresentedGroup? represented;
-        try
-        {
-            represented = await GetRepresentedGroupAsync(userId, ct);
-        }
-        catch (VrchatApiException ex) when (ex is not VrchatUnauthorizedException)
-        {
-            return groups;
-        }
+        // Two unpaced reads that do not depend on each other: both go out at once, as they would
+        // one after the other, and the answer waits for the slower only.
+        var groupsRead = GetUserGroupsAsync(userId, ct);
+        var representedRead = RepresentedOrFailedAsync();
+        await Task.WhenAll(groupsRead, representedRead);
+        var (groups, (represented, failed)) = (await groupsRead, await representedRead);
+        if (failed) return groups;
         var representedId = represented is { IsRepresenting: true } ? represented.GroupId : null;
         return groups.Select(g => g with { IsRepresenting = representedId is not null && g.GroupId == representedId }).ToList();
+
+        async Task<(RepresentedGroup? Group, bool Failed)> RepresentedOrFailedAsync()
+        {
+            try
+            {
+                return (await GetRepresentedGroupAsync(userId, ct), false);
+            }
+            catch (VrchatApiException ex) when (ex is not VrchatUnauthorizedException)
+            {
+                return (null, true);
+            }
+        }
     }
 
     /// <summary>GET users/{id}/groups/represented - null fields (an empty object) when they represent none.</summary>
@@ -830,8 +839,13 @@ public sealed class VrchatApiClient : IDisposable
     /// </summary>
     public async Task<IReadOnlyList<InventoryItem>> GetAllInventoryAsync(CancellationToken ct = default)
     {
-        var all = await GetInventoryPagesAsync("order=newest&notFlags=ugc", ct);
-        all.AddRange(await GetGlobalInventoryAsync(ct));
+        // The global list goes out beside the pages, which stay one after another; nothing here is
+        // paced (VrchatRatePolicy.Upstream), so this sends the requests the original sends.
+        var pages = GetInventoryPagesAsync("order=newest&notFlags=ugc", ct);
+        var global = GetGlobalInventoryAsync(ct);
+        await Task.WhenAll(global, pages);
+        var all = await pages;
+        all.AddRange(await global);
         return all;
     }
 
@@ -844,8 +858,12 @@ public sealed class VrchatApiClient : IDisposable
     {
         var query = $"order=newest&notFlags=ugc&archived={(archived ? "true" : "false")}";
         if (!string.IsNullOrEmpty(type)) query += $"&types={Escape(type)}";
-        var all = await GetInventoryPagesAsync(query, ct);
-        if (!archived) all.AddRange((await GetGlobalInventoryAsync(ct)).Where(i => string.IsNullOrEmpty(type) || i.ItemType == type));
+        // As the original's refreshInventoryTab, the global items are asked for beside the pages.
+        var pages = GetInventoryPagesAsync(query, ct);
+        var global = archived ? Task.FromResult<IEnumerable<InventoryItem>>([]) : GetGlobalInventoryAsync(ct);
+        await Task.WhenAll(global, pages);
+        var all = await pages;
+        all.AddRange((await global).Where(i => string.IsNullOrEmpty(type) || i.ItemType == type));
         return all;
     }
 

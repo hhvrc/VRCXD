@@ -60,15 +60,21 @@ public sealed partial class AccountInstancesController
     [ProducesResponseType<InstanceOptionsResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> GetInstanceOptions([FromRoute] string accountId, [FromServices] VRCX.Common.Features.Locations.CurrentLocations locations, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetInstanceOptions([FromRoute] string accountId, [FromServices] VRCX.Common.Features.Locations.CurrentLocations locations,
+        [FromServices] VRCX.Common.Services.Sessions.CurrentUserCache currentUsers, CancellationToken cancellationToken)
     {
         // Where the account is as GET me and the Player List have it: the game log while the game runs.
         var currentLocation = (await locations.CurrentLocationAsync(accountId, cancellationToken))?.Location;
         return await ReadLiveAsync(accountId, async client =>
         {
-            var me = await client.GetCurrentUserAsync(cancellationToken);
-            var groups = await client.GetUserGroupsAsync(accountId, cancellationToken);
-            var permissions = await client.GetGroupPermissionsAsync(accountId, cancellationToken);
+            // The original's dialog reads the current user it holds; the auth/user GET me answers from
+            // while it is under a minute old (and kept current by the pipeline) stands in for it.
+            // The three reads are not paced (VrchatRatePolicy.Upstream), so they go out together.
+            var meRead = currentUsers.Get(accountId) is { } stored ? Task.FromResult(stored) : client.GetCurrentUserAsync(cancellationToken);
+            var groupsRead = client.GetUserGroupsAsync(accountId, cancellationToken);
+            var permissionsRead = client.GetGroupPermissionsAsync(accountId, cancellationToken);
+            await Task.WhenAll(meRead, groupsRead, permissionsRead);
+            var (me, groups, permissions) = (await meRead, await groupsRead, await permissionsRead);
             return new InstanceOptionsResponse
             {
                 DisplayName = me.DisplayName,

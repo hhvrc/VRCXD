@@ -584,9 +584,10 @@ public sealed class VrchatRequestBudgetTests
         await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(3);
     }
 
-    // Opening the Group Moderation tool reads the account's groups and their permissions (the three
-    // reads of the instance options, where the original has the groups in its store), then one page
-    // of join requests for each group the account may manage invites in, and none for the others.
+    // Opening the Group Moderation tool reads the account's groups and their permissions (the reads
+    // of the instance options, where the original has the groups in its store; the account itself is
+    // the copy the login kept), then one page of join requests for each group the account may manage
+    // invites in, and none for the others.
     [Test, Regressions.Pr(1963)]
     public async Task Pr_1963_Opening_the_group_moderation_tool_costs_the_groups_and_one_page_a_manageable_group()
     {
@@ -605,11 +606,55 @@ public sealed class VrchatRequestBudgetTests
             await app.GetJsonAsync(app.AccountPath($"groups/{group.GetProperty("id").GetString()}/requests?n=100&offset=0&blocked=false"));
         }
 
-        await Assert.That(app.Vrchat.CountOf("GET", "auth/user")).IsEqualTo(1);
+        app.Vrchat.AssertNotCalled("GET", "auth/user");
         await Assert.That(app.Vrchat.CountOf("GET", $"users/{app.AccountId}/groups")).IsEqualTo(1);
         await Assert.That(app.Vrchat.CountOf("GET", $"users/{app.AccountId}/groups/permissions")).IsEqualTo(1);
         await Assert.That(app.Vrchat.CountOf("GET", "groups/grp_budget_invites/requests")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(3);
+    }
+
+    // ---- pop-ups whose reads go out together -----------------------------------
+
+    // The avatar pop-up asks for the avatar and the avatar moderations at once (OverlappingReadsTests):
+    // still one of each an open, as when they went one after the other.
+    [Test]
+    public async Task Opening_an_avatar_popup_reads_the_avatar_and_the_avatar_moderations_once_each()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Avatar("avtr_budget_popup", "Popup");
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+
+        for (var i = 0; i < 2; i++) await app.GetJsonAsync(app.AccountPath("avatars/avtr_budget_popup/details"));
+
+        await Assert.That(app.Vrchat.CountOf("GET", "avatars/avtr_budget_popup")).IsEqualTo(2);
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user/avatarmoderations")).IsEqualTo(2);
         await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(4);
+    }
+
+    // The sidebar's group instances read the groups the server has not seen a few at a time: one GET
+    // groups/{id} for each, however many of their instances are open, and none once they are kept.
+    [Test]
+    public async Task The_sidebar_reads_each_unknown_group_once()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var instances = new JsonArray();
+        foreach (var (group, n) in new[] { ("grp_budget_side_a", 1), ("grp_budget_side_a", 2), ("grp_budget_side_b", 3), ("grp_budget_side_c", 4), ("grp_budget_side_d", 5) })
+        {
+            app.Vrchat.Group(group, group);
+            var location = $"wrld_budget_side:{n}~group({group})~groupAccessType(public)";
+            instances.Add(new JsonObject { ["id"] = location, ["location"] = location, ["worldId"] = "wrld_budget_side", ["instanceId"] = location.Split(':')[1], ["ownerId"] = group, ["n_users"] = 1, ["capacity"] = 16 });
+        }
+        app.Vrchat.Json($"users/{app.AccountId}/instances/groups", new JsonObject { ["instances"] = instances }.ToJsonString());
+        app.Vrchat.ClearRequests();
+
+        var list = await app.GetJsonAsync(app.AccountPath("group-instances"));
+
+        await Assert.That(list.GetArrayLength()).IsEqualTo(5);
+        foreach (var group in new[] { "grp_budget_side_a", "grp_budget_side_b", "grp_budget_side_c", "grp_budget_side_d" })
+            await Assert.That(app.Vrchat.CountOf("GET", $"groups/{group}")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(5);
     }
 
     // ---- the avatar tags dialog's save over many avatars --------------------

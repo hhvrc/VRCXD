@@ -29,6 +29,34 @@ public sealed record FakeRequest(string Method, string Path, string Query, strin
 
 public sealed class FakeVrchatAssertionException(string message) : Exception(message);
 
+/// <summary>A route whose answers wait for the test (<see cref="FakeVrchatApi.Hold"/>).</summary>
+public sealed class FakeHold
+{
+    // Long enough for any test, short enough that a forgotten Release fails the request instead of hanging the run.
+    private static readonly TimeSpan MaxHold = TimeSpan.FromSeconds(30);
+    private readonly string _method;
+    private readonly string _pathAndQuery;
+    private readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal FakeHold(string method, string pathAndQuery) => (_method, _pathAndQuery) = (method, pathAndQuery);
+
+    internal bool Matches(string method, string path, string query) =>
+        method == _method && (_pathAndQuery == path + query || _pathAndQuery == path);
+
+    /// <summary>Completes once a held request has come in; fails after 10 seconds.</summary>
+    public Task Arrived => _arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+    /// <summary>Lets every held request, and every later one, have its answer.</summary>
+    public void Release() => _released.TrySetResult();
+
+    internal async Task WaitAsync(CancellationToken ct)
+    {
+        _arrived.TrySetResult();
+        await _released.Task.WaitAsync(MaxHold, ct);
+    }
+}
+
 /// <summary>
 /// Stands in for api.vrchat.cloud inside the test host, and is the <see cref="IVrchatClientFactory"/>
 /// the server opens every session through. It is stateful: the users, friends, worlds, avatars,
@@ -43,6 +71,7 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
 {
     private readonly Lock _gate = new();
     private readonly List<(string? Method, string PathAndQuery, Func<FakeRequest, HttpResponseMessage> Handler)> _routes = [];
+    private readonly List<FakeHold> _holds = [];
     private readonly List<RecordedRequest> _requests = [];
     private readonly Dictionary<string, FakeUser> _users = new(StringComparer.Ordinal);
     private readonly List<string> _friends = [];
@@ -379,6 +408,18 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
     public FakeVrchatApi Fail(string? method, string pathAndQuery, HttpStatusCode status, string message = "error") =>
         On(method, pathAndQuery, _ => Error(status, message));
 
+    /// <summary>
+    /// Holds VRChat's answers to a route ("path?query" exactly, or "path" whatever the query) until
+    /// <see cref="FakeHold.Release"/>, as a slow VRChat would. Each request is recorded when it
+    /// arrives, so a test can see what else the server sent while it waited.
+    /// </summary>
+    public FakeHold Hold(string method, string pathAndQuery)
+    {
+        var hold = new FakeHold(method.ToUpperInvariant(), pathAndQuery);
+        lock (_gate) _holds.Add(hold);
+        return hold;
+    }
+
     public static HttpResponseMessage Response(HttpStatusCode status, string body) =>
         new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
@@ -459,9 +500,11 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
         var fake = new FakeRequest(method, path, query, body, request);
 
         Func<FakeRequest, HttpResponseMessage>? handler = null;
+        FakeHold? hold;
         lock (_gate)
         {
             _requests.Add(new RecordedRequest(method, path, query, body));
+            hold = _holds.FirstOrDefault(h => h.Matches(method, path, query));
             for (var i = _routes.Count - 1; i >= 0; i--)
             {
                 var route = _routes[i];
@@ -473,6 +516,7 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
                 }
             }
         }
+        if (hold is not null) await hold.WaitAsync(cancellationToken);
         if (handler is not null) return handler(fake);
 
         HttpResponseMessage? modelled;

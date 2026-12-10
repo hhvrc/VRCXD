@@ -42,16 +42,23 @@ public sealed partial class AccountAvatarsController
 
         return await ReadLiveAsync(accountId, async client =>
         {
-            VRCX.Vrchat.Models.Avatar? avatar;
-            try
+            async Task<VRCX.Vrchat.Models.Avatar?> AvatarAsync()
             {
-                avatar = await client.GetAvatarAsync(avatarId, cancellationToken);
+                try
+                {
+                    return await client.GetAvatarAsync(avatarId, cancellationToken);
+                }
+                catch (VrchatApiException ex) when (ex is not VrchatUnauthorizedException)
+                {
+                    return null;
+                }
             }
-            catch (VrchatApiException ex) when (ex is not VrchatUnauthorizedException)
-            {
-                avatar = null;
-            }
-            var moderations = await client.GetAvatarModerationsAsync(cancellationToken);
+            // Neither read is paced (VrchatRatePolicy.Upstream), so asking both at once sends the same
+            // two requests as one after the other, and the pop-up waits for the slower only.
+            var avatarRead = AvatarAsync();
+            var moderationsRead = client.GetAvatarModerationsAsync(cancellationToken);
+            await Task.WhenAll(avatarRead, moderationsRead);
+            var (avatar, moderations) = (await avatarRead, await moderationsRead);
             return new AvatarDetailsResponse
             {
                 Avatar = avatar,

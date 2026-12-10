@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using VRCX.Common.Services.Sessions;
 using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
@@ -192,11 +193,35 @@ public sealed class InstanceTests
             .Json($"users/{Account}/groups/permissions", "{}");
         using var client = await LoginAsync(app);
         app.Vrchat.Json("auth/user", $$"""{"id":"{{Account}}","displayName":"Instances","username":"instances","tags":[],"ageVerificationStatus":"18+"}""");
+        // The account as the login read it stands in for a minute; past that it is read again.
+        app.Time.Advance(CurrentUserCache.MaxAge + TimeSpan.FromSeconds(1));
 
         var options = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/instances/options");
 
         await Assert.That(options.GetProperty("ageVerified").GetBoolean()).IsTrue();
         await Assert.That(options.GetProperty("isSupporter").GetBoolean()).IsFalse();
+        app.Vrchat.AssertCalled("GET", "auth/user");
+    }
+
+    // The original's New Instance dialog reads the current user it holds. The copy the login (or the
+    // pipeline) keeps answers here while it is fresh, so opening the dialog does not read auth/user.
+    [Test]
+    public async Task Options_read_the_account_from_the_copy_kept_while_it_is_fresh()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat
+            .Json($"users/{Account}/groups", "[]")
+            .Json($"users/{Account}/groups/permissions", "{}");
+        using var client = await LoginAsync(app);
+        app.Vrchat.ClearRequests();
+
+        var options = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/instances/options");
+
+        await Assert.That(options.GetProperty("displayName").GetString()).IsEqualTo("Instances");
+        await Assert.That(options.GetProperty("isSupporter").GetBoolean()).IsTrue();
+        app.Vrchat.AssertNotCalled("GET", "auth/user");
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{Account}/groups")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{Account}/groups/permissions")).IsEqualTo(1);
     }
 
     [Test]

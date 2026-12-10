@@ -134,7 +134,9 @@ and name). Fixture builders (`FakeUser`, `FakeWorld`, `FakeGroup`, `FakeInstance
 `FakeNotification`, ...) are mutable JSON with fluent setters; mutate one and the fake's
 answers change with it. For a one-off answer use `app.Vrchat.Json(path, json)`,
 `Fail(method, path, status, message)` or `On(method, path, handler)`; those win over the model,
-newest first.
+newest first. `Hold(method, path)` keeps a route's answers back until the test calls `Release()`,
+as a slow VRChat would; `await hold.Arrived` and then the recorded requests show what else went
+out meanwhile (`OverlappingReadsTests`).
 
 ## Not covered yet
 

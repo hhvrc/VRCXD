@@ -493,4 +493,33 @@ public sealed class QueryCountTests
 
     /// <summary>The same, and storing what VRChat answered twice (the look before the write, and the write) with what the rules now hold.</summary>
     private const int MaxStatusRuleWriteTrips = MaxStatusRuleTrips + 12;
+
+    // The sidebar's group instances in 30 groups the server has never seen: their reads from VRChat
+    // overlap a few at a time, and their rows are looked up and written in batches, not one by one.
+    [Test]
+    public async Task The_sidebars_group_instances_in_30_unknown_groups_take_a_bounded_number_of_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var instances = new System.Text.Json.Nodes.JsonArray();
+        for (var i = 0; i < 30; i++)
+        {
+            var group = app.Vrchat.Group($"grp_q{i:D2}", $"Group {i}", g => g.Set("ownerId", $"usr_q_owner{i:D2}"));
+            var location = $"wrld_q_side:{i}~group({group.Id})~groupAccessType(public)";
+            instances.Add(new System.Text.Json.Nodes.JsonObject { ["id"] = location, ["location"] = location, ["worldId"] = "wrld_q_side", ["instanceId"] = location.Split(':')[1], ["ownerId"] = group.Id, ["n_users"] = 1, ["capacity"] = 16 });
+        }
+        app.Vrchat.Json($"users/{app.AccountId}/instances/groups", new System.Text.Json.Nodes.JsonObject { ["instances"] = instances }.ToJsonString());
+
+        System.Text.Json.JsonElement list = default;
+        var trips = await app.Sql.CountAsync(async () => list = await app.GetJsonAsync(app.AccountPath("group-instances")));
+
+        await Assert.That(list.GetArrayLength()).IsEqualTo(30);
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxGroupInstanceTrips).Because(app.Sql.Describe());
+    }
+
+    /// <summary>
+    /// The stored groups, the unknown ones and their owners loaded in one query each, and the write (four
+    /// today), with room for the account's own lookups.
+    /// </summary>
+    private const int MaxGroupInstanceTrips = 6;
 }

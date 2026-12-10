@@ -503,8 +503,26 @@ public sealed class AccountSyncService(
     public async Task<User?> RefreshUserAsync(string accountId, string userId, CancellationToken ct)
     {
         var fetchStarted = _time.GetUtcNow();
-        var api = await sessions.Require(accountId).GetUserAsync(userId, ct);
-        if (api is null) return null;
+        var client = sessions.Require(accountId);
+        // The public profile does not depend on the user, and neither read is paced
+        // (VrchatRatePolicy.Upstream): it goes out beside users/{id} and is stored after the user,
+        // as before, so a refresh waits for the slower of the two instead of both in turn.
+        var profileRead = client.GetPublicProfileAsync(userId, ct);
+        VRCX.Vrchat.Models.User? api;
+        try
+        {
+            api = await client.GetUserAsync(userId, ct);
+        }
+        catch
+        {
+            await ObserveAsync(profileRead);
+            throw;
+        }
+        if (api is null)
+        {
+            await ObserveAsync(profileRead);
+            return null;
+        }
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         // The state goes through the presence log like any other change: written straight onto the
         // presence, an online friend would turn offline with no row, and their pending offline
@@ -519,14 +537,28 @@ public sealed class AccountSyncService(
         }
         await db.SaveChangesAsync(ct);
         if (presence is not null) bus.Publish(LiveEvents.Presence(user, presence));
-        await RefreshProfileAsync(accountId, userId, ct);
+        await StoreProfileAsync(accountId, userId, await profileRead, ct);
         await db.Entry(user).ReloadAsync(ct);
         return user;
+
+        static async Task ObserveAsync(Task read)
+        {
+            try
+            {
+                await read;
+            }
+            catch
+            {
+                // The user's own read decides the outcome; the profile beside it is not wanted.
+            }
+        }
     }
 
-    public async Task RefreshProfileAsync(string accountId, string userId, CancellationToken ct)
+    public async Task RefreshProfileAsync(string accountId, string userId, CancellationToken ct) =>
+        await StoreProfileAsync(accountId, userId, await sessions.Require(accountId).GetPublicProfileAsync(userId, ct), ct);
+
+    private async Task StoreProfileAsync(string accountId, string userId, PublicProfile? profile, CancellationToken ct)
     {
-        var profile = await sessions.Require(accountId).GetPublicProfileAsync(userId, ct);
         // The user dialog's profile tab reads this same profile/{id}: the original fetches it once per
         // dialog open (updateUserDialogProfile), so the dialog's refresh, which fetched it here, does
         // not ask VRChat for it again.
