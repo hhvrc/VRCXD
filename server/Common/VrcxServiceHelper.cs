@@ -340,6 +340,7 @@ public static class VrcxServiceHelper
         services.AddSingleton<VRCX.Common.Features.Content.ContentRefresh>();
         services.AddScoped<VRCX.Common.Features.Users.UserSearch>();
         services.AddScoped<VRCX.Common.Features.Database.DatabaseQueries>();
+        services.AddSingleton<VRCX.Common.Features.AgentUpdate.AgentUpdates>();
         services.AddScoped<VRCX.Common.Features.Favorites.FavoriteQueries>();
         services.AddScoped<VRCX.Common.Features.Favorites.FavoriteActions>();
         services.AddScoped<VRCX.Common.Features.UserActivity.UserActivityQueries>();

@@ -78,6 +78,8 @@ pub struct Channels {
     pub relay: mpsc::Receiver<ipc_packet::Packet>,
     pub ipc_out: broadcast::Sender<Vec<u8>>,
     pub game: watch::Receiver<GameStatus>,
+    /// The version the server's hello names, for `update::run`.
+    pub server_version: watch::Sender<String>,
 }
 
 /// What a connection keeps across reconnects.
@@ -226,6 +228,7 @@ impl Shipper {
                     match message.message {
                         Some(server_message::Message::Hello(hello)) => {
                             info!("server {} speaks protocol {}", hello.server_version, hello.protocol_version);
+                            channels.server_version.send_replace(hello.server_version);
                         }
                         Some(server_message::Message::GameLogResume(resume)) => {
                             self.resume(resume.last_entry_at);
@@ -557,7 +560,8 @@ mod tests {
         let (relay_tx, relay) = mpsc::channel(4);
         let (ipc_out, _) = broadcast::channel(4);
         let (_game_tx, game) = watch::channel(GameStatus::default());
-        let mut channels = Channels { relay, ipc_out, game };
+        let (server_version, _) = watch::channel(String::new());
+        let mut channels = Channels { relay, ipc_out, game, server_version };
         let mut shipper = Shipper::new(Config::default());
         shipper.pending.push_back(vec![entry_at(1)]);
         relay_tx.send(ipc_packet::Packet::Noty(crate::proto::LogText { text: "hi".into() })).await.unwrap();

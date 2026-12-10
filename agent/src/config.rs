@@ -29,6 +29,10 @@ pub struct Config {
     /// right when the web image serves both (its Caddyfile proxies `/1/*` to the server).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub web_address: String,
+    /// Keeps this agent off its server's updates (`update.rs`). Written only when set, so the Qt
+    /// app's file stays as it was.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disable_auto_update: bool,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -303,6 +307,20 @@ mod tests {
             assert!(reader.join().unwrap() > 0);
         });
         assert!(!file.with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn auto_update_is_on_unless_turned_off_and_only_off_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("client-service.json");
+        std::fs::write(&file, r#"{"serverAddress":"http://server:5280"}"#).unwrap();
+        assert!(!Config::load_from(&file).disable_auto_update);
+
+        save_json_atomic(&file, &Config::default()).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("disableAutoUpdate"));
+        save_json_atomic(&file, &Config { disable_auto_update: true, ..Default::default() }).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("disableAutoUpdate"));
+        assert!(Config::load_from(&file).disable_auto_update);
     }
 
     #[test]

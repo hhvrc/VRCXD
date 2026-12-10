@@ -52,6 +52,15 @@ public sealed class ErrorReportingOptions
     public string? Dsn { get; init; }
 }
 
+/// <summary>
+/// VRCX:AgentUpdate - where the agent builds this server hands out are kept (publish.yml bakes them
+/// into the API image at /app/agent). Empty or missing means the agents are not updated.
+/// </summary>
+public sealed class AgentUpdateOptions
+{
+    public string Dir { get; init; } = "agent";
+}
+
 /// <summary>VRCX:Auth - the one shared token every API caller presents.</summary>
 public sealed class AuthOptions
 {

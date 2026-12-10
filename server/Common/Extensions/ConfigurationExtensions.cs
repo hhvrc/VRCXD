@@ -69,6 +69,13 @@ public static class ConfigurationExtensions
         return options;
     }
 
+    public static AgentUpdateOptions RegisterAgentUpdateOptions(this WebApplicationBuilder builder)
+    {
+        var options = builder.Configuration.GetSection("VRCX:AgentUpdate").Get<AgentUpdateOptions>() ?? new AgentUpdateOptions();
+        builder.Services.AddSingleton(options);
+        return options;
+    }
+
     public static AuthOptions RegisterAuthOptions(this WebApplicationBuilder builder)
     {
         var options = builder.Configuration.GetRequiredSection("VRCX:Auth").Get<AuthOptions>();

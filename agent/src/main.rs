@@ -20,6 +20,7 @@ mod screenshot;
 mod settings;
 mod status;
 mod tray;
+mod update;
 mod vr;
 
 mod proto {
@@ -77,6 +78,9 @@ enum Command {
         /// The web client's address, when it is not the server address.
         #[arg(long)]
         web_address: Option<String>,
+        /// Whether the agent updates itself to its server's version while VRChat is closed (on by default).
+        #[arg(long)]
+        auto_update: Option<bool>,
     },
     /// Show the settings and what the running agent is doing.
     Status,
@@ -137,7 +141,16 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Run { console: false }) {
         Command::Run { console } => run(console && has_console),
-        Command::Setup { server, token, client_id, log_dir, launch_arguments, vrchat_path, web_address } => {
+        Command::Setup {
+            server,
+            token,
+            client_id,
+            log_dir,
+            launch_arguments,
+            vrchat_path,
+            web_address,
+            auto_update,
+        } => {
             let mut config = Config::load();
             let fields = [
                 (server, &mut config.server_address),
@@ -152,6 +165,9 @@ fn main() -> ExitCode {
                 if let Some(value) = value {
                     *field = value;
                 }
+            }
+            if let Some(auto_update) = auto_update {
+                config.disable_auto_update = !auto_update;
             }
             if !config.server_address.is_empty()
                 && let Err(e) = live::socket_url(&config.server_address)
@@ -181,6 +197,16 @@ fn main() -> ExitCode {
             println!("PC name         {}", config.client_id);
             println!("Log folder      {}", config.log_dir().map_or("(not found)".into(), |d| d.display().to_string()));
             println!("Starts at login {}", if platform::installed() { "yes" } else { "no" });
+            println!(
+                "Updates         {}",
+                if update::PUBLIC_KEY.is_none() {
+                    "never (built without the update key)"
+                } else if config.disable_auto_update {
+                    "off"
+                } else {
+                    "to the server's version, while VRChat is closed"
+                }
+            );
             match status::Status::read() {
                 Some(s) if instance_lock().is_err() => {
                     println!("Agent           running (pid {}), {} since {}", s.pid, s.state, s.since);
@@ -263,6 +289,10 @@ fn run(console: bool) -> ExitCode {
     let _ = rustls::crypto::ring::default_provider().install_default();
     info!("vrcxd-agent {} starting, settings in {}", env!("CARGO_PKG_VERSION"), config::path().display());
 
+    // Captured before an update renames the running binary: afterwards the system may name it by
+    // its new name, `<exe>.old`.
+    let exe = std::env::current_exe().map(|p| std::path::absolute(&p).unwrap_or(p));
+
     // One thread: the agent is idle nearly all the time.
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(rt) => rt,
@@ -271,7 +301,7 @@ fn run(console: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(async {
+    let restart = runtime.block_on(async {
         let (game_tx, game_rx) = watch::channel(game::GameStatus::default());
         let game_tx = std::sync::Arc::new(game_tx);
         tokio::spawn(game::watch(game_tx.clone()));
@@ -313,13 +343,34 @@ fn run(console: bool) -> ExitCode {
         #[cfg(not(windows))]
         drop(quit_tx);
 
+        let (server_version, server_version_rx) = watch::channel(String::new());
+        let updates = async {
+            match &exe {
+                Ok(exe) => update::run(exe.clone(), server_version_rx, game_rx.clone()).await,
+                Err(e) => {
+                    warn!("no updates: where this agent runs from is unknown: {e}");
+                    std::future::pending().await
+                }
+            }
+        };
+        let channels = live::Channels { relay: relay_rx, ipc_out, game: game_rx.clone(), server_version };
         tokio::select! {
-            () = live::run(live::Channels { relay: relay_rx, ipc_out, game: game_rx }) => {}
-            _ = tokio::signal::ctrl_c() => info!("stopping"),
-            Ok(()) = quit_rx => info!("stopping"),
+            () = live::run(channels) => false,
+            () = updates => true,
+            _ = tokio::signal::ctrl_c() => { info!("stopping"); false }
+            Ok(()) = quit_rx => { info!("stopping"); false }
         }
     });
-    ExitCode::SUCCESS
+    if !restart {
+        return ExitCode::SUCCESS;
+    }
+    // Everything this process holds goes first: the new one takes the lock, the pipe and the icon.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(5));
+    drop(_lock);
+    let Ok(exe) = exe else { return ExitCode::FAILURE };
+    let e = update::restart(&exe);
+    error!("could not start the updated agent {}: {e}", exe.display());
+    ExitCode::FAILURE
 }
 
 #[cfg(test)]

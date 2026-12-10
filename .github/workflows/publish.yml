@@ -1,8 +1,11 @@
-# Publishes a release tag: pushes the API and web images tagged with the version, builds the agent
-# for Windows and Linux and attaches it to the tag's GitHub release, then publishes that release.
+# Publishes a release tag: builds the agent for Windows and Linux, signs the builds for the agent's
+# self-update and attaches them to the tag's GitHub release, pushes the API image with those builds
+# inside (the server hands them to its agents) and the web image, then publishes that release.
 # Runs on any vrcxd-v* tag (the prefix keeps clear of upstream VRCX's v<date> tags), whether
 # release.yml made it (it dispatches this) or it was pushed by hand.
 # The server and the agent get the version at build time; client/package.json carries it in the tag.
+# The self-update needs the secret AGENT_SIGNING_KEY and the variable AGENT_UPDATE_PUBLIC_KEY, made
+# once with agent/scripts/update-key.sh (agent/README.md, Updates).
 name: publish
 
 on:
@@ -49,7 +52,7 @@ jobs:
           echo "minor=$(cut -d. -f1-2 <<< "$version")" >> "$GITHUB_OUTPUT"
 
   images:
-    needs: check
+    needs: [check, agent-sign]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -67,6 +70,12 @@ jobs:
             file: client/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The signed agent builds of this version, which API.Dockerfile copies to /app/agent.
+      - if: matrix.name == 'pgvrcx-api'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-update
+          path: server/docker/agent
       - uses: ./.github/actions/ghcr-image
         with:
           name: ${{ matrix.name }}
@@ -89,12 +98,22 @@ jobs:
         include:
           - os: windows-latest
             binary: vrcxd-agent.exe
+            platform: windows-x64
             asset: windows-x64.exe
           - os: ubuntu-latest
             binary: vrcxd-agent
+            platform: linux-x64
             asset: linux-x64
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Require the update key
+        env:
+          KEY: ${{ vars.AGENT_UPDATE_PUBLIC_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::The repository variable AGENT_UPDATE_PUBLIC_KEY is not set, so these agents could never update themselves. Make the key pair with agent/scripts/update-key.sh (agent/README.md, Updates)."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup update stable && rustup default stable
       # The agent reports CARGO_PKG_VERSION to the server. Only the root package's version changes,
@@ -106,9 +125,25 @@ jobs:
         run: |
           sed -i.bak "0,/^version = \".*\"/s//version = \"${VERSION}\"/" Cargo.toml && rm Cargo.toml.bak
           cargo update --workspace --offline
+      # The public key the agent checks its updates with (agent/src/update.rs, PUBLIC_KEY).
       - name: Build
         working-directory: agent
+        env:
+          VRCXD_AGENT_UPDATE_KEY: ${{ vars.AGENT_UPDATE_PUBLIC_KEY }}
         run: cargo build --release --locked
+      # Under the name the server keeps it by (AgentUpdates.Files), for agent-sign and the image.
+      - name: Stage for the update
+        run: |
+          mkdir -p update
+          suffix=""
+          case "${{ matrix.binary }}" in *.exe) suffix=".exe" ;; esac
+          cp "agent/target/release/${{ matrix.binary }}" "update/vrcxd-agent-${{ matrix.platform }}${suffix}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-${{ matrix.platform }}
+          path: update/
+          if-no-files-found: error
+          retention-days: 7
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -122,8 +157,54 @@ jobs:
           fi
           gh release upload "$TAG" "$asset" --clobber
 
+  # Signs each build for the agent's self-update on one Linux runner, the only job that sees the
+  # private key, and hands the builds with their signatures to the API image. The signatures are
+  # attached to the release too, beside the builds they belong to.
+  agent-sign:
+    needs: [check, agent]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # attach the signatures to the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: agent-*-x64
+          path: update
+          merge-multiple: true
+      - name: Sign
+        env:
+          SIGNING_KEY: ${{ secrets.AGENT_SIGNING_KEY }}
+          PUBLIC_KEY: ${{ vars.AGENT_UPDATE_PUBLIC_KEY }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::The repository secret AGENT_SIGNING_KEY is not set. Make the key pair with agent/scripts/update-key.sh (agent/README.md, Updates)."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/agent-signing-key.pem"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$SIGNING_KEY" > "$key")
+          bash agent/scripts/sign-update.sh "$VERSION" windows-x64 update/vrcxd-agent-windows-x64.exe "$key" "$PUBLIC_KEY"
+          bash agent/scripts/sign-update.sh "$VERSION" linux-x64 update/vrcxd-agent-linux-x64 "$key" "$PUBLIC_KEY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-update
+          path: update/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Attach the signatures to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          cp update/vrcxd-agent-windows-x64.exe.sig "vrcxd-agent-${VERSION}-windows-x64.exe.sig"
+          cp update/vrcxd-agent-linux-x64.sig "vrcxd-agent-${VERSION}-linux-x64.sig"
+          gh release upload "$TAG" "vrcxd-agent-${VERSION}-windows-x64.exe.sig" "vrcxd-agent-${VERSION}-linux-x64.sig" --clobber
+
   release:
-    needs: [images, agent]
+    needs: [images, agent, agent-sign]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

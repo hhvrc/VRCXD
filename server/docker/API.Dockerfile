@@ -18,6 +18,10 @@ WORKDIR /app
 
 COPY --link --from=build-api /app .
 COPY docker/appsettings.API.json /app/appsettings.Container.json
+# The agent builds of this same version, signed, which the agents update themselves from
+# (VRCX:AgentUpdate:Dir). publish.yml puts them in docker/agent/; anywhere else it holds only its
+# .gitignore, and the server then offers no updates.
+COPY docker/agent/ /app/agent/
 
 EXPOSE 80
 ENTRYPOINT ["dotnet", "VRCX.API.dll"]

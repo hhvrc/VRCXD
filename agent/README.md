@@ -19,6 +19,7 @@ says what the agent is doing, opens the logs folder and quits the agent.
 - Runs the original VRCX's named pipe for other programs (the Photon logger, external notifiers,
   tagging tools), as `docs/desktop-ipc.md` describes, and relays what they send to the server.
 - Opens `vrcx://` links in the web client's `/launch` page.
+- Updates itself to the version its server runs, while VRChat is closed (Updates, below).
 
 It replaces the Qt desktop app's log shipping and actions, and reads the same settings file, so an
 install of that app keeps its settings.
@@ -33,7 +34,7 @@ vrcxd-agent status       # settings, and what the running agent is doing
 ```
 
 `setup` changes only the options given; `vrcxd-agent setup --help` lists them (log folder, VRChat
-folder and launch arguments, PC name, web client address). A running agent picks up new settings
+folder and launch arguments, PC name, web client address, `--auto-update`). A running agent picks up new settings
 within 30 seconds. `uninstall` undoes `install`.
 
 | What | Where |
@@ -52,6 +53,43 @@ and executables from its folder, and Steam games from `.desktop` or `.url` short
 named pipe and the game's URL pipe live inside Wine, so those two stay Windows only.
 
 `VRCXD_LOG=debug` makes the logs more detailed.
+
+## Updates
+
+The agent runs the version its server runs. A release's server image carries the agents built
+from the same tag (`server/README.md`, Agent updates), and when the server's hello names a version
+other than the agent's own, newer or older, the agent fetches `GET /1/agent/update` with its
+token, downloads the build for its platform and replaces itself:
+
+- Only while VRChat is not running. With the game open it waits, and updates when the game closes.
+  It checks again just before the swap, so a game started during the download waits too.
+- Only a build signed for that version and platform. CI signs
+  `vrcxd-agent-update\n<version>\n<platform>\n<sha256>\n` with an ed25519 key, and the agent
+  checks the signature with the public key built into it (`VRCXD_AGENT_UPDATE_KEY` at build time)
+  and the download against the SHA-256. Anything that does not verify is refused and the agent
+  keeps running; it tries that version again an hour later, or at once when the server's version
+  changes.
+- The running binary is renamed to `<name>.old`, the new one takes its name, and the agent starts
+  it with the same arguments and exits (on Linux it execs it, so the systemd unit keeps running).
+  The `.old` file is deleted on the next start.
+- A build without the key, which is every build but publish.yml's, never updates; neither does one
+  on a platform there are no builds for. `vrcxd-agent setup --auto-update false` turns updates off
+  (`disableAutoUpdate` in the settings file), `--auto-update true` back on. `status` says which.
+
+Every step is in the agent's log.
+
+### The signing key (once, for whoever publishes releases)
+
+`agent/scripts/update-key.sh` makes the key pair and prints both halves. Put the private key in the
+repository secret `AGENT_SIGNING_KEY` and the public key in the repository variable
+`AGENT_UPDATE_PUBLIC_KEY`; publish.yml refuses to release without them. The public key is a
+variable rather than a committed file so that local builds stay without one (and so never update),
+and a fork that publishes its own releases sets its own pair without a code change. publish.yml
+builds the public key into the agents, signs the builds with `agent/scripts/sign-update.sh` in a
+job of their own (the only one that sees the secret), checks each signature against the public key,
+and copies the builds and signatures into the API image. Keep a copy of the private key offline: a
+new pair means agents built with the old public key refuse every update and have to be replaced by
+hand once.
 
 ## Footprint
 
@@ -88,6 +126,7 @@ screenshot chunk.
   this agent supports.
 - `src/launcher.rs`: the app launcher (shortcuts started with VRChat).
 - `src/tray.rs`: the notification area icon and its menu (Windows).
+- `src/update.rs`: updating itself from the server: when, checking the signature, the swap.
 - `src/discord.rs`: Discord Rich Presence, built by the server and shown through Discord's IPC.
 - `src/ipc.rs`: the VRCX named pipe.
 - `src/vr/`: OpenVR through its C function tables: HMD AFK and the device rows.

@@ -23,6 +23,7 @@ builder.RegisterLegacyImportOptions();
 builder.RegisterVrchatOptions();
 builder.RegisterKeyOptions();
 builder.RegisterErrorReportingOptions();
+builder.RegisterAgentUpdateOptions();
 builder.RegisterAuthOptions();
 builder.RegisterMetricsOptions();
 builder.RegisterWebhookOptions();

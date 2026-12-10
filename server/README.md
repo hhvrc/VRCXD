@@ -51,6 +51,7 @@ The `VRCX:*` configuration schema, as environment variables:
 | `VRCX__LEGACYIMPORT__DIR` |          | `legacy-import` | Where a VRCX database uploaded from the Settings page waits to be imported. Needs room for the file (often 700 MB or more); emptied after the import |
 | `VRCX__LEGACYIMPORT__MAXSIZE` |      | 8 GiB           | The largest such file taken, in bytes                        |
 | `VRCX__ERRORREPORTING__DSN` |        | (none)          | A Sentry DSN for the web client's opt-in error reports. Unset: error reporting is off, users are never asked and nothing is sent |
+| `VRCX__AGENTUPDATE__DIR`  |          | `agent`         | The agent builds the server hands its agents (Deploy, Agent updates). The release image has them at `/app/agent`; an empty or missing folder means no updates |
 | `VRCX__DB__DEBUG`         |          | `false`         | Sensitive data logging + detailed errors                     |
 | `VRCX__AUTH__TOKEN`       | x        |                 | The one API token; `VrcxToken:` header or `Authorization: Bearer` |
 | `VRCX__METRICS__ALLOWEDNETWORKS` |   | private ranges  | Who may read `/metrics` and `/1/health` (CIDR list)          |
@@ -168,6 +169,7 @@ with stable `type` strings (`Login.InvalidCredentials`, `User.NotFound`, …). O
 | `GET`/`PUT /1/accounts/{id}/webhook`, `POST /1/accounts/{id}/webhook/test` | The account's webhook (below); the address is only ever returned masked |
 | `GET`/`PUT /1/accounts/{id}/notification-settings`, `POST .../import`, `.../do-not-disturb`, `.../test` | What the account is notified about and where (Notifications, below) |
 | `GET`/`PUT /1/accounts/{id}/status-automation`, `POST /1/accounts/{id}/status-automation/preview` | The status rules (below), and what they would do right now and why |
+| `GET /1/agent/update`, `GET /1/agent/update/{platform}` | The agent build of the server's own version, per platform (`windows-x64`, `linux-x64`): its SHA-256 and signature, and the file (Deploy, Agent updates) |
 
 ### Notifications
 
@@ -435,6 +437,17 @@ token travels in plain HTTP, so keep `VRCX_BIND` on the LAN address and do not f
 Watch `GET /1/health` (allowed from private networks): it says `degraded` and names the account
 when a VRChat session is lost or friend sync stalls, while still answering 200. To be told
 instead of having to look, give the account a webhook (Webhook, above).
+
+### Agent updates
+
+A release's API image carries the agents built from the same tag, each with its signature, in
+`/app/agent` (`vrcxd-agent-windows-x64.exe`, `vrcxd-agent-linux-x64`, and `<file>.sig` beside
+each). The server offers exactly those, always as its own version, and an agent whose version
+differs from the server's, up or down, replaces itself with the one for its platform while VRChat
+is closed (`agent/README.md`, Updates). The server only passes the signatures on: CI signs the
+builds with a key the server never has, and the agent refuses a build its own public key does not
+verify. An image built here (`docker compose up --build`) holds no builds, so its agents are left
+as they are.
 
 To import the original VRCX's database, upload it on the Settings page (Advanced, Import from
 VRCX), or run the command line tool; see `LegacyImport/README.md`.
