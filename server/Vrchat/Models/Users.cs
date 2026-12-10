@@ -13,34 +13,19 @@ namespace VRCX.Vrchat.Models;
 // without notice, and we persist them as text anyway. Known values live in
 // the *Values classes below.
 
-/// <summary>GET auth/user - the logged-in account's own view of itself.</summary>
-public sealed record CurrentUser
+/// <summary>
+/// What every shape of a user VRChat sends carries, the same way in each: GET users/{id}, auth/user,
+/// auth/user/friends and users?search=. The shapes differ in the rest, and in how they leave a field out.
+/// </summary>
+public abstract record VrchatUserSummary
 {
     public required string Id { get; init; }
-    /// <summary>True when the account has turned off mutual-friend sharing (then nobody's mutuals can be fetched).</summary>
-    public bool HasSharedConnectionsOptOut { get; init; }
-    /// <summary>True when the account hides its Discord connections.</summary>
-    public bool HasDiscordFriendsOptOut { get; init; }
-    public string? Username { get; init; }
     public required string DisplayName { get; init; }
-    public string Bio { get; init; } = "";
-    public IReadOnlyList<string> BioLinks { get; init; } = [];
-    public string Pronouns { get; init; } = "";
     public string Status { get; init; } = UserStatusValues.Offline;
     public string StatusDescription { get; init; } = "";
-    public string State { get; init; } = UserStateValues.Offline;
     public IReadOnlyList<string> Tags { get; init; } = [];
-    /// <summary>Whether the account has VRC+: the system_supporter tag, as the original's $isVRCPlus reads it.</summary>
-    [JsonIgnore]
-    public bool IsSupporter => Tags.Contains("system_supporter");
     public string DeveloperType { get; init; } = "none";
-    public string? CurrentAvatar { get; init; }
-    public string? FallbackAvatar { get; init; }
-    public string CurrentAvatarImageUrl { get; init; } = "";
-    public string CurrentAvatarThumbnailImageUrl { get; init; } = "";
-    public IReadOnlyList<string> CurrentAvatarTags { get; init; } = [];
     public string? ProfilePicOverride { get; init; }
-    public string? ProfilePicOverrideThumbnail { get; init; }
     public string? UserIcon { get; init; }
     /// <summary>The image shown as the user's profile picture: a custom icon, or their avatar's image.</summary>
     public string? IconUrl { get; init; }
@@ -51,15 +36,27 @@ public sealed record CurrentUser
     public string? IconFrame { get; init; }
     public string? NameplateEffect { get; init; }
     public string? ProfileEffect { get; init; }
+    [JsonPropertyName("last_platform")] public string? LastPlatform { get; init; }
+}
+
+/// <summary>What the two full shapes, GET users/{id} and auth/user, carry beyond the summary.</summary>
+public abstract record VrchatUserProfile : VrchatUserSummary
+{
+    public string Bio { get; init; } = "";
+    public IReadOnlyList<string> BioLinks { get; init; } = [];
+    public string Pronouns { get; init; } = "";
+    public string State { get; init; } = UserStateValues.Offline;
+    public string CurrentAvatarImageUrl { get; init; } = "";
+    public string CurrentAvatarThumbnailImageUrl { get; init; } = "";
+    public IReadOnlyList<string> CurrentAvatarTags { get; init; } = [];
+    public string? ProfilePicOverrideThumbnail { get; init; }
     /// <summary>The linked Discord account, when the user shares it.</summary>
     public string? DiscordId { get; init; }
-    public string? HomeLocation { get; init; }
     public string? Location { get; init; }
     public string? TravelingToLocation { get; init; }
     public string? WorldId { get; init; }
     public string? InstanceId { get; init; }
     public string? Platform { get; init; }
-    [JsonPropertyName("last_platform")] public string? LastPlatform { get; init; }
     [JsonPropertyName("last_login")] public DateTimeOffset? LastLogin { get; init; }
     [JsonPropertyName("last_activity")] public DateTimeOffset? LastActivity { get; init; }
     [JsonPropertyName("last_mobile")] public DateTimeOffset? LastMobile { get; init; }
@@ -68,6 +65,23 @@ public sealed record CurrentUser
     public bool AgeVerified { get; init; }
     public bool AllowAvatarCopying { get; init; }
     public bool IsFriend { get; init; }
+    public IReadOnlyList<Badge> Badges { get; init; } = [];
+}
+
+/// <summary>GET auth/user - the logged-in account's own view of itself.</summary>
+public sealed record CurrentUser : VrchatUserProfile
+{
+    /// <summary>True when the account has turned off mutual-friend sharing (then nobody's mutuals can be fetched).</summary>
+    public bool HasSharedConnectionsOptOut { get; init; }
+    /// <summary>True when the account hides its Discord connections.</summary>
+    public bool HasDiscordFriendsOptOut { get; init; }
+    public string? Username { get; init; }
+    /// <summary>Whether the account has VRC+: the system_supporter tag, as the original's $isVRCPlus reads it.</summary>
+    [JsonIgnore]
+    public bool IsSupporter => Tags.Contains("system_supporter");
+    public string? CurrentAvatar { get; init; }
+    public string? FallbackAvatar { get; init; }
+    public string? HomeLocation { get; init; }
     public bool TwoFactorAuthEnabled { get; init; }
     public bool EmailVerified { get; init; }
     public bool HasEmail { get; init; }
@@ -80,7 +94,6 @@ public sealed record CurrentUser
     public IReadOnlyList<PastDisplayName> PastDisplayNames { get; init; } = [];
     public IReadOnlyList<string> StatusHistory { get; init; } = [];
     public bool IsBoopingEnabled { get; init; } = true;
-    public IReadOnlyList<Badge> Badges { get; init; } = [];
     public CurrentUserPresence? Presence { get; init; }
     public string? QueuedInstance { get; init; }
     public string? AccountStanding { get; init; }
@@ -113,53 +126,11 @@ public sealed record CurrentUserPresence
 }
 
 /// <summary>GET users/{id} - what anyone can see about a user.</summary>
-public sealed record User
+public sealed record User : VrchatUserProfile
 {
-    public required string Id { get; init; }
-    public required string DisplayName { get; init; }
-    public string Bio { get; init; } = "";
-    public IReadOnlyList<string> BioLinks { get; init; } = [];
-    public string Pronouns { get; init; } = "";
-    public string Status { get; init; } = UserStatusValues.Offline;
-    public string StatusDescription { get; init; } = "";
-    public string State { get; init; } = UserStateValues.Offline;
-    public IReadOnlyList<string> Tags { get; init; } = [];
-    public string DeveloperType { get; init; } = "none";
-    public string CurrentAvatarImageUrl { get; init; } = "";
-    public string CurrentAvatarThumbnailImageUrl { get; init; } = "";
-    public IReadOnlyList<string> CurrentAvatarTags { get; init; } = [];
-    public string? ProfilePicOverride { get; init; }
-    public string? ProfilePicOverrideThumbnail { get; init; }
-    public string? UserIcon { get; init; }
-    /// <summary>The image shown as the user's profile picture: a custom icon, or their avatar's image.</summary>
-    public string? IconUrl { get; init; }
-    public string? BannerUrl { get; init; }
-    /// <summary>avatarBanner, color or customImage.</summary>
-    public string? BannerType { get; init; }
-    /// <summary>Cosmetics: the inventory template ids of the icon frame, nameplate effect and profile effect shown.</summary>
-    public string? IconFrame { get; init; }
-    public string? NameplateEffect { get; init; }
-    public string? ProfileEffect { get; init; }
-    /// <summary>The linked Discord account, when the user shares it.</summary>
-    public string? DiscordId { get; init; }
-    public string? Location { get; init; }
-    public string? TravelingToLocation { get; init; }
-    public string? WorldId { get; init; }
-    public string? InstanceId { get; init; }
-    public string? Platform { get; init; }
-    [JsonPropertyName("last_platform")] public string? LastPlatform { get; init; }
-    [JsonPropertyName("last_login")] public DateTimeOffset? LastLogin { get; init; }
-    [JsonPropertyName("last_activity")] public DateTimeOffset? LastActivity { get; init; }
-    [JsonPropertyName("last_mobile")] public DateTimeOffset? LastMobile { get; init; }
-    [JsonPropertyName("date_joined")] public DateOnly? DateJoined { get; init; }
-    public string? AgeVerificationStatus { get; init; }
-    public bool AgeVerified { get; init; }
-    public bool AllowAvatarCopying { get; init; }
-    public bool IsFriend { get; init; }
     /// <summary>"null" (the string), "incoming", "outgoing" or "completed".</summary>
     public string? FriendRequestStatus { get; init; }
     public string? Note { get; init; }
-    public IReadOnlyList<Badge> Badges { get; init; } = [];
 }
 
 /// <summary>GET profile/{id}: the only place VRChat serves a user's bio from now.</summary>
@@ -212,34 +183,16 @@ public sealed record MutualCounts
 }
 
 /// <summary>GET auth/user/friends - a friend as the list endpoint returns them (no date joined, no state).</summary>
-public sealed record LimitedUserFriend
+public sealed record LimitedUserFriend : VrchatUserSummary
 {
-    public required string Id { get; init; }
-    public required string DisplayName { get; init; }
     public string? Bio { get; init; }
     public IReadOnlyList<string>? BioLinks { get; init; }
-    public string Status { get; init; } = UserStatusValues.Offline;
-    public string StatusDescription { get; init; } = "";
-    public IReadOnlyList<string> Tags { get; init; } = [];
-    public string DeveloperType { get; init; } = "none";
     public string? CurrentAvatarImageUrl { get; init; }
     public string? CurrentAvatarThumbnailImageUrl { get; init; }
     public IReadOnlyList<string>? CurrentAvatarTags { get; init; }
-    public string? ProfilePicOverride { get; init; }
     public string? ProfilePicOverrideThumbnail { get; init; }
-    public string? UserIcon { get; init; }
-    /// <summary>The image shown as the user's profile picture: a custom icon, or their avatar's image.</summary>
-    public string? IconUrl { get; init; }
-    public string? BannerUrl { get; init; }
-    /// <summary>avatarBanner, color or customImage.</summary>
-    public string? BannerType { get; init; }
-    /// <summary>Cosmetics: the inventory template ids of the icon frame, nameplate effect and profile effect shown.</summary>
-    public string? IconFrame { get; init; }
-    public string? NameplateEffect { get; init; }
-    public string? ProfileEffect { get; init; }
     public string Location { get; init; } = "offline";
     public string? Platform { get; init; }
-    [JsonPropertyName("last_platform")] public string? LastPlatform { get; init; }
     [JsonPropertyName("last_login")] public DateTimeOffset? LastLogin { get; init; }
     [JsonPropertyName("last_activity")] public DateTimeOffset? LastActivity { get; init; }
     [JsonPropertyName("last_mobile")] public DateTimeOffset? LastMobile { get; init; }
@@ -247,31 +200,13 @@ public sealed record LimitedUserFriend
 }
 
 /// <summary>GET users?search= - the search result shape.</summary>
-public sealed record LimitedUserSearch
+public sealed record LimitedUserSearch : VrchatUserSummary
 {
-    public required string Id { get; init; }
-    public required string DisplayName { get; init; }
     public string? Bio { get; init; }
     public IReadOnlyList<string>? BioLinks { get; init; }
     public string? Pronouns { get; init; }
-    public string Status { get; init; } = UserStatusValues.Offline;
-    public string StatusDescription { get; init; } = "";
-    public IReadOnlyList<string> Tags { get; init; } = [];
-    public string DeveloperType { get; init; } = "none";
     public string? CurrentAvatarImageUrl { get; init; }
     public string? CurrentAvatarThumbnailImageUrl { get; init; }
-    public string? ProfilePicOverride { get; init; }
-    public string? UserIcon { get; init; }
-    /// <summary>The image shown as the user's profile picture: a custom icon, or their avatar's image.</summary>
-    public string? IconUrl { get; init; }
-    public string? BannerUrl { get; init; }
-    /// <summary>avatarBanner, color or customImage.</summary>
-    public string? BannerType { get; init; }
-    /// <summary>Cosmetics: the inventory template ids of the icon frame, nameplate effect and profile effect shown.</summary>
-    public string? IconFrame { get; init; }
-    public string? NameplateEffect { get; init; }
-    public string? ProfileEffect { get; init; }
-    [JsonPropertyName("last_platform")] public string? LastPlatform { get; init; }
     public bool IsFriend { get; init; }
 }
 

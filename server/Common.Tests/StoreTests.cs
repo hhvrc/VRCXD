@@ -48,6 +48,69 @@ public class StoreTests
         return account;
     }
 
+    // Every field of the user row, in one line, so a field that went missing or moved shows.
+    private static string Row(VrcxDb.User u) => string.Join(" | ",
+        u.DisplayName, u.Bio, string.Join(",", u.BioLinks), u.Pronouns, u.Status, u.StatusDescription, string.Join(",", u.Tags), u.TrustLevel,
+        u.DeveloperType, u.CurrentAvatarImageUrl, u.CurrentAvatarThumbnailImageUrl, string.Join(",", u.CurrentAvatarTags), u.ProfilePicOverride,
+        u.UserIcon, u.IconUrl, u.BannerUrl, u.BannerType, u.IconFrame, u.NameplateEffect, u.ProfileEffect, u.DiscordId, u.LastPlatform,
+        u.LastLogin?.ToString("O"), u.LastActivity?.ToString("O"), u.LastMobile?.ToString("O"), u.DateJoined?.ToString("O"),
+        u.AgeVerificationStatus, u.AgeVerified, u.AllowAvatarCopying, u.LastFullFetchAt is not null, u.IsStub);
+
+    // The four shapes VRChat describes a user in (GET users/{id}, auth/user, auth/user/friends and
+    // users?search=), each as VRChat sends it, read and stored field by field.
+    [Test]
+    public async Task Each_shape_of_a_user_is_stored_field_by_field()
+    {
+        var dbs = await Postgres.NewDatabaseAsync(Presence);
+        const string common = """
+            "status":"join me","statusDescription":"hi there","tags":["system_trust_known","language_eng"],"developerType":"none",
+            "profilePicOverride":"https://pic/override","userIcon":"https://pic/icon","iconUrl":"https://pic/shown",
+            "bannerUrl":"https://pic/banner","bannerType":"color","iconFrame":"frame_1","nameplateEffect":"np_1","profileEffect":"pe_1",
+            "last_platform":"standalonewindows"
+            """;
+        const string full = common + """
+            ,"bio":"my bio","bioLinks":["https://link/1"],"pronouns":"they/them",
+            "currentAvatarImageUrl":"https://av/img","currentAvatarThumbnailImageUrl":"https://av/thumb","currentAvatarTags":["content_sex"],
+            "profilePicOverrideThumbnail":"https://pic/override/thumb","discordId":"1234","location":"offline","state":"offline",
+            "last_login":"2026-10-01T10:00:00.000Z","last_activity":"2026-10-02T11:00:00.000Z","last_mobile":"2026-10-03T12:00:00.000Z",
+            "date_joined":"2019-05-04","ageVerificationStatus":"18+","ageVerified":true,"allowAvatarCopying":true,"isFriend":true,"badges":[]
+            """;
+        var user = VrchatJson.Deserialize<Vrchat.Models.User>("""{"id":"usr_full","displayName":"Full",""" + full + ""","platform":"android","friendRequestStatus":"completed","note":""}""")!;
+        var me = VrchatJson.Deserialize<CurrentUser>("""{"id":"usr_self","displayName":"Self",""" + full + ""","platform":"android","friends":["usr_full"],"onlineFriends":[]}""")!;
+        var friend = VrchatJson.Deserialize<LimitedUserFriend>("""{"id":"usr_friend","displayName":"Friend",""" + common + """
+            ,"currentAvatarImageUrl":"https://av/img","currentAvatarThumbnailImageUrl":"https://av/thumb","currentAvatarTags":["content_sex"],
+            "profilePicOverrideThumbnail":"https://pic/override/thumb","location":"private","platform":"android",
+            "last_login":"2026-10-01T10:00:00.000Z","last_activity":"2026-10-02T11:00:00.000Z","last_mobile":"2026-10-03T12:00:00.000Z","isFriend":true}
+            """)!;
+        var found = VrchatJson.Deserialize<LimitedUserSearch>("""{"id":"usr_found","displayName":"Found",""" + common + """
+            ,"bio":"search bio","bioLinks":["https://link/2"],"pronouns":"she/her",
+            "currentAvatarImageUrl":"https://av/img","currentAvatarThumbnailImageUrl":"https://av/thumb","isFriend":false}
+            """)!;
+
+        await using (var db = dbs.CreateDbContext())
+        {
+            await Store.UpsertUserAsync(db, user, T0, CancellationToken.None);
+            await Store.UpsertCurrentUserAsync(db, me, T0, CancellationToken.None);
+            await Store.UpsertFriendAsync(db, friend, T0, CancellationToken.None);
+            await Store.UpsertSearchResultAsync(db, found, T0, CancellationToken.None);
+            await db.SaveChangesAsync();
+        }
+
+        await using var check = dbs.CreateDbContext();
+        var rows = await check.Users.ToDictionaryAsync(u => u.Id);
+        const string shared = "join me | hi there | system_trust_known,language_eng | User | none";
+        const string images = "https://pic/override | https://pic/icon | https://pic/shown | https://pic/banner | color | frame_1 | np_1 | pe_1";
+        const string times = "2026-10-01T10:00:00.0000000+00:00 | 2026-10-02T11:00:00.0000000+00:00 | 2026-10-03T12:00:00.0000000+00:00";
+        await Assert.That(Row(rows["usr_full"])).IsEqualTo($"Full | my bio | https://link/1 | they/them | {shared} | https://av/img | https://av/thumb | content_sex | {images} | 1234 | standalonewindows | {times} | 2019-05-04 | 18+ | True | True | True | False");
+        await Assert.That(Row(rows["usr_self"])).IsEqualTo($"Self | my bio | https://link/1 | they/them | {shared} | https://av/img | https://av/thumb | content_sex | {images} | 1234 | standalonewindows | {times} | 2019-05-04 | 18+ | True | True | True | False");
+        await Assert.That(Row(rows["usr_friend"])).IsEqualTo($"Friend |  |  |  | {shared} | https://av/img | https://av/thumb | content_sex | {images} |  | standalonewindows | {times} |  |  | False | False | False | False");
+        await Assert.That(Row(rows["usr_found"])).IsEqualTo($"Found | search bio | https://link/2 | she/her | {shared} | https://av/img | https://av/thumb |  | {images} |  | standalonewindows |  |  |  |  |  | False | False | False | False");
+        // The platform is presence: the user and the friend shapes say it, auth/user's is not taken.
+        await Assert.That((await Presence.GetAsync("usr_full", CancellationToken.None)).Platform).IsEqualTo("android");
+        await Assert.That((await Presence.GetAsync("usr_friend", CancellationToken.None)).Platform).IsEqualTo("android");
+        await Assert.That((await Presence.GetAsync("usr_self", CancellationToken.None)).Platform).IsNull();
+    }
+
     [Test]
     public async Task First_sighting_writes_no_history_but_a_later_change_does()
     {

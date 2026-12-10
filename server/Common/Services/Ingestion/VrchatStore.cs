@@ -125,39 +125,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// it through <see cref="ApplyPresenceAsync"/>.
     /// </summary>
     public Task<User> UpsertUserAsync(VrcxContext db, Vrc.User api, DateTimeOffset now, CancellationToken ct) =>
-        ApplyUserAsync(db, api.Id, now, new UserFields
-        {
-            DisplayName = api.DisplayName,
-            Bio = api.Bio,
-            BioLinks = api.BioLinks.ToArray(),
-            Pronouns = api.Pronouns,
-            Status = api.Status,
-            StatusDescription = api.StatusDescription,
-            Tags = api.Tags.ToArray(),
-            DeveloperType = api.DeveloperType,
-            CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
-            CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
-            CurrentAvatarTags = api.CurrentAvatarTags.ToArray(),
-            ProfilePicOverride = api.ProfilePicOverride,
-            UserIcon = api.UserIcon,
-            IconUrl = api.IconUrl,
-            BannerUrl = api.BannerUrl,
-            BannerType = api.BannerType,
-            IconFrame = api.IconFrame,
-            NameplateEffect = api.NameplateEffect,
-            ProfileEffect = api.ProfileEffect,
-            DiscordId = api.DiscordId,
-            Platform = api.Platform,
-            LastPlatform = api.LastPlatform,
-            LastLogin = api.LastLogin,
-            LastActivity = api.LastActivity,
-            LastMobile = api.LastMobile,
-            DateJoined = api.DateJoined,
-            AgeVerificationStatus = api.AgeVerificationStatus,
-            AgeVerified = api.AgeVerified,
-            AllowAvatarCopying = api.AllowAvatarCopying,
-            IsFullFetch = true,
-        }, ct);
+        ApplyUserAsync(db, api.Id, now, ProfileFields(api) with { Platform = api.Platform }, ct);
 
     public Task<User> UpsertCurrentUserAsync(VrcxContext db, CurrentUser api, CancellationToken ct) =>
         UpsertCurrentUserAsync(db, api, DateTimeOffset.UtcNow, ct);
@@ -168,39 +136,9 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     {
         if (whole) currentUsers?.Set(api);
         else currentUsers?.ApplyUpdate(api);
-        return ApplyUserAsync(db, api.Id, now, new UserFields
-        {
-            DisplayName = api.DisplayName,
-            Bio = api.Bio,
-            BioLinks = api.BioLinks.ToArray(),
-            Pronouns = api.Pronouns,
-            Status = api.Status,
-            StatusDescription = api.StatusDescription,
-            // auth/user always says offline for state; presence is told separately.
-            Tags = api.Tags.ToArray(),
-            DeveloperType = api.DeveloperType,
-            CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
-            CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
-            CurrentAvatarTags = api.CurrentAvatarTags.ToArray(),
-            ProfilePicOverride = api.ProfilePicOverride,
-            UserIcon = api.UserIcon,
-            IconUrl = api.IconUrl,
-            BannerUrl = api.BannerUrl,
-            BannerType = api.BannerType,
-            IconFrame = api.IconFrame,
-            NameplateEffect = api.NameplateEffect,
-            ProfileEffect = api.ProfileEffect,
-            DiscordId = api.DiscordId,
-            LastPlatform = api.LastPlatform,
-            LastLogin = api.LastLogin,
-            LastActivity = api.LastActivity,
-            LastMobile = api.LastMobile,
-            DateJoined = api.DateJoined,
-            AgeVerificationStatus = api.AgeVerificationStatus,
-            AgeVerified = api.AgeVerified,
-            AllowAvatarCopying = api.AllowAvatarCopying,
-            IsFullFetch = true,
-        }, ct);
+        // auth/user always says offline for state, and its platform is not where the account plays;
+        // presence is told separately.
+        return ApplyUserAsync(db, api.Id, now, ProfileFields(api), ct);
     }
 
     /// <summary>
@@ -230,56 +168,67 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     }
 
     public Task<User> UpsertFriendAsync(VrcxContext db, LimitedUserFriend api, DateTimeOffset now, CancellationToken ct) =>
-        ApplyUserAsync(db, api.Id, now, new UserFields
+        ApplyUserAsync(db, api.Id, now, SummaryFields(api) with
         {
-            DisplayName = api.DisplayName,
             Bio = api.Bio,
             BioLinks = api.BioLinks?.ToArray(),
-            Status = api.Status,
-            StatusDescription = api.StatusDescription,
-            Tags = api.Tags.ToArray(),
-            DeveloperType = api.DeveloperType,
             CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
             CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
             CurrentAvatarTags = api.CurrentAvatarTags?.ToArray(),
-            ProfilePicOverride = api.ProfilePicOverride,
-            UserIcon = api.UserIcon,
-            IconUrl = api.IconUrl,
-            BannerUrl = api.BannerUrl,
-            BannerType = api.BannerType,
-            IconFrame = api.IconFrame,
-            NameplateEffect = api.NameplateEffect,
-            ProfileEffect = api.ProfileEffect,
             Platform = api.Platform,
-            LastPlatform = api.LastPlatform,
             LastLogin = api.LastLogin,
             LastActivity = api.LastActivity,
             LastMobile = api.LastMobile,
         }, ct);
 
     public Task<User> UpsertSearchResultAsync(VrcxContext db, LimitedUserSearch api, DateTimeOffset now, CancellationToken ct) =>
-        ApplyUserAsync(db, api.Id, now, new UserFields
+        ApplyUserAsync(db, api.Id, now, SummaryFields(api) with
         {
-            DisplayName = api.DisplayName,
             Bio = api.Bio,
             BioLinks = api.BioLinks?.ToArray(),
             Pronouns = api.Pronouns,
-            Status = api.Status,
-            StatusDescription = api.StatusDescription,
-            Tags = api.Tags.ToArray(),
-            DeveloperType = api.DeveloperType,
             CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
             CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
-            ProfilePicOverride = api.ProfilePicOverride,
-            UserIcon = api.UserIcon,
-            IconUrl = api.IconUrl,
-            BannerUrl = api.BannerUrl,
-            BannerType = api.BannerType,
-            IconFrame = api.IconFrame,
-            NameplateEffect = api.NameplateEffect,
-            ProfileEffect = api.ProfileEffect,
-            LastPlatform = api.LastPlatform,
         }, ct);
+
+    /// <summary>What every shape of a user says the same way.</summary>
+    private static UserFields SummaryFields(VrchatUserSummary api) => new()
+    {
+        DisplayName = api.DisplayName,
+        Status = api.Status,
+        StatusDescription = api.StatusDescription,
+        Tags = api.Tags.ToArray(),
+        DeveloperType = api.DeveloperType,
+        ProfilePicOverride = api.ProfilePicOverride,
+        UserIcon = api.UserIcon,
+        IconUrl = api.IconUrl,
+        BannerUrl = api.BannerUrl,
+        BannerType = api.BannerType,
+        IconFrame = api.IconFrame,
+        NameplateEffect = api.NameplateEffect,
+        ProfileEffect = api.ProfileEffect,
+        LastPlatform = api.LastPlatform,
+    };
+
+    /// <summary>What GET users/{id} and auth/user both say: everything but the state and the platform, and a full fetch.</summary>
+    private static UserFields ProfileFields(VrchatUserProfile api) => SummaryFields(api) with
+    {
+        Bio = api.Bio,
+        BioLinks = api.BioLinks.ToArray(),
+        Pronouns = api.Pronouns,
+        CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
+        CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
+        CurrentAvatarTags = api.CurrentAvatarTags.ToArray(),
+        DiscordId = api.DiscordId,
+        LastLogin = api.LastLogin,
+        LastActivity = api.LastActivity,
+        LastMobile = api.LastMobile,
+        DateJoined = api.DateJoined,
+        AgeVerificationStatus = api.AgeVerificationStatus,
+        AgeVerified = api.AgeVerified,
+        AllowAvatarCopying = api.AllowAvatarCopying,
+        IsFullFetch = true,
+    };
 
     /// <summary>A row for a user we only know by reference (author id, log line). Never downgrades a real row.</summary>
     public async Task<User> EnsureUserAsync(VrcxContext db, string userId, string? displayName, DateTimeOffset now, CancellationToken ct)
