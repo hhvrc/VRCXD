@@ -159,10 +159,7 @@ pub fn proton_log_dir(steam_roots: &[PathBuf]) -> Option<PathBuf> {
         .flat_map(|steam| std::iter::once(steam.join("steamapps")).chain(crate::launcher::steam_libraries(steam)));
     libraries
         .map(|library| {
-            library
-                .join("compatdata")
-                .join(crate::game::VRCHAT_STEAM_APP_ID)
-                .join("pfx/drive_c/users/steamuser/AppData/LocalLow/VRChat/VRChat")
+            crate::game::proton_prefix(&library).join("drive_c/users/steamuser/AppData/LocalLow/VRChat/VRChat")
         })
         .find(|dir| dir.exists())
 }

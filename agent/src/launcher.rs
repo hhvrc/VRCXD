@@ -253,16 +253,18 @@ pub async fn run(mut game: watch::Receiver<GameStatus>) {
 mod proc {
     use std::path::Path;
 
+    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+
     use windows_sys::Win32::System::Threading::{
-        GetProcessId, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetProcessId, GetProcessTimes, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         QueryFullProcessImageNameW,
     };
     use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     pub use super::Entry;
-    use crate::platform::wide;
+    use crate::platform::{open_process, wide};
 
     /// When the process was created, as the FILETIME's 64 bits; 0 when Windows does not say.
     ///
@@ -280,16 +282,9 @@ mod proc {
 
     /// When the process with this id started; 0 when it cannot be opened (a protected process).
     fn start_time(pid: u32) -> u64 {
-        // SAFETY: the handle is checked and closed.
-        unsafe {
-            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if process.is_null() {
-                return 0;
-            }
-            let started = created(process);
-            CloseHandle(process);
-            started
-        }
+        let Some(process) = open_process(PROCESS_QUERY_LIMITED_INFORMATION, pid) else { return 0 };
+        // SAFETY: an open handle with PROCESS_QUERY_LIMITED_INFORMATION.
+        unsafe { created(process.as_raw_handle()) }
     }
 
     /// The process list with each process's start time, which takes opening every process.
@@ -312,18 +307,14 @@ mod proc {
     }
 
     fn image_path(pid: u32) -> Option<String> {
-        // SAFETY: the handle is checked and closed; the buffer's length is passed.
-        unsafe {
-            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if process.is_null() {
-                return None;
-            }
-            let mut buf = [0u16; 1024];
-            let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
-            CloseHandle(process);
-            (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
-        }
+        let process = open_process(PROCESS_QUERY_LIMITED_INFORMATION, pid)?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        // SAFETY: an open handle; the buffer's length is passed.
+        let ok = unsafe {
+            QueryFullProcessImageNameW(process.as_raw_handle(), PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len)
+        };
+        (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
     }
 
     /// A process whose program is inside `dir`.
@@ -634,6 +625,32 @@ mod tests {
         let (files, steam) = shortcuts_in(dir.path());
         assert_eq!(files, vec![dir.path().join("a.desktop"), script]);
         assert_eq!(steam, vec!["42".to_string()]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_processes_are_found_and_ended() {
+        let me = std::process::id();
+        assert!(proc::table().iter().any(|e| e.pid == me && e.started != 0), "this process with its start time");
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.parent().unwrap();
+        let (_, path) = proc::running_under(dir).expect("this test's own program");
+        assert!(path.to_lowercase().starts_with(&dir.display().to_string().to_lowercase()));
+
+        let mut child = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert!(!crate::platform::wait_for_exit(pid, Duration::ZERO));
+        let started = proc::table().into_iter().find(|e| e.pid == pid).unwrap().started;
+        // Another start time is another process: nothing is closed.
+        kill_tree(&proc::table(), (pid, started + 1));
+        assert!(!crate::platform::wait_for_exit(pid, Duration::from_millis(500)));
+        kill_tree(&proc::table(), (pid, started));
+        assert!(crate::platform::wait_for_exit(pid, Duration::from_secs(5)));
+        let _ = child.wait();
     }
 
     #[cfg(target_os = "linux")]

@@ -28,6 +28,7 @@ fn current_exe() -> io::Result<PathBuf> {
 mod imp {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::os::windows::process::CommandExt;
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -45,8 +46,8 @@ mod imp {
         RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
     };
     use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
-        TerminateProcess, WaitForSingleObject,
+        CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, INFINITE, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
     };
     use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -112,16 +113,22 @@ mod imp {
         processes().into_iter().filter(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.pid).collect()
     }
 
+    /// The process opened with these rights, closed when the handle is dropped; None when it
+    /// cannot be opened (it is gone, or protected).
+    pub fn open_process(access: PROCESS_ACCESS_RIGHTS, pid: u32) -> Option<OwnedHandle> {
+        // SAFETY: no pointers; a handle OpenProcess returns is open and the caller's to close.
+        let process = unsafe { OpenProcess(access, 0, pid) };
+        // SAFETY: checked to be a handle, and owned by nothing else.
+        (!process.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(process) })
+    }
+
     pub fn terminate(pid: u32) -> io::Result<()> {
-        // SAFETY: the handle is checked and closed.
-        unsafe {
-            let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
-            if process.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let ok = TerminateProcess(process, 1);
-            CloseHandle(process);
-            if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+        let process = open_process(PROCESS_TERMINATE, pid).ok_or_else(io::Error::last_os_error)?;
+        // SAFETY: an open handle with PROCESS_TERMINATE.
+        if unsafe { TerminateProcess(process.as_raw_handle(), 1) } == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
         }
     }
 
@@ -133,13 +140,11 @@ mod imp {
         use windows_sys::Win32::Foundation::{LocalFree, UNICODE_STRING};
         use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
         use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
-        // SAFETY: the handle is checked and closed; the buffer is as large as the first call
+        let handle = open_process(PROCESS_QUERY_LIMITED_INFORMATION, pid)?;
+        let process = handle.as_raw_handle();
+        // SAFETY: the handle is open until `handle` drops; the buffer is as large as the first call
         // said and aligned for the UNICODE_STRING it starts with; argv is freed with LocalFree.
         unsafe {
-            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if process.is_null() {
-                return None;
-            }
             let mut len = 0u32;
             NtQueryInformationProcess(process, ProcessCommandLineInformation, std::ptr::null_mut(), 0, &mut len);
             let mut line = None;
@@ -160,7 +165,7 @@ mod imp {
                     }
                 }
             }
-            CloseHandle(process);
+            drop(handle);
             let line = line?;
             let mut count = 0i32;
             let argv = CommandLineToArgvW(line.as_ptr(), &mut count);
@@ -175,16 +180,10 @@ mod imp {
 
     /// Waits for the process to end, at most `timeout`; whether it ended (or was not there).
     pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> bool {
-        // SAFETY: the handle is checked and closed.
-        unsafe {
-            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-            if process.is_null() {
-                return true;
-            }
-            let waited = WaitForSingleObject(process, u32::try_from(timeout.as_millis()).unwrap_or(INFINITE - 1));
-            CloseHandle(process);
-            waited != WAIT_TIMEOUT
-        }
+        let Some(process) = open_process(PROCESS_SYNCHRONIZE, pid) else { return true };
+        let timeout = u32::try_from(timeout.as_millis()).unwrap_or(INFINITE - 1);
+        // SAFETY: an open handle with PROCESS_SYNCHRONIZE.
+        unsafe { WaitForSingleObject(process.as_raw_handle(), timeout) != WAIT_TIMEOUT }
     }
 
     /// Whether the file opens with no sharing at all: true once whatever wrote it (VRChat) closed it.
@@ -470,11 +469,6 @@ mod imp {
 
     pub fn open_url(url: &str) -> io::Result<()> {
         Command::new("xdg-open").arg(url).spawn().map(drop)
-    }
-
-    #[allow(dead_code)] // The named pipe is Windows only.
-    pub fn ipc_pipe_name() -> String {
-        String::new()
     }
 
     pub fn attach_console() -> bool {

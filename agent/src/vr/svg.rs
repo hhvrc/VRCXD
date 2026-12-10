@@ -12,9 +12,10 @@ const NAME: &str = "#d4d4d8";
 const NAME_FRIEND: &str = "#fafafa";
 const NAME_FAVORITE: &str = "#fbbf24";
 
-/// Text made safe for the SVG the overlays are drawn from, in an element or an attribute.
+/// Text made safe for XML, in an element or an attribute: the SVG the overlays are drawn from,
+/// and the desktop toast.
 pub fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
 /// `text-overflow: ellipsis` on one line, by characters.
@@ -91,6 +92,7 @@ mod tests {
     #[test]
     fn text_is_escaped_and_cut_with_an_ellipsis() {
         assert_eq!(escape(r#"<a & "b">"#), "&lt;a &amp; &quot;b&quot;&gt;");
+        assert_eq!(escape("it's"), "it&apos;s");
         assert_eq!(ellipsis("abcdef", 6), "abcdef");
         assert_eq!(ellipsis("abcdefg", 6), "abcde…");
     }

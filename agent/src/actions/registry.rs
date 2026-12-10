@@ -513,7 +513,7 @@ mod wine {
 
 /// Under Proton, wineserver writes the registry back while VRChat runs, which would undo a write.
 fn refuse_write() -> Option<Answer> {
-    (!cfg!(windows) && !crate::platform::processes_named("VRChat.exe").is_empty()).then(|| {
+    (!cfg!(windows) && !crate::platform::processes_named(crate::game::GAME_PROCESS).is_empty()).then(|| {
         Answer::status(ActionStatus::GameRunning, "Close VRChat first: Proton writes its registry back as it runs")
     })
 }

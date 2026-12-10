@@ -5,7 +5,7 @@
 
 pub mod hmd;
 mod openvr;
-mod svg;
+pub mod svg;
 mod system;
 pub mod wrist;
 

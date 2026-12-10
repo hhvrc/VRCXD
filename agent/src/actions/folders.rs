@@ -59,7 +59,11 @@ pub fn screenshots() -> Option<PathBuf> {
     std::fs::read_dir(userdata)
         .ok()?
         .filter_map(Result::ok)
-        .map(|user| ["760", "remote", "438100", "screenshots"].iter().fold(user.path(), |p, c| p.join(c)))
+        .map(|user| {
+            ["760", "remote", crate::game::VRCHAT_STEAM_APP_ID, "screenshots"]
+                .iter()
+                .fold(user.path(), |p, c| p.join(c))
+        })
         .filter_map(|dir| Some((std::fs::metadata(&dir).ok()?.modified().ok()?, dir)))
         .max_by_key(|(written, _)| *written)
         .map(|(_, dir)| dir)

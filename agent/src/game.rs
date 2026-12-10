@@ -17,6 +17,11 @@ use crate::proto::{ActionStatus, LaunchVrchat};
 pub const VRCHAT_STEAM_APP_ID: &str = "438100";
 pub const GAME_PROCESS: &str = "VRChat.exe";
 
+/// The Wine prefix Proton makes for VRChat in a Steam library's `steamapps` folder.
+pub fn proton_prefix(library: &Path) -> PathBuf {
+    library.join("compatdata").join(VRCHAT_STEAM_APP_ID).join("pfx")
+}
+
 /// The Wine prefixes VRChat may run in under Proton, the likeliest first: the one the log folder
 /// is in, then VRChat's compatdata in every Steam library.
 pub fn wine_prefixes(config: &Config) -> Vec<PathBuf> {
@@ -26,7 +31,7 @@ pub fn wine_prefixes(config: &Config) -> Vec<PathBuf> {
     });
     let steam = platform::steam_install_dir();
     let libraries = steam.iter().flat_map(|s| crate::launcher::steam_libraries(s));
-    let from_steam = libraries.map(|l| l.join("compatdata").join(VRCHAT_STEAM_APP_ID).join("pfx"));
+    let from_steam = libraries.map(|l| proton_prefix(&l));
     from_logs.into_iter().chain(from_steam).collect()
 }
 
