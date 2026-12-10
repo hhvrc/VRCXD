@@ -101,16 +101,25 @@ function withQuery(path: string, query?: Query): string {
 	return qs ? `${path}?${qs}` : path;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
-	const headers: Record<string, string> = { accept: 'application/json' };
-	const token = getServerToken();
-	if (token) headers['VrcxToken'] = token;
-	if (body !== undefined) headers['content-type'] = 'application/json';
+/** A response read to the end, so one answer can be handed to every caller that waited for it. */
+type ReadResponse = { status: number; statusText: string; body: string };
 
+// Identical GETs under way are sent once and their answer handed to every caller, keyed by the
+// URL and the token it goes with (the account is in the URL). Nothing is kept after the answer:
+// the next GET goes to the server again. A write or a live event drops the ones under way from
+// sharing, so a read asked for after a change never gets an answer from before it.
+const sharedGets = new Map<string, Promise<ReadResponse>>();
+
+/** Later GETs no longer join the ones under way; those still answer whoever asked for them. */
+export function stopSharingGets(): void {
+	sharedGets.clear();
+}
+
+async function send(method: string, path: string, url: string, headers: Record<string, string>, body: unknown): Promise<ReadResponse> {
 	const started = performance.now();
 	let response: Response;
 	try {
-		response = await fetch(withQuery(path, query), {
+		response = await fetch(url, {
 			method,
 			headers,
 			body: body === undefined ? undefined : JSON.stringify(body)
@@ -118,22 +127,47 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
 	} catch (err) {
 		throw new ApiError(0, undefined, `Couldn't reach the server: ${(err as Error).message}`);
 	}
+	if (response.status === 401) serverAuth.needsToken = true;
 	try {
-		return await readResponse<T>(method, path, body, response);
+		return { status: response.status, statusText: response.statusText, body: await response.text() };
 	} finally {
 		// Timed until the body is read, as the page waits for it; the server says where its part went.
 		slowRequests.note(method, path, response.status, performance.now() - started, response.headers.get('server-timing'));
 	}
 }
 
-async function readResponse<T>(method: string, path: string, body: unknown, response: Response): Promise<T> {
-	if (response.status === 401) {
-		serverAuth.needsToken = true;
+async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
+	const headers: Record<string, string> = { accept: 'application/json' };
+	const token = getServerToken();
+	if (token) headers['VrcxToken'] = token;
+	if (body !== undefined) headers['content-type'] = 'application/json';
+	const url = withQuery(path, query);
+
+	let read: Promise<ReadResponse>;
+	if (method === 'GET') {
+		const key = `${token}\n${url}`;
+		let shared = sharedGets.get(key);
+		if (!shared) {
+			shared = send(method, path, url, headers, body);
+			sharedGets.set(key, shared);
+			const settled = () => {
+				if (sharedGets.get(key) === shared) sharedGets.delete(key);
+			};
+			shared.then(settled, settled);
+		}
+		read = shared;
+	} else {
+		stopSharingGets();
+		read = send(method, path, url, headers, body).finally(stopSharingGets);
 	}
-	if (!response.ok) {
+	return readResponse<T>(method, path, body, await read);
+}
+
+function readResponse<T>(method: string, path: string, body: unknown, response: ReadResponse): T {
+	if (response.status < 200 || response.status > 299) {
 		let problem: Problem | undefined;
 		try {
-			problem = (await response.json()) as Problem;
+			problem = JSON.parse(response.body) as Problem;
 		} catch {
 			// Not a problem body.
 		}
@@ -143,7 +177,8 @@ async function readResponse<T>(method: string, path: string, body: unknown, resp
 	}
 	recentActions.noteRequest(method, path, body);
 	if (response.status === 204) return undefined as T;
-	return (await response.json()) as T;
+	// Each caller parses its own copy, so one changing what it got changes nothing for another.
+	return JSON.parse(response.body) as T;
 }
 
 /** Sends a multipart form, for the uploads JSON can't carry. */
@@ -151,7 +186,8 @@ async function upload<T>(path: string, form: FormData): Promise<T> {
 	const headers: Record<string, string> = { accept: 'application/json' };
 	const token = getServerToken();
 	if (token) headers['VrcxToken'] = token;
-	const response = await fetch(path, { method: 'POST', headers, body: form });
+	stopSharingGets();
+	const response = await fetch(path, { method: 'POST', headers, body: form }).finally(stopSharingGets);
 	if (response.status === 401) serverAuth.needsToken = true;
 	if (!response.ok) {
 		const problem = (await response.json().catch(() => undefined)) as Problem | undefined;
@@ -170,7 +206,8 @@ async function putBytes<T>(path: string, body: Blob, query?: Query): Promise<T> 
 	if (token) headers['VrcxToken'] = token;
 	let response: Response;
 	try {
-		response = await fetch(withQuery(path, query), { method: 'PUT', headers, body });
+		stopSharingGets();
+		response = await fetch(withQuery(path, query), { method: 'PUT', headers, body }).finally(stopSharingGets);
 	} catch (err) {
 		throw new ApiError(0, undefined, `Couldn't reach the server: ${(err as Error).message}`);
 	}

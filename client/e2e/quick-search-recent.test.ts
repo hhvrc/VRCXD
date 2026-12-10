@@ -19,8 +19,9 @@ async function pick(page: Page, name: string) {
 	const dialog = await openSearch(page);
 	await dialog.getByRole('combobox').fill(name);
 	await dialog.getByRole('option', { name }).click();
-	// The pick opens the friend's pop-up; close it again.
-	const popup = page.getByRole('dialog').filter({ hasText: name });
+	// The pick opens the friend's pop-up; close it again. The pop-up can show the friend while the
+	// search is still fading out, so it is found by its own name.
+	const popup = page.getByRole('dialog', { name: 'User details' }).filter({ hasText: name });
 	await expect(popup).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(popup).toBeHidden();

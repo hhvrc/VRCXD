@@ -15,7 +15,7 @@ import {
 } from '../gen/vrcx_live_pb.js';
 import { applyCurrentInstanceDelta, applyCurrentInstanceSnapshot, NO_INSTANCE, playerFromEntry, type CurrentInstance } from '../live/topics/current-instance.js';
 
-vi.mock('#lib/api/client.js', () => ({ mediaCookie: { isReady: () => true, ensure: async () => {}, forget: () => {} } }));
+vi.mock('#lib/api/client.js', () => ({ mediaCookie: { isReady: () => true, ensure: async () => {}, forget: () => {} }, stopSharingGets: () => {} }));
 
 const HERE = 'wrld_club:1~region(eu)';
 const THERE = 'wrld_bar:7~region(eu)';

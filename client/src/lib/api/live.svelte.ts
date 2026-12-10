@@ -10,7 +10,7 @@ import {
 	type ServerHello,
 	type ServerMessage
 } from '#lib/gen/vrcx_live_pb.js';
-import { mediaCookie } from '#lib/api/client.js';
+import { mediaCookie, stopSharingGets } from '#lib/api/client.js';
 import { startKeepalive, type Keepalive } from '#lib/api/keepalive.js';
 import { debounce } from '#lib/helpers/debounce.js';
 
@@ -200,6 +200,8 @@ function connect() {
 	};
 	ws.onmessage = (message: MessageEvent<ArrayBuffer>) => {
 		messageCount += 1;
+		// Something changed on the server: a read asked for from here on must not join one sent before.
+		stopSharingGets();
 		if (socket === ws) keepalive?.received();
 		const decoded = fromBinary(ServerMessageSchema, new Uint8Array(message.data));
 		switch (decoded.message.case) {

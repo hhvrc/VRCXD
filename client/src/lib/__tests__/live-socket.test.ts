@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { ClientMessageSchema, ServerMessageSchema, type ClientMessage } from '../gen/vrcx_live_pb.js';
 
-const cookie = vi.hoisted(() => ({ ready: true, asked: 0, resolve: () => {} }));
+const cookie = vi.hoisted(() => ({ ready: true, asked: 0, resolve: () => {}, getsStopped: 0 }));
 vi.mock('#lib/api/client.js', () => ({
 	mediaCookie: {
 		isReady: () => cookie.ready,
@@ -11,7 +11,8 @@ vi.mock('#lib/api/client.js', () => ({
 			return new Promise<void>((resolve) => (cookie.resolve = () => ((cookie.ready = true), resolve())));
 		},
 		forget: () => (cookie.ready = false)
-	}
+	},
+	stopSharingGets: () => (cookie.getsStopped += 1)
 }));
 
 // A stand-in for the browser's WebSocket: the test opens, feeds and drops it.
@@ -60,6 +61,7 @@ beforeEach(async () => {
 	FakeSocket.all = [];
 	cookie.ready = true;
 	cookie.asked = 0;
+	cookie.getsStopped = 0;
 	vi.stubGlobal('WebSocket', FakeSocket);
 	vi.stubGlobal('location', { href: 'http://vrcx.test/feed' });
 	live = await import('../api/live.svelte.js');
@@ -79,6 +81,15 @@ describe('live socket hello', () => {
 		vi.setSystemTime(new Date('2026-11-18T12:00:00Z'));
 		latest().receive({ message: { case: 'hello', value: { serverVersion: '1.0', uptimeMs: 3_600_000n } } });
 		expect(live.live.serverStartedAt).toBe(Date.parse('2026-11-18T11:00:00Z'));
+	});
+});
+
+describe('live socket and shared reads', () => {
+	// A read asked for after an event must not be handed the answer of one sent before it.
+	test('every message from the server stops GETs under way from being shared', () => {
+		latest().receive(presence('usr_a'));
+		latest().receive(presence('usr_b'));
+		expect(cookie.getsStopped).toBe(2);
 	});
 });
 

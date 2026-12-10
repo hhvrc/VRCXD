@@ -55,6 +55,7 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
+	import { showStoredThenLive, whenCurrent } from '#lib/api/stored-then-live.js';
 	import { commaNumber, formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { userHref, vrchatUrl } from '#lib/api/links.js';
 	import type { Friend, World } from '#lib/api/types.js';
@@ -195,29 +196,43 @@
 	async function load(id: string) {
 		if (!owner || !id) return;
 		loadError = '';
+		const path = `${accountPath(owner)}/worlds/${encodeURIComponent(id)}`;
+		const isCurrent = () => id === worldId;
+		// Every read goes out at once and fills its part when it answers; the stored world shows at once
+		// and VRChat's live one replaces it when it comes.
+		const parts = [
+			whenCurrent(api.get<Stats>(`${path}/stats`).catch(() => undefined), isCurrent, (next) => (stats = next)),
+			whenCurrent(sidebarData.ensureFriends().catch((): Friend[] => []), isCurrent, (next) => (friends = next)),
+			whenCurrent(api.get<{ userId: string; homeLocation?: string }[]>('/1/accounts').catch(() => []), isCurrent, (accounts) => (homeLocation = accounts.find((a) => a.userId === owner)?.homeLocation ?? '')),
+			whenCurrent(api.get<boolean>(`${path}/persist`).catch(() => false), isCurrent, (next) => (hasPersistData = next))
+		];
 		try {
-			// The stored row is what the memo hangs off, so make sure there is one.
-			const stored = await getStoredOrFresh<World>(`/1/worlds/${encodeURIComponent(id)}`, owner, { onlyWhenMissing: true });
-			const path = `${accountPath(owner)}/worlds/${encodeURIComponent(id)}`;
-			const [live, nextStats, nextFriends, accounts, persist] = await Promise.all([
-				api.get<LiveWorld | null>(`${path}/live`).catch(() => null),
-				api.get<Stats>(`${path}/stats`).catch(() => undefined),
-				sidebarData.ensureFriends().catch((): Friend[] => []),
-				api.get<{ userId: string; homeLocation?: string }[]>('/1/accounts').catch(() => []),
-				api.get<boolean>(`${path}/persist`).catch(() => false)
-			]);
-			if (id !== worldId) return;
-			// The original's sanitizeEntityJson on a world it applies; the stored row is clean already.
-			world = live ? sanitizeEntity(live, ['name', 'description']) : ({ ...stored, created_at: stored.createdAt, updated_at: stored.updatedAt } as unknown as LiveWorld);
-			stats = nextStats;
-			friends = nextFriends;
-						homeLocation = accounts.find((a) => a.userId === owner)?.homeLocation ?? '';
-			hasPersistData = persist;
+			const shown = await showStoredThenLive({
+				// The stored row is what the memo hangs off, so make sure there is one.
+				stored: getStoredOrFresh<World>(`/1/worlds/${encodeURIComponent(id)}`, owner, { onlyWhenMissing: true }),
+				live: api.get<LiveWorld | null>(`${path}/live`).catch(() => null),
+				isCurrent,
+				isStub: (stored) => stored.isStub,
+				showStored: (stored) => {
+					// A reload keeps what it shows until VRChat's answer replaces it.
+					if (world) return true;
+					world = { ...stored, created_at: stored.createdAt, updated_at: stored.updatedAt } as unknown as LiveWorld;
+					return true;
+				},
+				showLive: (live) => {
+					if (!live) return false;
+					// The original's sanitizeEntityJson on a world it applies; the stored row is clean already.
+					world = sanitizeEntity(live, ['name', 'description']);
+					return true;
+				}
+			});
+			if (!isCurrent() || !shown || !world) return;
 			userDialog.setLabel(id, world.name);
-			loadFileAnalysis(owner, 'worlds', id).then((found) => id === worldId && (fileAnalysis = found));
+			loadFileAnalysis(owner, 'worlds', id).then((found) => isCurrent() && (fileAnalysis = found));
 		} catch (err) {
-			if (id === worldId) loadError = ApiError.from(err).message;
+			if (isCurrent()) loadError = ApiError.from(err).message;
 		}
+		await Promise.all(parts);
 	}
 
 	async function refresh() {

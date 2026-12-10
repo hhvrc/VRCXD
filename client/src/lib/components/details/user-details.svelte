@@ -70,6 +70,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { whenCurrent } from '#lib/api/stored-then-live.js';
 	import { requestInvite, sendBoop, sendInvite as postInvite } from '#lib/people/invites-api.js';
 	import { acceptFriendRequest, cancelFriendRequest, declineFriendRequest, sendFriendRequest, unfriend } from '#lib/people/friends-api.js';
 	import { imageSrc, groupHref, vrchatUrl } from '#lib/api/links.js';
@@ -218,44 +219,55 @@
 		const ownerUserId = vrchatAuth.ownerUserId;
 		if (!ownerUserId || !id) return;
 		loadError = '';
+		// Another user was opened while this one loaded.
+		const isCurrent = () => id === userId;
+		const userRead = api.get<User>(`/1/users/${encodeURIComponent(id)}`, { refresh, account: ownerUserId });
+		// The relationship carries the note, which a refresh of the user stores first; an open reads
+		// what is stored and asks for both at once.
+		const relationshipRead = (refresh ? Promise.allSettled([userRead]) : Promise.resolve())
+			.then(() => api.get<NonNullable<typeof relationship>>(`${accountPath(ownerUserId)}/users/${encodeURIComponent(id)}/relationship`))
+			.catch(() => undefined);
+		// Every other part goes out at once and fills in when it answers; the user shows as soon as it is in.
+		const parts = [
+			whenCurrent(api.get<UserHistory>(`/1/users/${encodeURIComponent(id)}/history`).catch(() => undefined), isCurrent, (h) => (history = h)),
+			// The shared friend list and moderations, not a copy per profile opened.
+			whenCurrent(sidebarData.ensureFriends(), isCurrent, (friends) => {
+				friend = friends.find((f) => f.userId === id);
+				friendNumbers = new Map(friends.map((f) => [f.userId, f.friendNumber]));
+			}),
+			whenCurrent(playerModerations(refresh ? 0 : undefined), isCurrent, (mods) => (moderations = mods.filter((item) => item.targetUserId === id))).catch((err) => {
+				if (isCurrent()) actions.error = ApiError.from(err).message;
+			}),
+			whenCurrent(relationshipRead, isCurrent, (next) => (relationship = next)),
+			whenCurrent(api.get<User>(`/1/users/${encodeURIComponent(ownerUserId)}`, { account: ownerUserId }).catch(() => undefined), isCurrent, (own) => (ownLocation = own?.location ?? '')),
+			whenCurrent(
+				api
+					.get<Memo>(`/1/users/${encodeURIComponent(id)}/memo`)
+					.then((item) => item.memo)
+					.catch(() => ''),
+				isCurrent,
+				(next) => (memo = next)
+			)
+		];
 		try {
-			const [u, h, friends, mods] = await Promise.all([
-				api.get<User>(`/1/users/${encodeURIComponent(id)}`, { refresh, account: ownerUserId }),
-				api.get<UserHistory>(`/1/users/${encodeURIComponent(id)}/history`).catch(() => undefined),
-				// The shared friend list and moderations, not a copy per profile opened.
-				sidebarData.ensureFriends(),
-				playerModerations(refresh ? 0 : undefined)
-			]);
-			const [nextRelationship, own] = await Promise.all([
-				api.get<NonNullable<typeof relationship>>(`${accountPath(ownerUserId)}/users/${encodeURIComponent(id)}/relationship`).catch(() => undefined),
-				api.get<User>(`/1/users/${encodeURIComponent(ownerUserId)}`, { account: ownerUserId }).catch(() => undefined)
-			]);
-			const nextMemo = await api
-				.get<Memo>(`/1/users/${encodeURIComponent(id)}/memo`)
-				.then((item) => item.memo)
-				.catch(() => '');
-			// Another user was opened while this one loaded.
-			if (id !== userId) return;
-			user = u;
-			history = h;
-			friend = friends.find((f) => f.userId === id);
-			friendNumbers = new Map(friends.map((f) => [f.userId, f.friendNumber]));
-			moderations = mods.filter((item) => item.targetUserId === id);
-			memo = nextMemo;
-			relationship = nextRelationship;
-			ownLocation = own?.location ?? '';
-			userDialog.setLabel(id, u.displayName);
-			loadInstance(id, u);
-			loadMutualCounts(id);
-			loadTogether(id);
-			loadProfile(id);
-			tabs.loadTab('groups');
+			const u = await userRead;
+			if (isCurrent()) {
+				user = u;
+				userDialog.setLabel(id, u.displayName);
+				loadInstance(id, u);
+				loadMutualCounts(id);
+				loadTogether(id);
+				loadProfile(id);
+				tabs.loadTab('groups');
+			}
 		} catch (err) {
-			if (id !== userId) return;
-			const error = ApiError.from(err);
-			loadError = error.type === 'User.NotFound' ? 'The server has never seen this user. Refresh to fetch them from VRChat.' : error.message;
-			user = undefined;
+			if (isCurrent()) {
+				const error = ApiError.from(err);
+				loadError = error.type === 'User.NotFound' ? 'The server has never seen this user. Refresh to fetch them from VRChat.' : error.message;
+				user = undefined;
+			}
 		}
+		await Promise.all(parts);
 	}
 
 	// The original's updateUserDialogProfile: the profile theme and background, live from VRChat.
@@ -348,6 +360,7 @@
 		together = undefined;
 		mutualCounts = undefined;
 		relationship = undefined;
+		memo = '';
 		actions.reset();
 		activeTab = 'info';
 		tabs.reset();

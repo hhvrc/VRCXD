@@ -40,6 +40,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
+	import { showStoredThenLive } from '#lib/api/stored-then-live.js';
 	import { formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { userHref, vrchatUrl } from '#lib/api/links.js';
 	import type { Avatar } from '#lib/api/types.js';
@@ -125,35 +126,47 @@
 	async function load(id: string) {
 		if (!owner || !id) return;
 		loadError = '';
+		const path = `${accountPath(owner)}/avatars/${encodeURIComponent(id)}`;
+		const stillOpen = () => id === avatarId;
 		try {
-			// The stored row is what the memo hangs off, and what shows when VRChat hides the avatar.
-			const stored = await getStoredOrFresh<Avatar | undefined>(`/1/avatars/${encodeURIComponent(id)}`, owner, { onlyWhenMissing: true, freshMayFail: true });
-			const path = `${accountPath(owner)}/avatars/${encodeURIComponent(id)}`;
-			const [details] = await Promise.all([
-				api.get<Details>(`${path}/details`).catch(() => undefined),
-			]);
-			if (id !== avatarId) return;
-			const fallback = stored && ({
-				...stored,
-				created_at: stored.createdAt,
-				updated_at: stored.updatedAt,
-				performance: { standalonewindows: stored.performancePc, android: stored.performanceAndroid, ios: stored.performanceIos }
-			} as unknown as LiveAvatar);
-			// The original's sanitizeEntityJson on an avatar it applies; the stored row is clean already.
-			const live = details?.avatar;
-			const next = live ? sanitizeEntity(live, ['name', 'description']) : fallback;
-			if (!next) {
+			// Both go out at once: the stored avatar shows at once, and VRChat's answer replaces it when it comes.
+			const shown = await showStoredThenLive({
+				// The stored row is what the memo hangs off, and what shows when VRChat hides the avatar.
+				stored: getStoredOrFresh<Avatar | undefined>(`/1/avatars/${encodeURIComponent(id)}`, owner, { onlyWhenMissing: true, freshMayFail: true }),
+				live: api.get<Details>(`${path}/details`).catch(() => undefined),
+				isCurrent: stillOpen,
+				isStub: (stored) => !!stored?.isStub,
+				showStored: (stored) => {
+					if (!stored) return false;
+					// A reload keeps what it shows until VRChat's answer replaces it.
+					if (avatar) return true;
+					avatar = {
+						...stored,
+						created_at: stored.createdAt,
+						updated_at: stored.updatedAt,
+						performance: { standalonewindows: stored.performancePc, android: stored.performanceAndroid, ios: stored.performanceIos }
+					} as unknown as LiveAvatar;
+					return true;
+				},
+				showLive: (details) => {
+					isBlocked = details?.isBlocked ?? false;
+					isCurrent = details?.isCurrent ?? false;
+					timeSpentMs = details?.timeSpentMs ?? 0;
+					if (!details?.avatar) return false;
+					// The original's sanitizeEntityJson on an avatar it applies; the stored row is clean already.
+					avatar = sanitizeEntity(details.avatar, ['name', 'description']);
+					return true;
+				}
+			});
+			if (!stillOpen()) return;
+			if (!shown || !avatar) {
 				loadError = 'VRChat will not show this avatar, and the server has never seen it.';
 				return;
 			}
-			avatar = next;
-			isBlocked = details?.isBlocked ?? false;
-			isCurrent = details?.isCurrent ?? false;
-			timeSpentMs = details?.timeSpentMs ?? 0;
-			userDialog.setLabel(id, next.name);
-			loadFileAnalysis(owner, 'avatars', id).then((found) => id === avatarId && (fileAnalysis = found));
+			userDialog.setLabel(id, avatar.name);
+			loadFileAnalysis(owner, 'avatars', id).then((found) => stillOpen() && (fileAnalysis = found));
 		} catch (err) {
-			if (id === avatarId) loadError = ApiError.from(err).message;
+			if (stillOpen()) loadError = ApiError.from(err).message;
 		}
 	}
 
