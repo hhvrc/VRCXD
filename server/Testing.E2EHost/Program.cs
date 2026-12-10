@@ -2,9 +2,12 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using VRCX.Common.Live;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Testing;
+using VRCX.Testing.Desktop;
 using VRCX.Testing.FakeVrchat;
 
 // The server the client's Playwright tests run against (client/e2e). One VrcxScenario on a real
@@ -23,6 +26,29 @@ var bob = app.Vrchat.Friend("usr_e2e_bob", "Bob Example", u => u.Offline());
 var carol = app.Vrchat.Friend("usr_e2e_carol", "Carol Example", u => u.Active());
 // The account's own avatar, so its pop-up offers the owner's actions (Rename and the like).
 app.Vrchat.Avatar("avtr_e2e_mine", "E2E Avatar", a => a.Author("usr_e2e_me", "E2E Tester"));
+// Emojis in the account's inventory, one its own and two of VRChat's, for the Emoji Slots editor.
+// Every other inventory read finds nothing: a 404 there would stop the server asking for any of
+// them for 15 minutes, as the original's request layer does.
+app.Vrchat
+    .Json("inventory", """{"data":[]}""")
+    .Json("inventory?n=100&offset=0&order=newest&types=emoji&archived=false", """
+        {"data":[
+          {"id":"inv_e2e_mine","name":"E2E Mine","flags":["ugc"],"imageUrl":"https://api.vrchat.cloud/api/1/file/file_e2e_mine/1/file","metadata":{"fileId":"file_e2e_mine"}},
+          {"id":"inv_e2e_wave","name":"E2E Wave","imageUrl":"https://api.vrchat.cloud/api/1/file/file_e2e_wave/1/file"},
+          {"id":"inv_e2e_heart","name":"E2E Heart","imageUrl":"https://api.vrchat.cloud/api/1/file/file_e2e_heart/1/file"}
+        ]}
+        """);
+// More discover shelves than one row of Explore Instances holds at a laptop's width, so the row
+// scrolls sideways and shows its chevrons.
+for (var i = 0; i < 14; i++) app.Vrchat.ContentShelf($"ip_e2e_shelf_{i}", $"E2E Shelf {i} With A Long Title", priority: i);
+// A group the account owns with every permission, so its pop-up offers Edit Group, and VRChat's
+// answer to a nameplate upload (POST groups/{id}/nameplate/image).
+app.Vrchat.Group("grp_e2e_mine", "E2E Own Group", g => g.Set("ownerId", "usr_e2e_me").Set("myMember", new JsonObject
+{
+    ["userId"] = "usr_e2e_me", ["membershipStatus"] = "member", ["roleIds"] = new JsonArray(), ["permissions"] = new JsonArray("*"),
+}));
+app.Vrchat.Json("POST", "groups/grp_e2e_mine/nameplate/image",
+    """{"nameplateAnchor":"anchored","nameplateId":"file_e2e_np","nameplateUrl":"https://api.vrchat.cloud/api/1/file/file_e2e_np/1/file"}""");
 await app.LoginAsync();
 
 var friends = new Dictionary<string, FakeUser>(StringComparer.Ordinal) { [alice.Id] = alice, [bob.Id] = bob, [carol.Id] = carol };
@@ -58,6 +84,41 @@ control.MapPost("/pipeline", async (JsonObject frame) =>
     await app.Pipeline.SendRawAsync(frame.ToJsonString());
     return Results.NoContent();
 });
+// The account's PC with its agent, for the pages that act through it. None is connected until a
+// test asks, as the other tests expect no PC. Its VRChat registry is a dictionary the test can
+// seed and read, and the agent answers the registry reads and writes from it.
+FakeDesktop? pc = null;
+CancellationTokenSource? pcStop = null;
+var registry = new ConcurrentDictionary<string, JsonNode?>(StringComparer.Ordinal);
+control.MapPost("/desktop/connect", async () =>
+{
+    if (pc is not null) return Results.Conflict();
+    pc = await app.ConnectDesktopAsync("pc-e2e");
+    pcStop = new CancellationTokenSource();
+    _ = AnswerActionsAsync(pc, registry, pcStop.Token);
+    return Results.NoContent();
+});
+control.MapPost("/desktop/game", async (bool running) =>
+{
+    if (pc is null) return Results.NotFound();
+    await pc.GameRunningAsync(running);
+    return Results.NoContent();
+});
+control.MapPost("/desktop/disconnect", async () =>
+{
+    if (pc is null) return Results.NoContent();
+    await pcStop!.CancelAsync();
+    await pc.DisposeAsync();
+    pc = null;
+    registry.Clear();
+    return Results.NoContent();
+});
+control.MapGet("/desktop/registry", () => Results.Ok(registry));
+control.MapPut("/desktop/registry/{key}", (string key, JsonNode? value) =>
+{
+    registry[key] = value;
+    return Results.NoContent();
+});
 await control.StartAsync();
 
 Console.WriteLine($"VRCX_E2E_READY {app.BaseAddress} account={app.AccountId} control=http://127.0.0.1:{controlPort}");
@@ -66,3 +127,30 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.TrySetResult(); };
 AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.TrySetResult();
 await stop.Task;
 await control.StopAsync();
+
+// The agent's side of the registry actions, as agent/ answers them: a read hands back the value
+// ({"value": ...}, null when VRChat has none), a write keeps it. Anything else is done and answered.
+static async Task AnswerActionsAsync(FakeDesktop pc, ConcurrentDictionary<string, JsonNode?> registry, CancellationToken stop)
+{
+    while (!stop.IsCancellationRequested)
+    {
+        ClientAction action;
+        try { action = await pc.NextActionAsync(TimeSpan.FromSeconds(5)); }
+        catch (TimeoutException) { continue; }
+        catch (InvalidOperationException) { return; }
+        if (string.IsNullOrEmpty(action.RequestId)) continue;
+        var json = "";
+        switch (action.ActionCase)
+        {
+            case ClientAction.ActionOneofCase.ReadVrchatRegistryKey:
+                registry.TryGetValue(action.ReadVrchatRegistryKey.Key, out var value);
+                json = new JsonObject { ["value"] = value?.DeepClone() }.ToJsonString();
+                break;
+            case ClientAction.ActionOneofCase.SetVrchatRegistryKey:
+                registry[action.SetVrchatRegistryKey.Key] = JsonNode.Parse(action.SetVrchatRegistryKey.ValueJson);
+                break;
+        }
+        try { await pc.CompleteAsync(action, json: json); }
+        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException) { return; }
+    }
+}

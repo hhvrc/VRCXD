@@ -1,0 +1,110 @@
+import { expect, test } from './fixtures';
+
+// The Screenshot Manager's folder (Tools, Screenshot Metadata; upstream 3db59411 and 0dfb3344) on
+// the browser's own file handles. The folder picker cannot be driven, so it is replaced by one that
+// hands back a folder of the origin's private file system, which gives real directory and file
+// handles; the pictures in it are PNGs drawn on a canvas, plus one file that is not a PNG at all.
+const PHOTOS = [
+	'2026-11/VRChat_2026-11-30_20-00-00.000_1920x1080.png',
+	'2026-12/VRChat_2026-12-01_20-00-00.000_1920x1080.png',
+	'2026-12/VRChat_2026-12-01_21-00-00.000_1920x1080.png',
+	'2026-12/VRChat_2026-12-01_22-00-00.000_1920x1080.png',
+	'Stickers/sticker_e2e.png'
+];
+const BROKEN = '2026-12/VRChat_2026-12-01_21-00-00.000_1920x1080.png';
+const base = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.png$/, '');
+
+test.beforeEach(async ({ page }) => {
+	await page.addInitScript(() => {
+		// The first-visit welcome would lie over the page.
+		localStorage.setItem('VRCX_onboarding_welcome_seen', 'true');
+		(window as unknown as { showDirectoryPicker: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker = async () =>
+			(await navigator.storage.getDirectory()).getDirectoryHandle('VRChat', { create: true });
+	});
+	await page.goto('/tools/screenshot-metadata');
+	// Written in order, so the last of each kind is its newest.
+	await page.evaluate(
+		async ({ photos, broken }) => {
+			const root = await navigator.storage.getDirectory();
+			await root.removeEntry('VRChat', { recursive: true }).catch(() => undefined);
+			const folder = await root.getDirectoryHandle('VRChat', { create: true });
+			for (const [i, path] of photos.entries()) {
+				const [dir, name] = path.split('/');
+				const file = await (await folder.getDirectoryHandle(dir, { create: true })).getFileHandle(name, { create: true });
+				let bytes: Blob;
+				if (path === broken) bytes = new Blob(['not a picture']);
+				else {
+					const canvas = document.createElement('canvas');
+					canvas.width = 64;
+					canvas.height = 36;
+					const context = canvas.getContext('2d')!;
+					context.fillStyle = `hsl(${i * 60} 80% 50%)`;
+					context.fillRect(0, 0, 64, 36);
+					bytes = await new Promise<Blob>((resolve) => canvas.toBlob((blob) => resolve(blob!), 'image/png'));
+				}
+				const writable = await file.createWritable();
+				await writable.write(bytes);
+				await writable.close();
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+		},
+		{ photos: PHOTOS, broken: BROKEN }
+	);
+});
+
+test('the picked folder is walked by file and by folder, in detail and in the grid', async ({ page }) => {
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: 'Photos Folder' }).click();
+	await expect(page.getByText('5 pictures in VRChat')).toBeVisible();
+
+	// Last Screenshot opens the newest photo, not the newer sticker.
+	await main.getByRole('button', { name: 'Last Screenshot' }).click();
+	await expect(main.getByText(base(PHOTOS[3]), { exact: true })).toBeVisible();
+	await expect(main.getByText('2026-12', { exact: true })).toBeVisible();
+
+	// Back past the file that cannot be read, to the one before it (upstream 0dfb3344).
+	await page.keyboard.press('Alt+ArrowLeft');
+	await expect(main.getByText(base(PHOTOS[1]), { exact: true })).toBeVisible();
+	// On into the folder before, at its edge.
+	await page.keyboard.press('Alt+ArrowLeft');
+	await expect(main.getByText(base(PHOTOS[0]), { exact: true })).toBeVisible();
+	await expect(main.getByText('2026-11', { exact: true })).toBeVisible();
+	await expect(main.getByRole('button', { name: 'Previous folder' })).toBeDisabled();
+
+	// The grid shows the folder of the picture, a thumbnail per readable file and the broken icon for the other.
+	await main.getByRole('button', { name: 'Next folder' }).click();
+	await expect(main.getByText(base(PHOTOS[1]), { exact: true })).toBeVisible();
+	await main.getByRole('radio', { name: 'Grid view' }).click();
+	const tiles = main.locator('[data-path]');
+	await expect(tiles).toHaveCount(3);
+	await expect(tiles.nth(0).getByRole('img')).toHaveAttribute('src', /^blob:/);
+	await expect(tiles.nth(2).getByRole('img')).toHaveAttribute('src', /^blob:/);
+	await expect(main.locator(`[data-path="${BROKEN}"] img`)).toHaveCount(0);
+	await expect(main.locator(`[data-path="${BROKEN}"] svg`)).toBeVisible();
+
+	// The folder buttons walk the grid from folder to folder.
+	await main.getByRole('button', { name: 'Previous folder' }).click();
+	await expect(tiles).toHaveCount(1);
+	await expect(tiles.first()).toHaveAttribute('data-path', PHOTOS[0]);
+	await main.getByRole('button', { name: 'Next folder' }).click();
+	await expect(tiles).toHaveCount(3);
+
+	// A tile opens its picture in the detail view.
+	await tiles.nth(2).click();
+	await expect(main.getByText(base(PHOTOS[3]), { exact: true })).toBeVisible();
+	await expect(tiles).toHaveCount(0);
+
+	// The kind switch opens the newest of that kind.
+	await main.getByRole('radio', { name: 'Stickers' }).click();
+	await expect(main.getByText('sticker_e2e', { exact: true })).toBeVisible();
+	await expect(main.getByRole('radio', { name: 'Stickers' })).toBeChecked();
+});
+
+test('the folder is remembered, and the newest photo opens on the next visit', async ({ page }) => {
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: 'Photos Folder' }).click();
+	await expect(page.getByText('5 pictures in VRChat')).toBeVisible();
+	await page.reload();
+	await expect(main.getByRole('button', { name: 'VRChat', exact: true })).toBeVisible();
+	await expect(main.getByText(base(PHOTOS[3]), { exact: true })).toBeVisible();
+});
