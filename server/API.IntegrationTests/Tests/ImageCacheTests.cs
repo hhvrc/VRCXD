@@ -107,6 +107,7 @@ public sealed class ImageCacheTests
         {
             var response = await client.GetAsync($"/1/images?url={Uri.EscapeDataString(bad)}");
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+            await Assert.That(await response.Content.ReadAsStringAsync()).Contains("Image.NotAllowed");
         }
         await Assert.That(fetcher.Calls).IsEqualTo(0);
 

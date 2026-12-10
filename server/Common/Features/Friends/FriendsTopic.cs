@@ -68,7 +68,7 @@ public sealed class FriendsTopic(IDbContextFactory<VrcxContext> dbFactory, IPres
             FriendsSince = Timestamp.FromDateTimeOffset(f.FriendsSince),
             DisplayName = f.DisplayName,
             TrustLevel = f.TrustLevel,
-            State = f.State.ToString().ToLowerInvariant(),
+            State = VrcxEnums.Name(f.State),
             Status = f.Status,
             StatusDescription = f.StatusDescription ?? "",
             Location = f.Location ?? "",

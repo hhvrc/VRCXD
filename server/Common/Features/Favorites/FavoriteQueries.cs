@@ -152,7 +152,7 @@ public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
         {
             var here = now.GetValueOrDefault(u.Id);
             return new FavoriteCard(u.DisplayName, UserImage.Pick(u.IconUrl, u.CurrentAvatarThumbnailImageUrl, u.CurrentAvatarImageUrl), Tags: u.Tags, Status: u.Status,
-                StatusDescription: u.StatusDescription, State: here?.State.ToString().ToLowerInvariant() ?? "offline", Location: here?.Location ?? "offline", Traveling: here?.TravelingToLocation);
+                StatusDescription: u.StatusDescription, State: here is null ? "offline" : VrcxEnums.Name(here.State), Location: here?.Location ?? "offline", Traveling: here?.TravelingToLocation);
         });
     }
 

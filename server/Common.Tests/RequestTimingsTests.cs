@@ -128,6 +128,32 @@ public class RequestTimingsTests
         await Assert.That(atFinish.DbCommands).IsEqualTo(0);
     }
 
+    // Work a request kicked off (a login's sync) adds VRChat calls while the response starts and
+    // reads them; Read counts the endpoints and then copies them, so one added in between
+    // overruns the copy. Seen as an IndexOutOfRangeException from RequestTimingMiddleware's
+    // OnStarting in QueryCountTests and SocialAggregatesTests under load.
+    [Test, Skip("Bug: RequestTimings.Read sorts the endpoints while work the request left running can still add one")]
+    public async Task Reading_while_calls_are_added_does_not_throw()
+    {
+        var timings = new RequestTimings();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var adding = Task.Run(() =>
+        {
+            // Endpoint names are words, so each of these is a new entry.
+            for (var i = 0; !stop.IsCancellationRequested; i++)
+                timings.AddVrchatCall("GET", new Uri("https://api.vrchat.cloud/api/1/" + Word(i)), TimeSpan.FromMilliseconds(1));
+        });
+        while (!stop.IsCancellationRequested) timings.Read();
+        await adding;
+
+        static string Word(int n)
+        {
+            var word = new StringBuilder();
+            for (; n > 0; n /= 26) word.Append((char)('a' + n % 26));
+            return word.Append('x').ToString();
+        }
+    }
+
     [Test]
     public async Task The_header_names_every_phase_with_its_counts()
     {

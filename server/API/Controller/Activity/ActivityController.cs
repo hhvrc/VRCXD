@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common;
 using VRCX.Common.Errors;
-using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Activity;
 using VRCX.Common.Problems;
 
@@ -31,13 +30,10 @@ public sealed class ActivityPeriod
 /// </summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed class ActivityController(AccountQueries accounts, ActivityQueries queries) : AccountControllerBase
+public sealed class ActivityController(ActivityQueries queries) : AccountControllerBase
 {
-    private async Task<Result<TimeWindow>> WindowAsync(string accountId, ActivityPeriod period, CancellationToken cancellationToken, string fallback = "30d")
-    {
-        if (!await accounts.ExistsAsync(accountId, cancellationToken)) return AccountError.AccountNotFound;
-        return queries.Window(period.Window, period.From, period.To, null, period.UtcOffsetMinutes, fallback);
-    }
+    private Result<TimeWindow> Window(ActivityPeriod period, string fallback = "30d") =>
+        queries.Window(period.Window, period.From, period.To, null, period.UtcOffsetMinutes, fallback);
 
     /// <summary>Who the account spent the most time with in instances, by time or by days.</summary>
     /// <param name="accountId"></param>
@@ -54,13 +50,14 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<CoPresenceResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetCoPresence([FromRoute] string accountId, [FromQuery] ActivityPeriod period, [FromQuery] string? audience = null,
         [FromQuery] string? worldId = null, [FromQuery] string? orderBy = null, [FromQuery] int limit = 0, CancellationToken cancellationToken = default)
     {
         if (ActivityQueries.ParseAudience(audience) is not { } whom) return Problem(ActivityError.BadArgument("`audience` must be friends, nonFriends or everyone."));
         if (ActivityQueries.ParseOrderByDays(orderBy) is not { } byDays) return Problem(ActivityError.BadArgument("`orderBy` must be time or days."));
-        return await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.CoPresenceAsync(accountId, window, whom, worldId, byDays, limit, cancellationToken));
+        return await AnswerAsync(Window(period), window => queries.CoPresenceAsync(accountId, window, whom, worldId, byDays, limit, cancellationToken));
     }
 
     /// <summary>Friends whose time together dropped against the window of the same length before.</summary>
@@ -76,10 +73,11 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<FadingFriendsResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetFadingFriends([FromRoute] string accountId, [FromQuery] ActivityPeriod period,
         [FromQuery] int minimumPreviousMinutes = ActivityQueries.DefaultMinimumPreviousMinutes, [FromQuery] int limit = 0, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.FadingFriendsAsync(accountId, window, minimumPreviousMinutes, limit, cancellationToken));
+        await AnswerAsync(Window(period), window => queries.FadingFriendsAsync(accountId, window, minimumPreviousMinutes, limit, cancellationToken));
 
     /// <summary>For each hour of the caller's week, how many friends were online in it.</summary>
     /// <param name="accountId"></param>
@@ -93,9 +91,10 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<BestTimeResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetBestTime([FromRoute] string accountId, [FromQuery] ActivityPeriod period, [FromQuery] string? userIds = null, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.BestTimeAsync(accountId, window,
+        await AnswerAsync(Window(period), window => queries.BestTimeAsync(accountId, window,
             (userIds ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), cancellationToken));
 
     /// <summary>One friend's time online by hour and weekday of the caller's clock.</summary>
@@ -106,9 +105,10 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<FriendPatternResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetFriendPattern([FromRoute] string accountId, [FromRoute] string userId, [FromQuery] ActivityPeriod period, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.FriendPatternAsync(accountId, window, userId, cancellationToken));
+        await AnswerAsync(Window(period), window => queries.FriendPatternAsync(accountId, window, userId, cancellationToken));
 
     /// <summary>Who a user is most often seen with in the instances the account was in.</summary>
     /// <response code="200">The companions</response>
@@ -118,9 +118,10 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<CompanionsResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetCompanions([FromRoute] string accountId, [FromRoute] string userId, [FromQuery] ActivityPeriod period, [FromQuery] int limit = 0, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken, "all"), window => queries.CompanionsAsync(accountId, window, userId, limit, cancellationToken));
+        await AnswerAsync(Window(period, "all"), window => queries.CompanionsAsync(accountId, window, userId, limit, cancellationToken));
 
     /// <summary>The account's own playtime: totals, streaks, top worlds, and time by year, month, week, weekday and hour.</summary>
     /// <param name="accountId"></param>
@@ -134,9 +135,10 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<OwnActivityResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetOwnActivity([FromRoute] string accountId, [FromQuery] ActivityPeriod period, [FromQuery] int topWorlds = 0, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.OwnActivityAsync(accountId, window, topWorlds, cancellationToken));
+        await AnswerAsync(Window(period), window => queries.OwnActivityAsync(accountId, window, topWorlds, cancellationToken));
 
     /// <summary>The account's playtime per day, week, month or year.</summary>
     /// <param name="accountId"></param>
@@ -150,13 +152,10 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<ActivityTimelineResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetTimeline([FromRoute] string accountId, [FromQuery] ActivityPeriod period, [FromQuery] string? bucket = null, CancellationToken cancellationToken = default) =>
-        await WindowAsync(accountId, period, cancellationToken) switch
-        {
-            VrcxProblem problem => Problem(problem),
-            TimeWindow window => Answer(await queries.TimelineAsync(accountId, window, bucket, cancellationToken)),
-        };
+        await AnswerAsync(Window(period), window => queries.TimelineAsync(accountId, window, bucket, cancellationToken));
 
     /// <summary>The account's streaks of active days.</summary>
     /// <response code="200">The streaks</response>
@@ -166,9 +165,10 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<ActivityStreaksResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetStreaks([FromRoute] string accountId, [FromQuery] ActivityPeriod period, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken, "all"), window => queries.StreaksAsync(accountId, window, cancellationToken));
+        await AnswerAsync(Window(period, "all"), window => queries.StreaksAsync(accountId, window, cancellationToken));
 
     /// <summary>Invites and invite requests per user.</summary>
     /// <response code="200">The counts, most first</response>
@@ -178,9 +178,10 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<InviteCountsResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetInviteCounts([FromRoute] string accountId, [FromQuery] ActivityPeriod period, [FromQuery] int limit = 0, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.InviteCountsAsync(accountId, window, limit, cancellationToken));
+        await AnswerAsync(Window(period), window => queries.InviteCountsAsync(accountId, window, limit, cancellationToken));
 
     /// <summary>How often each friend changed status, avatar, bio or name.</summary>
     /// <param name="accountId"></param>
@@ -195,9 +196,10 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<FriendChangesResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetFriendChanges([FromRoute] string accountId, [FromQuery] ActivityPeriod period, [FromQuery] string? userId = null, [FromQuery] int limit = 0, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.FriendChangesAsync(accountId, window, userId, limit, cancellationToken));
+        await AnswerAsync(Window(period), window => queries.FriendChangesAsync(accountId, window, userId, limit, cancellationToken));
 
     /// <summary>Finds people the account was in an instance with, by name, world, period and who else was there.</summary>
     /// <param name="accountId"></param>
@@ -214,10 +216,11 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<RecallResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetRecall([FromRoute] string accountId, [FromQuery] ActivityPeriod period, [FromQuery] string? name = null, [FromQuery] string? world = null,
         [FromQuery] string? withUserId = null, [FromQuery] int limit = 0, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken, "all"), window => queries.RecallAsync(accountId, window, name, world, withUserId, limit, cancellationToken));
+        await AnswerAsync(Window(period, "all"), window => queries.RecallAsync(accountId, window, name, world, withUserId, limit, cancellationToken));
 
     /// <summary>Groups of friends who know each other, from the stored mutual-friend links.</summary>
     /// <response code="200">The circles, largest first</response>
@@ -244,7 +247,8 @@ public sealed class ActivityController(AccountQueries accounts, ActivityQueries 
     [ProducesResponseType<PeriodSummaryResult>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetPeriodSummary([FromRoute] string accountId, [FromQuery] ActivityPeriod period, [FromQuery] int limit = 0, CancellationToken cancellationToken = default) =>
-        await AnswerAsync(await WindowAsync(accountId, period, cancellationToken), window => queries.PeriodSummaryAsync(accountId, window, limit, cancellationToken));
+        await AnswerAsync(Window(period), window => queries.PeriodSummaryAsync(accountId, window, limit, cancellationToken));
 }

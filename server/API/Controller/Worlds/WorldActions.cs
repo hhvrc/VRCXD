@@ -78,7 +78,7 @@ public sealed partial class AccountWorldsController
     /// <response code="502">VRChat refused</response>
     [HttpPut("{accountId}/worlds/{worldId}/rating")]
     [ProducesResponseType<VRCX.Vrchat.Models.WorldRating>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
-    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
+    [ProducesResponseType<ValidationProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> SetWorldRating([FromRoute] string accountId, [FromRoute] string worldId,

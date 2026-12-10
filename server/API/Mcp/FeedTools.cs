@@ -80,7 +80,7 @@ public sealed class FeedTools(McpAccountResolver accounts, McpUserResolver resol
         if (!string.IsNullOrWhiteSpace(user))
         {
             var target = await resolver.ResolveAsync(who.Id, user, "user", cancellationToken);
-            if (target is not McpUserResolution.Found(var resolved)) return new McpFeedPage(who, [], offset, false, null, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
+            if (target is not McpUserResolution.Found(var resolved)) return new McpFeedPage(who, [], offset, false, null, null, NeedsDisambiguation: target.Disambiguation);
             only = resolved;
         }
         var typeList = FeedService.ParseTypes(types);

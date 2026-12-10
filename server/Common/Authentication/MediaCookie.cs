@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
@@ -24,8 +25,7 @@ public sealed class MediaCookie
 
     public MediaCookie(AuthOptions options)
     {
-        _value = Convert.ToBase64String(HMACSHA256.HashData(Encoding.UTF8.GetBytes(options.Token), "vrcxd media cookie"u8))
-            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        _value = Base64Url.EncodeToString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(options.Token), "vrcxd media cookie"u8));
     }
 
     /// <summary>Whether the request carries the cookie for the current token.</summary>

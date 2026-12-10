@@ -64,13 +64,6 @@ public static class McpLocations
         };
     }
 
-    public static string State(UserState state) => state switch
-    {
-        UserState.Online => "online",
-        UserState.Active => "active",
-        _ => "offline",
-    };
-
     /// <summary>A required id argument with the expected prefix, or a tool error saying what to pass.</summary>
     public static string RequireId(string? value, string prefix, string what, string hint)
     {

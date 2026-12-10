@@ -38,4 +38,12 @@ public abstract class VrcxControllerBase : ControllerBase
         VrcxProblem problem => Problem(problem),
         T value => Ok(await found(value)),
     };
+
+    /// <summary>The same when reading the value can fail too, as a timeline's bucket can.</summary>
+    [NonAction]
+    protected async Task<IActionResult> AnswerAsync<T, TValue>(Result<T> result, Func<T, Task<Result<TValue>>> found) where T : notnull => result switch
+    {
+        VrcxProblem problem => Problem(problem),
+        T value => Answer(await found(value)),
+    };
 }

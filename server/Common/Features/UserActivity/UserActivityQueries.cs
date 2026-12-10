@@ -105,7 +105,7 @@ public sealed class UserActivityQueries(VrcxContext db)
         // A replayed log can store the same entry twice; the copy that was closed first is the real one.
         var gameLog = rows.Where(r => r.Source == VisitSource.GameLog)
             .GroupBy(r => (r.Location, r.JoinedAt))
-            .Select(g => g.OrderBy(r => r.LeftAt ?? DateTimeOffset.MaxValue).First())
+            .Select(g => g.MinBy(r => r.LeftAt ?? DateTimeOffset.MaxValue)!)
             .ToList();
         // An open stay with a later stay somewhere else was never closed (the desktop app stopped sending);
         // it ended when that next stay began. Only the latest one may still be running.

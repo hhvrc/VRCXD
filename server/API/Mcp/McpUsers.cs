@@ -22,6 +22,9 @@ public closed record McpUserResolution
 {
     public sealed record Found(McpResolvedUser User) : McpUserResolution;
     public sealed record Unclear(McpDisambiguation Choices) : McpUserResolution;
+
+    /// <summary>The candidates when the name was unclear, for a tool's needsDisambiguation; null when the user was found.</summary>
+    public McpDisambiguation? Disambiguation => (this as Unclear)?.Choices;
 }
 
 /// <summary>

@@ -46,7 +46,7 @@ public sealed class FriendTools(McpAccountResolver accounts, McpUserResolver res
             .ToList();
         var name = await McpLocations.NamerAsync(locations, online.SelectMany(f => new[] { f.Location, f.TravelingToLocation }), cancellationToken);
         return McpPaging.Page(who, online.Select(f => new McpOnlineFriend(
-            f.UserId, f.DisplayName, McpLocations.State(f.State), f.Status, f.StatusDescription,
+            f.UserId, f.DisplayName, VrcxEnums.Name(f.State), f.Status, f.StatusDescription,
             name(f.Location), name(f.TravelingToLocation), f.LocationSince, f.OnlineFor, f.Platform, f.Nickname, f.PendingOffline)), offset, limit, online.Count);
     }
 
@@ -95,7 +95,7 @@ public sealed class FriendTools(McpAccountResolver accounts, McpUserResolver res
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var target = await resolver.ResolveAsync(who.Id, userId, "userId", cancellationToken);
-        if (target is not McpUserResolution.Found(var resolved)) return new McpMutualFriends(who, null, null, false, null, false, false, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
+        if (target is not McpUserResolution.Found(var resolved)) return new McpMutualFriends(who, null, null, false, null, false, false, null, NeedsDisambiguation: target.Disambiguation);
         var id = resolved.UserId;
         var graph = await mutuals.GetSnapshotAsync(who.Id, cancellationToken);
         var isFriend = graph.Friends.TryGetValue(id, out var shared);

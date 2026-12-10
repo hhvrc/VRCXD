@@ -804,5 +804,11 @@ public sealed class SocialAggregatesTests
         await Assert.That(both.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         await Assert.That(backwards.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         await Assert.That(unknown.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        foreach (var path in new[] { "copresence", "fading-friends", "best-time", "users/usr_x/pattern", "users/usr_x/companions", "me", "me/timeline", "me/streaks", "invites", "friend-changes", "recall", "circles", "summary" })
+        {
+            var response = await app.Api.GetAsync("/1/accounts/usr_not_here/social/" + path);
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound).Because(path);
+            await Assert.That(await response.Content.ReadAsStringAsync()).Contains("Account.NotFound").Because(path);
+        }
     }
 }

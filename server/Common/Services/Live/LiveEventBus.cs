@@ -110,7 +110,7 @@ public static class LiveEvents
         Visit = new InstanceVisitChanged
         {
             UserId = userId, DisplayName = displayName, InstanceLocation = instanceLocation, WorldId = worldId, Joined = joined,
-            Source = source switch { VrcxDb.VisitSource.GameLog => "game_log", VrcxDb.VisitSource.Api => "api", _ => "pipeline" },
+            Source = VrcxDb.VrcxEnums.Name(source),
             AccountId = accountId ?? "",
         },
     };
@@ -124,7 +124,7 @@ public static class LiveEvents
     {
         var stored = new GameLogStored { AccountId = accountId ?? "", InstanceLocation = instanceLocation ?? "" };
         stored.Kinds.AddRange(kinds);
-        return new ServerEvent { At = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow), GameLog = stored };
+        return new ServerEvent { GameLog = stored };
     }
 
     public static ServerEvent Content(string kind, string id, string name) => new()
@@ -148,19 +148,16 @@ public static class LiveEvents
 
     public static ServerEvent PhotonUpdated(string accountId, string notysJson = "") => new()
     {
-        At = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
         Photon = new PhotonUpdated { AccountId = accountId, NotysJson = notysJson },
     };
 
     public static ServerEvent AgentAlert(string accountId, AgentAlertKind kind, string detail = "") => new()
     {
-        At = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
         AgentAlert = new AgentAlert { AccountId = accountId, Kind = kind, Detail = detail },
     };
 
     public static ServerEvent YouTubeBotError(string? accountId, string message) => new()
     {
-        At = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
         YoutubeBotError = new YouTubeBotError { AccountId = accountId ?? "", Message = message },
     };
 
@@ -188,7 +185,6 @@ public static class LiveEvents
 
     public static ServerEvent NowPlayingPosition(string? accountId, string videoUrl, double videoPos, double videoLength, DateTimeOffset loggedAt) => new()
     {
-        At = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
         NowPlayingPosition = new NowPlayingPosition
         {
             AccountId = accountId ?? "",
@@ -201,7 +197,6 @@ public static class LiveEvents
 
     public static ServerEvent ContentRefresh(string accountId, string contentType, string actionType) => new()
     {
-        At = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
         ContentRefresh = new AccountContentRefreshed { AccountId = accountId, ContentType = contentType, ActionType = actionType },
     };
 
@@ -209,12 +204,11 @@ public static class LiveEvents
     {
         var credits = new CreditsChanged { AccountId = accountId };
         if (balance is { } value) credits.Balance = value;
-        return new ServerEvent { At = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow), Credits = credits };
+        return new ServerEvent { Credits = credits };
     }
 
     public static ServerEvent CustomTag(string accountId, string userId, string tag, string colour, bool cleared) => new()
     {
-        At = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
         CustomTag = new CustomTagChanged { AccountId = accountId, UserId = userId, Tag = tag, Colour = colour, Cleared = cleared },
     };
 

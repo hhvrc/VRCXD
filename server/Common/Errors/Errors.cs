@@ -67,6 +67,11 @@ public static class InstanceError
     public static VrcxProblem NotAnInstance => new("Instance.NotALocation", "That is not an instance location tag", HttpStatusCode.BadRequest);
 }
 
+public static class ImageError
+{
+    public static VrcxProblem NotAllowed => new("Image.NotAllowed", "Not an image URL on one of VRChat's hosts", HttpStatusCode.BadRequest);
+}
+
 public static class DesktopError
 {
     public static VrcxProblem NotConnected => new("Desktop.NotConnected", "No desktop app for this account is connected", HttpStatusCode.Conflict);

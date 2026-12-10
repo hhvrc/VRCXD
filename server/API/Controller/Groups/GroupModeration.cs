@@ -146,7 +146,7 @@ public sealed partial class AccountGroupsController
     [HttpPut("{accountId}/groups/{groupId}/requests/{userId}")]
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
+    [ProducesResponseType<ValidationProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> RespondGroupJoinRequest([FromRoute] string accountId, [FromRoute] string groupId, [FromRoute] string userId, [FromBody] GroupJoinRequestResponseBody body, CancellationToken cancellationToken)

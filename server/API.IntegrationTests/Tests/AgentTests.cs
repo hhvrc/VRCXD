@@ -477,6 +477,8 @@ public sealed class DebugLoggingCheckTests
         await using var pc = await app.ConnectDesktopAsync("pc-logging");
         await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
         using var events = app.Services.GetRequiredService<ILiveEventBus>().Subscribe();
+        // An event's time is the server's clock, which the scenario moves, not the wall clock.
+        app.Time.Advance(TimeSpan.FromDays(2));
 
         await pc.GameStateAsync(running: true, steamVrRunning: false);
         var read = await pc.NextActionAsync();
@@ -487,9 +489,11 @@ public sealed class DebugLoggingCheckTests
         await Assert.That(set.SetVrchatRegistryKey.Type).IsEqualTo(4);
         await pc.CompleteAsync(set);
         using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        AgentAlert? alert = null;
-        while (alert is null) alert = (await events.Reader.ReadAsync(wait.Token)).AgentAlert;
+        ServerEvent? alerted = null;
+        while (alerted?.AgentAlert is null) alerted = await events.Reader.ReadAsync(wait.Token);
+        var alert = alerted.AgentAlert;
         await Assert.That(alert.Kind).IsEqualTo(AgentAlertKind.DebugLoggingEnabled);
+        await Assert.That(alerted.At.ToDateTimeOffset()).IsBetween(app.Time.GetUtcNow().AddMinutes(-1), app.Time.GetUtcNow());
         await Assert.That(alert.AccountId).IsEqualTo(app.AccountId!);
 
         // Already on: nothing written.

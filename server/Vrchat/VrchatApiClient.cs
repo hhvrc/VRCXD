@@ -201,17 +201,7 @@ public sealed class VrchatApiClient : IDisposable
             for (var offset = 0; ; offset += 100)
             {
                 var rows = await GetRequiredAsync<List<JsonElement>>($"auth/user/friends?offline={(offline ? "true" : "false")}&n=100&offset={offset}", ct);
-                foreach (var row in rows)
-                {
-                    try
-                    {
-                        if (row.Deserialize<LimitedUserFriend>(VrchatJson.Options) is { } friend) all[friend.Id] = friend;
-                    }
-                    catch (JsonException ex)
-                    {
-                        onBadRow?.Invoke(ex, row.GetRawText());
-                    }
-                }
+                foreach (var friend in DecodeRows<LimitedUserFriend>(rows, onBadRow)) all[friend.Id] = friend;
                 if (rows.Count < 100) break;
             }
         }
@@ -661,19 +651,29 @@ public sealed class VrchatApiClient : IDisposable
         for (var offset = 0; offset < 5000; offset += size)
         {
             var page = await GetRequiredAsync<List<JsonElement>>(path(offset), ct);
-            foreach (var item in page)
-            {
-                try
-                {
-                    if (item.Deserialize<T>(VrchatJson.Options) is { } value) all.Add(value);
-                }
-                catch (JsonException)
-                {
-                }
-            }
+            all.AddRange(DecodeRows<T>(page));
             if (page.Count < size) break;
         }
         return all;
+    }
+
+    /// <summary>The rows of a page that decode; one that does not is left out and handed to <paramref name="onBadRow"/>.</summary>
+    private static IEnumerable<T> DecodeRows<T>(IEnumerable<JsonElement> rows, Action<JsonException, string>? onBadRow = null)
+    {
+        foreach (var row in rows)
+        {
+            T? value;
+            try
+            {
+                value = row.Deserialize<T>(VrchatJson.Options);
+            }
+            catch (JsonException ex)
+            {
+                onBadRow?.Invoke(ex, row.GetRawText());
+                continue;
+            }
+            if (value is not null) yield return value;
+        }
     }
 
     /// <summary>Every favorite of every kind, including VRC+ world groups. No type filter, as the original asks.</summary>

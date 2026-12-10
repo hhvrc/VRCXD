@@ -12,7 +12,7 @@ changing before you change it.
 | Storing what VRChat returned | `Common/Services/Ingestion/VrchatStore.cs`, the only writer of VRChat data. Its methods take the caller's `VrcxContext` and do not save |
 | A read that REST and MCP share | `Common/Features/<Feature>/`; registered in `Common/VrcxServiceHelper.cs` |
 | An endpoint | `API/Controller/<Area>/`, in the area's controller (a `partial` class when it spans files), `[MapToApiVersion("1")]`. It takes feature classes, never the database or a session |
-| An API error | `Common/Errors/Errors.cs`: one static class per domain, stable `Domain.Reason` type strings |
+| An API error | `Common/Errors/`: one static class per domain with stable `Domain.Reason` type strings, in `Errors.cs` unless the domain has a file of its own (`AgentErrors.cs`, `SavedLoginError.cs`) |
 | A recurring job | `API/Jobs/`, found by `[CronJob]` |
 | A live event | today `ILiveEventBus.Publish` after the commit, and a case in `vrcx_live.proto`. New live data is meant to be a topic (skill `add-live-topic`) |
 | An MCP tool | `API/Mcp/` (skill `add-mcp-tool`) |

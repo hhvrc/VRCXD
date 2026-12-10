@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using VRCX.Common.Authentication;
 using VRCX.Testing;
 
@@ -21,6 +23,18 @@ public sealed class MediaCookieTests
         await Assert.That(header).Contains("path=/1");
         await Assert.That(header).DoesNotContain(VrcxScenario.ApiToken);
         return header.Split(';')[0];
+    }
+
+    [Test]
+    public async Task The_cookie_keeps_the_value_browsers_already_hold()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+
+        // Unpadded base64url of the token's HMAC, as it has been written since the cookie came in:
+        // a different value would log every open page out of its socket and images.
+        var hash = HMACSHA256.HashData(Encoding.UTF8.GetBytes(VrcxScenario.ApiToken), "vrcxd media cookie"u8);
+        var expected = Convert.ToBase64String(hash).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        await Assert.That(await CookieAsync(app)).IsEqualTo(MediaCookie.Name + "=" + expected);
     }
 
     private static Task<HttpResponseMessage> GetAsync(VrcxScenario app, string path, string? cookie)

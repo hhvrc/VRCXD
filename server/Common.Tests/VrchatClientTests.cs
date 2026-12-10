@@ -180,6 +180,26 @@ public class VrchatClientTests
         await Assert.That(fake.Calls.Count).IsEqualTo(3);
     }
 
+    // A deleted favorite comes back as a placeholder without an author, and a friend VRChat
+    // describes in a shape the model does not know: each costs its own row, not the page.
+    [Test]
+    public async Task A_row_that_does_not_decode_is_left_out_of_its_page()
+    {
+        var fake = new FakeVrchat()
+            .Json("avatars/favorites?n=50&offset=0", """[{"id":"avtr_a","name":"A","authorId":"usr_x"},{"id":"avtr_gone","name":"???"},null]""")
+            .Json("auth/user/friends?offline=false&n=100&offset=0", """[{"id":"usr_a","displayName":"A","tags":[]},{"id":"usr_b","displayName":"B","tags":7}]""")
+            .Json("auth/user/friends?offline=true&n=100&offset=0", "[]");
+        using var client = fake.Client();
+        var bad = new List<string>();
+
+        var avatars = await client.GetFavoriteAvatarsAsync(CancellationToken.None);
+        var friends = await client.GetAllFriendsAsync(CancellationToken.None, (_, row) => bad.Add(row));
+
+        await Assert.That(avatars.Select(a => a.Id).ToArray()).IsEquivalentTo(new[] { "avtr_a" });
+        await Assert.That(friends.Select(f => f.Id).ToArray()).IsEquivalentTo(new[] { "usr_a" });
+        await Assert.That(bad.Single()).Contains("usr_b");
+    }
+
     // The lists read until a short page share one loop; these are the requests each makes, as VRChat is sent them.
     [Test]
     public async Task Lists_read_until_a_short_page_ask_for_exactly_these_pages()

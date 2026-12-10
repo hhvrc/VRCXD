@@ -31,7 +31,7 @@ public sealed record McpUser(
     McpPresence? Presence, string? Memo, McpRelationship? Relationship, McpTimeTogether? TimeTogether,
     McpResolvedUser? ResolvedUser = null, McpDisambiguation? NeedsDisambiguation = null)
 {
-    public static McpUser Unclear(McpAccount account, McpDisambiguation choices) =>
+    public static McpUser Unclear(McpAccount account, McpDisambiguation? choices) =>
         new(account, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, NeedsDisambiguation: choices);
 }
 
@@ -91,7 +91,7 @@ public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resol
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var target = await resolver.ResolveAsync(who.Id, userId, "userId", cancellationToken);
-        if (target is not McpUserResolution.Found(var resolved)) return McpUser.Unclear(who, ((McpUserResolution.Unclear)target).Choices);
+        if (target is not McpUserResolution.Found(var resolved)) return McpUser.Unclear(who, target.Disambiguation);
         var id = resolved.UserId;
         var stored = await users.StoredAsync(who.Id, id, cancellationToken)
             ?? throw new McpException($"This server has never seen {id}. Use find_user to search the stored users by name.");
@@ -104,7 +104,7 @@ public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resol
         return new McpUser(who, user.Id, user.DisplayName, user.Status, user.StatusDescription, user.TrustLevel, user.Pronouns,
             user.Bio, user.BioLinks, user.LastPlatform, user.LastLogin, user.LastActivity, user.DateJoined,
             user.AgeVerified, user.IsStub, user.FirstSeenAt, user.UpdatedAt, user.LastFullFetchAt,
-            new McpPresence(McpLocations.State(now.State), name(now.Location), name(now.TravelingToLocation), now.StateSince ?? now.PresenceChangedAt, now.LocationSince, now.Platform),
+            new McpPresence(VrcxEnums.Name(now.State), name(now.Location), name(now.TravelingToLocation), now.StateSince ?? now.PresenceChangedAt, now.LocationSince, now.Platform),
             string.IsNullOrEmpty(stored.Memo) ? null : stored.Memo,
             new McpRelationship(stored.IsFriend, stored.FriendNumber, stored.FriendsSince, together.FriendLog, stored.Moderations, string.IsNullOrEmpty(stored.Note) ? null : stored.Note),
             new McpTimeTogether(together.JoinCount, together.TimeTogetherMs, together.LastSeen), resolved);
@@ -131,7 +131,7 @@ public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resol
         // The history itself belongs to no account, so a usr_ id needs none; only a name does.
         var byName = !(userId ?? "").TrimStart().StartsWith("usr_", StringComparison.Ordinal);
         var target = await resolver.ResolveAsync(byName ? (await accounts.ResolveAsync(account, cancellationToken)).Id : null, userId, "userId", cancellationToken);
-        if (target is not McpUserResolution.Found(var resolved)) return new McpUserHistory(null, null, [], false, null, NeedsDisambiguation: ((McpUserResolution.Unclear)target).Choices);
+        if (target is not McpUserResolution.Found(var resolved)) return new McpUserHistory(null, null, [], false, null, NeedsDisambiguation: target.Disambiguation);
         var id = resolved.UserId;
         var displayName = resolved.DisplayName;
         var wanted = (kinds ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -149,11 +149,11 @@ public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resol
         if (wanted.Contains("bio")) changes.AddRange(history.Bio.Select(c => new McpUserChange(c.ChangedAt, "bio", c.Bio, c.PreviousBio)));
         if (wanted.Contains("avatar")) changes.AddRange(history.Avatars.Select(c => new McpUserChange(c.ChangedAt, "avatar", c.AvatarName, c.PreviousAvatarName, c.AvatarId)));
         if (wanted.Contains("presence"))
-            changes.AddRange(history.Presence.Select(p => new McpUserChange(p.At, "presence", p.Kind.ToString().ToLowerInvariant(), p.PreviousState is { } s ? McpLocations.State(s) : null,
+            changes.AddRange(history.Presence.Select(p => new McpUserChange(p.At, "presence", p.Kind.ToString().ToLowerInvariant(), p.PreviousState is { } s ? VrcxEnums.Name(s) : null,
                 Location: name(p.Location), PreviousLocation: name(p.PreviousLocation))));
         if (wanted.Contains("visit"))
             changes.AddRange(history.Visits.Select(v => new McpUserChange(v.JoinedAt, "visit", Location: name(v.InstanceLocation), LeftAt: v.LeftAt,
-                Source: v.Source == VisitSource.GameLog ? "game_log" : v.Source.ToString().ToLowerInvariant())));
+                Source: VrcxEnums.Name(v.Source))));
 
         var ordered = changes.OrderByDescending(c => c.At).ToList();
         var page = ordered.Take(limit).ToList();
