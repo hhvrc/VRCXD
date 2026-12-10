@@ -25,3 +25,14 @@ jobs:
             [ "$(git check-attr binary -- "$f" | awk '{ print $NF }')" = set ] || echo "$f"
           done)
           if [ -n "$bad" ]; then echo "Text files detected as binary:"; echo "$bad"; exit 1; fi
+
+  # Every closed upstream VRCX issue and PR is tested, marked not applicable, or on the shrinking
+  # list of untriaged ones (server/Testing/upstream-untriaged.txt). The numbers go to the summary.
+  upstream-ledger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Upstream items are accounted for
+        run: |
+          python3 -I server/Testing/upstream-coverage.py --markdown >> "$GITHUB_STEP_SUMMARY"
+          python3 -I server/Testing/upstream-coverage.py --check

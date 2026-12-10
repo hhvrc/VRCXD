@@ -79,6 +79,10 @@ Give the reason in a few words. When it is a judgement call, ask the owner.
   thing and say so in the UI text and the commit.
 - Run the checks of every part you touched (`AGENTS.md`, Commands).
 
+Keep the upstream ledger current in the same commit: `python -I server/Testing/upstream-coverage.py
+--refresh`, then give every item it reports as new a test or a `NotApplicable.cs` entry (the
+`(#n)` items of the range first), then `--shrink` and `--check` (`server/Testing/README.md`).
+
 ## 5. Commit message
 
 One commit for the port, after the merge. Use `feat:` (or `fix:`) without a scope when it spans

@@ -77,7 +77,10 @@ many Postgres databases; run it once at the end, not in a loop.
   UpstreamTagTests enforce it), client test titles starting `upstream #n`, agent test functions
   named `upstream_<n>_...`. Items no part can test go in
   `server/API.IntegrationTests/Regressions/NotApplicable.cs`. The skill
-  `upstream-regression-test` has the steps.
+  `upstream-regression-test` has the steps. Every closed upstream item is in
+  `server/Testing/upstream-items.json`; CI (`repo.yml`) fails unless each one is tested, not
+  applicable, closed upstream without a change, or on `server/Testing/upstream-untriaged.txt`,
+  a ratchet that only shrinks (`upstream-coverage.py --shrink` after tagging).
 - A test that finds a bug the change is not about stays in, marked `[Skip("Bug: ...")]` (or
   `test.skip`, `#[ignore]`), and is reported. Do not fix unrelated production code silently.
 

@@ -90,14 +90,36 @@ pnpm run test:e2e                                 # builds, starts both servers,
 
 ## Turning an upstream issue or PR into a test
 
-The closed issues and PRs of vrcx-team/VRCX are exported outside the repo (on the dev machine,
-`E:\src\pgvrcx\tmp\vrcx-github\`: `all_closed.json`, `issues/{n}.json`, `pulls/{n}.json` and
-`pulls/{n}.diff`). Read them by absolute path. Never copy them, or quote long parts of them,
-into the repo.
+Every closed issue and PR of vrcx-team/VRCX is accounted for in a ledger that lives in the repo
+and is checked in CI (`repo.yml`, job `upstream-ledger`):
 
-1. **Pick one.** `python -I server/Testing/upstream-coverage.py <export path> --todo 20 --grep friend`
-   lists items with neither a test nor a not-applicable entry.
-2. **Read it.** The issue body and comments say what users saw. For a PR, the `.diff` says
+- `upstream-items.json` lists them all: number, issue or PR, how upstream closed it (completed,
+  not planned, duplicate, merged, unmerged), the title, and for a merged PR the issues its body
+  says it fixes. Titles only; never copy bodies, comments or diffs into the repo.
+- An item is accounted for when a test carries its tag (step 4), when it has an entry in
+  `API.IntegrationTests/Regressions/NotApplicable.cs`, when upstream closed it without a change
+  (not planned, duplicate, a PR never merged), or when it is a merged PR and an issue it fixes
+  (or the other way round) where one of the two is tested.
+- `upstream-untriaged.txt` is the ratchet of the rest. CI fails when an item is untriaged and not
+  on it (a new upstream item, or a tag that went away), and when an item on it has since been
+  accounted for. It only ever shrinks.
+
+```sh
+python -I server/Testing/upstream-coverage.py                    # coverage: accounted for / to account for
+python -I server/Testing/upstream-coverage.py --todo 20 --grep friend   # untriaged, oldest first
+python -I server/Testing/upstream-coverage.py --item 1455        # where one item is tested, or why not
+python -I server/Testing/upstream-coverage.py --shrink           # after tagging: drop it from the ratchet
+python -I server/Testing/upstream-coverage.py --check            # what CI runs
+python -I server/Testing/upstream-coverage.py --refresh          # re-read upstream's closed items (gh)
+```
+
+A refresh brings in items upstream closed since the last one; `--check` then fails until each has
+a test or a not-applicable entry. Read an item's body and comments with
+`gh issue view <n> -R vrcx-team/VRCX --comments` (or `gh pr view` / `gh pr diff`).
+
+1. **Pick one.** `--todo 20 --grep friend` lists items with neither a test nor a not-applicable
+   entry.
+2. **Read it.** The issue body and comments say what users saw. For a PR, `gh pr diff` shows
    what the fix changed, which is usually the clearest statement of the expected behaviour.
    Then find where the port does the same thing (`server/Common/Services/...` for ingestion
    and stores, `server/API/Controller/...` for endpoints, `client/src` for UI).
@@ -130,15 +152,15 @@ into the repo.
    - Outside `Regressions/` (a feature's own test class) the same holds: `[Test, Regressions.Issue(1234)]`
      and the `Issue_1234_` name. `server/Common.Tests` has its own `Issue`/`Pr` attributes
      (`Upstream.cs`) and the same naming check. A comment alone ("Upstream issue 1234") is not counted.
-   - **Web client** (vitest, `client/src/**/*.test.ts`): a `describe`, `test` or `it` title that starts
+   - **Web client** (vitest, `client/src/**/*.test.ts`, or Playwright, `client/e2e/*.test.ts`): a `describe`, `test` or `it` title that starts
      with `upstream #1234`, then what must hold, for example
      `test('upstream #1610 private to bottom puts private locations last', ...)`. Several items:
      `upstream #1611 #1758 ...`. Issues and PRs share GitHub's numbers, so `#n` names either.
-   - **Agent** (Rust, `agent/src/**/*.rs`): the test function is named `upstream_1234_<what must hold>`
+   - **Agent** (Rust, `agent/src/**/*.rs` or `agent/tests/`): the test function is named `upstream_1234_<what must hold>`
      (`upstream_1611_1758_...` for several), for example
      `fn upstream_1020_names_with_zero_width_or_combining_characters_split_at_the_last_paren()`.
 
-   `upstream-coverage.py` counts all three.
+   `upstream-coverage.py` counts all three. Then run `--shrink` so the item leaves the ratchet.
 5. **Run it.** If it fails because the port has the bug, keep the test, mark it
    `[Skip("Bug: <one line>, see <file>")]` and report it. Do not change production code from a
    regression test change. If it fails because the fake does not model something, extend the

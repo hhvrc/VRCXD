@@ -11,14 +11,12 @@ Read it first. These are the steps and the checks.
 
 ## 1. Find and read the item
 
-- The closed issues and PRs are exported outside the repo (`all_closed.json`, `issues/{n}.json`,
-  `pulls/{n}.json`, `pulls/{n}.diff`). Ask the owner for the path if you do not know it. Read
-  them by absolute path; never copy them, or long quotes from them, into the repo.
-- Without the export, read one public item with `gh issue view <n> -R vrcx-team/VRCX` or
-  `gh pr view <n> -R vrcx-team/VRCX --comments` (`gh pr diff` for the fix). Read only; never
-  comment.
-- Untriaged items: `python -I server/Testing/upstream-coverage.py <export> --todo 20 --grep friend`.
-- Already covered? `git grep -n -e "Issue(<n>)" -e "Pr(<n>)" -e "upstream #<n>" -e "upstream_<n>_"`
+- Every closed item is in `server/Testing/upstream-items.json` (titles only). Read one with
+  `gh issue view <n> -R vrcx-team/VRCX --comments` or `gh pr view <n> -R vrcx-team/VRCX --comments`
+  (`gh pr diff` for the fix). Read only; never comment. Never copy bodies, comments or diffs, or
+  long quotes from them, into the repo.
+- Untriaged items: `python -I server/Testing/upstream-coverage.py --todo 20 --grep friend`.
+- Already covered? `python -I server/Testing/upstream-coverage.py --item <n>`, or `git grep -n -e "Issue(<n>)" -e "Pr(<n>)" -e "upstream #<n>" -e "upstream_<n>_"`
   and look for `[<n>] =` in `server/API.IntegrationTests/Regressions/NotApplicable.cs`.
 
 ## 2. Pick the part that owns the behaviour
@@ -64,7 +62,8 @@ cd server && dotnet test --project API.IntegrationTests --treenode-filter "/*/*/
 cd server && dotnet test --project Common.Tests --treenode-filter "/*/*/UpstreamTagTests/*"   # Common.Tests tags
 cd client && pnpm test src/lib/__tests__/<module>.test.ts
 cd agent && cargo test --locked upstream_1234
-python -I server/Testing/upstream-coverage.py <export>      # the item now counts as tested
+python -I server/Testing/upstream-coverage.py --shrink      # the item leaves upstream-untriaged.txt
+python -I server/Testing/upstream-coverage.py --check       # what CI runs
 ```
 
 - If it fails because the port has the bug and the task is not to fix it: keep the test, mark it
