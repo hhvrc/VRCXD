@@ -36,6 +36,7 @@ public sealed class RequestTimings
     private long _paceTicks, _lockTicks, _vrchatTicks, _dbTicks, _redisTicks;
     private int _vrchatCalls, _dbCommands, _redisCommands, _finished;
     private readonly ConcurrentDictionary<string, int> _endpoints = new();
+    private ImageTiming? _image;
 
     public bool IsFinished => Volatile.Read(ref _finished) != 0;
 
@@ -76,6 +77,16 @@ public sealed class RequestTimings
         Interlocked.Add(ref _redisCommands, commands);
     }
 
+    /// <summary>
+    /// What the image proxy did for this request: served it from disk, waited for a download (its
+    /// own or one another request started), or skipped one that failed a moment ago.
+    /// </summary>
+    public void SetImage(ImageTiming image)
+    {
+        if (IsFinished) return;
+        Volatile.Write(ref _image, image);
+    }
+
     /// <summary>What has been added so far.</summary>
     public Snapshot Read() => new(
         TimeSpan.FromTicks(Interlocked.Read(ref _paceTicks)),
@@ -83,7 +94,8 @@ public sealed class RequestTimings
         TimeSpan.FromTicks(Interlocked.Read(ref _vrchatTicks)), Volatile.Read(ref _vrchatCalls),
         _endpoints.OrderByDescending(e => e.Value).ThenBy(e => e.Key, StringComparer.Ordinal).Select(e => new EndpointCount(e.Key, e.Value)).ToList(),
         TimeSpan.FromTicks(Interlocked.Read(ref _dbTicks)), Volatile.Read(ref _dbCommands),
-        TimeSpan.FromTicks(Interlocked.Read(ref _redisTicks)), Volatile.Read(ref _redisCommands));
+        TimeSpan.FromTicks(Interlocked.Read(ref _redisTicks)), Volatile.Read(ref _redisCommands),
+        Volatile.Read(ref _image));
 
     /// <summary>Stops taking additions (from work the request left running) and returns what was added.</summary>
     public Snapshot Finish()
@@ -94,12 +106,21 @@ public sealed class RequestTimings
 
     public sealed record EndpointCount(string Endpoint, int Calls);
 
+    /// <summary>
+    /// <paramref name="Outcome"/> is hit, miss (this request started the download), shared (it waited
+    /// for one already under way), failed or backoff. <paramref name="Queued"/> is the download's wait
+    /// for a free download slot, <paramref name="Fetched"/> its time fetching from VRChat's file host
+    /// and storing the file.
+    /// </summary>
+    public sealed record ImageTiming(string Outcome, TimeSpan Queued, TimeSpan Fetched);
+
     public sealed record Snapshot(
         TimeSpan Pace,
         TimeSpan SyncLock,
         TimeSpan Vrchat, int VrchatCalls, IReadOnlyList<EndpointCount> VrchatEndpoints,
         TimeSpan Db, int DbCommands,
-        TimeSpan Redis, int RedisCommands);
+        TimeSpan Redis, int RedisCommands,
+        ImageTiming? Image = null);
 
     /// <summary>A started stopwatch reading, for callers timing a span with no allocation.</summary>
     public static long Now() => Stopwatch.GetTimestamp();

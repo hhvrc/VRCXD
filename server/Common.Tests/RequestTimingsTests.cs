@@ -168,6 +168,18 @@ public class RequestTimingsTests
         await Assert.That(header).IsEqualTo("pace;dur=1500, lock;dur=0, vrchat;dur=312.4;desc=\"2 calls\", db;dur=4.1;desc=\"1 query\", redis;dur=0;desc=\"0 commands\", total;dur=1830.3");
     }
 
+    [Test]
+    public async Task The_image_proxy_adds_its_queue_and_fetch_to_the_header()
+    {
+        var snapshot = new RequestTimings.Snapshot(
+            TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, 0, [], TimeSpan.FromMilliseconds(2), 1, TimeSpan.Zero, 0,
+            new RequestTimings.ImageTiming("miss", TimeSpan.FromMilliseconds(18000), TimeSpan.FromMilliseconds(640.04)));
+
+        var header = RequestTimingMiddleware.Header(snapshot, TimeSpan.FromMilliseconds(18650));
+
+        await Assert.That(header).IsEqualTo("pace;dur=0, lock;dur=0, vrchat;dur=0;desc=\"0 calls\", db;dur=2;desc=\"1 query\", redis;dur=0;desc=\"0 commands\", image-queue;dur=18000, image;dur=640;desc=\"miss\", total;dur=18650");
+    }
+
     private static HttpResponseMessage Ok() =>
         new(HttpStatusCode.OK) { Content = new StringContent("""{"id":"usr_a","displayName":"A"}""", Encoding.UTF8, "application/json") };
 

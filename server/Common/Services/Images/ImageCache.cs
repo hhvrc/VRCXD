@@ -4,12 +4,16 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using VRCX.Common.Options;
 using VRCX.Common.VrcxDb;
+using VRCX.Vrchat;
 
 namespace VRCX.Common.Services.Images;
 
 public sealed record CachedImageFile(string Path, string ContentType, string Sha256);
 
 public sealed record DownloadedImage(Stream Content);
+
+/// <summary>A download's file (null when it could not be had), its wait for a slot and its fetch.</summary>
+internal sealed record ImageDownload(CachedImageFile? File, TimeSpan Queued, TimeSpan Fetched);
 
 public interface IImageFetcher
 {
@@ -39,7 +43,7 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
 
     private readonly TimeProvider _time = time;
 
-    private readonly ConcurrentDictionary<string, Lazy<Task<CachedImageFile?>>> _inFlight = new();
+    private readonly ConcurrentDictionary<string, Lazy<Task<ImageDownload>>> _inFlight = new();
 
     private readonly SemaphoreSlim _downloads = new(MaxConcurrentDownloads, MaxConcurrentDownloads);
 
@@ -76,22 +80,38 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
             if (known is not null)
             {
                 var path = PathFor(known.Sha256);
-                if (File.Exists(path)) return new CachedImageFile(path, known.ContentType, known.Sha256);
+                if (File.Exists(path))
+                {
+                    RequestTimings.Current?.SetImage(new RequestTimings.ImageTiming("hit", TimeSpan.Zero, TimeSpan.Zero));
+                    return new CachedImageFile(path, known.ContentType, known.Sha256);
+                }
             }
         }
 
         // A missing or broken image is shown from VRChat for a while instead of being fetched on every view.
         if (_failedUntil.TryGetValue(url, out var until))
         {
-            if (_time.GetUtcNow() < until) return null;
+            if (_time.GetUtcNow() < until)
+            {
+                RequestTimings.Current?.SetImage(new RequestTimings.ImageTiming("backoff", TimeSpan.Zero, TimeSpan.Zero));
+                return null;
+            }
             _failedUntil.TryRemove(KeyValuePair.Create(url, until));
         }
 
         // Several cards showing one image at once make one download, which outlives any one request.
-        var download = _inFlight.GetOrAdd(url, _ => new Lazy<Task<CachedImageFile?>>(() => DownloadLimitedAsync(url, uri)));
+        var started = false;
+        var download = _inFlight.GetOrAdd(url, _ =>
+        {
+            started = true;
+            return new Lazy<Task<ImageDownload>>(() => DownloadLimitedAsync(url, uri));
+        });
         try
         {
-            return await download.Value.WaitAsync(ct);
+            var done = await download.Value.WaitAsync(ct);
+            var outcome = done.File is null ? "failed" : started ? "miss" : "shared";
+            RequestTimings.Current?.SetImage(new RequestTimings.ImageTiming(outcome, done.Queued, done.Fetched));
+            return done.File;
         }
         finally
         {
@@ -99,9 +119,12 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
         }
     }
 
-    private async Task<CachedImageFile?> DownloadLimitedAsync(string url, Uri uri)
+    private async Task<ImageDownload> DownloadLimitedAsync(string url, Uri uri)
     {
+        var queued = RequestTimings.Now();
         await _downloads.WaitAsync();
+        var waited = RequestTimings.Since(queued);
+        var fetching = RequestTimings.Now();
         CachedImageFile? file;
         try
         {
@@ -111,6 +134,7 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
         {
             _downloads.Release();
         }
+        var fetched = RequestTimings.Since(fetching);
         if (file is null)
         {
             _failedUntil[url] = _time.GetUtcNow() + FailureBackoff;
@@ -119,7 +143,7 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
                 foreach (var (key, expires) in _failedUntil)
                     if (expires <= _time.GetUtcNow()) _failedUntil.TryRemove(key, out _);
         }
-        return file;
+        return new ImageDownload(file, waited, fetched);
     }
 
     private async Task<CachedImageFile?> DownloadAsync(string url, Uri uri)

@@ -102,6 +102,12 @@ public sealed class RequestTimingMiddleware(RequestDelegate next, ProfilingOptio
         Metric("vrchat", s.Vrchat, Count(s.VrchatCalls, "call"));
         Metric("db", s.Db, Count(s.DbCommands, "query", "queries"));
         Metric("redis", s.Redis, Count(s.RedisCommands, "command"));
+        // Only the image proxy has these, so the other requests' headers stay as they were.
+        if (s.Image is { } image)
+        {
+            Metric("image-queue", image.Queued);
+            Metric("image", image.Fetched, image.Outcome);
+        }
         Metric("total", total);
         return header.ToString();
     }
@@ -119,6 +125,11 @@ public sealed class RequestTimingMiddleware(RequestDelegate next, ProfilingOptio
         Phase("vrchat", s.Vrchat);
         Phase("db", s.Db);
         Phase("redis", s.Redis);
+        if (s.Image is { } image)
+        {
+            Phase("image-queue", image.Queued);
+            Phase("image", image.Fetched);
+        }
         RequestMetrics.VrchatCalls.Record(s.VrchatCalls, tag);
     }
 
@@ -128,9 +139,10 @@ public sealed class RequestTimingMiddleware(RequestDelegate next, ProfilingOptio
         logger.LogWarning(
             "Slow request {Method} {Route} answered {StatusCode} in {TotalMs:0} ms: pace {PaceMs:0} ms, sync lock {LockMs:0} ms, " +
             "VRChat {VrchatMs:0} ms in {VrchatCalls} calls [{VrchatEndpoints}], database {DbMs:0} ms in {DbCommands} queries, " +
-            "Redis {RedisMs:0} ms in {RedisCommands} commands",
+            "Redis {RedisMs:0} ms in {RedisCommands} commands, image {ImageOutcome} queued {ImageQueuedMs:0} ms fetched {ImageFetchedMs:0} ms",
             context.Request.Method, route, status, total.TotalMilliseconds, s.Pace.TotalMilliseconds, s.SyncLock.TotalMilliseconds,
             s.Vrchat.TotalMilliseconds, s.VrchatCalls, endpoints, s.Db.TotalMilliseconds, s.DbCommands,
-            s.Redis.TotalMilliseconds, s.RedisCommands);
+            s.Redis.TotalMilliseconds, s.RedisCommands,
+            s.Image?.Outcome ?? "none", s.Image?.Queued.TotalMilliseconds ?? 0, s.Image?.Fetched.TotalMilliseconds ?? 0);
     }
 }

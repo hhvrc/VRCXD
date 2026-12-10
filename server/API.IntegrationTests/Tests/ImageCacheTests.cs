@@ -33,6 +33,30 @@ public sealed class ImageCacheTests
     private static Task<VrcxScenario> WithFetcherAsync(CountingFetcher fetcher) =>
         VrcxScenario.StartAsync(new() { ConfigureServices = s => s.Replace(ServiceDescriptor.Singleton<IImageFetcher>(fetcher)) });
 
+    // After a restart /1/images took 19 s with every measured phase near zero: the proxy's own wait
+    // for a download slot and its fetch from VRChat's file host were not in Server-Timing.
+    [Test]
+    public async Task Server_timing_says_whether_an_image_came_from_disk_or_was_fetched()
+    {
+        var fetcher = new CountingFetcher();
+        await using var host = await WithFetcherAsync(fetcher);
+        using var client = host.CreateClient();
+        async Task<string> Timing(string url) =>
+            string.Join(", ", (await client.GetAsync($"/1/images?url={Uri.EscapeDataString(url)}")).Headers.GetValues("Server-Timing"));
+
+        var fetched = await Timing("https://files.vrchat.cloud/timed.png");
+        var stored = await Timing("https://files.vrchat.cloud/timed.png");
+        var failed = await Timing("https://files.vrchat.cloud/missing-timed.png");
+        var skipped = await Timing("https://files.vrchat.cloud/missing-timed.png");
+
+        await Assert.That(fetched).Contains("image-queue;dur=");
+        await Assert.That(fetched).Contains("desc=\"miss\"");
+        await Assert.That(stored).Contains("image;dur=0;desc=\"hit\"");
+        await Assert.That(failed).Contains("desc=\"failed\"");
+        await Assert.That(skipped).Contains("image;dur=0;desc=\"backoff\"");
+        await Assert.That(await Timing("https://files.vrchat.cloud/timed.png")).DoesNotContain("desc=\"miss\"");
+    }
+
     [Test]
     public async Task An_image_is_fetched_once_and_then_comes_from_disk()
     {
