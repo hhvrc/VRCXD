@@ -45,26 +45,6 @@ public sealed class GameLogSession
 /// <summary>What a batch produced: how many lines were understood, and what the client should do now.</summary>
 public sealed record GameLogBatchResult(int Accepted, IReadOnlyList<ClientAction> Actions);
 
-public interface IGameLogIngestor
-{
-    /// <summary>Loads (or creates) the client's game_log_clients row into the session, so a reconnect continues where it left off.</summary>
-    Task ResumeAsync(GameLogSession session, CancellationToken ct);
-    /// <summary>Stores a batch of parsed log lines in one unit of work and publishes what changed. Returns how many entries were understood and the actions to send back.</summary>
-    Task<GameLogBatchResult> HandleBatchAsync(GameLogSession session, IReadOnlyList<LogEntry> entries, CancellationToken ct);
-    /// <summary>
-    /// VRChat is not running: the PC's own stay and everyone it had seen there end at <paramref name="at"/>,
-    /// as the original's runLastLocationResetFlow does when the game stops. Nothing happens when no stay is open.
-    /// </summary>
-    Task GameStoppedAsync(GameLogSession session, DateTimeOffset at, CancellationToken ct);
-    /// <summary>
-    /// Keeps the PC's game session times: a start when VRChat is seen running, and the finished session
-    /// when it stops (at <paramref name="at"/>, or the last log line when it stopped unseen).
-    /// <paramref name="noVr"/>: the running VRChat's process was started with --no-vr, which marks the
-    /// PC's game as desktop mode as the log's desktop-mode entry does (the original's AppendDesktopMode).
-    /// </summary>
-    Task GameStateAsync(GameLogSession session, bool running, DateTimeOffset at, CancellationToken ct, bool noVr = false);
-}
-
 /// <summary>
 /// Turns the desktop app's parsed log lines into rows: the PC's own instance visits
 /// (source game_log) from "Entering Room"/"Joining", other players' visits from
@@ -79,8 +59,9 @@ public sealed class GameLogIngestor(
     ILiveEventBus bus,
     YouTubeLookup youTube,
     ILogger<GameLogIngestor> logger,
-    DesktopClients? desktops = null) : IGameLogIngestor
+    DesktopClients? desktops = null)
 {
+    /// <summary>Loads (or creates) the client's game_log_clients row into the session, so a reconnect continues where it left off.</summary>
     public async Task ResumeAsync(GameLogSession session, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -101,6 +82,7 @@ public sealed class GameLogIngestor(
         session.LastEntryAt = row.LastEntryAt;
     }
 
+    /// <summary>Stores a batch of parsed log lines in one unit of work and publishes what changed. Returns how many entries were understood and the actions to send back.</summary>
     public async Task<GameLogBatchResult> HandleBatchAsync(GameLogSession session, IReadOnlyList<LogEntry> entries, CancellationToken ct)
     {
         var before = Snapshot(session);
@@ -767,6 +749,12 @@ public sealed class GameLogIngestor(
         return new GameLogBatchResult(accepted, actions);
     }
 
+    /// <summary>
+    /// Keeps the PC's game session times: a start when VRChat is seen running, and the finished session
+    /// when it stops (at <paramref name="at"/>, or the last log line when it stopped unseen).
+    /// <paramref name="noVr"/>: the running VRChat's process was started with --no-vr, which marks the
+    /// PC's game as desktop mode as the log's desktop-mode entry does (the original's AppendDesktopMode).
+    /// </summary>
     public async Task GameStateAsync(GameLogSession session, bool running, DateTimeOffset at, CancellationToken ct, bool noVr = false)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -797,6 +785,10 @@ public sealed class GameLogIngestor(
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>
+    /// VRChat is not running: the PC's own stay and everyone it had seen there end at <paramref name="at"/>,
+    /// as the original's runLastLocationResetFlow does when the game stops. Nothing happens when no stay is open.
+    /// </summary>
     public async Task GameStoppedAsync(GameLogSession session, DateTimeOffset at, CancellationToken ct)
     {
         if (session.CurrentInstanceLocation is null) return;

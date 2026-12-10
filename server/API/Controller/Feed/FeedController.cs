@@ -23,7 +23,7 @@ public sealed record PurgeAvatarFeedResponse(int Deleted);
 /// </summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed class FeedController(IFeedService feed, AvatarFeedCleanup cleanup) : AccountControllerBase
+public sealed class FeedController(FeedService feed, AvatarFeedCleanup cleanup) : AccountControllerBase
 {
     /// <summary>
     /// The account's feed: friends moving between instances (GPS), going online or offline, and

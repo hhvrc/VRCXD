@@ -12,8 +12,8 @@ using VRCX.Common.Extensions;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.Services.Sessions;
 
-// The one server process: HTTP API, the pipeline websocket listener per account, and the
-// Hangfire recurring jobs that pull from VRChat. Nothing else runs server-side.
+// The one server process: the HTTP API and the MCP endpoint, the /1/ws websocket that pages and
+// the PC agents connect to, the live VRChat pipeline per account, and the Hangfire recurring jobs.
 var builder = VrcxApplication.CreateDefaultBuilder<Program>(args);
 
 var databaseOptions = builder.RegisterDatabaseOptions();

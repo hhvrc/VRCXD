@@ -11,6 +11,7 @@ using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
+using VRCX.Vrchat.Models;
 
 namespace VRCX.Common.Features.Notifications.Routing;
 
@@ -299,7 +300,7 @@ public sealed class NotificationRouter : IDisposable
             }
             if (relevant.Any(e => e.EventCase == ServerEvent.EventOneofCase.Visit))
                 moderated = (await db.PlayerModerations.AsNoTracking()
-                    .Where(m => accountIds.Contains(m.OwnerUserId) && userIds.Contains(m.TargetUserId) && (m.Type == "block" || m.Type == "mute"))
+                    .Where(m => accountIds.Contains(m.OwnerUserId) && userIds.Contains(m.TargetUserId) && (m.Type == PlayerModerationTypes.Block || m.Type == PlayerModerationTypes.Mute))
                     .Select(m => new { m.OwnerUserId, m.TargetUserId, m.Type }).ToListAsync(ct)).Select(m => (m.OwnerUserId, m.TargetUserId, m.Type)).ToList();
             users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
                 .Select(u => new UserRow(u.Id, u.DisplayName, u.Status, u.StatusDescription, u.TrustLevel, u.IconUrl, u.ProfilePicOverride, u.CurrentAvatarThumbnailImageUrl))
@@ -435,7 +436,7 @@ public sealed class NotificationRouter : IDisposable
                     candidates.Add(new(v.AccountId, about, state.EnteredAt));
                     // The original's moderationAgainstCheck: someone the account blocked or muted came or went.
                     foreach (var (_, _, type) in moderated.Where(m => m.Owner == v.AccountId && m.Target == v.UserId))
-                        candidates.Add(new(v.AccountId, about with { Kind = (type == "block" ? "Blocked" : "Muted") + kind }, state.EnteredAt));
+                        candidates.Add(new(v.AccountId, about with { Kind = (type == PlayerModerationTypes.Block ? "Blocked" : "Muted") + kind }, state.EnteredAt));
                     break;
                 }
             }

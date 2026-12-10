@@ -18,7 +18,7 @@ namespace VRCX.API.Controller.Charts;
 /// </summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed class ChartsController(AccountSessionRunner runner, IChartsService charts, MutualGraphService mutuals) : AccountControllerBase
+public sealed class ChartsController(AccountSessionRunner runner, ChartsService charts, MutualGraphService mutuals) : AccountControllerBase
 {
     /// <summary>When the account's game-log stays ended, so the activity chart knows which days have data.</summary>
     /// <response code="200">Timestamps</response>

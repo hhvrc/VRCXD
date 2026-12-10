@@ -10,7 +10,7 @@ changing before you change it.
 | --- | --- |
 | A VRChat call | `Vrchat/VrchatApiClient.cs`, models in `Vrchat/Models/` (skill `add-vrchat-endpoint`) |
 | Storing what VRChat returned | `Common/Services/Ingestion/VrchatStore.cs`, the only writer of VRChat data. Its methods take the caller's `VrcxContext` and do not save |
-| A read that REST and MCP share | `Common/Services/Queries/`, or `Common/Features/<Feature>/` for a moved feature; registered scoped in `Common/VrcxServiceHelper.cs` |
+| A read that REST and MCP share | `Common/Features/<Feature>/`; registered in `Common/VrcxServiceHelper.cs` |
 | An endpoint | `API/Controller/<Area>/`, in the area's controller (a `partial` class when it spans files), `[MapToApiVersion("1")]`. It takes feature classes, never the database or a session |
 | An API error | `Common/Errors/Errors.cs`: one static class per domain, stable `Domain.Reason` type strings |
 | A recurring job | `API/Jobs/`, found by `[CronJob]` |

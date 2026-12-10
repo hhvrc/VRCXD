@@ -5,6 +5,7 @@ using VRCX.Common.Services;
 using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
+using VRCX.Vrchat.Models;
 
 namespace VRCX.Common.Features.GameLog;
 
@@ -272,9 +273,9 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
                 Memo = memos.GetValueOrDefault(p.User.Id),
                 Platform = present.GetValueOrDefault(p.User.Id)?.Platform ?? p.User.LastPlatform,
                 IsFriend = friends.Contains(p.User.Id),
-                IsBlocked = moderations[p.User.Id].Contains("block"),
-                IsMuted = moderations[p.User.Id].Contains("mute"),
-                IsAvatarInteractionDisabled = moderations[p.User.Id].Contains("interactOff"),
+                IsBlocked = moderations[p.User.Id].Contains(PlayerModerationTypes.Block),
+                IsMuted = moderations[p.User.Id].Contains(PlayerModerationTypes.Mute),
+                IsAvatarInteractionDisabled = moderations[p.User.Id].Contains(PlayerModerationTypes.InteractOff),
                 AgeVerified = p.User.AgeVerificationStatus == "18+",
             }).ToArray(),
         };

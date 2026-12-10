@@ -81,13 +81,6 @@ public sealed record FavoriteGroup
     public IReadOnlyList<string> Tags { get; init; } = [];
 }
 
-public static class FavoriteTypeValues
-{
-    public const string Friend = "friend";
-    public const string World = "world";
-    public const string Avatar = "avatar";
-}
-
 /// <summary>GET auth/user/favoritelimits. The defaults are the original's, for when VRChat leaves one out.</summary>
 public sealed record FavoriteLimits
 {

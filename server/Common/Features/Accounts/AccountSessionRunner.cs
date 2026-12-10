@@ -8,7 +8,8 @@ namespace VRCX.Common.Features.Accounts;
 /// <summary>
 /// Runs what a feature does on VRChat with an account's own session, and turns the ways that can
 /// fail into the problem to answer with, so a feature's actions class holds no session code of its
-/// own. The accounts controller's RunAsync does the same for what has not moved to a feature yet.
+/// own. AccountForwardController's RunAsync, ReadLiveAsync and FetchAsync use it for the endpoints
+/// that only forward to VRChat.
 /// </summary>
 public sealed class AccountSessionRunner(IAccountSessionManager sessions)
 {

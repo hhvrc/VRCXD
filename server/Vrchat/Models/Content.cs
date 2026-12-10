@@ -188,21 +188,3 @@ public sealed record LimitedUserInstance
     public string? IconUrl { get; init; }
     public bool IsFriend { get; init; }
 }
-
-public static class ReleaseStatusValues
-{
-    public const string Public = "public";
-    public const string Private = "private";
-    public const string Hidden = "hidden";
-    public const string All = "all";
-}
-
-public static class InstanceTypeValues
-{
-    public const string Public = "public";
-    /// <summary>Friends+.</summary>
-    public const string Hidden = "hidden";
-    public const string Friends = "friends";
-    public const string Private = "private";
-    public const string Group = "group";
-}

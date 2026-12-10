@@ -262,9 +262,9 @@ public static class VrcxServiceHelper
         services.AddSingleton<VrchatStore>();
         services.AddSingleton<PresenceLocks>();
         services.AddSingleton<PresenceDebouncer>();
-        services.AddSingleton<IFeedService, FeedService>();
+        services.AddSingleton<FeedService>();
         services.AddSingleton<AvatarFeedCleanup>();
-        services.AddSingleton<IChartsService, ChartsService>();
+        services.AddSingleton<ChartsService>();
         services.AddSingleton<MutualGraphService>();
         services.AddSingleton<IPipelineIngestor, PipelineIngestor>();
         services.AddSingleton<IAccountSyncService, AccountSyncService>();
@@ -273,7 +273,7 @@ public static class VrcxServiceHelper
         services.AddSingleton<YouTubeLookup>();
         services.AddHttpClient(VrchatStatus.ClientName, c => c.Timeout = TimeSpan.FromSeconds(10));
         services.AddSingleton<VrchatStatus>();
-        services.AddSingleton<IGameLogIngestor, GameLogIngestor>();
+        services.AddSingleton<GameLogIngestor>();
         services.AddSingleton<IpcIngestor>();
         services.AddSingleton<LiveSocketHandler>();
         // Live topics (docs/live-topics.md): the hub, and one singleton per topic.

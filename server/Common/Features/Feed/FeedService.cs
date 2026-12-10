@@ -98,18 +98,13 @@ public sealed record FeedCursor(DateTimeOffset At, long RowId, int Source)
     internal long IdBelow(int source) => source < Source ? RowId + 1 : RowId;
 }
 
-public interface IFeedService
-{
-    Task<IReadOnlyList<FeedEntry>> QueryAsync(string accountId, FeedQuery query, CancellationToken ct);
-}
-
 /// <summary>
 /// The original kept five feed tables per account and unioned them; here the same rows come
 /// from presence_events, user_status_changes, user_bio_changes and user_avatar_changes,
 /// restricted to the account's friends (past or present, like rows that were written while
 /// they were friends). Each source is queried with the same limit and the merge happens here.
 /// </summary>
-public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory) : IFeedService
+public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
 {
     public static readonly string[] AllTypes = ["GPS", "Online", "Offline", "Status", "Avatar", "Bio"];
 

@@ -49,22 +49,14 @@ public sealed class HotWorldFriend
     public required DateTimeOffset LastVisit { get; init; }
 }
 
-public interface IChartsService
-{
-    /// <summary>When the account's game-log stays ended: the dates the activity chart can show.</summary>
-    Task<IReadOnlyList<DateTimeOffset>> GetActivityDatesAsync(string accountId, CancellationToken ct);
-    Task<InstanceActivity> GetInstanceActivityAsync(string accountId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct);
-    Task<IReadOnlyList<HotWorld>> GetHotWorldsAsync(string accountId, int days, int limit, CancellationToken ct);
-    Task<IReadOnlyList<HotWorldFriend>> GetHotWorldFriendsAsync(string accountId, string worldId, int days, CancellationToken ct);
-}
-
 /// <summary>
 /// The queries behind the Charts pages. Instance activity comes from the game log's instance
 /// visits (the original's gamelog_join_leave); hot worlds from friends' moves between
 /// instances (the original's feed_gps).
 /// </summary>
-public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory) : IChartsService
+public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory)
 {
+    /// <summary>When the account's game-log stays ended: the dates the activity chart can show.</summary>
     public async Task<IReadOnlyList<DateTimeOffset>> GetActivityDatesAsync(string accountId, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);

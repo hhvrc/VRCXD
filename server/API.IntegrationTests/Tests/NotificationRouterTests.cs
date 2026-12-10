@@ -287,6 +287,35 @@ public sealed class NotificationRouterTests
     }
 
     [Test]
+    public async Task A_blocked_or_muted_player_coming_is_its_own_notification()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.User("usr_troll", "Troll");
+        app.Vrchat.User("usr_loud", "Loud");
+        app.Vrchat.User("usr_shy", "Shy");
+        await LoginAsync(app);
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath("moderations/usr_troll/block"), null), "block");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath("moderations/usr_loud/mute"), null), "mute");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath("moderations/usr_shy/interactOff"), null), "interact off");
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "BlockedOnPlayerJoined", "Everyone");
+            Scope(s, "MutedOnPlayerJoined", "Everyone");
+        });
+        await using var pc = await ConnectPcAsync(app);
+        await pc.SendLogAsync(GameLog.Location(Here, "The Lounge"), GameLog.PlayerJoined("Me", app.AccountId));
+        await RouteAsync(app, pc);
+
+        // The original's moderationAgainstCheck: only a block or a mute makes a join news of its own.
+        app.Time.Advance(TimeSpan.FromSeconds(31));
+        await pc.SendLogAsync(GameLog.PlayerJoined("Troll", "usr_troll"), GameLog.PlayerJoined("Loud", "usr_loud"), GameLog.PlayerJoined("Shy", "usr_shy"));
+        var routed = await RouteAsync(app, pc);
+
+        await Assert.That(routed.Select(r => r.Kind).Where(k => k != "OnPlayerJoined").Order().ToArray())
+            .IsEquivalentTo(new[] { "BlockedOnPlayerJoined", "MutedOnPlayerJoined" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task The_wrist_feed_keeps_25_rows_pins_travelling_friends_and_is_drawn_as_the_settings_say()
     {
         await using var app = await VrcxScenario.StartAsync();

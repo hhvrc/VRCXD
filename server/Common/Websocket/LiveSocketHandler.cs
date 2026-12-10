@@ -17,7 +17,7 @@ namespace VRCX.Common.Websocket;
 /// </summary>
 public sealed class LiveSocketHandler(
     ILiveEventBus bus,
-    IGameLogIngestor gameLog,
+    GameLogIngestor gameLog,
     IAccountSessionManager sessions,
     GameClientRegistry gameClients,
     DesktopClients desktops,

@@ -29,7 +29,7 @@ public sealed record McpHotWorld(string WorldId, string WorldName, int UniqueFri
 public sealed record McpHotWorlds(McpAccount Account, int Days, IReadOnlyList<McpHotWorld> Worlds);
 
 [McpServerToolType]
-public sealed class FeedTools(McpAccountResolver accounts, McpUserResolver resolver, IFeedService feed, IChartsService charts, LocationQueries locations, ActivityQueries activity)
+public sealed class FeedTools(McpAccountResolver accounts, McpUserResolver resolver, FeedService feed, ChartsService charts, LocationQueries locations, ActivityQueries activity)
 {
     [McpServerTool(Name = "search_feed", Title = "Search the feed", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("""
