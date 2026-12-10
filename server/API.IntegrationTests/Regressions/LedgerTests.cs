@@ -46,8 +46,8 @@ public sealed class LedgerTests
         var parts = ledger.GetProperty("parts").EnumerateArray().Select(p => p.GetString()).ToHashSet();
         var kinds = ledger.GetProperty("kinds").EnumerateObject().Select(k => k.Name).ToHashSet();
         var wrong = ledger.GetProperty("items").EnumerateArray()
-            .Where(i => !parts.Contains(i.GetProperty("part").GetString())
-                || !kinds.Contains(i.GetProperty("kind").GetString())
+            .Where(i => !parts.Contains(i.GetProperty("part").GetString() ?? "")
+                || !kinds.Contains(i.GetProperty("kind").GetString() ?? "")
                 || string.IsNullOrWhiteSpace(i.GetProperty("note").GetString()))
             .Select(i => i.GetProperty("number").GetInt32())
             .ToList();
