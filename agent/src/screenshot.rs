@@ -173,9 +173,7 @@ pub fn delete_metadata(path: &Path) -> std::io::Result<bool> {
     if png == original {
         return Ok(false);
     }
-    let temp = path.with_extension("png.vrcxd-tmp");
-    std::fs::write(&temp, &png)?;
-    std::fs::rename(&temp, path)?;
+    crate::config::write_atomic(path, &png, "png.vrcxd-tmp")?;
     Ok(true)
 }
 
@@ -268,6 +266,7 @@ mod tests {
         assert_eq!(pngs_under(dir.path()), vec![file.clone()]);
         assert!(delete_metadata(&file).unwrap());
         assert_eq!(std::fs::read(&file).unwrap(), png);
+        assert_eq!(std::fs::read_dir(dir.path().join("2025-01")).unwrap().count(), 1, "no temporary file is left");
         assert!(!delete_metadata(&file).unwrap());
     }
 

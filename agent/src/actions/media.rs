@@ -15,6 +15,8 @@ use crate::settings::Settings;
 pub const CAPABILITIES: [Capability; 1] = [Capability::SaveMedia];
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+/// Not `.png`, so that a temporary file is never taken for a picture (`pngs_under`).
+const TEMP_EXTENSION: &str = "png.vrcxd-tmp";
 const INVALID: &str = "\"<>|:*?\\/";
 
 /// MakeValidFileName: no path separators, no characters Windows refuses, no trailing dots.
@@ -48,10 +50,7 @@ pub fn save(ugc: &Path, media: &SaveMedia) -> std::io::Result<Option<PathBuf>> {
     if path.exists() {
         return Ok(None);
     }
-    std::fs::create_dir_all(path.parent().unwrap_or(ugc))?;
-    let temp = path.with_extension("png.vrcxd-tmp");
-    std::fs::write(&temp, &media.data)?;
-    std::fs::rename(&temp, &path)?;
+    crate::config::write_atomic(&path, &media.data, TEMP_EXTENSION)?;
     if media.kind() == MediaKind::Print && media.crop {
         // CropPrintImage answering false: the print stays as saved.
         let _ = crop_file(&path);
@@ -134,9 +133,7 @@ pub fn crop(png: &[u8]) -> Option<Vec<u8>> {
 /// CropPrintImage: whether the file was a print and is now cropped.
 pub fn crop_file(path: &Path) -> std::io::Result<bool> {
     let Some(cropped) = crop(&std::fs::read(path)?) else { return Ok(false) };
-    let temp = path.with_extension("png.vrcxd-tmp");
-    std::fs::write(&temp, cropped)?;
-    std::fs::rename(&temp, path)?;
+    crate::config::write_atomic(path, &cropped, TEMP_EXTENSION)?;
     Ok(true)
 }
 
@@ -227,5 +224,40 @@ mod tests {
         assert_eq!(text_chunks(&cropped).len(), 1);
         // Anything not print-sized is left alone.
         assert!(crop(&png_of(100, 50)).is_none());
+    }
+
+    #[test]
+    fn a_saved_print_is_cropped_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let media = SaveMedia {
+            kind: MediaKind::Print as i32,
+            month_folder: "2024-11".into(),
+            file_name: "print.png".into(),
+            data: png_of(2048, 1440),
+            crop: true,
+            ..Default::default()
+        };
+        let path = save(dir.path(), &media).unwrap().unwrap();
+        let size = |path: &Path| {
+            let reader = png::Decoder::new(std::io::Cursor::new(std::fs::read(path).unwrap())).read_info().unwrap();
+            (reader.info().width, reader.info().height)
+        };
+        assert_eq!(size(&path), (1920, 1080));
+        // Cropped once: it is no longer print-sized.
+        assert!(!crop_file(&path).unwrap());
+
+        let other = path.with_file_name("small.png");
+        std::fs::write(&other, png_of(100, 50)).unwrap();
+        assert!(!crop_file(&other).unwrap());
+        assert_eq!(std::fs::read(&other).unwrap(), png_of(100, 50));
+        std::fs::write(&other, png_of(2048, 1440)).unwrap();
+        assert!(crop_file(&other).unwrap());
+        assert_eq!(size(&other), (1920, 1080));
+
+        let mut left: Vec<_> =
+            std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["print.png", "small.png"], "no temporary file is left beside them");
+        assert!(crop_file(&path.with_file_name("missing.png")).is_err());
     }
 }

@@ -176,14 +176,17 @@ pub fn load_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 /// `vrcxd-agent status` while they are written, and a reader that met a half-written file would take
 /// it for a missing one and fall back to defaults.
 pub fn save_json_atomic<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
-    write_atomic(path, &serde_json::to_vec_pretty(value)?)
+    write_atomic(path, &serde_json::to_vec_pretty(value)?, "json.tmp")
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Writes a file through a temporary one beside it, `path` with the extension `temp_extension`,
+/// so that a reader never meets it half-written. The temporary file is removed when it cannot
+/// take the file's place.
+pub fn write_atomic(path: &Path, bytes: &[u8], temp_extension: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
+    let tmp = path.with_extension(temp_extension);
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);

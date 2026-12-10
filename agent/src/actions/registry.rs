@@ -468,6 +468,11 @@ mod wine {
     /// The VRChat key; None when there is no prefix or VRChat never ran in it.
     pub fn open(_write: bool) -> io::Result<Option<Key>> {
         let Some(path) = user_reg() else { return Ok(None) };
+        open_at(path)
+    }
+
+    /// The VRChat key in this `user.reg`; None when it has no VRChat section.
+    pub fn open_at(path: PathBuf) -> io::Result<Option<Key>> {
         let file = load(&path)?;
         Ok(file.found.then(|| Key { path, file: RefCell::new(file) }))
     }
@@ -501,9 +506,7 @@ mod wine {
 
         /// Writes the file back through a temporary file beside it.
         pub fn save(&self) -> io::Result<()> {
-            let temp = self.path.with_extension("reg.vrcxd");
-            std::fs::write(&temp, self.file.borrow().render())?;
-            std::fs::rename(&temp, &self.path)
+            crate::config::write_atomic(&self.path, self.file.borrow().render().as_bytes(), "reg.vrcxd")
         }
     }
 }
@@ -708,6 +711,29 @@ mod tests {
         assert!(!removed.render().contains("VRChat"));
         assert!(removed.render().contains("[Software\\\\Wine]"));
         assert!(wine::File::parse(&removed.render()).values().is_empty());
+    }
+
+    #[test]
+    fn protons_user_reg_is_written_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let reg = dir.path().join("user.reg");
+        std::fs::write(
+            &reg,
+            "WINE REGISTRY Version 2\n\n[Software\\\\VRChat\\\\VRChat] 1\n\"a_h1\"=dword:00000001\n\n[Software\\\\Wine] 2\n\"B\"=\"x\"\n",
+        )
+        .unwrap();
+        let key = wine::open_at(reg.clone()).unwrap().unwrap();
+        key.set("new_h9", REG_DWORD, &7i32.to_le_bytes()).unwrap();
+        key.save().unwrap();
+
+        let again = wine::open_at(reg.clone()).unwrap().unwrap();
+        assert_eq!(again.value("a_h1").unwrap(), Some((REG_DWORD, 1u32.to_le_bytes().to_vec())));
+        assert_eq!(again.value("new_h9").unwrap(), Some((REG_DWORD, 7i32.to_le_bytes().to_vec())));
+        assert!(std::fs::read_to_string(&reg).unwrap().ends_with("[Software\\\\Wine] 2\n\"B\"=\"x\"\n"));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no temporary file is left beside it");
+
+        std::fs::write(&reg, "WINE REGISTRY Version 2\n\n[Software\\\\Wine] 2\n").unwrap();
+        assert!(wine::open_at(reg).unwrap().is_none(), "VRChat never ran in this prefix");
     }
 
     #[test]
