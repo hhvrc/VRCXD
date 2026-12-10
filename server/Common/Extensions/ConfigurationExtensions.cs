@@ -16,8 +16,7 @@ public static class ConfigurationExtensions
 
         if (string.IsNullOrEmpty(options.Conn)) throw new InvalidOperationException("Missing or invalid connection string (VRCX:DB:Conn).");
 
-        builder.Services.AddSingleton(options);
-        return options;
+        return builder.Add(options);
     }
 
     public static RedisOptions RegisterRedisOptions(this WebApplicationBuilder builder)
@@ -26,55 +25,34 @@ public static class ConfigurationExtensions
         if (options is null || string.IsNullOrEmpty(options.Conn))
             throw new InvalidOperationException("Missing or invalid configuration for VRCX:Redis");
 
-        builder.Services.AddSingleton(options);
-        return options;
+        return builder.Add(options);
     }
 
-    public static ImageOptions RegisterImageOptions(this WebApplicationBuilder builder)
-    {
-        var options = builder.Configuration.GetSection("VRCX:Images").Get<ImageOptions>() ?? new ImageOptions();
-        builder.Services.AddSingleton(options);
-        return options;
-    }
+    public static ImageOptions RegisterImageOptions(this WebApplicationBuilder builder) => builder.Add(builder.Read<ImageOptions>("Images"));
 
     public static LegacyImportUploadOptions RegisterLegacyImportOptions(this WebApplicationBuilder builder)
     {
-        var options = builder.Configuration.GetSection("VRCX:LegacyImport").Get<LegacyImportUploadOptions>() ?? new LegacyImportUploadOptions();
+        var options = builder.Read<LegacyImportUploadOptions>("LegacyImport");
         if (options.MaxSize <= 0) throw new InvalidOperationException("VRCX:LegacyImport:MaxSize must be above 0.");
-        builder.Services.AddSingleton(options);
-        return options;
+        return builder.Add(options);
     }
 
-    public static VrchatOptions RegisterVrchatOptions(this WebApplicationBuilder builder)
-    {
-        var options = builder.Configuration.GetSection("VRCX:Vrchat").Get<VrchatOptions>() ?? new VrchatOptions();
-        builder.Services.AddSingleton(options);
-        return options;
-    }
+    public static VrchatOptions RegisterVrchatOptions(this WebApplicationBuilder builder) => builder.Add(builder.Read<VrchatOptions>("Vrchat"));
 
     public static KeyOptions RegisterKeyOptions(this WebApplicationBuilder builder)
     {
-        var options = builder.Configuration.GetSection("VRCX:Keys").Get<KeyOptions>() ?? new KeyOptions();
+        var options = builder.Read<KeyOptions>("Keys");
         builder.Services.AddDataProtection()
             .SetApplicationName("VRCX")
             .PersistKeysToFileSystem(Directory.CreateDirectory(Path.GetFullPath(options.Dir)));
-        builder.Services.AddSingleton(options);
-        return options;
+        return builder.Add(options);
     }
 
-    public static ErrorReportingOptions RegisterErrorReportingOptions(this WebApplicationBuilder builder)
-    {
-        var options = builder.Configuration.GetSection("VRCX:ErrorReporting").Get<ErrorReportingOptions>() ?? new ErrorReportingOptions();
-        builder.Services.AddSingleton(options);
-        return options;
-    }
+    public static ErrorReportingOptions RegisterErrorReportingOptions(this WebApplicationBuilder builder) =>
+        builder.Add(builder.Read<ErrorReportingOptions>("ErrorReporting"));
 
-    public static AgentUpdateOptions RegisterAgentUpdateOptions(this WebApplicationBuilder builder)
-    {
-        var options = builder.Configuration.GetSection("VRCX:AgentUpdate").Get<AgentUpdateOptions>() ?? new AgentUpdateOptions();
-        builder.Services.AddSingleton(options);
-        return options;
-    }
+    public static AgentUpdateOptions RegisterAgentUpdateOptions(this WebApplicationBuilder builder) =>
+        builder.Add(builder.Read<AgentUpdateOptions>("AgentUpdate"));
 
     public static AuthOptions RegisterAuthOptions(this WebApplicationBuilder builder)
     {
@@ -84,31 +62,16 @@ public static class ConfigurationExtensions
         if (options.Token.Length < 16)
             throw new InvalidOperationException("VRCX:Auth:Token must be at least 16 characters.");
 
-        builder.Services.AddSingleton(options);
+        builder.Add(options);
         builder.Services.AddSingleton<VRCX.Common.Authentication.MediaCookie>();
         return options;
     }
 
-    public static WebhookOptions RegisterWebhookOptions(this WebApplicationBuilder builder)
-    {
-        var options = builder.Configuration.GetSection("VRCX:Webhooks").Get<WebhookOptions>() ?? new WebhookOptions();
-        builder.Services.AddSingleton(options);
-        return options;
-    }
+    public static WebhookOptions RegisterWebhookOptions(this WebApplicationBuilder builder) => builder.Add(builder.Read<WebhookOptions>("Webhooks"));
 
-    public static McpOptions RegisterMcpOptions(this WebApplicationBuilder builder)
-    {
-        var options = builder.Configuration.GetSection("VRCX:Mcp").Get<McpOptions>() ?? new McpOptions();
-        builder.Services.AddSingleton(options);
-        return options;
-    }
+    public static McpOptions RegisterMcpOptions(this WebApplicationBuilder builder) => builder.Add(builder.Read<McpOptions>("Mcp"));
 
-    public static ProfilingOptions RegisterProfilingOptions(this WebApplicationBuilder builder)
-    {
-        var options = builder.Configuration.GetSection("VRCX:Profiling").Get<ProfilingOptions>() ?? new ProfilingOptions();
-        builder.Services.AddSingleton(options);
-        return options;
-    }
+    public static ProfilingOptions RegisterProfilingOptions(this WebApplicationBuilder builder) => builder.Add(builder.Read<ProfilingOptions>("Profiling"));
 
     public static MetricsOptions RegisterMetricsOptions(this WebApplicationBuilder builder)
     {
@@ -119,6 +82,15 @@ public static class ConfigurationExtensions
             AllowedNetworks = options?.AllowedNetworks.Count is > 0 ? options.AllowedNetworks : MetricsOptions.PrivateNetworks
         };
 
+        return builder.Add(options);
+    }
+
+    /// <summary>The section VRCX:<paramref name="name"/>, or the defaults when it is left out.</summary>
+    private static T Read<T>(this WebApplicationBuilder builder, string name) where T : new() =>
+        builder.Configuration.GetSection("VRCX:" + name).Get<T>() ?? new T();
+
+    private static T Add<T>(this WebApplicationBuilder builder, T options) where T : class
+    {
         builder.Services.AddSingleton(options);
         return options;
     }
