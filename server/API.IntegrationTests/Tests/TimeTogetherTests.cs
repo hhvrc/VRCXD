@@ -1,5 +1,6 @@
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
+using VRCX.Testing.Desktop;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -157,5 +158,36 @@ public sealed class TimeTogetherTests
 
         await Assert.That(together.GetProperty("joinCount").GetInt32()).IsEqualTo(1);
         await Assert.That(together.GetProperty("timeTogetherMs").GetInt64()).IsEqualTo((long)TimeSpan.FromMinutes(30).TotalMilliseconds);
+    }
+
+    // The user page counted joins with someone, and the list behind that number was empty. The
+    // count and the list come from the same stays.
+    [Test, Regressions.Issue(1633)]
+    public async Task Issue_1633_every_counted_join_is_in_the_previous_instances_list()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var pal = app.Vrchat.Friend("usr_counted", "Pal");
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-count");
+        var t = app.Time.GetUtcNow().AddHours(-5);
+        await pc.SendLogAsync(
+            GameLog.UserAuthenticated(app.AccountId!, "Me").At(t),
+            GameLog.Location("wrld_count:1~region(eu)", "One").At(t),
+            GameLog.PlayerJoined("Pal", pal.Id).At(t.AddMinutes(1)),
+            GameLog.PlayerLeft("Pal", pal.Id).At(t.AddMinutes(20)),
+            // A line with the name alone, as old logs have it, and a stay the log never closed.
+            GameLog.Location("wrld_count:2~region(eu)", "Two").At(t.AddHours(1)),
+            GameLog.PlayerJoined("Pal", null).At(t.AddHours(1).AddMinutes(1)),
+            GameLog.Location("wrld_count:3~region(eu)", "Three").At(t.AddHours(2)),
+            GameLog.PlayerJoined("Pal", pal.Id).At(t.AddHours(2).AddMinutes(1)));
+
+        var joins = (await app.GetJsonAsync(app.AccountPath($"users/{pal.Id}/together"))).GetProperty("joinCount").GetInt32();
+        var previous = (await app.GetJsonAsync(app.AccountPath($"previous-instances?userId={pal.Id}"))).EnumerateArray()
+            .Select(p => p.GetProperty("location").GetString()).ToList();
+
+        await Assert.That(joins).IsGreaterThanOrEqualTo(2);
+        await Assert.That(previous.Count).IsEqualTo(joins);
+        await Assert.That(previous).Contains("wrld_count:1~region(eu)");
+        await Assert.That(previous).Contains("wrld_count:3~region(eu)");
     }
 }

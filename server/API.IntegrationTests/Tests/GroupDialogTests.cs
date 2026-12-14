@@ -405,4 +405,21 @@ public sealed class GroupDialogTests
         await Assert.That(visibility.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(app.Vrchat.Bodies[$"PUT groups/{Group}/members/usr_me"]).IsEqualTo("""{"visibility":"friends"}""");
     }
+
+    // Creating a public group was refused by VRChat: the form sent "public" for what VRChat calls
+    // "default". The two values VRChat knows go through, and the wrong one never reaches it.
+    [Test, Regressions.Issue(1933)]
+    public async Task Issue_1933_a_public_group_is_created_as_vrchat_names_it()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Json("POST", "groups", """{"id":"grp_public","name":"Open"}""");
+
+        var wrong = await app.Api.PostAsJsonAsync(app.AccountPath("groups"), new { name = "Open", shortCode = "OPEN1", joinState = "open", privacy = "public", roleTemplate = "default" });
+        await Assert.That(wrong.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        app.Vrchat.AssertNotCalled("POST", "groups");
+
+        var created = await app.Api.PostAsJsonAsync(app.AccountPath("groups"), new { name = "Open", shortCode = "OPEN1", joinState = "open", privacy = "default", roleTemplate = "default" });
+        await Assert.That(created.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.Bodies["POST groups"]).Contains("\"privacy\":\"default\"");
+    }
 }

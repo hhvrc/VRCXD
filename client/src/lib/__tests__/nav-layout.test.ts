@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { activeNavKey, defaultNavLayout, readNavConfig, routeNavKeys, sanitizeLayout, type NavDefinition, type NavEntry } from '../nav/nav-layout';
+import { navCharts } from '../nav/nav-items';
 
 const defs = (...keys: string[]): NavDefinition[] => keys.map((key) => ({ key, icon: 'ri', label: key }));
 
@@ -27,6 +28,18 @@ describe('sanitizeLayout', () => {
 			{ type: 'item', key: 'b' },
 			{ type: 'item', key: 'direct-access' }
 		]);
+	});
+});
+
+// The charts came as one entry, so the Mutual Friend graph could not be taken out of the nav
+// without losing Instance Activity.
+describe('upstream #1605 each chart is its own nav entry', () => {
+	it('keeps a hidden chart out while the other stays', () => {
+		const charts = navCharts.items.map(({ key }) => ({ key, icon: 'ri', label: key }));
+		const saved = [{ type: 'folder', id: 'f', name: 'Charts', icon: 'ri-pie-chart-line', items: ['charts-instance'] }];
+		const hidden = charts.map((c) => c.key).filter((key) => key !== 'charts-instance');
+		expect(hidden).toContain('charts-mutual');
+		expect(sanitizeLayout(saved, hidden, charts)).toEqual(saved);
 	});
 });
 

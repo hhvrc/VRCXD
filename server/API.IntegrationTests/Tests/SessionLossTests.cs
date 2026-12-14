@@ -92,4 +92,30 @@ public sealed class SessionLossTests
         await Assert.That(await StoredAsync()).IsEqualTo(before);
         await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(calls);
     }
+
+    // On an unstable network the app logged itself out every few hours. Requests that never reach
+    // VRChat say nothing about the session, which works again when the network does.
+    [Test, Regressions.Issue(1430)]
+    public async Task Issue_1430_a_network_that_drops_does_not_log_the_account_out()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var world = app.Vrchat.World("wrld_far", "Far");
+        await app.LoginAsync();
+        var down = true;
+        HttpResponseMessage Answer(System.Text.Json.Nodes.JsonObject body) => down
+            ? throw new HttpRequestException("No such host is known.")
+            : VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(body.DeepClone());
+        app.Vrchat.On("GET", "auth/user", _ => Answer(app.Vrchat.Me!.Json));
+        app.Vrchat.On("GET", "worlds/wrld_far", _ => Answer(world.Json));
+
+        await Assert.That((await app.Api.GetAsync(app.AccountPath("worlds/wrld_far/live"))).IsSuccessStatusCode).IsFalse();
+        await app.Api.PostAsync(app.AccountPath("sync"), null);
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user")).IsGreaterThan(0);
+
+        async Task<bool> ValidAsync() => (await app.GetJsonAsync("/1/accounts")).EnumerateArray().Single().GetProperty("sessionValid").GetBoolean();
+        await Assert.That(await ValidAsync()).IsTrue();
+        down = false;
+        await Assert.That((await app.Api.GetAsync(app.AccountPath("worlds/wrld_far/live"))).IsSuccessStatusCode).IsTrue();
+        await Assert.That(await ValidAsync()).IsTrue();
+    }
 }

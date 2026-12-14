@@ -126,3 +126,31 @@ describe('searchSessions', () => {
 		expect(searchSessions(sessions(), 'a', 1)).toHaveLength(1);
 	});
 });
+
+// Choosing a filter and clearing it again left video plays and joins missing until the page was
+// reopened.
+describe('upstream #1788 filtering and then clearing the filter', () => {
+	test('gives back every row, since building the sessions leaves the loaded rows alone', () => {
+		const stays = [stay(0, A)];
+		const events = [...['a', 'b', 'c', 'd', 'e'].map((u, i) => join(1 + i * 0.2, `usr_${u}`, A)), video(10, 'https://v/1', A), video(20, 'https://v/1', A), left(300, 'usr_a', A)];
+		const loaded = structuredClone({ stays, events });
+		const whole = buildGameLogSessions(stays, events);
+		buildGameLogSessions(
+			stays,
+			events.filter((event) => event.type === 'VideoPlay')
+		);
+		expect({ stays, events }).toEqual(loaded);
+		expect(buildGameLogSessions(stays, events)).toEqual(whole);
+	});
+});
+
+// A visit in which nothing was logged was left out of the Game Log altogether.
+describe('upstream #1947 a stay with nothing in it', () => {
+	test('is still a session, with its place', () => {
+		const sessions = buildGameLogSessions([stay(0, A, 'Quiet'), stay(100, B, 'Busy')], [join(110, 'usr_1', B)]);
+		expect(sessions.map((s) => [s.worldName, s.events.length])).toEqual([
+			['Busy', 1],
+			['Quiet', 0]
+		]);
+	});
+});

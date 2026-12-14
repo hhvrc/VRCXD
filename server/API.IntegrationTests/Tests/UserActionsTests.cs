@@ -7,6 +7,7 @@ using VRCX.Common.Services.Presence;
 using VRCX.Common.Services.Sync;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
+using VRCX.Testing.Desktop;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -172,6 +173,21 @@ public sealed class UserActionsTests
         await Assert.That(removed.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         var after = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/friends/details");
         await Assert.That(after.GetProperty("friends").EnumerateArray().Any(f => f.GetProperty("userId").GetString() == friend)).IsFalse();
+    }
+
+    [Test, Skip("Bug: GameLogQueries.SessionsAsync does not filter GameLogHiddenEntries, so a deleted row is still shown in the sessions view")]
+    public async Task A_row_deleted_from_the_game_log_is_gone_from_the_sessions_view_too()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-hidden-session");
+        await pc.SendLogAsync(GameLog.Location("wrld_hidden:1~region(eu)", "Club"), GameLog.VideoPlay("https://example.test/unwanted"));
+        var key = (await app.GetJsonAsync(app.AccountPath("game-log?types=VideoPlay"))).EnumerateArray().Single().GetProperty("key").GetString()!;
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.DeleteAsync(app.AccountPath($"game-log/{Uri.EscapeDataString(key)}")), "delete");
+
+        var sessions = await app.GetJsonAsync(app.AccountPath("game-log/sessions"));
+
+        await Assert.That(sessions.GetProperty("events").EnumerateArray().Any(e => e.GetProperty("type").GetString() == "VideoPlay")).IsFalse();
     }
 
     [Test]

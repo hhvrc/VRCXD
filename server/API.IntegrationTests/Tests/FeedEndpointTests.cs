@@ -1,3 +1,4 @@
+using VRCX.Common.VrcxDb;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -141,5 +142,116 @@ public sealed class FeedEndpointTests
         await Assert.That(FeedService.ParseTypes(null)).IsEmpty();
         // Any case, by the type's own name, once; what is not a type is dropped.
         await Assert.That(FeedService.ParseTypes("GPS, online,,nope,gps")).IsEquivalentTo(new[] { "GPS", "Online" });
+    }
+
+    // Typing "public" or "private" in the Avatar feed's search only matched avatars with the word in
+    // their name. As in the original, the words also pick other people's avatars and the friend's own.
+    [Test, Regressions.Issue(1648)]
+    public async Task Issue_1648_searching_the_avatar_feed_for_public_or_private_filters_by_who_made_the_avatar()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_feed_wearer", "Alice");
+        await app.LoginAsync();
+        var t0 = app.Time.GetUtcNow().AddHours(-1);
+        await using (var db = app.CreateDbContext())
+        {
+            db.UserAvatarChanges.Add(new UserAvatarChange { UserId = alice.Id, ChangedAt = t0, AvatarName = "Homemade", AvatarOwnerId = alice.Id });
+            db.UserAvatarChanges.Add(new UserAvatarChange { UserId = alice.Id, ChangedAt = t0.AddMinutes(1), AvatarName = "Store Fox", AvatarOwnerId = "usr_feed_maker" });
+            await db.SaveChangesAsync();
+        }
+
+        async Task<string[]> FindAsync(string search) =>
+            [.. (await app.GetJsonAsync(app.AccountPath($"feed?types=Avatar&search={search}"))).EnumerateArray().Select(r => r.GetProperty("avatarName").GetString()!)];
+
+        await Assert.That(await FindAsync("public")).IsEquivalentTo(new[] { "Store Fox" });
+        await Assert.That(await FindAsync("private")).IsEquivalentTo(new[] { "Homemade" });
+        await Assert.That(await FindAsync("fox")).IsEquivalentTo(new[] { "Store Fox" });
+    }
+
+    // After the PC woke from sleep the Feed showed a friend's entries twice, at twice the table size.
+    // What VRChat says again after a reconnect adds no row, and a page is never over its size.
+    [Test, Regressions.Issue(1631)]
+    public async Task Issue_1631_hearing_the_same_again_after_a_reconnect_does_not_double_feed_rows()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var club = app.Vrchat.World("wrld_feed_club", "Club");
+        var lounge = app.Vrchat.World("wrld_feed_lounge", "Lounge");
+        var alice = app.Vrchat.Friend("usr_feed_woken", "Alice");
+        await app.LoginAsync();
+        await app.Pipeline.FriendOnlineAsync(alice, "wrld_feed_club:1~region(eu)", club);
+        app.Time.Advance(TimeSpan.FromMinutes(1));
+        await app.Pipeline.FriendLocationAsync(alice, "wrld_feed_lounge:2~region(eu)", lounge);
+        alice.Status("busy", "working");
+        await app.Pipeline.FriendUpdateAsync(alice);
+
+        async Task<(string Type, long RowId)[]> RowsAsync(string query = "") =>
+            [.. (await app.GetJsonAsync(app.AccountPath("feed" + query))).EnumerateArray().Select(r => (r.GetProperty("type").GetString()!, r.GetProperty("rowId").GetInt64()))];
+        var before = await RowsAsync();
+        await Assert.That(before.Select(r => r.Type)).IsEquivalentTo(new[] { "Status", "GPS", "Online" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+
+        app.Time.Advance(TimeSpan.FromHours(2));
+        await app.Pipeline.ReconnectedAsync();
+        await app.Pipeline.FriendOnlineAsync(alice, "wrld_feed_lounge:2~region(eu)", lounge);
+        await app.Pipeline.FriendLocationAsync(alice, "wrld_feed_lounge:2~region(eu)", lounge);
+        await app.Pipeline.FriendUpdateAsync(alice);
+        await app.Jobs.FriendSyncAsync();
+
+        await Assert.That(await RowsAsync()).IsEquivalentTo(before, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(await RowsAsync("?limit=2")).IsEquivalentTo(before.Take(2).ToArray(), TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    // With 50 rows or more a page, the feed showed rows of random dates and the same rows twice: rows
+    // of different kinds shared an id. A row is named by its kind and id, newest first.
+    [Test, Regressions.Issue(1801)]
+    public async Task Issue_1801_a_long_feed_of_every_kind_names_each_row_once_and_stays_in_order()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_feed_long", "Alice");
+        await app.LoginAsync();
+        var t0 = app.Time.GetUtcNow().AddDays(-1);
+        t0 = new DateTimeOffset(t0.Ticks - t0.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+        await using (var db = app.CreateDbContext())
+        {
+            for (var i = 0; i < 40; i++)
+            {
+                var at = t0.AddMinutes(i);
+                db.PresenceEvents.Add(new PresenceEvent { UserId = alice.Id, At = at, Kind = PresenceKind.Online, Location = "private", PreviousState = UserState.Offline });
+                db.UserStatusChanges.Add(new UserStatusChange { UserId = alice.Id, ChangedAt = at, Status = "busy", PreviousStatus = "active" });
+                db.UserBioChanges.Add(new UserBioChange { UserId = alice.Id, ChangedAt = at, Bio = $"bio {i}", PreviousBio = "old" });
+                db.UserAvatarChanges.Add(new UserAvatarChange { UserId = alice.Id, ChangedAt = at, AvatarName = $"avatar {i}" });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        async Task<List<(string Type, long RowId, DateTimeOffset At)>> RowsAsync(int limit) =>
+            [.. (await app.GetJsonAsync(app.AccountPath($"feed?limit={limit}"))).EnumerateArray()
+                .Select(r => (r.GetProperty("type").GetString()!, r.GetProperty("rowId").GetInt64(), r.GetProperty("createdAt").GetDateTimeOffset()))];
+        var hundred = await RowsAsync(100);
+
+        await Assert.That(hundred.Count).IsEqualTo(100);
+        await Assert.That(hundred.Select(r => (r.Type, r.RowId)).Distinct().Count()).IsEqualTo(100);
+        await Assert.That(hundred.Select(r => r.At)).IsInDescendingOrder();
+        await Assert.That(await RowsAsync(50)).IsEquivalentTo(hundred.Take(50).ToList(), TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    // A friend who kept hopping between worlds filled the feed until nobody else's rows could be
+    // seen. Leaving them out of the feed gives their places to the others.
+    [Test, Regressions.Issue(1575)]
+    public async Task Issue_1575_an_excluded_friends_rows_take_no_room_in_the_feed()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var quiet = app.Vrchat.Friend("usr_feed_quiet", "Quiet");
+        var hopper = app.Vrchat.Friend("usr_feed_hopper", "Hopper");
+        await app.LoginAsync();
+        await app.Pipeline.FriendOnlineAsync(quiet, "private");
+        app.Time.Advance(TimeSpan.FromMinutes(1));
+        await app.Pipeline.FriendOnlineAsync(hopper, "wrld_hop:1~region(eu)");
+        for (var i = 2; i <= 6; i++) await app.Pipeline.FriendLocationAsync(hopper, $"wrld_hop:{i}~region(eu)");
+
+        async Task<string[]> WhoAsync(string query) =>
+            [.. (await app.GetJsonAsync(app.AccountPath("feed?limit=3" + query))).EnumerateArray().Select(r => r.GetProperty("userId").GetString()!).Distinct()];
+
+        await Assert.That(await WhoAsync("")).IsEquivalentTo(new[] { hopper.Id });
+        await Assert.That(await WhoAsync($"&exclude={hopper.Id}")).IsEquivalentTo(new[] { quiet.Id });
     }
 }

@@ -103,7 +103,8 @@ describe('location', () => {
 		expect(text(location({ location: 'wrld_12345:67890~group(grp_123)~groupAccessType(public)', hint: 'Test', excludeGroupName: true }))).toContain('Group Public');
 	});
 
-	test('age-gated instances read Restricted with a lock while they are hidden', () => {
+	// With Show Age-Gated Instances off, friends in such an instance still showed where they were.
+	test('upstream #1629 age-gated instances read Restricted with a lock while they are hidden', () => {
 		const body = location({ location: 'wrld_12345:67890~ageGate', hint: 'Test World' });
 		expect(text(body)).toContain('Restricted');
 		expect(body).toContain('lucide-lock ');
@@ -152,6 +153,16 @@ describe('location world pill', () => {
 		expect(text(body)).toContain('#Resolved Name');
 		expect(body).toContain('lucide-triangle-alert');
 		expect(body).toContain('lucide-lock ');
+	});
+});
+
+// In a narrow sidebar the world's name was cut first and the group name stayed.
+describe('upstream #1606 what gives way in a narrow location', () => {
+	test('the world name and instance id truncate as one, and the group name shrinks before them', () => {
+		appearance.showInstanceIdInLocation.value = true;
+		const body = location({ location: 'wrld_12345:67890~group(grp_1)', hint: 'Long World Name', grouphint: 'My Group' }).replace(/<!--.*?-->/g, '');
+		expect(body).toMatch(/<span class="min-w-0 flex-1 truncate"[^>]*><span>Long World Name · Group<\/span><span class="ml-1">· #67890<\/span><\/span>/);
+		expect(body).toMatch(/<a class="min-w-0 shrink-\[9999\] cursor-pointer truncate"[^>]*>\(My Group\)<\/a>/);
 	});
 });
 

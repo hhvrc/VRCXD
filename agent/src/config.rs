@@ -236,8 +236,9 @@ mod tests {
         logs
     }
 
+    // VRChat installed to another Steam library was looked for under Steam's own folder only.
     #[test]
-    fn the_log_folder_is_found_in_a_second_steam_library() {
+    fn upstream_1076_the_log_folder_is_found_in_a_second_steam_library() {
         let dir = tempfile::tempdir().unwrap();
         let (steam, second) = (dir.path().join("Steam"), dir.path().join("games"));
         steam_with_libraries(&steam, &[&second]);
@@ -272,6 +273,30 @@ mod tests {
         proton_logs(&steam);
         let config = Config { vrchat_log_dir: " /somewhere/else ".into(), ..Default::default() };
         assert_eq!(config.log_dir(), Some(PathBuf::from("/somewhere/else")));
+    }
+
+    // Debian's Steam lives in ~/.steam/debian-installation, and VRChat's files were looked for in
+    // ~/.local/share/Steam, a folder that may exist without Steam in it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "Bug: a ~/.local/share/Steam without Steam in it hides the Steam in ~/.steam/steam, see steam_install_dir"]
+    fn upstream_1113_debians_steam_is_found_beside_an_empty_local_share_folder() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join(".local/share");
+        let test = concat!(module_path!(), "::upstream_1113_debians_steam_is_found_beside_an_empty_local_share_folder");
+        if !in_child(test, &[("HOME", dir.path().as_os_str()), ("XDG_DATA_HOME", data.as_os_str())]) {
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let debian = home.join(".steam/debian-installation");
+        steam_with_libraries(&debian, &[]);
+        std::os::unix::fs::symlink(&debian, home.join(".steam/steam")).unwrap();
+        proton_logs(&debian);
+        std::fs::create_dir_all(home.join(".local/share/Steam")).unwrap();
+
+        let found = Config::default().log_dir().expect("VRChat's log folder");
+        assert!(found.ends_with("LocalLow/VRChat/VRChat"), "{}", found.display());
     }
 
     #[test]
@@ -331,5 +356,42 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(config.web_base(), "https://vrcx.example");
+    }
+
+    // On Linux VRChat's files were looked for without Steam's compatdata folder in the path, so
+    // there was no game log.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_789_vrchats_logs_are_found_in_steams_compatdata() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join(".local/share");
+        let test = concat!(module_path!(), "::upstream_789_vrchats_logs_are_found_in_steams_compatdata");
+        if !in_child(test, &[("HOME", dir.path().as_os_str()), ("XDG_DATA_HOME", data.as_os_str())]) {
+            return;
+        }
+        let steam = PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap()).join("Steam");
+        assert_eq!(Config::default().log_dir(), None);
+        let logs = proton_logs(&steam);
+
+        assert_eq!(Config::default().log_dir(), Some(logs));
+    }
+
+    // The same install script looked for the Flatpak Steam's VRChat too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "Bug: a Flatpak Steam's folder is not looked in, see Config::log_dir and steam_install_dir"]
+    fn upstream_789_a_flatpak_steams_vrchat_logs_are_found() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join(".local/share");
+        let test = concat!(module_path!(), "::upstream_789_a_flatpak_steams_vrchat_logs_are_found");
+        if !in_child(test, &[("HOME", dir.path().as_os_str()), ("XDG_DATA_HOME", data.as_os_str())]) {
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let logs = proton_logs(&home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+
+        assert_eq!(Config::default().log_dir(), Some(logs));
     }
 }

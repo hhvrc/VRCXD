@@ -20,7 +20,7 @@ describe('parseLaunchCommand', () => {
 		expect(parseLaunchCommand('import/other/x')).toEqual({ kind: 'unknown' });
 	});
 
-	it('checks switchavatar ids as the original does', () => {
+	it('upstream #1145 checks switchavatar ids as the original does', () => {
 		const id = 'avtr_0123abcd-0123-4567-89ab-0123456789ab';
 		expect(parseLaunchCommand(`switchavatar/${id}`)).toEqual({ kind: 'switch-avatar', avatarId: id });
 		expect(parseLaunchCommand('switchavatar/avtr_nope')).toEqual({ kind: 'invalid', message: 'Invalid Avatar ID' });

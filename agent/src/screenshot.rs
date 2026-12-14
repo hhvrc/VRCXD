@@ -289,6 +289,90 @@ mod tests {
         assert_eq!(proton_path(r"C:\shots\VRChat_a.png", None), Path::new(r"C:\shots\VRChat_a.png"));
     }
 
+    /// Nothing of the agent's still has the file open.
+    fn assert_released(path: &Path) {
+        #[cfg(windows)]
+        {
+            // A virus scanner may look at a file just written; a handle left open stays open.
+            let released = (0..40).any(|_| {
+                let unlocked = crate::platform::is_file_unlocked(path);
+                if !unlocked {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                unlocked
+            });
+            assert!(released, "{} is still open", path.display());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let held = std::fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .filter_map(Result::ok)
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == path));
+            assert!(!held, "{} is still open", path.display());
+        }
+    }
+
+    // Users could not delete a screenshot: it stayed "in use" after its metadata was written.
+    #[tokio::test]
+    async fn upstream_1798_a_processed_screenshot_is_not_held_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().canonicalize().unwrap().join("VRChat_a.png");
+        // Windows' canonical form is a `\\?\` path, which the plain one stands for.
+        let shot = if cfg!(windows) { dir.path().join("VRChat_a.png") } else { shot };
+        std::fs::write(&shot, tiny_png()).unwrap();
+        let action = ProcessScreenshot {
+            path: shot.to_string_lossy().into(),
+            metadata_json: "{}".into(),
+            append_world_id: true,
+            world_id: "wrld_x".into(),
+            copy_to_clipboard: false,
+        };
+        process(action, &Config::default()).await;
+        let renamed = shot.with_file_name("VRChat_a_wrld_x.png");
+        assert!(std::fs::read(&renamed).unwrap().windows(4).any(|w| w == b"iTXt"));
+        assert_released(&renamed);
+
+        assert!(delete_metadata(&renamed).unwrap());
+        assert_released(&renamed);
+        std::fs::remove_file(&renamed).unwrap();
+        assert!(!renamed.exists());
+    }
+
+    // VRChat began writing its own metadata into pictures, and they stopped getting VRCX's.
+    #[test]
+    fn upstream_1317_1311_a_picture_with_vrchats_own_metadata_gets_vrcxs_too() {
+        let plain = tiny_png();
+        let xmp = png_chunks::chunk(b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0<x:xmpmeta/>");
+        // Signature and IHDR, then VRChat's chunk, then the image.
+        let from_vrchat = [&plain[..33], &xmp, &plain[33..]].concat();
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("VRChat_a.png");
+        std::fs::write(&shot, &from_vrchat).unwrap();
+        let action = ProcessScreenshot {
+            path: shot.to_string_lossy().into(),
+            metadata_json: r#"{"application":"VRCX"}"#.into(),
+            ..Default::default()
+        };
+        apply(&shot, &action);
+
+        let written = std::fs::read(&shot).unwrap();
+        let reader = png::Decoder::new(std::io::Cursor::new(&written)).read_info().unwrap();
+        let texts: Vec<_> =
+            reader.info().utf8_text.iter().map(|t| (t.keyword.clone(), t.get_text().unwrap())).collect();
+        assert_eq!(
+            texts,
+            [
+                ("XML:com.adobe.xmp".to_owned(), "<x:xmpmeta/>".to_owned()),
+                ("Description".to_owned(), r#"{"application":"VRCX"}"#.to_owned()),
+            ]
+        );
+        // VRCX's chunk is found behind VRChat's, and taking both out leaves the picture.
+        assert_eq!(without_text_chunk(&written, "Description"), Some(from_vrchat));
+        assert!(delete_metadata(&shot).unwrap());
+        assert_eq!(std::fs::read(&shot).unwrap(), plain);
+    }
+
     #[test]
     fn the_world_id_is_appended_and_metadata_written() {
         let dir = tempfile::tempdir().unwrap();
@@ -305,5 +389,30 @@ mod tests {
         let renamed = dir.path().join("VRChat_2025-01-01_wrld_x.png");
         assert!(renamed.is_file() && !shot.exists());
         assert!(std::fs::read(&renamed).unwrap().windows(4).any(|w| w == b"iTXt"));
+    }
+
+    // On Linux no picture got its metadata or new name: VRChat logs the Windows path it sees.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn upstream_1037_a_picture_logged_under_proton_is_renamed_and_tagged() {
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("pfx/drive_c/users/steamuser/AppData/LocalLow/VRChat/VRChat");
+        let pictures = dir.path().join("pfx/drive_c/users/steamuser/Pictures/VRChat");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::create_dir_all(&pictures).unwrap();
+        std::fs::write(pictures.join("VRChat_a.png"), tiny_png()).unwrap();
+        let config = Config { vrchat_log_dir: logs.to_string_lossy().into(), ..Default::default() };
+        let action = ProcessScreenshot {
+            path: r"C:\users\steamuser\Pictures\VRChat\VRChat_a.png".into(),
+            metadata_json: r#"{"application":"VRCX"}"#.into(),
+            append_world_id: true,
+            world_id: "wrld_x".into(),
+            copy_to_clipboard: false,
+        };
+
+        process(action, &config).await;
+
+        let written = std::fs::read(pictures.join("VRChat_a_wrld_x.png")).unwrap();
+        assert_eq!(without_text_chunk(&written, "Description"), Some(tiny_png()));
     }
 }

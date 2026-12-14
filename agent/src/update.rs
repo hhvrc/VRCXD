@@ -449,8 +449,10 @@ mod tests {
         assert_eq!(verify(TEST_PUBLIC_KEY, "2.1.0", "windows-x64", &build(bytes, TEST_SIGNATURE), bytes), Ok(()));
     }
 
+    // An update downloaded another platform's file and replaced the app with it, which then no
+    // longer started.
     #[test]
-    fn a_tampered_build_a_wrong_key_or_a_borrowed_signature_is_refused() {
+    fn upstream_1347_a_wrong_tampered_or_borrowed_build_is_refused() {
         let bytes = b"new agent";
         // The file changed after signing, with the manifest's hash changed to match it.
         let tampered = b"new agenT";
@@ -560,5 +562,28 @@ mod tests {
         assert_eq!(get(&config, "1/agent/update", MAX_MANIFEST).await, Err("/1/agent/update answered 401".into()));
         let injected = Config { server_address: address, bearer_token: "t\r\nX: y".into(), ..Default::default() };
         assert!(get(&injected, "1/agent/update", MAX_MANIFEST).await.is_err());
+    }
+
+    // The restart that finished an update dropped what the app had been started with.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_946_the_restart_after_an_update_keeps_the_arguments() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_946_the_restart_after_an_update_keeps_the_arguments");
+        if !in_child(test, &[("VRCXD_TEST_DIR", dir.path().as_os_str())]) {
+            return;
+        }
+        // Run twice: by the parent, then by `restart` in that process's place.
+        let before = PathBuf::from(std::env::var_os("VRCXD_TEST_DIR").unwrap()).join("arguments");
+        let arguments = std::env::args().skip(1).collect::<Vec<_>>().join("\n");
+        match std::fs::read_to_string(&before) {
+            Ok(before) => assert_eq!(arguments, before),
+            Err(_) => {
+                std::fs::write(&before, &arguments).unwrap();
+                let e = restart(&std::env::current_exe().unwrap());
+                panic!("did not restart: {e}");
+            }
+        }
     }
 }

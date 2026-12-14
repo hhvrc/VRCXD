@@ -10,8 +10,9 @@ namespace VRCX.API.IntegrationTests.Tests;
 // The login page's QR login (VRChat's device code) and Forgot Password.
 public sealed class DeviceLoginTests
 {
-    [Test]
-    public async Task A_QR_login_waits_for_approval_then_logs_the_account_in()
+    // Users wanted to log in without typing their password, with VRChat's QR code.
+    [Test, Regressions.Issue(1931)]
+    public async Task Issue_1931_a_QR_login_waits_for_approval_then_logs_the_account_in()
     {
         await using var app = await VrcxScenario.StartAsync();
         app.Vrchat.SetMe();

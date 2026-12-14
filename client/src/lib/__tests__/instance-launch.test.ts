@@ -74,10 +74,12 @@ describe('canInvite', () => {
 		expect(canInvite('wrld_123:instance~friends(usr_other)', me, here)).toBe(false);
 	});
 
-	test('a friends+ instance only when you are in it', () => {
-		const location = 'wrld_123:instance~hidden(usr_other)';
-		expect(canInvite(location, me, location)).toBe(true);
-		expect(canInvite(location, me, here)).toBe(false);
+	// The Invite button stayed grey in another user's friends+ or invite+ instance while in it.
+	test('upstream #1547 a friends+ or invite+ instance of someone else only when you are in it', () => {
+		for (const location of ['wrld_123:instance~hidden(usr_other)', 'wrld_123:instance~private(usr_other)~canRequestInvite']) {
+			expect(canInvite(location, me, location)).toBe(true);
+			expect(canInvite(location, me, here)).toBe(false);
+		}
 	});
 
 	test('a closed instance cannot', () => {

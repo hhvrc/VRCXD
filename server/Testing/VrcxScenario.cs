@@ -29,6 +29,9 @@ public sealed record ScenarioOptions
 
     /// <summary>Turn on the MCP endpoint (VRCX__MCP__ENABLED), which is off by default. See <see cref="VrcxScenario.ConnectMcpAsync"/>.</summary>
     public bool EnableMcp { get; init; }
+
+    /// <summary>Give the server a database with no schema, as on its first start, instead of a migrated one.</summary>
+    public bool EmptyDatabase { get; init; }
 }
 
 /// <summary>
@@ -80,7 +83,7 @@ public sealed class VrcxScenario : IAsyncDisposable
         var scenario = new VrcxScenario(options ?? new ScenarioOptions());
         try
         {
-            var database = SharedContainers.CreateDatabaseAsync();
+            var database = SharedContainers.CreateDatabaseAsync(scenario._options.EmptyDatabase);
             var redis = SharedContainers.RentRedisAsync();
             scenario._database = await database;
             scenario._redis = await redis;
@@ -101,7 +104,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     private async Task StartHostAsync()
     {
         _host = await ScenarioHost.StartAsync(new ScenarioHostSettings(
-            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks));
+            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks, _options.EmptyDatabase));
         _pipelineService = null;
         _api = null;
         // The notification router hears events from the moment it exists; its loop is a hosted

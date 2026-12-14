@@ -474,15 +474,28 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
     public VrchatApiClient Create(CookieContainer? cookies = null, VrchatEndpoint? endpoint = null)
     {
         lock (_gate) CreatedFor.Add(endpoint);
-        return VrchatApiClient.Create(cookies, new NonDisposingHandler(this), VrchatRatePolicy.None, endpoint, Time);
+        cookies ??= new CookieContainer();
+        return VrchatApiClient.Create(cookies, new SharedHandler(this, cookies), VrchatRatePolicy.None, endpoint, Time);
     }
 
     /// <summary>The endpoint each client was made for, so tests can check a custom one was used.</summary>
     public List<VrchatEndpoint?> CreatedFor { get; } = [];
 
-    // Each VrchatApiClient disposes its handler chain; this one is shared by all of them.
-    private sealed class NonDisposingHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    // Each VrchatApiClient disposes its handler chain; the fake is shared by all of them. The real
+    // client's cookies are kept by its socket handler, which this one stands in for, so it keeps
+    // them too: what a response sets is sent with the client's later requests.
+    private sealed class SharedHandler(HttpMessageHandler inner, CookieContainer cookies) : DelegatingHandler(inner)
     {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.Headers.Remove("Cookie");
+            if (cookies.GetCookieHeader(request.RequestUri!) is { Length: > 0 } header) request.Headers.Add("Cookie", header);
+            var response = await base.SendAsync(request, cancellationToken);
+            if (response.Headers.TryGetValues("Set-Cookie", out var set))
+                foreach (var cookie in set) cookies.SetCookies(request.RequestUri!, cookie);
+            return response;
+        }
+
         protected override void Dispose(bool disposing) { }
     }
 

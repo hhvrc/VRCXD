@@ -208,4 +208,89 @@ public sealed class GameLogRegressions
         // When the game joined, for the wrist overlay's timer.
         await Assert.That(Math.Abs((game.GetProperty("joinedAt").GetDateTimeOffset() - t0).TotalMilliseconds)).IsLessThan(1);
     }
+
+    // A video's row in the game log could not be deleted: nothing happened.
+    [Test, Issue(1845)]
+    public async Task Issue_1845_a_video_play_can_be_deleted_from_the_game_log()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-1845");
+        await pc.SendLogAsync(GameLog.Location(Here, "Club"), GameLog.VideoPlay("https://example.test/unwanted"));
+        var row = (await app.GetJsonAsync(app.AccountPath("game-log?types=VideoPlay"))).EnumerateArray().Single();
+        var key = row.GetProperty("key").GetString()!;
+
+        var deleted = await app.Api.DeleteAsync(app.AccountPath($"game-log/{Uri.EscapeDataString(key)}"));
+
+        await Assert.That(deleted.IsSuccessStatusCode).IsTrue();
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("game-log?types=VideoPlay"))).GetArrayLength()).IsEqualTo(0);
+    }
+
+    // The player list sometimes showed the wrong time in the instance for yourself, until your own
+    // user page was opened. The timer counts from the latest time the game entered the instance.
+    [Test, Issue(1493)]
+    public async Task Issue_1493_your_own_timer_counts_from_the_latest_time_you_entered_the_instance()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-1493");
+        var t = app.Time.GetUtcNow().AddHours(-1);
+        t = new DateTimeOffset(t.Ticks - t.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+        var again = t.AddMinutes(20);
+        await pc.SendLogAsync(
+            GameLog.UserAuthenticated(app.AccountId!, "Me").At(t),
+            GameLog.Location(Here, "Club").At(t),
+            GameLog.PlayerJoined("Me", app.AccountId).At(t.AddSeconds(1)),
+            GameLog.Location("wrld_elsewhere:1~region(eu)", "Elsewhere").At(t.AddMinutes(10)),
+            GameLog.PlayerJoined("Me", app.AccountId).At(t.AddMinutes(10).AddSeconds(1)),
+            GameLog.Location(Here, "Club").At(again),
+            GameLog.PlayerJoined("Me", app.AccountId).At(again.AddSeconds(1)));
+
+        async Task<(DateTimeOffset Instance, DateTimeOffset Self)> TimersAsync()
+        {
+            var list = await app.GetJsonAsync(app.AccountPath("player-list"));
+            var self = list.GetProperty("players").EnumerateArray().Single(p => p.GetProperty("userId").GetString() == app.AccountId);
+            return (list.GetProperty("joinedAt").GetDateTimeOffset(), self.GetProperty("joinedAt").GetDateTimeOffset());
+        }
+        var before = await TimersAsync();
+        await Assert.That(before.Instance).IsEqualTo(again);
+        await Assert.That(before.Self).IsGreaterThanOrEqualTo(again);
+        await Assert.That(before.Self).IsLessThanOrEqualTo(again.AddSeconds(1));
+
+        await app.GetJsonAsync($"/1/users/{app.AccountId}?refresh=true&account={app.AccountId}");
+
+        await Assert.That(await TimersAsync()).IsEqualTo(before);
+    }
+
+    // Looking through a user's previous instances made VRChat open those instances again, which a
+    // group's audit log showed. Reading the history asks VRChat for nothing, and looking at one
+    // instance only reads it.
+    [Test, Issue(1400)]
+    public async Task Issue_1400_looking_through_previous_instances_reopens_none()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var pal = app.Vrchat.Friend("usr_history", "Pal");
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-1400");
+        const string first = "wrld_club:1~group(grp_club)~groupAccessType(public)~region(eu)";
+        const string second = "wrld_club:2~group(grp_club)~groupAccessType(public)~region(eu)";
+        var t = app.Time.GetUtcNow().AddHours(-3);
+        await pc.SendLogAsync(
+            GameLog.UserAuthenticated(app.AccountId!, "Me").At(t),
+            GameLog.Location(first, "Club").At(t),
+            GameLog.PlayerJoined("Pal", pal.Id).At(t.AddSeconds(5)),
+            GameLog.Location(second, "Club").At(t.AddHours(1)),
+            GameLog.PlayerJoined("Pal", pal.Id).At(t.AddHours(1).AddSeconds(5)));
+        app.Vrchat.ClearRequests();
+
+        var history = await app.GetJsonAsync(app.AccountPath($"previous-instances?userId={pal.Id}"));
+
+        await Assert.That(history.GetArrayLength()).IsEqualTo(2);
+        await Assert.That(app.Vrchat.Calls).IsEmpty();
+
+        await app.Api.GetAsync(app.AccountPath($"instances/live?location={Uri.EscapeDataString(first)}"));
+
+        await Assert.That(app.Vrchat.Calls).IsNotEmpty();
+        await Assert.That(app.Vrchat.Calls.Where(c => !c.StartsWith("GET ", StringComparison.Ordinal) || c.Contains("shortName", StringComparison.Ordinal))).IsEmpty();
+    }
 }

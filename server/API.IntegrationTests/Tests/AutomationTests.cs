@@ -210,4 +210,44 @@ public sealed class AutomationTests
             await client.PutAsJsonAsync(settings, new { });
         }
     }
+
+    // Auto accept went on inviting people while the user was on Do Not Disturb. With the statuses
+    // chosen, a busy account answers nothing until it changes back.
+    [Test, Regressions.Issue(1924)]
+    public async Task Issue_1924_auto_accept_pauses_while_the_status_is_one_not_chosen()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await SetUpAsync(app);
+        app.Pipeline.AccountId = Account;
+        var friend = app.Vrchat.User(Friend, "AutoFriend");
+        app.Vrchat.Json($"invite/{Friend}", """{"id":"not_sent"}""");
+        var settings = $"/1/accounts/{Account}/settings";
+        await client.PutAsJsonAsync(settings, new { autoAcceptInviteRequests = "All Favorites", autoAcceptInviteStatuses = new[] { "join me", "active", "ask me" } });
+        await using (var db = app.CreateDbContext())
+        {
+            db.Favorites.Add(new Favorite { Id = "fvrt_dnd", OwnerUserId = Account, Type = FavoriteType.Friend, TargetId = Friend, GroupName = "group_0", FirstSeenAt = DateTimeOffset.UtcNow, FetchedAt = DateTimeOffset.UtcNow });
+            db.Users.Single(u => u.Id == Account).Status = "busy";
+            await db.SaveChangesAsync();
+        }
+
+        Clients(app).Connected(Client);
+        try
+        {
+            await app.Pipeline.NotificationAsync(app.Vrchat.Notification("requestInvite", friend));
+            app.Vrchat.AssertNotCalled("POST", $"invite/{Friend}");
+
+            await using (var db = app.CreateDbContext())
+            {
+                db.Users.Single(u => u.Id == Account).Status = "active";
+                await db.SaveChangesAsync();
+            }
+            await app.Pipeline.NotificationAsync(app.Vrchat.Notification("requestInvite", friend));
+            app.Vrchat.AssertCalled("POST", $"invite/{Friend}");
+        }
+        finally
+        {
+            Clients(app).Disconnected(Client);
+            await client.PutAsJsonAsync(settings, new { });
+        }
+    }
 }

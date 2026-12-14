@@ -802,4 +802,44 @@ public sealed class DiscordPresenceTests
         action = await pc.NextActionAsync();
         await Assert.That(action.SetDiscordPresence.Active).IsFalse();
     }
+
+    // The Rich Presence timer kept starting over while the user stayed in the same instance.
+    [Test, Regressions.Issue(1325)]
+    public async Task Issue_1325_the_presence_timer_counts_on_while_the_instance_does_not_change()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-discord-timer");
+        var t = app.Time.GetUtcNow().AddHours(-12);
+        t = new DateTimeOffset(t.Ticks - t.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me").At(t));
+        await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { discordActive = true, discordInstance = true, discordShowPlatform = true });
+        await pc.NextAgentSettingsAsync();
+        await pc.GameStateAsync(true);
+        await pc.SendLogAsync(GameLog.Location(Here, "Club").At(t));
+
+        async Task<SetDiscordPresenceFields> NextAsync(Func<SetDiscordPresenceFields, bool> ready)
+        {
+            while (true)
+            {
+                var presence = (await pc.NextActionAsync()).SetDiscordPresence;
+                if (presence is null) continue;
+                var fields = new SetDiscordPresenceFields(presence.Active, presence.State, presence.StartTime, presence.PartySize);
+                if (ready(fields)) return fields;
+            }
+        }
+        var first = await NextAsync(p => p.Active);
+        await Assert.That(first.StartTime).IsEqualTo((ulong)t.ToUnixTimeMilliseconds());
+
+        // Someone joins, the PC ships the same line again, and the game reports itself running again.
+        await pc.SendLogAsync(GameLog.PlayerJoined("Guest", "usr_guest").At(t.AddHours(3)));
+        await Assert.That((await NextAsync(p => p.PartySize > first.PartySize)).StartTime).IsEqualTo(first.StartTime);
+        await pc.SendLogAsync(GameLog.Location(Here, "Club").At(t));
+        await pc.GameStateAsync(true);
+        await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { discordActive = true, discordInstance = true, discordShowPlatform = false });
+        var later = await NextAsync(p => !p.State.Contains("(VR)", StringComparison.Ordinal));
+        await Assert.That((later.Active, later.StartTime)).IsEqualTo((true, first.StartTime));
+    }
+
+    private sealed record SetDiscordPresenceFields(bool Active, string State, ulong StartTime, uint PartySize);
 }

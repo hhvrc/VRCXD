@@ -1057,4 +1057,28 @@ mod tests {
         assert_eq!(dt, dt_utc);
         assert!(parse_line(&mut ctx, cont, dt_utc, far_future()).is_none());
     }
+
+    // The instance reset warning and vote kicks were nowhere in the game log.
+    #[test]
+    fn upstream_894_instance_reset_and_vote_kick_lines_are_game_log_events() {
+        for message in [
+            "This instance will be reset in 5 minutes due to its age.",
+            "A vote kick has been initiated against Bee 1a2b, do you agree?",
+            "Vote to kick Bee 1a2b succeeded",
+        ] {
+            let line = format!("2024.08.29 02:04:47 Log        -  [ModerationManager] {message}");
+            assert_eq!(event(&line), message);
+        }
+    }
+
+    // VRChat began ending player lines with the user id, and the ids showed as part of the names:
+    // profiles did not open and the players were not counted.
+    #[test]
+    fn upstream_967_the_user_id_on_a_player_line_is_not_part_of_the_name() {
+        let id = "usr_00000000-0000-4000-8000-000000000967";
+        let bee = || player("Bee".into(), id.into());
+        let line = |what: &str| format!("2024.10.30 20:00:00 Debug      -  [Behaviour] {what} Bee ({id})");
+        assert_eq!(one(&line("OnPlayerJoined")), Some(Entry::PlayerJoined(bee())));
+        assert_eq!(one(&line("OnPlayerLeft")), Some(Entry::PlayerLeft(bee())));
+    }
 }

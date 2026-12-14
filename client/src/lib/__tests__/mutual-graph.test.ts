@@ -18,7 +18,7 @@ const map = (entries: Record<string, string[]>): MutualMap => new Map(Object.ent
 
 // The original's Mutual Friend Network graph.
 describe('mutual graph', () => {
-	test('each friend and mutual friend is a node, each pair one edge', () => {
+	test('upstream #1491 each friend and mutual friend is a node, each pair one edge', () => {
 		const graph = buildMutualGraph(map({ usr_a: ['usr_b', 'usr_c'], usr_b: ['usr_a'] }), []);
 		expect(graph.nodes().sort()).toEqual(['usr_a', 'usr_b', 'usr_c']);
 		expect(graph.edges().sort()).toEqual(['usr_a__usr_b', 'usr_a__usr_c']);
@@ -28,6 +28,14 @@ describe('mutual graph', () => {
 		const graph = buildMutualGraph(map({ usr_a: ['usr_b', 'usr_a', ''], usr_b: ['usr_c'] }), ['usr_c']);
 		expect(graph.nodes().sort()).toEqual(['usr_a', 'usr_b']);
 		expect(graph.size).toBe(1);
+	});
+
+	// One account that everybody is friends with made a single blob of the whole graph.
+	test('upstream #1521 a hidden account goes with its links, and the groups among the others stay', () => {
+		const friends = map({ usr_hub: ['usr_a', 'usr_b', 'usr_c', 'usr_d'], usr_a: ['usr_b', 'usr_hub'], usr_c: ['usr_d', 'usr_hub'] });
+		const graph = buildMutualGraph(friends, ['usr_hub']);
+		expect(graph.nodes().sort()).toEqual(['usr_a', 'usr_b', 'usr_c', 'usr_d']);
+		expect(graph.edges().sort()).toEqual(['usr_a__usr_b', 'usr_c__usr_d']);
 	});
 
 	test('nodes are sized 4 to 22 by degree and labelled with the name', () => {
@@ -49,7 +57,7 @@ describe('mutual graph', () => {
 		expect(truncateLabel('')).toBe('Unknown');
 	});
 
-	test('settings are held to their range', () => {
+	test('upstream #1532 settings are held to their range', () => {
 		expect(clamp(5, 8, 240)).toBe(8);
 		expect(clamp(500, 8, 240)).toBe(240);
 		expect(clamp(Number.NaN, 8, 240)).toBe(8);
@@ -62,7 +70,7 @@ describe('mutual graph', () => {
 		expect(edges).toEqual([{ key: 'usr_a__usr_b', source: 'usr_a', target: 'usr_b', attributes: { size: 0.75 } }]);
 	});
 
-	test('every edge gets the curvature, held to 0.2 at most', () => {
+	test('upstream #1532 every edge gets the curvature, held to 0.2 at most', () => {
 		const graph = buildMutualGraph(map({ usr_a: ['usr_b'] }), []);
 		applyEdgeCurvature(graph, 0.5);
 		expect(graph.getEdgeAttribute('usr_a__usr_b', 'curvature')).toBe(0.2);
@@ -79,7 +87,7 @@ describe('mutual graph', () => {
 		expect(graph.getNodeAttribute('usr_a', 'community')).not.toBe(graph.getNodeAttribute('usr_d', 'community'));
 	});
 
-	test('community separation pushes each community away from the centre', () => {
+	test('upstream #1532 community separation pushes each community away from the centre', () => {
 		const graph = buildMutualGraph(map({ usr_a: ['usr_b'], usr_c: ['usr_d'] }), []);
 		const place = { usr_a: [-10, 0, 1], usr_b: [-10, 0, 1], usr_c: [10, 0, 2], usr_d: [10, 0, 2] } as const;
 		for (const [id, [x, y, community]] of Object.entries(place)) graph.mergeNodeAttributes(id, { x, y, community });
@@ -108,7 +116,9 @@ describe('mutual graph pickers', () => {
 });
 
 // Upstream 8bccac4e: opening the graph or starting a fetch while opted out asks to turn sharing on.
-describe('mutual sharing prompt', () => {
+// Upstream issue 1978: with Show Mutual Friends off, Fetch Again could not be pressed and nothing said
+// why. It asks to turn sharing on instead.
+describe('upstream #1978 mutual sharing prompt', () => {
 	test('sharing on: no question, the fetch goes ahead', async () => {
 		const ask = vi.fn(async () => true);
 		const enable = vi.fn(async () => {});

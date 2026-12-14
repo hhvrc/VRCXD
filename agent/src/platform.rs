@@ -575,7 +575,142 @@ mod imp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// Runs the calling test again in a process of its own with these variables, since the
+    /// environment is the whole process's and the other tests share it. True in that process.
+    /// `test` is the test's `module_path!()` and name.
+    pub(crate) fn in_child(test: &str, variables: &[(&str, &std::ffi::OsStr)]) -> bool {
+        const CHILD: &str = "VRCXD_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let name = test.split_once("::").unwrap().1;
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--include-ignored", "--nocapture"])
+            .env(CHILD, "1")
+            .envs(variables.iter().copied())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let errors = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}{errors}");
+        false
+    }
+
+    /// A folder of stand-ins for the programs the agent runs, each writing what it was asked to
+    /// `calls`, and the `PATH` that finds them first.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn fake_programs(dir: &std::path::Path, names: &[&str]) -> std::ffi::OsString {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in names {
+            let script = bin.join(name);
+            let calls = dir.join("calls");
+            std::fs::write(&script, format!("#!/bin/sh\necho \"{name} $*\" >> '{}'\n", calls.display())).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let rest = std::env::var_os("PATH").unwrap_or_default();
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&rest))).unwrap()
+    }
+
+    // Opening a folder on Linux ran GNOME's file manager by name, which other desktops do not have:
+    // a web page opened instead.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_1295_1288_folders_open_in_the_desktops_own_file_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fake_programs(dir.path(), &["xdg-open", "nautilus"]);
+        let test = concat!(module_path!(), "::upstream_1295_1288_folders_open_in_the_desktops_own_file_manager");
+        if !in_child(test, &[("PATH", &path), ("VRCXD_TEST_DIR", dir.path().as_os_str())]) {
+            return;
+        }
+        let dir = std::path::PathBuf::from(std::env::var_os("VRCXD_TEST_DIR").unwrap());
+        let photos = dir.join("photos");
+        std::fs::create_dir_all(photos.join("2025-01")).unwrap();
+        let shot = photos.join("2025-01/VRChat_a.png");
+        std::fs::write(&shot, b"x").unwrap();
+        let calls = || std::fs::read_to_string(dir.join("calls")).unwrap_or_default();
+        let wait_for = |lines: usize| {
+            for _ in 0..100 {
+                if calls().lines().count() >= lines {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+
+        super::open_folder(&photos, None).unwrap();
+        wait_for(1);
+        // A file is shown by opening the folder it is in.
+        super::open_folder(&photos, Some(&shot)).unwrap();
+        wait_for(2);
+
+        assert_eq!(
+            calls().lines().collect::<Vec<_>>(),
+            [format!("xdg-open {}", photos.display()), format!("xdg-open {}", photos.join("2025-01").display())]
+        );
+    }
+
+    // A PC that had no applications folder yet got no desktop entry, so links opened nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_1397_install_makes_the_applications_folder_it_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fake_programs(dir.path(), &["systemctl", "update-desktop-database", "xdg-mime"]);
+        let (config, data) = (dir.path().join("config"), dir.path().join("data"));
+        let test = concat!(module_path!(), "::upstream_1397_install_makes_the_applications_folder_it_needs");
+        let variables =
+            [("PATH", path.as_os_str()), ("XDG_CONFIG_HOME", config.as_os_str()), ("XDG_DATA_HOME", data.as_os_str())];
+        if !in_child(test, &variables) {
+            return;
+        }
+        let data = std::path::PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap());
+        assert!(!data.exists());
+
+        super::install().unwrap();
+
+        let entry = std::fs::read_to_string(data.join("applications/vrcxd-agent.desktop")).unwrap();
+        assert!(entry.contains("MimeType=x-scheme-handler/vrcx;\n"));
+    }
+
+    // On Linux the running game was not seen, so nothing that follows it happened: Proton's process
+    // is named VRChat.exe, and it was looked for without the ".exe".
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_1474_1444_protons_vrchat_process_is_seen_as_the_game() {
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        // A link, so the process is named as Proton's is without copying a program.
+        let game = dir.path().join("VRChat.exe");
+        std::os::unix::fs::symlink("/bin/sleep", &game).unwrap();
+        let mut child = std::process::Command::new(&game).arg0("sleep").arg("30").spawn().unwrap();
+
+        let found = super::processes_named(crate::game::GAME_PROCESS);
+        let count = crate::game::running_game_processes();
+        let _ = child.kill();
+        let _ = child.wait();
+
+        assert!(found.contains(&child.id()), "{found:?}");
+        assert!(count >= 1);
+    }
+
+    // The running game was not noticed on Linux, so auto-accept and desktop notifications stopped: the
+    // process was looked for under another spelling of its name. No case of it may matter.
+    #[test]
+    fn upstream_1454_a_process_is_found_whatever_the_case_of_its_name() {
+        let me = std::process::id();
+        // This test's own process stands in for the game, so nothing is started.
+        #[cfg(windows)]
+        let name = super::processes().into_iter().find(|p| p.pid == me).expect("listed").name;
+        #[cfg(not(windows))]
+        let name = std::fs::read_to_string("/proc/self/comm").unwrap().trim().to_owned();
+
+        for spelled in [name.to_ascii_lowercase(), name.to_ascii_uppercase()] {
+            assert!(super::processes_named(&spelled).contains(&me), "{spelled}");
+        }
+    }
+
     #[test]
     fn this_process_is_in_the_process_list() {
         let me = std::process::id();
@@ -609,9 +744,10 @@ mod tests {
         assert!(pictures.is_absolute());
     }
 
+    // Clicking a link on Linux started another copy of the app instead of handing it over.
     #[cfg(not(windows))]
     #[test]
-    fn the_desktop_entry_hands_links_to_open_url() {
+    fn upstream_1214_1352_the_desktop_entry_hands_links_to_open_url() {
         let entry = super::desktop_entry(std::path::Path::new("/opt/my agent/vrcxd-agent"));
         assert!(entry.contains("Exec=\"/opt/my agent/vrcxd-agent\" open-url %u\n"));
         assert!(entry.contains("MimeType=x-scheme-handler/vrcx;\n"));

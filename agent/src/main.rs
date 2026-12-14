@@ -394,4 +394,22 @@ mod tests {
         assert_eq!(panic_report(None, owned.as_ref(), None), "panic in thread (unnamed): formatted 7");
         assert_eq!(panic_report(Some("main"), &42u8, None), "panic in thread main: (no message)");
     }
+
+    // Starting the app counted its own process as a copy already running, so it left at once.
+    #[test]
+    fn upstream_950_the_first_agent_is_not_taken_for_a_second_one() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_950_the_first_agent_is_not_taken_for_a_second_one");
+        // The lock is in the agent's data folder: not this PC's.
+        let data = dir.path().as_os_str();
+        if !in_child(test, &[("LOCALAPPDATA", data), ("XDG_STATE_HOME", data)]) {
+            return;
+        }
+
+        let first = instance_lock().expect("the only agent");
+        assert!(instance_lock().is_err(), "a second one");
+        drop(first);
+        assert!(instance_lock().is_ok(), "after the first one ended");
+    }
 }

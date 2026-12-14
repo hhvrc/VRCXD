@@ -304,6 +304,25 @@ mod tests {
         assert_eq!(format_seconds(3725.0), "01:02:05");
     }
 
+    // An invite response on the wrist ran the name and the message together.
+    #[test]
+    fn upstream_1434_a_responses_name_and_message_have_a_space_between_them() {
+        let text = "has responded to your invite on my way";
+        let feed = WristFeed {
+            rows: vec![WristRow { time: "12:00".into(), name: "Bee".into(), text: text.into(), ..WristRow::default() }],
+            ..WristFeed::default()
+        };
+        let spaced = svg(&feed, &Live::default());
+        assert!(spaced.contains(&format!("Bee</tspan> {text}")), "{spaced}");
+        // The space is drawn, not swallowed between the two runs of text. On Windows only, where the
+        // overlay's first font is sure to be there to draw with.
+        if cfg!(windows) {
+            let joined = spaced.replace(&format!("</tspan> {text}"), &format!("</tspan>{text}"));
+            let draw = |svg: &str| crate::vr::svg::render(svg, SIZE, SIZE).expect("renders");
+            assert!(draw(&spaced) != draw(&joined));
+        }
+    }
+
     #[test]
     fn the_wrist_panel_shows_the_feed_devices_and_clock() {
         let feed = WristFeed {

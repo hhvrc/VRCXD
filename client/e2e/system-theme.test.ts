@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
 });
 
-test('the System theme follows the system preference as it changes', async ({ page }) => {
+test('upstream #1928 the System theme follows the system preference as it changes', async ({ page }) => {
 	await page.emulateMedia({ colorScheme: 'dark' });
 	await page.goto('/friend-list');
 	const root = page.locator('html');

@@ -470,4 +470,37 @@ mod tests {
         assert_eq!(watcher.poll(u64::MAX, true).len(), 7);
         assert!(watcher.caught_up());
     }
+
+    // The app crashed at once when VRChat's log folder was a link to a drive that was not there. It
+    // waits for the folder, and goes on when it is back.
+    #[test]
+    fn upstream_781_a_log_folder_behind_a_broken_link_is_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let (drive, link) = (dir.path().join("drive"), dir.path().join("VRChat"));
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&drive, &link).is_ok();
+        // Windows lets only some users make links; without one the folder is just not there, which
+        // lists the same way.
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(&drive, &link).is_ok();
+        let logs = if linked { link } else { drive.clone() };
+
+        let mut watcher = LogWatcher::new(logs, DateTime::UNIX_EPOCH);
+        assert!(watcher.poll(u64::MAX, true).is_empty());
+        assert!(watcher.caught_up());
+
+        std::fs::create_dir(&drive).unwrap();
+        let log = drive.join("output_log_2025-01-09_00-00-00.txt");
+        append(&log, &joined(1, "a"));
+        assert_eq!(watcher.poll(u64::MAX, true).len(), 1);
+
+        // The drive goes away while its log is followed, and comes back.
+        let away = dir.path().join("away");
+        std::fs::rename(&drive, &away).unwrap();
+        assert!(watcher.poll(u64::MAX, true).is_empty());
+        std::fs::rename(&away, &drive).unwrap();
+        append(&log, &joined(2, "b"));
+        let entries = watcher.poll(u64::MAX, true);
+        assert!(matches!(&entries.last().unwrap().entry, Some(Entry::PlayerJoined(p)) if p.display_name == "b"));
+    }
 }

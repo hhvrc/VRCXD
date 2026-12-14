@@ -113,7 +113,28 @@ describe('group member pager', () => {
 		expect(get).not.toHaveBeenCalled();
 	});
 
-	test('rapid typing asks once, with the loaded members that match added', async () => {
+	// Searching for a member who was there often found nobody: every key sent its own search, and a
+	// slow answer for a few letters replaced the answer for the whole name.
+	test('upstream #1934 a slow answer for an earlier query does not replace the later one', async () => {
+		vi.useFakeTimers();
+		let answerEarlier: (value: unknown) => void = () => {};
+		get.mockImplementation((_path: string, query: { query: string }) =>
+			query.query === 'ali' ? new Promise((resolve) => (answerEarlier = resolve)) : Promise.resolve({ results: [member('usr_alice', 'alice')] })
+		);
+		const { p, state } = pager();
+		p.search = 'ali';
+		p.onSearch();
+		await vi.advanceTimersByTimeAsync(200);
+		p.search = 'alice';
+		p.onSearch();
+		await vi.advanceTimersByTimeAsync(200);
+		answerEarlier({ results: [] });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(p.results.map((m) => m.userId)).toEqual(['usr_alice']);
+		expect(state.loading).toBe(false);
+	});
+
+	test('upstream #1934 rapid typing asks once, with the loaded members that match added', async () => {
 		vi.useFakeTimers();
 		get.mockResolvedValueOnce(page('alice', 2));
 		const { p } = pager();

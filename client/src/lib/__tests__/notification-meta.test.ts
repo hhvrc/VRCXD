@@ -110,10 +110,20 @@ describe('notification labels', () => {
 		for (const label of Object.values(NOTIFICATION_LABELS)) expect(label).toBeTruthy();
 	});
 
-	test("the page's type filter offers the original's types, each with its name, hypetrain.reward last (upstream 94025319)", () => {
+	// A Hype Train's reward notification was not recognised.
+	test("upstream #1975 the page's type filter offers the original's types, each with its name, hypetrain.reward last (upstream 94025319)", () => {
 		expect(NOTIFICATION_FILTER_TYPES.at(-1)).toBe('hypetrain.reward');
 		expect(notificationLabel('hypetrain.reward')).toBe('Hype Train Reward');
 		for (const type of NOTIFICATION_FILTER_TYPES) expect(NOTIFICATION_LABELS[type]).toBeTruthy();
+	});
+
+	// Notifications about a gifted VRC+ showed a translation key for a name.
+	test('upstream #1537 no notification type ever reads as a translation key', () => {
+		expect(notificationLabel('economy.alert')).toBe('Economy Alert');
+		for (const type of [...Object.keys(NOTIFICATION_LABELS), 'economy.received.gift', 'vrcplus.gift', 'localNotifs']) {
+			expect(notificationLabel(type)).not.toMatch(/view[._]notification|filters[._]/);
+			expect(notificationLabel(type)).toBeTruthy();
+		}
 	});
 
 	test('an unknown type shows itself', () => {

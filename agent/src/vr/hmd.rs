@@ -413,8 +413,24 @@ mod tests {
     }
 
     // One test for the shared queue, so the two do not race.
+    // Users saw the program grow to gigabytes: overlay messages piled up while nothing drew them.
     #[test]
-    fn toasts_and_hud_lines_expire_and_are_capped() {
+    fn upstream_1660_1659_messages_no_overlay_draws_do_not_pile_up() {
+        clear();
+        let _ = take_changes(Instant::now());
+        // A long stretch with nobody taking the queue, as while SteamVR is off.
+        for i in 0..1000 {
+            push(format!("t{i}"), "joined".into(), Vec::new(), Duration::from_secs(60), Style::default());
+            update_hud(HudFeed {
+                added: vec![HudEntry { display_name: format!("p{i}"), ..HudEntry::default() }],
+                message_timeout_ms: 60_000,
+                ..HudFeed::default()
+            });
+        }
+        {
+            let waiting = QUEUE.lock().unwrap();
+            assert_eq!((waiting.toasts.len(), waiting.hud.len()), (MAX_VISIBLE, HUD_LINES));
+        }
         clear();
         let _ = take_changes(Instant::now());
         for i in 0..7 {

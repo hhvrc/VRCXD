@@ -85,8 +85,8 @@ public static class SharedContainers
         }
     }
 
-    /// <summary>A new, migrated, empty database. Dispose drops it.</summary>
-    public static async Task<TestDatabase> CreateDatabaseAsync()
+    /// <summary>A new, migrated, empty database (with <paramref name="blank"/>, one without any schema). Dispose drops it.</summary>
+    public static async Task<TestDatabase> CreateDatabaseAsync(bool blank = false)
     {
         await EnsureStartedAsync();
         var name = $"test_{Environment.ProcessId}_{Interlocked.Increment(ref _databaseCounter)}";
@@ -95,7 +95,7 @@ public static class SharedContainers
         {
             await using var admin = new NpgsqlConnection(PostgresConnectionString);
             await admin.OpenAsync();
-            await using var create = new NpgsqlCommand($"CREATE DATABASE {name} TEMPLATE {TemplateDatabase}", admin);
+            await using var create = new NpgsqlCommand($"CREATE DATABASE {name} TEMPLATE {(blank ? "template0" : TemplateDatabase)}", admin);
             await create.ExecuteNonQueryAsync();
         }
         finally

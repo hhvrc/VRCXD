@@ -283,4 +283,23 @@ public sealed class PhotonTests
             if (action.ActionCase == ClientAction.ActionOneofCase.UpdateHud && match(action.UpdateHud)) return action.UpdateHud;
         }
     }
+
+    // A join list from the Photon logger with a player VRChat had sent no user or avatar for stopped
+    // the whole list from being read.
+    [Test, Regressions.Pr(1415)]
+    public async Task Pr_1415_a_player_without_a_user_or_avatar_does_not_lose_the_others()
+    {
+        var lobby = new PhotonLobby();
+        lobby.Reset("wrld_1:1");
+        const string noAvatar = """{"user":{"id":"usr_bare","displayName":"Bare"},"avatarDict":null,"favatarDict":null}""";
+        var joined = JsonSerializer.Deserialize<JsonElement>(
+            $$$"""{"type":"OnOperationResponse","OnOperationResponseData":{"OperationCode":226,"Parameters":{"248":{"248":1},"254":1,"249":{"1":{{{User("usr_me", "Me")}}},"2":{"inVRMode":true},"3":null,"4":{{{noAvatar}}},"5":{{{User("usr_ann", "Ann")}}}},"252":[1,2,3,4,5]}},"dt":"{{{Dt(0)}}}"}""");
+
+        lobby.Apply(joined, NoBlacklist, T0);
+
+        await Assert.That(lobby.DisplayNameOf(4)).IsEqualTo("Bare");
+        await Assert.That(lobby.DisplayNameOf(5)).IsEqualTo("Ann");
+        lobby.Apply(Event(43, """ "254":5, "245":"still here" """, 1), NoBlacklist, T0);
+        await Assert.That(lobby.Events[0].DisplayName).IsEqualTo("Ann");
+    }
 }

@@ -65,6 +65,19 @@ describe('friend sort', () => {
 		expect(friendComparator(['None'])(friend({ displayName: 'Alice' }), friend({ displayName: 'Bob' }))).toBeLessThan(0);
 	});
 
+	// Upstream's rewrite of the sort helpers onto lookup tables kept these behaviours.
+	test('upstream #1949 statuses go join me, online, ask me, busy, and unknown names or statuses decide nothing', () => {
+		const byStatus = friendComparator(['Sort by Status']);
+		const statuses = ['busy', 'ask me', 'join me', 'active'];
+		const sorted = statuses.map((status) => friend({ status, displayName: 'Same' })).sort(byStatus);
+		expect(sorted.map((f) => f.status)).toEqual(['join me', 'active', 'ask me', 'busy']);
+		expect(byStatus(friend({ status: 'mystery' }), friend({ status: 'busy' }))).toBe(0);
+
+		const skipped = friendComparator(['Sort by Nothing Known', 'Sort by Status']);
+		expect(skipped(friend({ status: 'join me' }), friend({ status: 'busy' }))).toBeLessThan(0);
+		expect(skipped(friend({ displayName: 'Same' }), friend({ displayName: 'Same' }))).toBe(0);
+	});
+
 	test('the first sort decides when it is not a tie', () => {
 		const compare = friendComparator(['Sort by Status', 'Sort Alphabetically']);
 		expect(compare(friend({ displayName: 'Zack', status: 'join me' }), friend({ displayName: 'Alice', status: 'busy' }))).toBeLessThan(0);

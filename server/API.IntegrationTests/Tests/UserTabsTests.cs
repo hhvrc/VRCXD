@@ -96,4 +96,24 @@ public sealed class UserTabsTests
         await Assert.That(avatars.GetArrayLength()).IsEqualTo(1);
         await Assert.That(avatars[0].GetProperty("id").GetString()).IsEqualTo("avtr_tabs_a");
     }
+
+    // When VRChat began answering 403 for mutual friends, opening a profile asked again and again
+    // without end. A refusal is an error once, and VRChat is not asked again for a while.
+    [Test, Regressions.Issue(1519)]
+    public async Task Issue_1519_refused_mutual_friends_are_not_asked_for_again_and_again()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string refused = Other + "_refused";
+        app.Vrchat.Status($"users/{refused}/mutuals/friends", HttpStatusCode.Forbidden, """{"error":{"message":"Forbidden","status_code":403}}""");
+        using var client = await LoginAsync(app);
+
+        for (var i = 0; i < 3; i++)
+        {
+            var response = await client.GetAsync($"/1/accounts/{Account}/users/{refused}/mutuals");
+            await Assert.That(response.IsSuccessStatusCode).IsFalse();
+            await Assert.That(response.StatusCode).IsNotEqualTo(HttpStatusCode.InternalServerError);
+        }
+
+        await Assert.That(app.Vrchat.CountOf("GET", $"users/{refused}/mutuals/friends")).IsEqualTo(1);
+    }
 }

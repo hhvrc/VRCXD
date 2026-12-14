@@ -130,6 +130,69 @@ public sealed class LegacyImportTests
         await Assert.That(again.Tables.Sum(t => t.Inserted ?? 0)).IsEqualTo(0);
     }
 
+    // Merging two VRCX databases broke on the print favorites table, which is laid out unlike the
+    // other favorites. Importing a file brings them in next to those the server already has.
+    [Test, Regressions.Pr(1939)]
+    public async Task Pr_1939_imported_print_favorites_join_the_ones_already_here_once_each()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        app.Vrchat.Json($"prints/user/{Me}?n=100", "[]");
+        await app.Api.PutAsync($"/1/accounts/{Me}/gallery/prints/prnt_1/favorite", null);
+        await app.Api.PutAsync($"/1/accounts/{Me}/gallery/prints/prnt_here/favorite", null);
+
+        using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
+        await ImportAsync(app, fixture.Path);
+
+        var gallery = await app.GetJsonAsync($"/1/accounts/{Me}/gallery/prints");
+        await Assert.That(gallery.GetProperty("favorites").EnumerateArray().Select(f => f.GetString()!)).IsEquivalentTo(["prnt_1", "prnt_here"]);
+    }
+
+    // Two VRCX folders, from two PCs or two operating systems, could not be merged into one history.
+    // Importing the second brings in what only it has and nothing twice.
+    [Test, Regressions.Issue(1683)]
+    public async Task Issue_1683_a_second_VRCX_database_is_merged_into_the_first()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var first = Fixture.Create(t0);
+        // The other PC's database: it shares the first one's past and went on from there.
+        using var second = Fixture.Create(t0);
+        var me = LegacyDatabase.TablePrefix(Me);
+        using (var db = new SqliteConnection($"Data Source={second.Path};Pooling=False"))
+        {
+            db.Open();
+            foreach (var sql in new[]
+                     {
+                         $"INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES ('{Iso(t0.AddDays(1))}', 'wrld_laptop:5~region(eu)', 'wrld_laptop', 'Laptop World', 60000, '')",
+                         $"INSERT INTO {me}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{Iso(t0.AddDays(1))}', '{Alice}', 'Alice', 'join me', 'on the laptop', 'busy', 'working')",
+                         $"INSERT INTO memos VALUES ('{Bob}', '{Iso(t0.AddDays(1))}', 'from the laptop')",
+                     })
+            {
+                using var command = db.CreateCommand();
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+        }
+
+        await ImportAsync(app, first.Path);
+        var afterFirst = await CountsAsync(app);
+        await ImportAsync(app, second.Path);
+        var merged = await CountsAsync(app);
+
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE instance_location = 'wrld_laptop:5~region(eu)' AND user_id = '{Me}'")).IsEqualTo(1);
+        await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM user_status_changes WHERE status_description = 'on the laptop'")).IsEqualTo(1);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM user_memos WHERE user_id IN ('{Alice}', '{Bob}')")).IsEqualTo(2);
+        foreach (var table in new[] { "stored_instance_visits", "user_status_changes", "user_memos" })
+            await Assert.That(merged[table]).IsEqualTo(afterFirst[table] + 1).Because(table);
+        // What both databases hold is there once.
+        foreach (var table in Targets.Except(["stored_instance_visits", "user_status_changes", "user_memos", "users", "worlds", "instances"]))
+            await Assert.That(merged[table]).IsEqualTo(afterFirst[table]).Because(table);
+    }
+
     // The three feeds read through one FeedRows: a row without created_at or user_id is counted as
     // read and skipped with that reason, and the others are still imported.
     [Test]
@@ -851,5 +914,29 @@ public sealed class LegacyImportTests
         var restNotifications = (await app.GetJsonAsync(app.AccountPath("notifications?pageSize=500&includeHidden=true"))).GetProperty("items").EnumerateArray().Select(n => n.GetProperty("id").GetString()!).ToList();
         await Assert.That(restNotifications).Contains("not_v2");
         await Assert.That(notificationsDelta.Notifications.Upserts.Select(n => n.Id)).IsEquivalentTo(restNotifications);
+    }
+
+    // A database VRCX had not upgraded yet has no print favorites table, and reading it failed with
+    // "no such table". The import takes what the file has.
+    [Test, Regressions.Issue(1862)]
+    public async Task Issue_1862_a_database_without_the_print_favorites_table_is_imported()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
+        await using (var db = new SqliteConnection($"Data Source={fixture.Path};Pooling=False"))
+        {
+            await db.OpenAsync();
+            await using var drop = db.CreateCommand();
+            drop.CommandText = "DROP TABLE favorite_print";
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        await ImportAsync(app, fixture.Path);
+
+        await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM print_favorites")).IsEqualTo(0);
+        await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM local_favorites")).IsGreaterThan(0);
+        await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM user_memos")).IsGreaterThan(0);
     }
 }

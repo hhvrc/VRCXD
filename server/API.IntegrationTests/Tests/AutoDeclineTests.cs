@@ -11,8 +11,9 @@ namespace VRCX.API.IntegrationTests.Tests;
 // instance (no game log join by id or name) is hidden; someone met in game is left alone.
 public sealed class AutoDeclineTests
 {
-    [Test]
-    public async Task Friend_requests_from_strangers_are_declined_and_from_people_met_are_kept()
+    // Spam accounts nobody had met filled the notifications with friend requests.
+    [Test, Regressions.Pr(1867)]
+    public async Task Pr_1867_friend_requests_from_strangers_are_declined_and_from_people_met_are_kept()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();

@@ -426,4 +426,70 @@ public sealed class SavedCredentialsTests
         await Assert.That(account.GetProperty("sessionValid").GetBoolean()).IsFalse();
         await Assert.That((await app.GetJsonAsync("/1/accounts/primary-password")).GetProperty("enabled").GetBoolean()).IsFalse();
     }
+
+    // A primary password with characters of several bytes, shorter than 32 characters but longer
+    // than 32 bytes, broke the encryption of the saved password.
+    [Test, Regressions.Pr(1596)]
+    [Arguments("ひみつのあいことばはながいのです")]
+    [Arguments("éééééééééééééééééééééééééééééééé")]
+    public async Task Pr_1596_a_primary_password_of_multi_byte_characters_protects_and_opens_a_saved_login(string primary)
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = primary }), "primary on");
+        var session = ExpireSession(app);
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync($"/1/accounts/{accountId}/relogin", new { primaryPassword = primary }), "relogin");
+
+        await Assert.That(Used(session)).IsEquivalentTo(new List<string?> { Password });
+    }
+
+    // After the internet dropped for a while, logging in no longer worked. Once the network is back
+    // the saved account is logged in again, with nobody doing anything.
+    [Test, Regressions.Issue(1662)]
+    public async Task Issue_1662_after_the_network_drops_the_account_logs_in_again_by_itself()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        QuickRetries(app);
+        await using var live = await app.ConnectLiveAsync();
+        var drops = 0;
+        ExpiringSession? session = null;
+        session = ExpireSession(app, _ =>
+        {
+            if (Interlocked.Increment(ref drops) <= 2) throw new HttpRequestException("the network is unreachable");
+            session!.Expired = false;
+            return FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
+        });
+
+        await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+
+        await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "failed");
+        var success = await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "success");
+        await Assert.That(success.SessionValid).IsTrue();
+        await Assert.That(app.Services.GetRequiredService<IAccountSessionManager>().Get(accountId)).IsNotNull();
+    }
+
+    // After a saved login was refused (the VRChat password had changed) the primary password stayed
+    // half set up: nothing asked for it again and the setting could not be turned on.
+    [Test, Regressions.Issue(1592)]
+    public async Task Issue_1592_the_primary_password_can_be_set_again_after_a_refused_saved_login()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = Primary }), "primary on");
+        var refuse = true;
+        ExpireSession(app, _ => refuse ? FakeVrchatApi.Error(HttpStatusCode.Unauthorized, "Invalid Username/Email or Password") : null);
+        var relogin = await app.Api.PostAsJsonAsync($"/1/accounts/{accountId}/relogin", new { primaryPassword = Primary });
+        await Assert.That(relogin.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await app.GetJsonAsync("/1/accounts/primary-password")).GetProperty("enabled").GetBoolean()).IsFalse();
+
+        refuse = false;
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync("/1/accounts/login", LoginBody(app.Vrchat.Me!, true)), "login again");
+        var on = await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = Primary });
+
+        await VrcxScenario.EnsureSuccessAsync(on, "primary on again");
+        var account = await AccountJsonAsync(app, accountId);
+        await Assert.That(account.GetProperty("savedCredentialsNeedPrimaryPassword").GetBoolean()).IsTrue();
+    }
 }

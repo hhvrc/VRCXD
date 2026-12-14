@@ -532,8 +532,10 @@ mod proc {
 mod tests {
     use super::*;
 
+    // The .url shortcut Steam makes for a game in the startup folder was passed over: only .lnk
+    // files started.
     #[test]
-    fn shortcuts_are_told_by_their_first_bytes() {
+    fn upstream_838_a_steam_url_shortcut_is_started_like_a_lnk() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("app.lnk"), [0x4C, 0, 0, 0, 1, 2]).unwrap();
         std::fs::write(
@@ -611,6 +613,22 @@ mod tests {
         assert_eq!(tree(&table, (7, 500)), vec![9, 7]);
     }
 
+    // A Microsoft Store (APPX) app in the startup folder, such as VRCFaceTracking, stayed open when
+    // VRChat closed. Windows activates such an app itself, so it is no child of what the launcher ran.
+    #[test]
+    #[ignore = "Bug: a Store (APPX) app a shortcut starts is not followed, so close on exit leaves it running"]
+    fn upstream_1360_a_store_app_a_shortcut_started_is_among_what_close_on_exit_ends() {
+        let named = |pid, parent, started, name: &str| Entry { pid, parent, name: name.to_owned(), started };
+        // What the shell ran for the shortcut (700) has handed over and ended; the app's parent is
+        // the service host.
+        let table = [named(900, 4, 1, "svchost.exe"), named(5000, 900, 11, "VRCFaceTracking.exe")];
+        let mut started = Started(HashMap::from([("VRCFaceTracking.lnk".to_owned(), HashMap::from([(700, 10)]))]));
+
+        started.update(&table);
+
+        assert!(started.0.values().flatten().any(|(&pid, _)| pid == 5000), "the app is not followed");
+    }
+
     #[cfg(unix)]
     #[test]
     fn linux_shortcuts_are_desktop_files_and_programs() {
@@ -625,6 +643,49 @@ mod tests {
         let (files, steam) = shortcuts_in(dir.path());
         assert_eq!(files, vec![dir.path().join("a.desktop"), script]);
         assert_eq!(steam, vec!["42".to_string()]);
+    }
+
+    // Users wanted apps that belong to VR, such as face tracking, left alone in desktop mode.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_1440_1383_vr_and_desktop_games_start_their_own_folders_apps() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_1440_1383_vr_and_desktop_games_start_their_own_folders_apps");
+        // The startup folder is under the agent's data folder, which the environment names.
+        if !in_child(test, &[("XDG_STATE_HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let state = std::path::PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap());
+        let (root, desktop, vr) = folders();
+        assert!(root.starts_with(&state));
+        for (folder, name) in [(&root, "always"), (&desktop, "flat"), (&vr, "headset")] {
+            let exec = format!("[Desktop Entry]\nExec=touch {}\n", state.join(name).display());
+            std::fs::write(folder.join(format!("vrcxd-test-{name}.desktop")), exec).unwrap();
+        }
+        let ran = |name: &str| state.join(name).exists();
+        let wait_for = |names: [&str; 2]| {
+            for _ in 0..100 {
+                if names.iter().all(|n| ran(n)) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // Long enough for a shortcut wrongly started with them to have run too.
+            std::thread::sleep(Duration::from_millis(500));
+        };
+
+        let settings = Settings::default();
+        assert!(launch(&Arc::default(), &settings, false));
+        wait_for(["always", "flat"]);
+        assert!(ran("always") && ran("flat") && !ran("headset"), "desktop mode");
+
+        for name in ["always", "flat"] {
+            std::fs::remove_file(state.join(name)).unwrap();
+        }
+        assert!(launch(&Arc::default(), &settings, true));
+        wait_for(["always", "headset"]);
+        assert!(ran("always") && ran("headset") && !ran("flat"), "VR");
     }
 
     #[cfg(windows)]
@@ -672,5 +733,64 @@ mod tests {
         assert!(!crate::platform::wait_for_exit(pid, Duration::from_millis(500)));
         kill_tree(&proc::table(), (pid, started));
         assert!(crate::platform::wait_for_exit(pid, Duration::from_secs(5)));
+    }
+
+    // One shortcut that could not start kept every one after it from starting.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_622_a_shortcut_that_cannot_start_does_not_stop_the_others() {
+        use crate::platform::tests::in_child;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_622_a_shortcut_that_cannot_start_does_not_stop_the_others");
+        if !in_child(test, &[("XDG_STATE_HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let state = std::path::PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap());
+        let (root, _, _) = folders();
+        // First in the folder, and a program whose interpreter is gone.
+        let broken = root.join("a-broken");
+        std::fs::write(&broken, "#!/vrcxd-test/nothing\n").unwrap();
+        std::fs::set_permissions(&broken, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ran = state.join("ran");
+        std::fs::write(root.join("b.desktop"), format!("[Desktop Entry]\nExec=touch {}\n", ran.display())).unwrap();
+        assert_eq!(shortcuts_in(&root).0.first(), Some(&broken));
+
+        assert!(launch(&Arc::default(), &Settings::default(), false));
+
+        for _ in 0..100 {
+            if ran.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(ran.exists());
+    }
+
+    // Closing the app closed the programs it had started, with "close on exit" off.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_648_started_apps_stay_open_when_close_on_exit_is_off() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_648_started_apps_stay_open_when_close_on_exit_is_off");
+        if !in_child(test, &[("XDG_STATE_HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let (root, _, _) = folders();
+        std::fs::write(root.join("app.desktop"), "[Desktop Entry]\nExec=sleep 30\n").unwrap();
+        let settings = Settings::default();
+        assert!(!settings.app_launcher_kill_on_exit);
+        let started = Arc::new(Mutex::new(Started::default()));
+        assert!(launch(&started, &settings, false));
+        let pid = *started.lock().unwrap().0.values().next().expect("started").keys().next().unwrap();
+
+        // VRChat closes, then the agent does.
+        started.lock().unwrap().refresh(settings.app_launcher_kill_on_exit);
+        drop(started);
+
+        let ended = crate::platform::wait_for_exit(pid, Duration::from_millis(500));
+        let _ = crate::platform::terminate(pid);
+        assert!(!ended);
     }
 }

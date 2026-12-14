@@ -88,8 +88,9 @@ public sealed class InstanceTests
         await Assert.That(groups["grp_cannot"]).IsFalse();
     }
 
-    [Test]
-    public async Task A_self_invite_goes_to_the_instance_with_its_short_name()
+    // Users who do not want "open in VRChat" to interrupt them asked for the self invite.
+    [Test, Regressions.Issue(1475)]
+    public async Task Issue_1475_a_self_invite_goes_to_the_instance_with_its_short_name()
     {
         await using var app = await VrcxScenario.StartAsync();
         // VRChat answers 400 if the colon and brackets are escaped.

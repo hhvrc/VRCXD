@@ -400,8 +400,9 @@ impl Overlay {
 mod tests {
     use super::*;
 
+    // The SteamVR overlay came to Linux, which needs that platform's library shipped with it.
     #[test]
-    fn the_shipped_library_has_the_entry_points() {
+    fn upstream_1299_the_shipped_library_has_the_entry_points() {
         // Loads only: connecting would join this PC's SteamVR.
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(LIBRARY);
         assert!(unsafe { Library::open(&path) }.is_some(), "{}", path.display());
@@ -449,8 +450,10 @@ mod tests {
         .unwrap()
     }
 
+    // Users who kept an older SteamVR lost the overlay when only its newest interfaces were asked
+    // for. It connects through the older ones.
     #[test]
-    fn a_connection_resolves_the_newest_interfaces_once() {
+    fn upstream_1517_a_steamvr_without_the_newest_interfaces_is_still_connected() {
         let library = fake(&[c"FnTable:IVRSystem_022", c"FnTable:IVROverlay_027"]);
         let system = library.connect().expect("connects");
         assert_eq!(system.controller_state, 29);
@@ -483,5 +486,75 @@ mod tests {
         let library = fake(&[c"FnTable:IVROverlay_028"]);
         assert_eq!(library.connect().err(), Some(-1));
         assert_eq!(SHUT_DOWN.with(std::cell::Cell::get), 1);
+    }
+
+    thread_local! {
+        static BATTERY: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+        static SYSTEM_TABLE: std::cell::Cell<*const c_void> = const { std::cell::Cell::new(std::ptr::null()) };
+    }
+    // An IVRSystem with a headset in it and nothing else.
+    unsafe extern "system" fn fake_poses(_: i32, _: f32, poses: *mut Pose, _: u32) {
+        unsafe { (*poses).tracking_result = 200 };
+    }
+    unsafe extern "system" fn fake_role(_: u32) -> i32 {
+        0
+    }
+    unsafe extern "system" fn fake_class(device: u32) -> i32 {
+        if device == 0 { CLASS_HMD } else { 0 }
+    }
+    unsafe extern "system" fn fake_connected(_: u32) -> bool {
+        true
+    }
+    unsafe extern "system" fn fake_float(_: u32, _: i32, error: *mut i32) -> f32 {
+        let battery = BATTERY.with(std::cell::Cell::get);
+        unsafe { *error = i32::from(battery.is_none()) };
+        battery.unwrap_or_default()
+    }
+    unsafe extern "system" fn fake_state(_: u32, _: *mut ControllerState, _: u32) -> bool {
+        true
+    }
+    unsafe extern "C" fn fake_system_interface(name: *const c_char, error: *mut i32) -> *mut c_void {
+        let found = unsafe { CStr::from_ptr(name) } == c"FnTable:IVRSystem_023";
+        unsafe { *error = if found { 0 } else { 105 } };
+        if found { SYSTEM_TABLE.with(std::cell::Cell::get).cast_mut() } else { std::ptr::null_mut() }
+    }
+
+    // A wireless headset's battery was not among the wrist overlay's devices.
+    #[test]
+    fn upstream_741_742_a_headsets_battery_is_on_the_wrist() {
+        let mut table = [std::ptr::null::<c_void>(); 31];
+        table[10] = fake_poses as *const c_void;
+        table[17] = fake_role as *const c_void;
+        table[18] = fake_class as *const c_void;
+        table[19] = fake_connected as *const c_void;
+        table[21] = fake_float as *const c_void;
+        table[30] = fake_state as *const c_void;
+        let table = Box::leak(Box::new(table));
+        SYSTEM_TABLE.with(|t| t.set(table.as_ptr().cast()));
+        let library = unsafe {
+            Library::from_symbols(
+                fake_init as *const c_void,
+                fake_shutdown as *const c_void,
+                fake_system_interface as *const c_void,
+            )
+        }
+        .unwrap();
+        let system = library.connect().expect("connects");
+        let (game, _) = tokio::sync::watch::channel(crate::game::GameStatus::default());
+        let settings = crate::settings::Settings::default();
+
+        BATTERY.with(|b| b.set(Some(0.72)));
+        crate::vr::update_devices(&system, &game, &settings);
+        let devices = crate::vr::devices();
+        assert_eq!(devices.len(), 1);
+        assert_eq!((devices[0].kind, devices[0].battery.round()), (crate::vr::DeviceKind::Headset, 72.0));
+        let live = crate::vr::wrist::Live { devices, ..Default::default() };
+        let svg = crate::vr::wrist::svg(&crate::proto::WristFeed::default(), &live);
+        assert!(svg.contains(">72%</text>"), "{svg}");
+
+        // A headset on a cable has no battery, and no row.
+        BATTERY.with(|b| b.set(None));
+        crate::vr::update_devices(&system, &game, &settings);
+        assert!(crate::vr::devices().is_empty());
     }
 }

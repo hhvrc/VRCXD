@@ -219,4 +219,23 @@ public sealed class NotificationRegressions
         await Assert.That(memberships.Single(m => m.GroupId == own.Id).LeftAt).IsNull();
         await Assert.That(memberships.Single(m => m.GroupId == guild.Id).LeftAt).IsNotNull();
     }
+
+    // Opening the notification center with many unread group notifications ran into VRChat's rate
+    // limit, and the ones refused stayed unread. A refused mark-as-seen is tried again after a wait.
+    [Test, Issue(1656), Skip("Bug: a mark-as-seen VRChat answers with 429 is not tried again, so the notification stays unread, see server/Common/Features/Notifications/NotificationActions.cs")]
+    public async Task Issue_1656_a_mark_as_seen_vrchat_rate_limits_is_tried_again()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.NotificationV2("group.announcement", new JsonObject { ["title"] = "News", ["message"] = "hello" }, "not_1656");
+        await app.LoginAsync();
+        var refused = 0;
+        app.Vrchat.On("POST", "notifications/not_1656/see", _ => Interlocked.Increment(ref refused) == 1
+            ? VRCX.Testing.FakeVrchat.FakeVrchatApi.Error(HttpStatusCode.TooManyRequests, "slow down")
+            : VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(new JsonObject()));
+
+        var see = await app.Api.PostAsync(app.AccountPath("notifications/not_1656/see"), null);
+
+        await Assert.That(see.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await NotificationsAsync(app)).Single(n => n.GetProperty("id").GetString() == "not_1656").GetProperty("seen").GetBoolean()).IsTrue();
+    }
 }

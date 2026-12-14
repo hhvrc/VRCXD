@@ -1,0 +1,332 @@
+import type { Locator, Page } from '@playwright/test';
+import { ACCOUNT_ID, API_TOKEN, expect, friends, test } from './fixtures';
+
+// Pages: dashboards, the activity tab, the log tables and lists, the charts and settings.
+test.beforeEach(async ({ page }) => {
+	// The first-visit welcome would lie over the page.
+	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
+});
+
+/** Sets browser settings before the app starts, once, so a later change in the page is kept. */
+async function settings(page: Page, values: Record<string, unknown>) {
+	await page.addInitScript((entries) => {
+		for (const [key, value] of entries) if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+	}, Object.entries(values).map(([key, value]) => [key, JSON.stringify(value)] as const));
+}
+
+/** The app's own pages, reached as its shortcut keys do, without loading the app again. */
+async function go(page: Page, key: string, path: string) {
+	await page.keyboard.press('g');
+	await page.keyboard.press(key);
+	await expect(page).toHaveURL(new RegExp(`${path}$`));
+}
+
+const dashboardWith = (panel: unknown) => ({
+	VRCX_dashboardConfigs: { dashboards: [{ id: 'e2e', name: 'E2E', icon: 'ri-dashboard-line', rows: [{ direction: 'horizontal', panels: [panel] }] }] }
+});
+
+const logRow = (key: string, type: string, displayName: string) => ({ key, type, createdAt: '2026-01-02T03:04:05Z', userId: `usr_e2e_log_${key}`, displayName });
+
+/** Answers the Friend Log: one new friend and one who unfriended. */
+const friendLog = (page: Page) =>
+	page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/friend-log$`), (route) =>
+		route.fulfill({ json: [logRow('1', 'Friend', 'E2E New Friend'), logRow('2', 'Unfriend', 'E2E Gone Friend')] })
+	);
+
+// A Friend Log panel on a dashboard said No data although the page itself had rows.
+test('upstream #1759 a Friend Log panel on a dashboard shows the log', async ({ page }) => {
+	await settings(page, dashboardWith('friend-log'));
+	await friendLog(page);
+	await page.goto('/dashboard/e2e');
+	await expect(page.getByRole('cell', { name: 'E2E New Friend' })).toBeVisible();
+	await expect(page.getByRole('cell', { name: 'E2E Gone Friend' })).toBeVisible();
+});
+
+// Hide Unfriends left the whole Friend Log saying No data.
+test('upstream #1446 Hide Unfriends hides only the unfriended entries', async ({ page }) => {
+	await friendLog(page);
+	await page.goto('/friend-log');
+	await expect(page.getByRole('cell', { name: 'E2E Gone Friend' })).toBeVisible();
+	await settings(page, { VRCX_hideUnfriends: true });
+	await page.goto('/friend-log');
+	await expect(page.getByRole('cell', { name: 'E2E New Friend' })).toBeVisible();
+	await expect(page.getByRole('cell', { name: 'E2E Gone Friend' })).toHaveCount(0);
+});
+
+// The dashboard's feed ignored the table density every other table follows.
+test('upstream #1731 the dashboard feed follows the table density', async ({ page }) => {
+	await settings(page, { ...dashboardWith({ key: 'widget:feed', config: { filters: [] } }), VRCX_tableDensity: 'standard' });
+	await page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/feed\\?`), (route) =>
+		route.fulfill({ json: [{ type: 'Offline', rowId: 1, createdAt: '2026-01-02T03:04:05Z', userId: friends.bob.id, displayName: 'E2E Feed Row' }] })
+	);
+	await page.goto('/dashboard/e2e');
+	const cell = page.getByRole('cell').filter({ hasText: 'E2E Feed Row' });
+	await expect(cell).toBeVisible();
+	const padding = () => cell.evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
+	const standard = await padding();
+
+	await page.evaluate(() => localStorage.setItem('VRCX_tableDensity', '"compact"'));
+	await page.reload();
+	await expect(cell).toBeVisible();
+	expect(await padding()).toBeLessThan(standard);
+});
+
+/** Answers the Activity tab's data: the friend online for two hours a day over the last three days. */
+async function activity(page: Page, gate?: () => Promise<void>) {
+	const at = (daysAgo: number, hour: number) => {
+		const date = new Date();
+		date.setDate(date.getDate() - daysAgo);
+		date.setHours(hour, 0, 0, 0);
+		return date.toISOString();
+	};
+	const events = [3, 2, 1].flatMap((day) => [
+		{ createdAt: at(day, 10), type: 'Online' },
+		{ createdAt: at(day, 12), type: 'Offline' }
+	]);
+	await page.route(new RegExp(`/users/${friends.alice.id}/activity\\?`), async (route) => {
+		await gate?.();
+		await route.fulfill({ json: { events, selfVisits: [] } });
+	});
+}
+
+async function openActivity(page: Page): Promise<Locator> {
+	await page.getByRole('main').getByText(friends.alice.name).first().click();
+	const popup = page.getByRole('dialog', { name: 'User details' }).filter({ hasText: friends.alice.name });
+	await popup.getByRole('tab', { name: 'Activity' }).click();
+	await expect(popup.getByRole('img', { name: 'Online activity heatmap' })).toBeVisible();
+	return popup;
+}
+
+// A refresh flashed the first load's "preparing data" note over the charts, and the exclude-hours
+// setting vanished when it left the overlap with nothing to show.
+test('upstream #1761 refreshing the activity tab keeps its charts, and an empty overlap keeps its settings', async ({ page }) => {
+	let release = () => {};
+	let held: Promise<void> | undefined;
+	await activity(page, async () => held);
+	await page.goto('/friend-list');
+	const popup = await openActivity(page);
+	// Nothing of one's own to overlap with: the section says so and keeps the switch.
+	await expect(popup.getByText('Online Overlap')).toBeVisible();
+	await expect(popup.getByRole('img', { name: 'Online overlap heatmap' })).toHaveCount(0);
+	await expect(popup.getByRole('switch').first()).toBeVisible();
+
+	held = new Promise<void>((resolve) => (release = resolve));
+	const asked = page.waitForRequest(/\/activity\?/);
+	await popup.getByRole('button', { name: /refresh/i }).last().click();
+	await asked;
+	await expect(popup.getByRole('img', { name: 'Online activity heatmap' })).toBeVisible();
+	await expect(popup.getByText(/preparing data/i)).toHaveCount(0);
+	release();
+});
+
+// The period chosen on the activity tab was forgotten.
+// Bug: the period is state of the tab's component, so it is back at 30 days in the next pop-up
+// (components/details/user-activity-tab.svelte).
+test.skip('upstream #1761 the activity period chosen is kept for the session', async ({ page }) => {
+	await activity(page);
+	await page.goto('/friend-list');
+	let popup = await openActivity(page);
+	const period = () => popup.getByRole('button').filter({ hasText: /days|all/i }).first();
+	await period().click();
+	await page.getByRole('option', { name: /90/ }).click();
+	await expect(period()).toContainText('90');
+	await page.keyboard.press('Escape');
+	await expect(popup).toBeHidden();
+
+	popup = await openActivity(page);
+	await expect(period()).toContainText('90');
+});
+
+// Each filter picked took more of the toolbar until the search box was gone.
+test('upstream #1835 picking many notification filters leaves the search box its width', async ({ page }) => {
+	await settings(page, {
+		VRCX_notificationTableFilters: ['requestInvite', 'invite', 'requestInviteResponse', 'inviteResponse', 'friendRequest', 'ignoredFriendRequest', 'message', 'boop', 'group.announcement', 'group.invite']
+	});
+	await page.setViewportSize({ width: 1100, height: 720 });
+	await page.goto('/notification');
+	const search = page.getByRole('main').getByPlaceholder('Search');
+	const filter = page.getByRole('main').locator('[data-slot="select-trigger"]').first();
+	await expect(filter).toContainText('Invite');
+	const searchBox = (await search.boundingBox())!;
+	const filterBox = (await filter.boundingBox())!;
+	expect(searchBox.width).toBeGreaterThanOrEqual(190);
+	expect(filterBox.x + filterBox.width).toBeLessThanOrEqual(searchBox.x);
+});
+
+// In Japanese the user pop-up's tabs broke onto a second line.
+test('upstream #1887 the user pop-up keeps every tab on one line in Japanese', async ({ page }) => {
+	await settings(page, { VRCX_appLanguage: 'ja' });
+	await page.goto('/friend-list');
+	await page.getByRole('main').getByText(friends.alice.name).first().click();
+	const tabs = page.getByRole('dialog').getByRole('tab');
+	await expect(tabs.filter({ hasText: '情報' })).toBeVisible();
+	const lines = await tabs.evaluateAll((all) =>
+		all.map((tab) => {
+			const range = document.createRange();
+			range.selectNodeContents(tab);
+			return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top + r.height / 2))).size;
+		})
+	);
+	expect(lines.length).toBeGreaterThanOrEqual(8);
+	expect(lines).toEqual(lines.map(() => 1));
+});
+
+// Longer translations did not fit the notification settings' controls.
+test("upstream #1893 the notification settings' controls hold their longer translations", async ({ page }) => {
+	await settings(page, { VRCX_appLanguage: 'ja' });
+	await page.setViewportSize({ width: 1100, height: 720 });
+	await page.goto('/settings');
+	await page.getByRole('tab', { name: '通知' }).click();
+	const triggers = page.locator('main main [data-slot="select-trigger"]').filter({ visible: true });
+	await expect(triggers.first()).toBeVisible();
+	const clipped = await page.locator('main main').evaluate((main) => {
+		const outside: string[] = [];
+		if (main.scrollWidth > main.clientWidth + 1) outside.push('page');
+		for (const el of main.querySelectorAll<HTMLElement>('[data-slot="select-trigger"], [data-slot="select-trigger"] *, button'))
+			// Only what is translated: a text-to-speech voice's name is the system's, and is shortened.
+			if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && /[\u3040-\u30ff\u4e00-\u9fff]/.test(el.textContent ?? '')) outside.push(el.textContent!.trim());
+		return outside;
+	});
+	expect(clipped).toEqual([]);
+});
+
+// Previous Day on a day nothing was played jumped to the very first day recorded.
+test('upstream #1543 Previous Day from a day without activity goes to the last day that has some', async ({ page }) => {
+	const day = (daysAgo: number) => {
+		const date = new Date();
+		date.setDate(date.getDate() - daysAgo);
+		date.setHours(12, 0, 0, 0);
+		return date;
+	};
+	const key = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+	await page.route(/\/activity\/dates$/, (route) => route.fulfill({ json: [day(400).toISOString(), day(9).toISOString(), day(2).toISOString()] }));
+	await page.goto('/charts-instance');
+	const main = page.getByRole('main');
+	await expect(main.getByText(key(day(0)))).toBeVisible();
+	const previous = main.getByRole('button', { name: 'Previous Day' });
+	await previous.click();
+	await expect(main.getByText(key(day(2)))).toBeVisible();
+	await previous.click();
+	await expect(main.getByText(key(day(9)))).toBeVisible();
+});
+
+// Every favorite had to be ticked one by one.
+test('upstream #1500 #1501 favorites are all selected and all deselected with one button', async ({ page }) => {
+	const group = `E2E Select ${Date.now()}`;
+	const headers = { Authorization: `Bearer ${API_TOKEN}` };
+	for (const targetId of ['wrld_e2e_lobby', 'wrld_e2e_second']) {
+		const added = await page.request.post(`/1/accounts/${ACCOUNT_ID}/favorites/local`, { headers, data: { type: 'world', targetId, group } });
+		expect(added.status()).toBe(204);
+	}
+	await page.goto('/favorite-worlds');
+	const main = page.getByRole('main');
+	await main.getByText(group).first().click();
+	await main.getByRole('switch', { name: 'Edit Mode' }).click();
+	const boxes = main.getByRole('checkbox');
+	await expect(boxes).toHaveCount(2);
+
+	await main.getByRole('button', { name: 'Select All', exact: true }).click();
+	for (const box of await boxes.all()) await expect(box).toBeChecked();
+	await main.getByRole('button', { name: 'Deselect All' }).click();
+	for (const box of await boxes.all()) await expect(box).not.toBeChecked();
+
+	for (const targetId of ['wrld_e2e_lobby', 'wrld_e2e_second']) await page.request.delete(`/1/accounts/${ACCOUNT_ID}/favorites/local`, { headers, params: { type: 'world', targetId, group } });
+});
+
+// One friend among many could not be found in the Mutual Friend Network.
+test('upstream #1568 the Mutual Friend Network is searched by name and goes to the friend picked', async ({ page }) => {
+	await page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/mutuals$`), async (route) => {
+		const response = await route.fetch();
+		const snapshot = await response.json();
+		await route.fulfill({
+			response,
+			json: {
+				...snapshot,
+				friends: { [friends.alice.id]: [friends.bob.id], [friends.bob.id]: [friends.alice.id], [friends.carol.id]: [friends.alice.id] },
+				names: { [friends.alice.id]: friends.alice.name, [friends.bob.id]: friends.bob.name, [friends.carol.id]: friends.carol.name },
+				optedOut: false
+			}
+		});
+	});
+	await page.goto('/charts-mutual');
+	await page.getByRole('combobox').filter({ hasText: 'Go to friend' }).click();
+	const popover = page.locator('[data-slot="popover-content"]');
+	await expect(popover.getByRole('button')).toHaveCount(3);
+
+	await popover.getByRole('textbox').fill('bob');
+	await expect(popover.getByRole('button')).toHaveText([friends.bob.name]);
+	await popover.getByRole('button').click();
+	await expect(page.getByRole('combobox').filter({ hasText: friends.bob.name })).toBeVisible();
+});
+
+// Bulk unfriend: the confirmation closed and nothing happened.
+test('upstream #1452 bulk unfriend removes every friend selected', async ({ page }) => {
+	const removed: string[] = [];
+	// The shared fake keeps its friends: the removals are answered here.
+	await page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/friends/usr_e2e_\\w+$`), async (route) => {
+		if (route.request().method() !== 'DELETE') return route.fallback();
+		removed.push(new URL(route.request().url()).pathname.split('/').pop()!);
+		await route.fulfill({ status: 204 });
+	});
+	await page.goto('/friend-list');
+	const main = page.getByRole('main');
+	const row = (name: string) => main.getByRole('row').filter({ hasText: name });
+	await expect(row(friends.carol.name)).toBeVisible();
+	await main.getByRole('switch', { name: 'Bulk Unfriend' }).click();
+	for (const friend of [friends.alice, friends.carol]) await row(friend.name).getByRole('checkbox').click();
+	await main.getByRole('button', { name: 'Bulk Unfriend Selection' }).click();
+	await page.getByRole('dialog', { name: 'Delete 2 friends?' }).getByRole('button', { name: 'Confirm' }).click();
+
+	await expect(page.getByText('Unfriended 2 friends.')).toBeVisible();
+	expect(removed.sort()).toEqual([friends.alice.id, friends.carol.id]);
+	await page.keyboard.press('Escape');
+	await expect(row(friends.alice.name)).toHaveCount(0);
+	await expect(row(friends.carol.name)).toHaveCount(0);
+	await expect(row(friends.bob.name)).toBeVisible();
+});
+
+// The Player List's table was back in its first state after looking at another page.
+test('upstream #1546 the Player List keeps its column widths across pages', async ({ page }) => {
+	await page.goto('/player-list');
+	const header = page.getByRole('main').getByRole('columnheader').filter({ hasText: 'Display Name' });
+	const width = async () => (await header.boundingBox())!.width;
+	const before = await width();
+	await header.hover();
+	const grip = (await header.locator('.cursor-col-resize').boundingBox())!;
+	await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(grip.x + 120, grip.y + grip.height / 2, { steps: 8 });
+	await page.mouse.up();
+	await expect.poll(width).toBeGreaterThan(before + 60);
+	const resized = await width();
+
+	await go(page, 'f', '/feed');
+	await go(page, 'p', '/player-list');
+	await expect.poll(async () => Math.abs((await width()) - resized)).toBeLessThan(3);
+});
+
+// Moving quickly over icons with tooltips left a tooltip stuck on screen until a click.
+test('upstream #1746 moving quickly over tooltips leaves none behind', async ({ page }) => {
+	await page.route(/\/instances\/live\?/, (route) => route.fulfill({ json: { instance: { userCount: 2, capacity: 8, queueSize: 3, ageGate: true, roleRestricted: true } } }));
+	await page.goto('/world?id=wrld_e2e_lobby');
+	const main = page.getByRole('main');
+	const icons = [main.locator('.lucide-square-stack'), main.locator('.lucide-id-card'), main.locator('.lucide-user-lock')];
+	await expect(icons[2].first()).toBeVisible();
+	const tooltips = page.locator('[data-slot="tooltip-content"]');
+	for (let round = 0; round < 3; round++) for (const icon of icons) await icon.first().hover();
+	await expect(tooltips).toHaveCount(1);
+	await expect(tooltips).toContainText('Role Restricted');
+
+	await page.mouse.move(5, 300, { steps: 3 });
+	await expect(tooltips).toHaveCount(0);
+});
+
+// Clickable things kept the arrow cursor, with no way to ask for the pointer.
+// Bug: missing from the port: Settings > Interface has no "Force pointer on hover" switch.
+test.skip('upstream #1585 Force pointer on hover gives buttons the pointer cursor', async ({ page }) => {
+	await page.goto('/settings');
+	await page.getByRole('tab', { name: 'Interface' }).click();
+	await page.getByRole('main').locator('label').filter({ hasText: /pointer on hover/i }).getByRole('switch').click();
+	const button = page.getByRole('main').getByRole('button').first();
+	expect(await button.evaluate((el) => getComputedStyle(el).cursor)).toBe('pointer');
+});

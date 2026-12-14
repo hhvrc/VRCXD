@@ -45,7 +45,8 @@ describe('fetchModels', () => {
 	});
 });
 
-describe('translateChat', () => {
+// Bio translation offered one provider; a chat completions endpoint can be set as well.
+describe('upstream #1522 translateChat', () => {
 	const config = { endpoint: 'https://host/v1/chat/completions', model: 'm', prompt: '', key: '' };
 
 	test('sends the default prompt and trims the answer', async () => {
@@ -76,5 +77,17 @@ describe('translateChat', () => {
 		expect(await translateChat('Hello', 'fr', config)).toBeNull();
 		vi.stubGlobal('fetch', vi.fn(async () => answer(500, 'boom')));
 		await expect(translateChat('Hello', 'fr', config)).rejects.toThrow('Translation API error: 500');
+	});
+});
+
+// Gateways tell which app sent a request by HTTP-Referer, not Referer.
+describe('upstream #1622 #1623 the translation request names its app', () => {
+	test.skip('Bug: the chat translation request sends no HTTP-Referer or X-Title, see settings/translation-api.ts', async () => {
+		const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer(200, { choices: [{ message: { content: 'x' } }] }));
+		vi.stubGlobal('fetch', fetchMock);
+		await translateChat('Hello', 'fr', { endpoint: 'https://host/v1/chat/completions', model: 'm', prompt: '', key: 'sk' });
+		const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+		expect(headers['HTTP-Referer']).toBeTruthy();
+		expect(headers['X-Title']).toBeTruthy();
 	});
 });

@@ -53,4 +53,19 @@ public sealed class FriendsEndpointTests
 
         await Assert.That((await app.GetJsonAsync(app.AccountPath("friend-log"))).GetArrayLength()).IsEqualTo(0);
     }
+
+    // The Friend List stopped at 500 friends, and those past it could not be reached on any page.
+    [Test, Regressions.Issue(1658)]
+    public async Task Issue_1658_the_friend_details_hold_every_friend_past_five_hundred()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var all = Enumerable.Range(0, 620).Select(i => $"usr_many{i:D4}").ToArray();
+        foreach (var (id, i) in all.Select((id, i) => (id, i)))
+            app.Vrchat.Friend(id, $"Friend {i}", i % 2 == 0 ? u => u.OnlineAt("private") : null);
+        await app.LoginAsync();
+
+        var friends = (await app.GetJsonAsync(app.AccountPath("friends/details"))).GetProperty("friends");
+
+        await Assert.That(friends.EnumerateArray().Select(f => f.GetProperty("userId").GetString()!)).IsEquivalentTo(all);
+    }
 }

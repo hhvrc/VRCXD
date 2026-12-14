@@ -240,4 +240,129 @@ public sealed class FriendRegressions
         var user = await app.GetJsonAsync($"/1/users/usr_robot?account={app.AccountId}");
         await Assert.That(user.GetProperty("currentAvatarImageUrl").GetString()).IsEqualTo(Real);
     }
+
+    // Friends who were on the website or in the app showed no status until their profile was
+    // opened. The list says Active and which status they chose as soon as VRChat says so.
+    [Test, Pr(1734)]
+    public async Task Pr_1734_a_friend_active_outside_the_game_is_listed_with_their_status()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_web", "Alice");
+        await app.LoginAsync();
+
+        alice.Status("ask me", "on the website");
+        await app.Pipeline.FriendActiveAsync(alice);
+
+        var friend = (await app.GetJsonAsync(app.AccountPath("friends"))).EnumerateArray().Single();
+        await Assert.That((friend.GetProperty("state").GetString(), friend.GetProperty("status").GetString())).IsEqualTo(("active", "ask me"));
+    }
+
+    // Logging in ended with "unable to retrieve friend list" and threw the user straight out. A
+    // friend list VRChat cannot give keeps the login, and the next sync brings the friends.
+    [Test, Issue(1689)]
+    public async Task Issue_1689_a_friend_list_that_fails_at_login_does_not_log_the_account_out()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_late_list", "Alice");
+        var down = true;
+        app.Vrchat.On("GET", "auth/user/friends", r => down
+            ? VRCX.Testing.FakeVrchat.FakeVrchatApi.Error(HttpStatusCode.InternalServerError, "try again")
+            : VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(r.QueryValue("offline") == "true"
+                ? new System.Text.Json.Nodes.JsonArray(alice.Json.DeepClone())
+                : new System.Text.Json.Nodes.JsonArray()));
+        var syncs = app.Syncs.Started;
+
+        await app.LoginAsync(sync: false);
+        await app.Syncs.WaitAsync(syncs, TimeSpan.FromSeconds(30));
+
+        var account = (await app.GetJsonAsync("/1/accounts")).EnumerateArray().Single();
+        await Assert.That(account.GetProperty("sessionValid").GetBoolean()).IsTrue();
+
+        down = false;
+        await app.SyncAsync();
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("friends"))).EnumerateArray().Single().GetProperty("displayName").GetString()).IsEqualTo("Alice");
+    }
+
+    // Friends' bio changes stopped appearing once VRChat left the bio out of its websocket. Opening
+    // the friend reads the profile, and the change is logged then.
+    [Test, Issue(1906), Issue(1935)]
+    public async Task Issue_1906_a_bio_vrchat_no_longer_pushes_is_logged_when_the_friend_is_opened()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_quiet_bio", "Alice", u => u.Bio("old bio"));
+        await app.LoginAsync();
+        var open = $"/1/users/{alice.Id}?refresh=true&account={app.AccountId}";
+        await app.GetJsonAsync(open);
+
+        alice.Bio("new bio");
+        var pushed = alice.Json.DeepClone().AsObject();
+        pushed["bio"] = "";
+        pushed["bioLinks"] = new System.Text.Json.Nodes.JsonArray();
+        app.Vrchat.On("GET", $"users/{alice.Id}", _ => VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(pushed.DeepClone()));
+        await app.Pipeline.SendAsync("friend-update", new System.Text.Json.Nodes.JsonObject { ["userId"] = alice.Id, ["user"] = pushed.DeepClone() });
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("feed?types=Bio"))).GetArrayLength()).IsEqualTo(0);
+
+        app.Time.Advance(TimeSpan.FromHours(1));
+        await app.GetJsonAsync(open);
+
+        var change = (await app.GetJsonAsync(app.AccountPath("feed?types=Bio"))).EnumerateArray().Single();
+        await Assert.That((change.GetProperty("previousBio").GetString(), change.GetProperty("bio").GetString())).IsEqualTo(("old bio", "new bio"));
+    }
+
+    // VRChat moved bios, links and badges to the profile, merged the icons into iconUrl and dropped
+    // the avatar images from other users, and all of those went blank. Each is read where it now is,
+    // and a new avatar picture still shows in the feed.
+    [Test, Issue(1885)]
+    public async Task Issue_1885_the_fields_vrchat_moved_are_read_where_they_are_now()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string Before = "https://api.vrchat.cloud/api/1/file/file_before-1885/1/file";
+        const string After = "https://api.vrchat.cloud/api/1/file/file_after-1885/1/file";
+        var alice = app.Vrchat.Friend("usr_moved", "Alice", u => u.Set("iconUrl", Before));
+        foreach (var gone in new[] { "bio", "bioLinks", "currentAvatarImageUrl", "currentAvatarThumbnailImageUrl", "currentAvatarTags" })
+            alice.Json.Remove(gone);
+        app.Vrchat
+            .Json("GET", $"profile/{alice.Id}", """
+                {"id":"usr_moved","bio":"from the profile","bioLinks":["https://moved.example"],
+                 "badges":[{"badgeId":"bdg_1","badgeName":"Supporter","badgeDescription":"d","badgeImageUrl":"https://assets.vrchat.com/badge.png","hidden":false,"showcased":true,"assignedAt":"2025-01-02T03:04:05Z"}]}
+                """)
+            .Json("GET", "file/file_before-1885", """{"id":"file_before-1885","ownerId":"usr_maker","name":"Avatar - Old Fit - Image - x","tags":[],"versions":[]}""")
+            .Json("GET", "file/file_after-1885", """{"id":"file_after-1885","ownerId":"usr_maker","name":"Avatar - New Fit - Image - x","tags":[],"versions":[]}""");
+        await app.LoginAsync();
+
+        var user = await app.GetJsonAsync($"/1/users/{alice.Id}?refresh=true&account={app.AccountId}");
+        await Assert.That(user.GetProperty("bio").GetString()).IsEqualTo("from the profile");
+        await Assert.That(user.GetProperty("bioLinks")[0].GetString()).IsEqualTo("https://moved.example");
+        await Assert.That(user.GetProperty("badges")[0].GetProperty("badgeName").GetString()).IsEqualTo("Supporter");
+        await Assert.That(user.GetProperty("iconUrl").GetString()).IsEqualTo(Before);
+
+        alice.Set("iconUrl", After);
+        await app.Pipeline.FriendUpdateAsync(alice);
+
+        var change = (await app.GetJsonAsync(app.AccountPath("feed?types=Avatar"))).EnumerateArray().Single();
+        await Assert.That(change.GetProperty("avatarName").GetString()).IsEqualTo("New Fit");
+    }
+
+    // Users could not see when they had become friends with someone. A friendship made while the
+    // server runs carries its date on the user's page; the friends there at first login have none.
+    [Test, Issue(1401)]
+    public async Task Issue_1401_a_friendship_made_while_the_server_runs_shows_when_it_began()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var old = app.Vrchat.Friend("usr_old_friend", "Old");
+        app.Vrchat.Friend("usr_older_friend", "Older");
+        await app.LoginAsync();
+        app.Time.Advance(TimeSpan.FromDays(2));
+        var before = app.Time.GetUtcNow();
+        var made = app.Vrchat.User("usr_new_friend", "New");
+        await app.Pipeline.FriendAddAsync(made);
+
+        async Task<JsonElement[]> FriendLogAsync(string id) =>
+            [.. (await app.GetJsonAsync(app.AccountPath($"users/{id}/together"))).GetProperty("friendLog").EnumerateArray()];
+        var entry = (await FriendLogAsync(made.Id)).Single();
+
+        await Assert.That(entry.GetProperty("type").GetString()).IsEqualTo("Friend");
+        await Assert.That(entry.GetProperty("createdAt").GetDateTimeOffset()).IsBetween(before.AddSeconds(-5), app.Time.GetUtcNow().AddSeconds(5));
+        await Assert.That(await FriendLogAsync(old.Id)).IsEmpty();
+    }
 }

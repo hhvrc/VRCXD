@@ -251,4 +251,31 @@ mod tests {
             .unwrap();
         assert_eq!(cache(&config), Some(app.join("Cache-WindowsPlayer")));
     }
+
+    // Steam installed somewhere else than the usual folder had its screenshots not found.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_886_steam_screenshots_are_found_where_steam_is_installed() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_886_steam_screenshots_are_found_where_steam_is_installed");
+        if !in_child(test, &[("HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let steam = home.join("games/Steam");
+        std::fs::create_dir_all(home.join(".steam")).unwrap();
+        std::fs::create_dir_all(&steam).unwrap();
+        std::os::unix::fs::symlink(&steam, home.join(".steam/steam")).unwrap();
+        assert_eq!(screenshots(), None);
+
+        // Two Steam users: the one whose pictures were written last.
+        let of = |user: &str| home.join(".steam/steam/userdata").join(user).join("760/remote/438100/screenshots");
+        std::fs::create_dir_all(of("1")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::create_dir_all(of("2")).unwrap();
+
+        assert_eq!(screenshots(), Some(of("2")));
+        assert_eq!(resolve(Folder::Screenshots, &Config::default()), Some(of("2")));
+    }
 }

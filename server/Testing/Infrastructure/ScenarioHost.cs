@@ -27,7 +27,8 @@ internal sealed record ScenarioHostSettings(
     SyncTracker Syncs,
     bool EnableMcp,
     SqlCommandCounter Sql,
-    FakeWebhookReceiver Webhooks);
+    FakeWebhookReceiver Webhooks,
+    bool Migrate);
 
 /// <summary>
 /// The real API (its Program) on a TestServer, or on Kestrel for the browser tests. VRChat is the
@@ -59,7 +60,7 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
         {
             Environment.SetEnvironmentVariable("ASPNETCORE_UNDER_INTEGRATION_TEST", "1");
             Environment.SetEnvironmentVariable("VRCX__DB__CONN", settings.DatabaseConnection);
-            Environment.SetEnvironmentVariable("VRCX__DB__SKIPMIGRATION", "true");
+            Environment.SetEnvironmentVariable("VRCX__DB__SKIPMIGRATION", settings.Migrate ? "false" : "true");
             Environment.SetEnvironmentVariable("VRCX__DB__DEBUG", "false");
             Environment.SetEnvironmentVariable("VRCX__REDIS__CONN", settings.RedisConnection);
             Environment.SetEnvironmentVariable("VRCX__AUTH__TOKEN", settings.ApiToken);

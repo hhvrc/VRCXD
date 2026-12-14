@@ -1,0 +1,77 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using VRCX.Testing;
+
+namespace VRCX.API.IntegrationTests.Regressions;
+
+[Category("Regression")]
+public sealed class FavoriteRegressions
+{
+    // Refreshing the favorites after moving or removing one on VRChat left the group counters wrong:
+    // a moved favorite counted in both groups, and a removed one stayed.
+    [Test, Pr(1749)]
+    public async Task Pr_1749_a_refresh_counts_a_moved_favorite_once_and_drops_a_removed_one()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.World("wrld_moved", "Moved");
+        app.Vrchat.World("wrld_dropped", "Dropped");
+        app.Vrchat.Favorite("world", "wrld_moved", "worlds1");
+        app.Vrchat.Favorite("world", "wrld_dropped", "worlds1");
+        app.Vrchat.FavoriteGroup("world", "worlds2");
+        await app.LoginAsync();
+        await Assert.That(await CountsAsync()).IsEqualTo((2, 0));
+
+        // VRChat gives a moved favorite a new entry id.
+        app.Vrchat.Unfavorite("wrld_moved");
+        app.Vrchat.Favorite("world", "wrld_moved", "worlds2");
+        app.Vrchat.Unfavorite("wrld_dropped");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath("favorites/refresh"), null), "refresh");
+
+        await Assert.That(await CountsAsync()).IsEqualTo((0, 1));
+        await Assert.That(await app.Api.GetFromJsonAsync<bool>(app.AccountPath("favorites/status?targetId=wrld_dropped"))).IsFalse();
+
+        async Task<(int, int)> CountsAsync()
+        {
+            var picker = await app.GetJsonAsync(app.AccountPath("favorites/picker?type=world&targetId=wrld_moved"));
+            var groups = picker.GetProperty("groups").EnumerateArray().ToDictionary(g => g.GetProperty("name").GetString()!, g => g.GetProperty("count").GetInt32());
+            return (groups.GetValueOrDefault("worlds1"), groups.GetValueOrDefault("worlds2"));
+        }
+    }
+
+    // Ctrl+K found the worlds favorited on VRChat and not the ones kept in a local group.
+    [Test, Issue(1852)]
+    public async Task Issue_1852_quick_search_finds_a_locally_favorited_world()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.World("wrld_local_gem", "Local Gem");
+        await app.LoginAsync();
+        // A world is favorited from its page, which has read it from VRChat.
+        await app.GetJsonAsync($"/1/worlds/wrld_local_gem?account={app.AccountId}&refresh=true");
+        await VrcxScenario.EnsureSuccessAsync(
+            await app.Api.PostAsJsonAsync(app.AccountPath("favorites/local"), new { type = "World", targetId = "wrld_local_gem", group = "Gems" }), "local favorite");
+
+        var index = await app.GetJsonAsync(app.AccountPath("quick-search"));
+
+        var world = index.GetProperty("favWorlds").EnumerateArray().Single();
+        await Assert.That((world.GetProperty("id").GetString(), world.GetProperty("name").GetString())).IsEqualTo(("wrld_local_gem", "Local Gem"));
+    }
+
+    // VRC+ gave subscribers four more world favorite groups, and the worlds saved in them could not
+    // be reached. They are listed as world groups beside the ordinary ones.
+    [Test, Issue(1573)]
+    public async Task Issue_1573_the_vrc_plus_world_groups_and_their_worlds_are_listed()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.World("wrld_plus", "Plus World");
+        app.Vrchat.Favorite("vrcPlusWorld", "wrld_plus", "vrcPlusWorlds4");
+        await app.LoginAsync();
+
+        var picker = await app.GetJsonAsync(app.AccountPath("favorites/picker?type=world&targetId=wrld_plus"));
+        var plus = picker.GetProperty("groups").EnumerateArray().Where(g => g.GetProperty("name").GetString()!.StartsWith("vrcPlusWorlds", StringComparison.Ordinal))
+            .Select(g => (g.GetProperty("name").GetString()!, g.GetProperty("count").GetInt32())).ToArray();
+        await Assert.That(plus).IsEquivalentTo(new[] { ("vrcPlusWorlds1", 0), ("vrcPlusWorlds2", 0), ("vrcPlusWorlds3", 0), ("vrcPlusWorlds4", 1) });
+
+        var favorites = await app.GetJsonAsync(app.AccountPath("favorites?type=World"));
+        await Assert.That(favorites.GetProperty("favorites").EnumerateArray().Single().GetProperty("targetId").GetString()).IsEqualTo("wrld_plus");
+    }
+}

@@ -70,7 +70,8 @@ describe('language flags', () => {
 	});
 });
 
-describe('status order', () => {
+// Sorting the friend list by status mixed offline friends in among online ones.
+describe('upstream #1570 status order', () => {
 	const order = ['join me', 'active', 'ask me', 'busy', 'offline'];
 
 	test('the same status is a tie', () => {

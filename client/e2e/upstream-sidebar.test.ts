@@ -1,0 +1,98 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
+
+// The friends sidebar on the right: how it is closed, reopened and sized.
+test.beforeEach(async ({ page }) => {
+	// The first-visit welcome would lie over the page.
+	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
+});
+
+const online = (page: Page) => page.getByText(/^ONLINE\s*―\s*\d+$/);
+const asideWidth = async (page: Page) => (await page.locator('[data-pane]').nth(1).boundingBox())?.width ?? 0;
+
+/** Drags the sidebar's handle to the window's right edge, which closes the sidebar. */
+async function dragShut(page: Page) {
+	const handle = await page.locator('[data-pane-resizer]').boundingBox();
+	const size = page.viewportSize()!;
+	await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + handle!.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(size.width - 2, handle!.y + handle!.height / 2, { steps: 20 });
+	await page.mouse.up();
+	await expect.poll(() => asideWidth(page)).toBeLessThan(2);
+}
+
+const expandButton = (page: Page) => page.getByRole('button', { name: 'Expand Sidebar' });
+
+// Users saw the sidebar gone with only a drag grip left, and dragging it did not bring it back.
+test('upstream #1923 a friends sidebar dragged shut has a button that opens it again, also after a reload', async ({ page }) => {
+	await page.goto('/feed');
+	await expect(online(page)).toBeVisible();
+	await expect(expandButton(page)).toHaveCount(0);
+	await dragShut(page);
+	// The layout is saved a moment after the drag.
+	await expect.poll(() => page.evaluate(() => localStorage.getItem('paneforge:vrcx-main-layout-right-sidebar'))).toContain('"layout":[100,0]');
+
+	await page.reload();
+	await expect(expandButton(page)).toBeVisible();
+	expect(await asideWidth(page)).toBeLessThan(2);
+
+	await expandButton(page).click();
+	await expect.poll(() => asideWidth(page)).toBeGreaterThan(100);
+	await expect(online(page)).toBeVisible();
+	await expect(expandButton(page)).toHaveCount(0);
+});
+
+// Users lost the sidebar on every visit to Friends Locations and had to drag it open each time.
+test('upstream #1899 the friends sidebar stays open on Friends Locations', async ({ page }) => {
+	await page.goto('/feed');
+	await expect(online(page)).toBeVisible();
+	await page.locator('a[href="/friends-locations"]').first().click();
+	await expect(page).toHaveURL(/friends-locations$/);
+	await expect(online(page)).toBeVisible();
+	expect(await asideWidth(page)).toBeGreaterThan(100);
+});
+
+// A sidebar the user had closed came back open after visiting a page that hides it.
+test('upstream #1856 the friends sidebar keeps being closed or open across a page that hides it', async ({ page }) => {
+	await page.goto('/feed');
+	await expect(online(page)).toBeVisible();
+	const open = await asideWidth(page);
+
+	// Open before: open after. The pages are reached by their shortcut keys (g, then a letter),
+	// which navigate inside the app as the nav does.
+	const go = async (key: string, path: string) => {
+		await page.keyboard.press('g');
+		await page.keyboard.press(key);
+		await expect(page).toHaveURL(new RegExp(`${path}$`));
+	};
+	await go('i', '/friend-list');
+	await expect(online(page)).toHaveCount(0);
+	await go('f', '/feed');
+	await expect.poll(() => asideWidth(page)).toBeGreaterThan(open - 5);
+
+	// Closed before: closed after, through both kinds of page.
+	await dragShut(page);
+	await go('l', '/friends-locations');
+	await go('i', '/friend-list');
+	await go('f', '/feed');
+	await expect(expandButton(page)).toBeVisible();
+	expect(await asideWidth(page)).toBeLessThan(2);
+});
+
+// The sidebar grew and shrank with the window instead of keeping its width.
+test('upstream #1636 resizing the window leaves the friends sidebar at the width it was dragged to', async ({ page }) => {
+	await page.setViewportSize({ width: 1400, height: 800 });
+	await page.goto('/feed');
+	await expect(online(page)).toBeVisible();
+	const handle = await page.locator('[data-pane-resizer]').boundingBox();
+	await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + 200);
+	await page.mouse.down();
+	await page.mouse.move(handle!.x - 80, handle!.y + 200, { steps: 10 });
+	await page.mouse.up();
+	const dragged = await asideWidth(page);
+
+	for (const width of [1800, 1200, 1400]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect.poll(async () => Math.abs((await asideWidth(page)) - dragged)).toBeLessThan(3);
+	}
+});

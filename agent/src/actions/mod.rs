@@ -166,3 +166,14 @@ async fn run(action: Action, ctx: &Context) -> Answer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    // "Open in Game" hands an instance to the running VRChat; on Linux too, into its Proton prefix.
+    #[cfg(not(windows))]
+    #[test]
+    #[ignore = "Bug: the Linux agent cannot open an instance in the running game, see capabilities and pipe_request"]
+    fn upstream_1837_the_linux_agent_offers_to_open_an_instance_in_the_game() {
+        assert!(super::capabilities().contains(&super::Capability::OpenInstance));
+    }
+}

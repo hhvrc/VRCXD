@@ -279,4 +279,43 @@ mod tests {
         assert_eq!(&f[..4], &0u32.to_le_bytes());
         assert_eq!(u32::from_le_bytes(f[4..8].try_into().unwrap()) as usize, f.len() - 8);
     }
+
+    // Rich Presence did nothing on Linux, where Discord listens on a socket rather than a pipe.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn upstream_998_the_presence_reaches_discords_socket_on_linux() {
+        use crate::platform::tests::in_child;
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_998_the_presence_reaches_discords_socket_on_linux");
+        if !in_child(test, &[("XDG_RUNTIME_DIR", dir.path().as_os_str())]) {
+            return;
+        }
+        let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+        let listener = std::os::unix::net::UnixListener::bind(runtime.join("discord-ipc-0")).unwrap();
+        // A stand-in for Discord: ready after the handshake, then it takes one activity.
+        let discord = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let read = |socket: &mut std::os::unix::net::UnixStream| {
+                let mut head = [0u8; 8];
+                socket.read_exact(&mut head).unwrap();
+                let mut body = vec![0u8; u32::from_le_bytes(head[4..].try_into().unwrap()) as usize];
+                socket.read_exact(&mut body).unwrap();
+                serde_json::from_slice::<Value>(&body).unwrap()
+            };
+            let hello = read(&mut socket);
+            socket.write_all(&frame(OP_FRAME, &json!({ "cmd": "DISPATCH", "evt": "READY", "data": {} }))).unwrap();
+            let command = read(&mut socket);
+            socket.write_all(&frame(OP_FRAME, &json!({ "nonce": command["nonce"] }))).unwrap();
+            (hello, command)
+        });
+
+        let mut connection = Connection::open("123").await.expect("connects");
+        let presence = DiscordPresence { active: true, details: "The Black Cat".into(), ..Default::default() };
+        connection.set_activity(&presence).await.expect("accepted");
+
+        let (hello, command) = discord.join().unwrap();
+        assert_eq!(hello["client_id"], "123");
+        assert_eq!(command["args"]["activity"]["details"], "The Black Cat");
+    }
 }

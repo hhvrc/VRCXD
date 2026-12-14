@@ -122,8 +122,9 @@ public sealed class ToolsTests
         await Assert.That(options.GetProperty("reasons").GetProperty("spam").GetString()).IsEqualTo("Spam");
     }
 
-    [Test]
-    public async Task Calendar_lists_pages_and_follows()
+    // Users wanted to mark an event as one they will attend, or take it into their own calendar.
+    [Test, Regressions.Issue(1472)]
+    public async Task Issue_1472_the_calendar_lists_events_follows_one_and_exports_it()
     {
         await using var app = await VrcxScenario.StartAsync();
         app.Vrchat
@@ -163,5 +164,32 @@ public sealed class ToolsTests
         await client.DeleteAsync("/1/accounts/usr_tools/session");
         var response = await client.GetAsync("/1/accounts/usr_tools/purchases");
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+    }
+
+    // The four lists of invite messages disappeared from the profile page, and a response could only
+    // be edited while answering an invite. All four can be read and edited at any time.
+    [Test, Regressions.Issue(1447)]
+    public async Task Issue_1447_every_list_of_invite_messages_can_be_read_and_edited_at_any_time()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var types = new[] { "message", "response", "request", "requestResponse" };
+        foreach (var type in types)
+        {
+            app.Vrchat
+                .Json($"message/usr_tools/{type}", $$"""[{"id":"m_{{type}}","slot":0,"message":"old {{type}}","messageType":"{{type}}"}]""")
+                .Json($"message/usr_tools/{type}/0", $$"""[{"id":"m_{{type}}","slot":0,"message":"new {{type}}","messageType":"{{type}}"}]""");
+        }
+        using var client = await LoginAsync(app);
+
+        foreach (var type in types)
+        {
+            var path = $"/1/accounts/usr_tools/invite-messages/{type}";
+            var listed = await client.GetFromJsonAsync<JsonElement>(path);
+            await Assert.That(listed[0].GetProperty("message").GetString()).IsEqualTo($"old {type}");
+
+            var saved = await client.PutAsJsonAsync($"{path}/0", new { message = $"new {type}" });
+            await Assert.That(saved.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(app.Vrchat.Calls).Contains($"PUT message/usr_tools/{type}/0");
+        }
     }
 }

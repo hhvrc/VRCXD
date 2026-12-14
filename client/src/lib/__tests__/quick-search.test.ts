@@ -44,6 +44,16 @@ describe('quick search matching', () => {
 		expect(search('bob').friends).toEqual([]);
 	});
 
+	// A name pasted in, or a Chinese one put in whole by an input method, found nobody until one
+	// more key was typed.
+	test('upstream #1721 #1789 a whole name put in at once, Chinese or mixed, is found at once', async () => {
+		await withIndex({ friends: [friend('u1', '星空旅人'), friend('u2', '小明Spark'), friend('u3', 'Spark')] });
+		expect(search('星空旅人').friends.map((f) => f.id)).toEqual(['u1']);
+		expect(search('旅人').friends.map((f) => f.id)).toEqual(['u1']);
+		expect(search('小明Spark').friends.map((f) => f.id)).toEqual(['u2']);
+		expect(search('Spark').friends.map((f) => f.id)).toEqual(['u3', 'u2']);
+	});
+
 	test('an empty or blank query matches nothing', async () => {
 		await withIndex({ friends: [friend('u1', 'Alice')] });
 		expect(search('').friends).toEqual([]);

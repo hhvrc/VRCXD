@@ -633,4 +633,32 @@ mod tests {
         }
         assert!(!open_in_running_game_on("x", r"\\.\pipe\vrcxd-agent-test-nobody").await);
     }
+
+    // Linux users could not start VRChat from the app: under Proton it is Steam that runs it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "Bug: the Linux agent cannot launch VRChat through Steam, url_handler_command is None there"]
+    fn upstream_804_the_linux_agent_launches_vrchat_through_steam() {
+        use crate::platform::tests::{fake_programs, in_child};
+        let dir = tempfile::tempdir().unwrap();
+        // Whichever of the two the agent asks, nothing real starts.
+        let path = fake_programs(dir.path(), &["steam", "xdg-open"]);
+        let test = concat!(module_path!(), "::upstream_804_the_linux_agent_launches_vrchat_through_steam");
+        let variables = [("PATH", path.as_os_str()), ("HOME", dir.path().as_os_str())];
+        if !in_child(test, &variables) {
+            return;
+        }
+        let calls = PathBuf::from(std::env::var_os("HOME").unwrap()).join("calls");
+
+        let result = start("vrchat://launch?ref=vrcx.app&id=a", &Config::default(), false, None);
+
+        assert_eq!(result, StartResult::Started);
+        for _ in 0..100 {
+            if calls.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(std::fs::read_to_string(calls).unwrap().contains(VRCHAT_STEAM_APP_ID));
+    }
 }

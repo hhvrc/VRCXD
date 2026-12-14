@@ -1,3 +1,7 @@
+using VRCX.Testing.FakeVrchat;
+using VRCX.Common.Services.Sessions;
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json.Nodes;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -132,5 +136,70 @@ public sealed class AccountsTests
         await Assert.That(missing.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         var problem = await missing.Content.ReadFromJsonAsync<JsonElement>();
         await Assert.That(problem.GetProperty("type").GetString()).IsEqualTo("User.NotFound");
+    }
+
+    // Logging in from a new place failed with no hint that VRChat had sent an e-mail to approve it.
+    // The problem carries VRChat's own words, which the login page shows.
+    [Test, Regressions.Issue(1866)]
+    public async Task Issue_1866_a_login_from_a_new_place_says_to_check_the_email()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string Message = "It looks like you're logging in from somewhere new! Check your email for a message from VRChat.";
+        app.Vrchat.Fail("GET", "auth/user", HttpStatusCode.Unauthorized, Message);
+        using var client = app.CreateClient();
+
+        var login = await client.PostAsJsonAsync("/1/accounts/login", new { username = "me", password = "pw" });
+
+        await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("detail").GetString()).IsEqualTo(Message);
+    }
+
+    // A first start could fail because the database was upgraded before its tables existed. A
+    // server given an empty database creates them before it serves anything.
+    [Test, Regressions.Pr(1804), Regressions.Issue(1813)]
+    public async Task Pr_1804_a_first_start_on_an_empty_database_creates_it_and_logs_in()
+    {
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { EmptyDatabase = true });
+        app.Vrchat.Friend("usr_first", "Alice");
+
+        await app.LoginAsync();
+
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("friends"))).EnumerateArray().Single().GetProperty("displayName").GetString()).IsEqualTo("Alice");
+    }
+
+    // The verification code was asked for again every time the app was opened. What VRChat hands
+    // over after a code is kept, so a restart goes on without one.
+    [Test, Regressions.Issue(1441)]
+    public async Task Issue_1441_a_restart_does_not_ask_for_the_two_factor_code_again()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe();
+        var codesAskedFor = 0;
+        app.Vrchat.On("GET", "auth/user", r =>
+        {
+            if (r.Message.Headers.TryGetValues("Cookie", out var sent) && sent.Any(c => c.Contains("twoFactorAuth=remembered", StringComparison.Ordinal)))
+                return FakeVrchatApi.Ok(me.Json.DeepClone());
+            Interlocked.Increment(ref codesAskedFor);
+            return FakeVrchatApi.Ok(new JsonObject { ["requiresTwoFactorAuth"] = new JsonArray("totp", "otp") });
+        });
+        app.Vrchat.On("POST", "auth/twofactorauth/totp/verify", _ =>
+        {
+            var verified = FakeVrchatApi.Ok(new JsonObject { ["verified"] = true });
+            verified.Headers.Add("Set-Cookie", "twoFactorAuth=remembered; Path=/; Expires=Fri, 01 Jan 2100 00:00:00 GMT");
+            return verified;
+        });
+        var login = await (await app.Api.PostAsJsonAsync("/1/accounts/login", new { username = "me", password = "pw" })).Content.ReadFromJsonAsync<JsonElement>();
+        await VrcxScenario.EnsureSuccessAsync(
+            await app.Api.PostAsJsonAsync("/1/accounts/login/2fa", new { pendingId = login.GetProperty("pendingId").GetString(), method = "totp", code = "123456" }), "2fa");
+        var asked = codesAskedFor;
+
+        await app.RestartAsync();
+        var sessions = app.Services.GetRequiredService<IAccountSessionManager>();
+        await sessions.ResumeAllAsync(CancellationToken.None);
+
+        await VrcxScenario.EventuallyAsync(() => sessions.Get(me.Id) is not null, TimeSpan.FromSeconds(20));
+        await Assert.That(sessions.Get(me.Id)).IsNotNull();
+        await Assert.That(codesAskedFor).IsEqualTo(asked);
+        await Assert.That((await app.GetJsonAsync("/1/accounts")).EnumerateArray().Single().GetProperty("sessionValid").GetBoolean()).IsTrue();
     }
 }

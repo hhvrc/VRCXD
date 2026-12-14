@@ -61,6 +61,11 @@ describe('the Inventory tab', () => {
 		expect(isNewItem(item('g', 'droneSkin', { isGlobal: true }))).toBe(false);
 	});
 
+	// Spawnable items read "prop", a word VRChat does not use.
+	it("upstream #1363 names a type by VRChat's own label, Item and not prop", () => {
+		expect(inventoryTypeOptions([item('a', 'prop', { itemTypeLabel: 'Item' })])).toEqual([{ value: 'prop', label: 'Item' }]);
+	});
+
 	it('offers each type once by its label, sorted, keeping types already seen', () => {
 		const options = inventoryTypeOptions(
 			[item('a', 'sticker', { itemTypeLabel: 'Sticker' }), item('b', 'bundle', { itemTypeLabel: 'Bundle' }), item('c', 'sticker', { itemTypeLabel: 'Other label' }), item('d', 'odd')],

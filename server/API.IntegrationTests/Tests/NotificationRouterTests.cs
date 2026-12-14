@@ -286,8 +286,10 @@ public sealed class NotificationRouterTests
         await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(callsBefore);
     }
 
-    [Test]
-    public async Task A_blocked_or_muted_player_coming_is_its_own_notification()
+    // Users who had blocked or muted someone were never told when that player joined them: the
+    // moderation was matched by who made it instead of who it is against.
+    [Test, Regressions.Pr(1723)]
+    public async Task Pr_1723_a_blocked_or_muted_player_coming_is_its_own_notification()
     {
         await using var app = await VrcxScenario.StartAsync();
         app.Vrchat.User("usr_troll", "Troll");
@@ -845,5 +847,173 @@ public sealed class NotificationRouterTests
         await RefusedAsync(s => s["notificationAlarmSound"] = new string('a', 300), "notificationAlarmSound");
         await RefusedAsync(s => s["channels"]!["alarm"]!["friendRequest"] = "Friends", "not a scope of friendRequest");
         await RefusedAsync(s => s["channels"]!["alarm"]!["Location"] = "On", "not a kind of the alarm channel");
+    }
+
+    // A queued instance being ready made no sound for someone away from the PC: the notification
+    // stayed off the desktop and was skipped while busy. The alarm picked for it sounds regardless.
+    [Test, Regressions.Pr(1955), Regressions.Issue(1954)]
+    public async Task Pr_1955_a_queued_instance_being_ready_sounds_the_alarm_while_busy_with_toasts_off()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.World("wrld_n0", "The Lounge");
+        await LoginAsync(app);
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "group.queueReady", "Off");
+            Scope(s, "group.queueReady", "On", "alarm");
+            s["desktopToast"] = "Never";
+            s["overlayToast"] = "Never";
+        });
+        await using (var db = app.CreateDbContext())
+        {
+            db.Users.Single(u => u.Id == app.AccountId).Status = "busy";
+            await db.SaveChangesAsync();
+        }
+        await using var live = await app.ConnectLiveAsync();
+
+        await app.Pipeline.InstanceQueueReadyAsync(Here);
+        await app.Jobs.NotificationsAsync();
+
+        var sounded = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "group.queueReady");
+        await Assert.That((sounded.Chime, sounded.Toast, sounded.AlarmVolume)).IsEqualTo((true, false, 100u));
+    }
+
+    // Users who sort friends into several favorite groups were notified for all of them or none. The
+    // groups chosen under Favorite Friends are the ones a "favorites only" notification counts.
+    [Test, Regressions.Issue(1880)]
+    public async Task Issue_1880_favorites_only_notifications_count_only_the_chosen_favorite_groups()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var close = app.Vrchat.Friend("usr_close", "Close");
+        var other = app.Vrchat.Friend("usr_other", "Other");
+        app.Vrchat.Favorite("friend", close.Id, "group_0");
+        app.Vrchat.Favorite("friend", other.Id, "group_1");
+        await LoginAsync(app);
+        await VrcxScenario.EnsureSuccessAsync(
+            await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { favoriteFriendGroups = new[] { "friend:group_0" } }), "favorite friend groups");
+        await SaveAsync(app, s => Scope(s, "Online", "VIP"));
+        await using var pc = await ConnectPcAsync(app);
+
+        await app.Pipeline.FriendOnlineAsync(other, Here);
+        await app.Pipeline.FriendOnlineAsync(close, Here);
+        await RouteAsync(app, pc);
+
+        var shown = await pc.NextNotificationAsync();
+        await Assert.That((shown.Title, shown.Desktop)).IsEqualTo(("Close", true));
+        await pc.PingAsync();
+        await Assert.That(pc.Received.Count(m => m.Action?.ShowNotification is not null)).IsEqualTo(1);
+    }
+
+    // What had been announced was remembered for as long as the app ran, so memory grew all
+    // session. Only the last minute is kept, which is all the duplicate check reads.
+    [Test, Regressions.Pr(1594)]
+    public async Task Pr_1594_what_was_announced_is_forgotten_after_a_minute()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        var bob = app.Vrchat.Friend("usr_bob", "Bob");
+        var carol = app.Vrchat.Friend("usr_carol", "Carol");
+        await LoginAsync(app);
+        await SaveAsync(app, s => Scope(s, "Online", "Friends"));
+        await app.Pipeline.FriendOnlineAsync(alice, Here);
+        await app.Pipeline.FriendOnlineAsync(bob, Here);
+        await app.Jobs.NotificationsAsync();
+        await Assert.That(Remembered(app)).IsEqualTo(2);
+
+        app.Time.Advance(TimeSpan.FromMinutes(2));
+        await app.Pipeline.FriendOnlineAsync(carol, Here);
+        await app.Jobs.NotificationsAsync();
+
+        await Assert.That(Remembered(app)).IsEqualTo(1);
+    }
+
+    // The memory is private and nothing a user sees shows its size, so the test reads it.
+    private static int Remembered(VrcxScenario app)
+    {
+        var router = app.Services.GetRequiredService<NotificationRouter>();
+        var states = (System.Collections.IDictionary)typeof(NotificationRouter)
+            .GetField("_states", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(router)!;
+        var state = states[app.AccountId!]!;
+        return ((System.Collections.ICollection)state.GetType().GetField("Played")!.GetValue(state)!).Count;
+    }
+
+    // A broken video player spammed VideoError lines and each was read aloud. They are Miscellaneous
+    // Events, so turning those off for speech silences them and leaves the toast.
+    [Test, Regressions.Issue(1039)]
+    public async Task Issue_1039_video_errors_are_not_spoken_once_miscellaneous_events_are_off_for_speech()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        await SaveAsync(app, s =>
+        {
+            s["browserToast"] = "Always";
+            s["notificationTts"] = "Always";
+        });
+        await using var pc = await ConnectPcAsync(app);
+        await pc.SendLogAsync(GameLog.Location(Here, "The Lounge"));
+        await app.Jobs.NotificationsAsync();
+        await using var live = await app.ConnectLiveAsync();
+
+        await pc.SendLogAsync(GameLog.Event("VideoError: first"));
+        await app.Jobs.NotificationsAsync();
+        var spoken = await live.WaitForAsync<BrowserNotification>(n => n.Body.Contains("VideoError: first"));
+        await Assert.That(spoken.Speech).Contains("VideoError: first");
+
+        await SaveAsync(app, s => Scope(s, "Event", "Off", "tts"));
+        app.Time.Advance(TimeSpan.FromSeconds(5));
+        await pc.SendLogAsync(GameLog.Event("VideoError: second"));
+        await app.Jobs.NotificationsAsync();
+        var silent = await live.WaitForAsync<BrowserNotification>(n => n.Body.Contains("VideoError: second"));
+        await Assert.That((silent.Toast, silent.Speech)).IsEqualTo((true, ""));
+    }
+
+    // Users could not say when the VR overlay should notify: never, only in VRChat, only outside it,
+    // or always. The overlays follow their own condition.
+    [Test, Regressions.Pr(1043)]
+    [Arguments("Never", true, false)]
+    [Arguments("Game Running", true, true)]
+    [Arguments("Game Running", false, false)]
+    [Arguments("Game Closed", false, true)]
+    [Arguments("Game Closed", true, false)]
+    [Arguments("Always", false, true)]
+    public async Task Pr_1043_the_vr_overlay_notifies_under_the_chosen_condition(string condition, bool gameRunning, bool shown)
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await LoginAsync(app);
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "Online", "Friends");
+            s["overlayToast"] = condition;
+        });
+        await using var pc = await ConnectPcAsync(app, running: gameRunning);
+        await RouteAsync(app, pc);
+
+        await app.Pipeline.FriendOnlineAsync(alice, Here);
+        var routed = await RouteAsync(app, pc);
+
+        var channels = routed.SelectMany(r => r.Channels).ToArray();
+        await Assert.That(channels.Contains(NotificationChannels.Overlay)).IsEqualTo(shown);
+        await Assert.That((await pc.NextNotificationAsync()).SteamvrOverlay).IsEqualTo(shown);
+    }
+
+    // Invites and invite requests never showed up on the wrist overlay's feed.
+    [Test, Regressions.Issue(1093)]
+    public async Task Issue_1093_invites_and_invite_requests_reach_the_wrist_feed()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await LoginAsync(app);
+        await using var pc = await ConnectPcAsync(app);
+        await RouteAsync(app, pc);
+
+        foreach (var type in new[] { "invite", "requestInvite", "inviteResponse", "requestInviteResponse" })
+            await app.Pipeline.NotificationAsync(app.Vrchat.Notification(type, alice, n => n.Details(new JsonObject { ["worldId"] = Here, ["worldName"] = "The Lounge" })));
+        await RouteAsync(app, pc);
+
+        var rows = pc.Received.Where(m => m.Action?.UpdateWristFeed is not null).Select(m => m.Action.UpdateWristFeed).Last().Rows;
+        await Assert.That(rows.Count(r => r.Name == "Alice")).IsEqualTo(4);
+        foreach (var said in new[] { "has invited you", "has requested an invite", "has responded to your invite ", "has responded to your invite request" })
+            await Assert.That(rows.Any(r => r.Text.Contains(said, StringComparison.Ordinal))).IsTrue().Because(said);
     }
 }
