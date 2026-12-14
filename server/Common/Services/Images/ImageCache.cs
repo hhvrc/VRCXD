@@ -32,8 +32,10 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
     /// <summary>
     /// Downloads at a time. Images come from VRChat's file hosts, which are outside the API's rate
     /// limit but are still VRChat's: a page of cards opening at once must not become a burst there.
+    /// The original leaves its images to the browser engine, which does not load them three at a
+    /// time; with three, pages of new thumbnails queued for up to 30 seconds.
     /// </summary>
-    public const int MaxConcurrentDownloads = 3;
+    public const int MaxConcurrentDownloads = 8;
 
     /// <summary>How long an image that could not be had is not asked for again; the browser loads it from VRChat meanwhile.</summary>
     public static readonly TimeSpan FailureBackoff = TimeSpan.FromMinutes(10);
