@@ -39,14 +39,19 @@ public sealed class RequestTimingMiddleware(RequestDelegate next, ProfilingOptio
             return Task.CompletedTask;
         });
 
-        var failed = false;
+        // The status to log when the request ends in an exception, which has set none yet.
+        int? thrown = null;
         try
         {
             await next(context);
         }
-        catch
+        catch (Exception ex)
         {
-            failed = true;
+            // A browser that left the page cancels what the request was waiting on. That is not a
+            // server error, and the request log calls it 499 too.
+            thrown = ex is OperationCanceledException && context.RequestAborted.IsCancellationRequested
+                ? StatusCodes.Status499ClientClosedRequest
+                : StatusCodes.Status500InternalServerError;
             throw;
         }
         finally
@@ -57,7 +62,7 @@ public sealed class RequestTimingMiddleware(RequestDelegate next, ProfilingOptio
             var route = Route(context);
             Record(snapshot, route);
             if (options.SlowRequestMs > 0 && total.TotalMilliseconds >= options.SlowRequestMs)
-                LogSlow(context, route, failed ? StatusCodes.Status500InternalServerError : context.Response.StatusCode, total, snapshot);
+                LogSlow(context, route, thrown ?? context.Response.StatusCode, total, snapshot);
         }
     }
 

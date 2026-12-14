@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using VRCX.Common.Options;
+using VRCX.Common.Services.Images;
 using VRCX.Testing;
 using VRCX.Testing.FakeVrchat;
 
@@ -112,6 +113,50 @@ public sealed class RequestTimingTests
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(response.Headers.Contains("Server-Timing")).IsFalse();
         await Assert.That(app.Logs.Warnings.Any(l => l.Message.StartsWith("Slow request", StringComparison.Ordinal))).IsFalse();
+    }
+
+    // A page left while its thumbnails were still loading was logged as a server error.
+    [Test]
+    public async Task A_request_the_browser_gave_up_on_is_logged_as_499_not_500()
+    {
+        var fetcher = new NeverAnswers();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions
+        {
+            ConfigureServices = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton(new ProfilingOptions { SlowRequestMs = 1 }));
+                services.Replace(ServiceDescriptor.Singleton<IImageFetcher>(fetcher));
+            },
+        });
+        using var leaving = new CancellationTokenSource();
+        var load = app.Api.GetAsync("/1/images?url=https%3A%2F%2Ffiles.vrchat.cloud%2Fleft.png", leaving.Token);
+        await fetcher.Asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        leaving.Cancel();
+
+        await Assert.That(async () => await load).Throws<OperationCanceledException>();
+        string? line = null;
+        for (var i = 0; i < 200 && line is null; i++)
+        {
+            line = app.Logs.Warnings.Select(l => l.Message).FirstOrDefault(m => m.StartsWith("Slow request", StringComparison.Ordinal) && m.Contains("/images", StringComparison.Ordinal));
+            await Task.Delay(20);
+        }
+        fetcher.Release.SetResult();
+        await Assert.That(line).IsNotNull();
+        await Assert.That(line!).Contains("answered 499");
+    }
+
+    private sealed class NeverAnswers : IImageFetcher
+    {
+        public readonly TaskCompletionSource Asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<DownloadedImage?> FetchAsync(Uri url, CancellationToken ct)
+        {
+            Asked.TrySetResult();
+            await Release.Task;
+            return null;
+        }
     }
 
     private static int Count(string? desc) => int.Parse(desc!.Split(' ')[0], CultureInfo.InvariantCulture);
