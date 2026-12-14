@@ -32,6 +32,8 @@ export type Me = {
 	hasSharedConnectionsOptOut?: boolean;
 	hasDiscordFriendsOptOut?: boolean;
 	allowAvatarCopying?: boolean;
+	ageVerified?: boolean;
+	ageVerificationStatus?: string | null;
 	homeLocation?: string | null;
 	fallbackAvatar?: string | null;
 	accountStanding?: string;
@@ -293,8 +295,8 @@ class SidebarData {
 		this.me = await api.put<Me>(accountPath(account, '/me'), changes);
 	}
 
-	/** The original's own-profile toggles: Avatar Cloning, Booping, Show Mutual Friends, Show Discord Connections. */
-	async saveOptions(changes: { allowAvatarCopying?: boolean; isBoopingEnabled?: boolean; hasSharedConnectionsOptOut?: boolean; hasDiscordFriendsOptOut?: boolean }) {
+	/** The original's own-profile toggles: Avatar Cloning, Booping, Show Mutual Friends, Show Discord Connections, Display Age Verification. */
+	async saveOptions(changes: { allowAvatarCopying?: boolean; isBoopingEnabled?: boolean; hasSharedConnectionsOptOut?: boolean; hasDiscordFriendsOptOut?: boolean; ageVerificationStatus?: '18+' | 'hidden' }) {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
 		const me = await api.put<Me>(accountPath(account, '/me/options'), changes);

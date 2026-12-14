@@ -14,7 +14,7 @@
 	bind:this={ref}
 	data-slot="sidebar-menu-sub"
 	data-sidebar="menu-sub"
-	class={cn("border-sidebar-border mx-3.5 translate-x-px gap-1 border-l px-2.5 py-0.5 group-data-[collapsible=icon]:hidden flex min-w-0 flex-col", className)}
+	class={cn("border-sidebar-border ml-4.5 gap-1 border-l pl-1 pt-1 pb-0.5 group-data-[collapsible=icon]:hidden flex min-w-0 flex-col", className)}
 	{...restProps}
 >
 	{@render children?.()}

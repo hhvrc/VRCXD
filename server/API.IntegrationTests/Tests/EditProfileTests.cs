@@ -89,6 +89,35 @@ public sealed class EditProfileTests
         await Assert.That(app.Vrchat.Bodies["PUT users/usr_me"]).IsEqualTo("""{"hasDiscordFriendsOptOut":true}""");
     }
 
+    // The original's Display Age Verification toggle: 18+ or hidden, saved on the account.
+    [Test]
+    public async Task Age_verification_is_shown_or_hidden_on_vrchat()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.SetMe("usr_me", "Me", me => me.Set("ageVerified", true).Set("ageVerificationStatus", "18+"));
+        await app.LoginAsync(sync: false);
+        var before = await app.GetJsonAsync(app.AccountPath("me"));
+
+        var response = await app.Api.PutAsJsonAsync(app.AccountPath("me/options"), new { ageVerificationStatus = "hidden" });
+
+        await Assert.That(before.GetProperty("ageVerified").GetBoolean()).IsTrue();
+        await Assert.That(before.GetProperty("ageVerificationStatus").GetString()).IsEqualTo("18+");
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.Bodies["PUT users/usr_me"]).IsEqualTo("""{"ageVerificationStatus":"hidden"}""");
+    }
+
+    [Test]
+    public async Task An_age_verification_status_that_is_neither_is_not_sent()
+    {
+        await using var app = await StartAsync();
+        await app.LoginAsync(sync: false);
+
+        var response = await app.Api.PutAsJsonAsync(app.AccountPath("me/options"), new { ageVerificationStatus = "verified-13" });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        app.Vrchat.AssertNotCalled("PUT", "users/usr_me");
+    }
+
     [Test]
     public async Task Reduced_profile_animations_read_and_save_the_client_config()
     {

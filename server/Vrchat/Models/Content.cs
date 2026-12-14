@@ -40,6 +40,8 @@ public sealed record World
     /// <summary>Allowed video player domains.</summary>
     public IReadOnlyList<string>? UrlList { get; init; }
     public IReadOnlyList<string>? DisabledPropAbilities { get; init; }
+    /// <summary>What the author says about the world's use of AI.</summary>
+    public string? AiDisclosure { get; init; }
     /// <summary>The world's store, when it sells something (the Store tab).</summary>
     public string? StoreId { get; init; }
     /// <summary>Only for the world's author: the source package VRChat keeps ("Future Proofing").</summary>

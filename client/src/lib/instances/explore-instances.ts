@@ -5,6 +5,7 @@
 import type { LiveInstance } from '#lib/components/instance/instance-info.svelte';
 import type { CalendarEvent } from '#lib/nav/tools.js';
 import { INSTANCE_CATEGORY_ICONS, type InstanceCategory, type InstanceVibe } from './instance-create.js';
+import { sanitizeEntity } from '../helpers/format.js';
 import { translateAccessType } from './instance-name.js';
 import { parseLocation, regionName, resolveRegion } from './location.js';
 
@@ -91,8 +92,16 @@ export function contentQuery(entry: ShelfEntry, append: boolean): { n?: number; 
 
 /** A page's results after what is there (Load more) or in place of it (a first load or a refresh), and the next cursor. */
 export function applyPage(entry: ShelfEntry, page: ShelfPage | null | undefined, append: boolean): Pick<ShelfEntry, 'items' | 'nextCursor'> {
-	const results = page?.results ?? [];
+	let results = page?.results ?? [];
+	// The original's loadShelfContent puts back the punctuation VRChat swaps out in the names and descriptions.
+	if (isInstanceShelf(entry)) results = (results as ExploreInstance[]).map(readableInstance);
 	return { items: append ? [...entry.items, ...results] : results, nextCursor: page?.nextCursor ?? null };
+}
+
+function readableInstance(instance: ExploreInstance): ExploreInstance {
+	const out = sanitizeEntity(instance, ['displayName', 'description']);
+	if (out.world) out.world = sanitizeEntity(out.world, ['name', 'description']);
+	return out;
 }
 
 /**

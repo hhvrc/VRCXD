@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Net.Mime;
 using Asp.Versioning;
@@ -14,7 +15,8 @@ namespace VRCX.API.Controller.Profile;
 
 public sealed record SaveMeBody(string? Status, string? StatusDescription, string? Pronouns = null);
 
-public sealed record SaveMeOptionsBody(bool? AllowAvatarCopying = null, bool? IsBoopingEnabled = null, bool? HasSharedConnectionsOptOut = null, bool? HasDiscordFriendsOptOut = null);
+public sealed record SaveMeOptionsBody(bool? AllowAvatarCopying = null, bool? IsBoopingEnabled = null, bool? HasSharedConnectionsOptOut = null, bool? HasDiscordFriendsOptOut = null,
+    [RegularExpression(@"^(18\+|hidden)$")] string? AgeVerificationStatus = null);
 
 public sealed record SaveClientConfigBody(bool AccessReduceDecorAnim);
 
@@ -40,6 +42,10 @@ public sealed class MeResponse
     public bool HasDiscordFriendsOptOut { get; init; }
     /// <summary>Others may clone the account's avatar.</summary>
     public bool AllowAvatarCopying { get; init; }
+    /// <summary>VRChat has verified the account's age, so it can choose whether to show it.</summary>
+    public bool AgeVerified { get; init; }
+    /// <summary>18+ or verified when others see the verification, hidden when they do not.</summary>
+    public string? AgeVerificationStatus { get; init; }
     /// <summary>The account's home world, which the Activity tab can leave out of most visited worlds.</summary>
     public string? HomeLocation { get; init; }
     /// <summary>The avatar others see when the current one cannot be shown, for "Show Fallback Avatar Details".</summary>
@@ -68,6 +74,8 @@ public sealed class MeResponse
         HasSharedConnectionsOptOut = u.HasSharedConnectionsOptOut,
         HasDiscordFriendsOptOut = u.HasDiscordFriendsOptOut,
         AllowAvatarCopying = u.AllowAvatarCopying,
+        AgeVerified = u.AgeVerified,
+        AgeVerificationStatus = u.AgeVerificationStatus,
         HomeLocation = u.HomeLocation,
         FallbackAvatar = string.IsNullOrEmpty(u.FallbackAvatar) ? null : u.FallbackAvatar,
         CurrentAvatar = string.IsNullOrEmpty(u.CurrentAvatar) ? null : u.CurrentAvatar,
@@ -142,7 +150,7 @@ public sealed partial class AccountProfileController
 
     /// <summary>
     /// Turn the account's own options on or off, as the original's user page toggles do (Avatar
-    /// Cloning, Booping, Show Mutual Friends, Show Discord Connections). Only the fields given change.
+    /// Cloning, Booping, Show Mutual Friends, Show Discord Connections, Display Age Verification). Only the fields given change.
     /// </summary>
     /// <response code="200">The profile after the change</response>
     /// <response code="409">No live session</response>
@@ -154,11 +162,12 @@ public sealed partial class AccountProfileController
     public Task<IActionResult> SaveMeOptions([FromRoute] string accountId, [FromBody] SaveMeOptionsBody body, CancellationToken cancellationToken) =>
         FetchAsync(accountId, async client =>
         {
-            var changes = new Dictionary<string, bool>();
+            var changes = new Dictionary<string, object>();
             if (body.AllowAvatarCopying is { } copying) changes["allowAvatarCopying"] = copying;
             if (body.IsBoopingEnabled is { } booping) changes["isBoopingEnabled"] = booping;
             if (body.HasSharedConnectionsOptOut is { } shared) changes["hasSharedConnectionsOptOut"] = shared;
             if (body.HasDiscordFriendsOptOut is { } discord) changes["hasDiscordFriendsOptOut"] = discord;
+            if (body.AgeVerificationStatus is { } age) changes["ageVerificationStatus"] = age;
             var me = changes.Count > 0 ? await client.UpdateCurrentUserAsync(accountId, changes, cancellationToken) : await client.GetCurrentUserAsync(cancellationToken);
             await profileStore.StoreAsync(me, cancellationToken);
             return MeResponse.From(me);

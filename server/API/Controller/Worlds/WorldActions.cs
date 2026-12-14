@@ -12,7 +12,8 @@ using VRCX.Vrchat;
 namespace VRCX.API.Controller.Worlds;
 
 public sealed record SaveWorldBody(string? Name, string? Description, int? Capacity, int? RecommendedCapacity, string? PreviewYoutubeId,
-    IReadOnlyList<string>? Tags = null, IReadOnlyList<string>? DisabledPropAbilities = null, IReadOnlyList<string>? UrlList = null);
+    IReadOnlyList<string>? Tags = null, IReadOnlyList<string>? DisabledPropAbilities = null, IReadOnlyList<string>? UrlList = null,
+    string? AiDisclosure = null);
 
 // The world pop-up: what only VRChat knows right now, and the actions its menu offers.
 public sealed partial class AccountWorldsController
@@ -118,6 +119,7 @@ public sealed partial class AccountWorldsController
             if (body.Tags is not null) changes["tags"] = body.Tags;
             if (body.DisabledPropAbilities is not null) changes["disabledPropAbilities"] = body.DisabledPropAbilities;
             if (body.UrlList is not null) changes["urlList"] = body.UrlList;
+            if (body.AiDisclosure is not null) changes["aiDisclosure"] = body.AiDisclosure;
             await client.SaveWorldAsync(worldId, changes, cancellationToken);
             await _sync.RefreshWorldAsync(accountId, worldId, cancellationToken);
         });

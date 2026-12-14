@@ -169,7 +169,7 @@
 <div class="flex min-h-0 min-w-0 flex-col overflow-hidden" style="height: calc(100dvh / var(--app-zoom, 1))">
 	<Sidebar.Provider
 		class="relative min-h-0 flex-1"
-		style="--sidebar-width: {appearance.navWidth.value}px; --sidebar-width-icon: 48px"
+		style="--sidebar-width: {appearance.navWidth.value}px; --sidebar-width-icon: 44px"
 		open={sidebarOpen}
 		onOpenChange={(open) => (appearance.isNavCollapsed.value = !open)}
 	>

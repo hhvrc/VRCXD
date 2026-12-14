@@ -254,6 +254,8 @@
 							{ get label() { return m.dialog_user_info_booping(); }, on: me.isBoopingEnabled, save: (on: boolean) => sidebarData.saveOptions({ isBoopingEnabled: on }) },
 							{ get label() { return m.dialog_user_info_show_mutual_friends(); }, on: !me.hasSharedConnectionsOptOut, save: (on: boolean) => sidebarData.saveOptions({ hasSharedConnectionsOptOut: !on }) },
 							{ get label() { return m.dialog_user_info_show_discord_connections(); }, on: !me.hasDiscordFriendsOptOut, save: (on: boolean) => sidebarData.saveOptions({ hasDiscordFriendsOptOut: !on }) },
+							// Only an account VRChat has verified can choose whether others see it.
+							...(me.ageVerified ? [{ get label() { return m.dialog_user_info_display_age_verification(); }, on: me.ageVerificationStatus !== 'hidden', save: (on: boolean) => sidebarData.saveOptions({ ageVerificationStatus: on ? '18+' : 'hidden' }) }] : []),
 							{ get label() { return m.dialog_user_info_reduced_profile_animations(); }, on: cosmetics.reduceAnimations, save: (on: boolean) => cosmetics.setReduceAnimations(userId, on) }
 						]}
 						<div class="mt-0.5 flex flex-col gap-1.5 border-t border-muted-foreground/20 pt-1.5">

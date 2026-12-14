@@ -1780,5 +1780,6 @@
 {"number": 1975, "kind": "issue", "outcome": "completed", "title": "New notification type: hypetrain.reward"},
 {"number": 1976, "kind": "pr", "outcome": "merged", "title": "Groups tab: search, sort and Reset Order in edit mode, group by visibility", "fixes": [1310, 1969]},
 {"number": 1978, "kind": "issue", "outcome": "completed", "title": "[Feature Request] add a tooltip when \"Fetch Again\" button being disabled in Mutual Friend Network modules"},
-{"number": 1979, "kind": "pr", "outcome": "merged", "title": "Repeat notification alarm until VRCX is focused", "fixes": [1691]}
+{"number": 1979, "kind": "pr", "outcome": "merged", "title": "Repeat notification alarm until VRCX is focused", "fixes": [1691]},
+{"number": 1983, "kind": "issue", "outcome": "not_planned", "title": "[Bug] MacOS x64 version is treated as Linux, and cannot switch update channel in settings"}
 ]

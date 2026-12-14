@@ -104,6 +104,7 @@
 		assetUrl?: string;
 		urlList?: string[] | null;
 		disabledPropAbilities?: string[] | null;
+		aiDisclosure?: string | null;
 		storeId?: string | null;
 		unityPackageUrl?: string | null;
 	};
@@ -549,7 +550,7 @@
 	</div>
 
 	{#if isAuthor}
-		<SetWorldTagsDialog bind:open={tagsOpen} path={base} oldTags={world.tags ?? []} oldDisabledPropAbilities={world.disabledPropAbilities ?? []} onsaved={refresh} />
+		<SetWorldTagsDialog bind:open={tagsOpen} path={base} oldTags={world.tags ?? []} oldDisabledPropAbilities={world.disabledPropAbilities ?? []} oldAiDisclosure={world.aiDisclosure ?? ''} onsaved={refresh} />
 		<WorldAllowedDomainsDialog bind:open={domainsOpen} path={base} urlList={world.urlList ?? []} onsaved={refresh} />
 		<ContentImageUpload bind:this={imageUpload} path={base} imageUrl={world.imageUrl ?? ''} title={m.dialog_change_content_image_world()} onuploaded={refresh} />
 	{/if}

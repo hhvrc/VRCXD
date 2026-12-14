@@ -239,7 +239,7 @@
 <!-- Stops above the status bar, which spans the full width as in the original. -->
 <Sidebar.Root collapsible="icon" class="bottom-[22px] h-auto">
 	{#if dashboards.showNewButton}
-		<Sidebar.Header class="px-2 py-2">
+		<Sidebar.Header class="px-1 py-2">
 			<Sidebar.Menu>
 				<Sidebar.MenuItem>
 					<Sidebar.MenuButton tooltipContent="New Dashboard" class="border border-dashed border-primary/40 text-primary hover:bg-primary/10" onclick={createDashboard}>
@@ -250,11 +250,11 @@
 			</Sidebar.Menu>
 		</Sidebar.Header>
 	{/if}
-	<Sidebar.Content class="pt-2">
+	<Sidebar.Content>
 		<!-- The original's nav background menu: Mark All Read, New Dashboard, Custom Nav. -->
 		<ContextMenu.Root>
 			<ContextMenu.Trigger class="flex min-h-full flex-col">
-				<Sidebar.Group>
+				<Sidebar.Group class="px-1">
 					<Sidebar.GroupContent>
 						<Sidebar.Menu>
 							{#each navLayout.entries as entry (entry.type === 'folder' ? entry.id : entry.key)}
@@ -274,7 +274,7 @@
 		</ContextMenu.Root>
 	</Sidebar.Content>
 
-	<Sidebar.Footer>
+	<Sidebar.Footer class="px-1 py-3">
 		<Sidebar.Menu>
 			<!-- The original's Help & Support menu: the VRCX project's wiki, GitHub and Discord. -->
 			<Sidebar.MenuItem>

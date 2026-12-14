@@ -317,7 +317,8 @@ test('upstream #1746 moving quickly over tooltips leaves none behind', async ({ 
 	await expect(tooltips).toHaveCount(1);
 	await expect(tooltips).toContainText('Role Restricted');
 
-	await page.mouse.move(5, 300, { steps: 3 });
+	// The blank header: the nav at the left edge has tooltips of its own.
+	await page.mouse.move(640, 5, { steps: 3 });
 	await expect(tooltips).toHaveCount(0);
 });
 

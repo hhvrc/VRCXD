@@ -62,6 +62,26 @@
 		<SettingsItem label={m.dialog_shared_feed_filters_notification()} description={m.view_settings_notifications_notifications_notification_filter_description()}>
 			<Button size="sm" variant="outline" onclick={() => (feedFiltersMode = 'noty')}>{m.dialog_shared_feed_filters_notification()}</Button>
 		</SettingsItem>
+		<SettingsItem label={m.view_settings_notifications_notifications_test_notification()}>
+			<Button size="sm" variant="outline" onclick={testNotification}><Play />{m.view_settings_notifications_notifications_test_notification()}</Button>
+		</SettingsItem>
+	</SettingsGroup>
+	<SettingsGroup title={m.view_settings_notifications_do_not_disturb_header()}>
+		{#snippet description()}{m.view_settings_notifications_do_not_disturb_description()}{/snippet}
+		<SettingsSelect label={m.view_settings_notifications_do_not_disturb_header()} options={DO_NOT_DISTURB_DURATIONS} value={dndChoice} selected={dndLabel} disabled={!notySettings.loaded} onchange={(v) => v !== 'timed' && notySettings.setDoNotDisturb(v as DoNotDisturbDuration)} />
+		<SettingsSwitch label={m.view_settings_notifications_do_not_disturb_end_on_game_start()} checked={notySettings.settings.dnd.endOnGameStart} disabled={!notySettings.loaded} onchange={(v) => notySettings.setDoNotDisturbOption('endOnGameStart', v)} />
+		<SettingsSwitch label={m.view_settings_notifications_do_not_disturb_follow_status()} checked={notySettings.settings.dnd.followStatus} disabled={!notySettings.loaded} onchange={(v) => notySettings.setDoNotDisturbOption('followStatus', v)} />
+	</SettingsGroup>
+	<SettingsGroup title={m.view_settings_notifications_browser_header()}>
+		{#snippet description()}{m.view_settings_notifications_browser_description()}{/snippet}
+		{#if notificationPermission === 'denied'}<p class="text-sm text-destructive">{m.view_settings_notifications_browser_blocked()}</p>{/if}
+		<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.settings.browserToast} onchange={(v) => { notySettings.setBrowserToast(v); setTimeout(readPermission, 1500); }} />
+	</SettingsGroup>
+	<SettingsGroup title={m.view_settings_notifications_notifications_desktop_notifications_header()}>
+		<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.settings.desktopToast} onchange={(v) => notySettings.set('desktopToast', v)} />
+		<SettingsSwitch label={m.view_settings_notifications_notifications_desktop_notifications_desktop_notification_while_afk()} checked={notySettings.settings.afkDesktopToast} onchange={(v) => notySettings.set('afkDesktopToast', v)} />
+	</SettingsGroup>
+	<SettingsGroup title={m.view_settings_notifications_notifications_notification_alarm()}>
 		<SettingsItem label={m.view_settings_notifications_notifications_notification_alarm()} description={m.view_settings_notifications_notifications_notification_alarm_description()}>
 			<Button size="sm" variant="outline" onclick={() => (feedFiltersMode = 'alarm')}>{m.view_settings_notifications_notifications_notification_alarm()}</Button>
 		</SettingsItem>
@@ -84,24 +104,6 @@
 			</div>
 		</SettingsItem>
 		<SettingsSwitch label={m.view_settings_notifications_notifications_notification_alarm_repeat()} description={m.view_settings_notifications_notifications_notification_alarm_repeat_description()} checked={notySettings.settings.notificationAlarmRepeat} disabled={!notySettings.loaded} onchange={(v) => notySettings.set('notificationAlarmRepeat', v)} />
-		<SettingsItem label={m.view_settings_notifications_notifications_test_notification()}>
-			<Button size="sm" variant="outline" onclick={testNotification}><Play />{m.view_settings_notifications_notifications_test_notification()}</Button>
-		</SettingsItem>
-	</SettingsGroup>
-	<SettingsGroup title={m.view_settings_notifications_do_not_disturb_header()}>
-		{#snippet description()}{m.view_settings_notifications_do_not_disturb_description()}{/snippet}
-		<SettingsSelect label={m.view_settings_notifications_do_not_disturb_header()} options={DO_NOT_DISTURB_DURATIONS} value={dndChoice} selected={dndLabel} disabled={!notySettings.loaded} onchange={(v) => v !== 'timed' && notySettings.setDoNotDisturb(v as DoNotDisturbDuration)} />
-		<SettingsSwitch label={m.view_settings_notifications_do_not_disturb_end_on_game_start()} checked={notySettings.settings.dnd.endOnGameStart} disabled={!notySettings.loaded} onchange={(v) => notySettings.setDoNotDisturbOption('endOnGameStart', v)} />
-		<SettingsSwitch label={m.view_settings_notifications_do_not_disturb_follow_status()} checked={notySettings.settings.dnd.followStatus} disabled={!notySettings.loaded} onchange={(v) => notySettings.setDoNotDisturbOption('followStatus', v)} />
-	</SettingsGroup>
-	<SettingsGroup title={m.view_settings_notifications_browser_header()}>
-		{#snippet description()}{m.view_settings_notifications_browser_description()}{/snippet}
-		{#if notificationPermission === 'denied'}<p class="text-sm text-destructive">{m.view_settings_notifications_browser_blocked()}</p>{/if}
-		<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.settings.browserToast} onchange={(v) => { notySettings.setBrowserToast(v); setTimeout(readPermission, 1500); }} />
-	</SettingsGroup>
-	<SettingsGroup title={m.view_settings_notifications_notifications_desktop_notifications_header()}>
-		<SettingsSelect label={m.view_settings_notifications_notifications_desktop_notifications_when_to_display()} options={DESKTOP_CONDITIONS} value={notySettings.settings.desktopToast} onchange={(v) => notySettings.set('desktopToast', v)} />
-		<SettingsSwitch label={m.view_settings_notifications_notifications_desktop_notifications_desktop_notification_while_afk()} checked={notySettings.settings.afkDesktopToast} onchange={(v) => notySettings.set('afkDesktopToast', v)} />
 	</SettingsGroup>
 	<SettingsGroup title={m.view_settings_notifications_notifications_text_to_speech_header()}>
 		<SettingsSelect label={m.view_settings_notifications_notifications_text_to_speech_when_to_play()} options={TTS_CONDITIONS} value={notySettings.settings.notificationTts} selected={conditionLabel(notySettings.settings.notificationTts)} onchange={(v) => notySettings.setNotificationTTS(v)} />

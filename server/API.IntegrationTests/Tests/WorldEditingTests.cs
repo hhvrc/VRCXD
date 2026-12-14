@@ -44,6 +44,22 @@ public sealed class WorldEditingTests
     }
 
     [Test]
+    public async Task World_ai_tags_send_the_disclosure_and_the_live_world_reads_it_back()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.World("wrld_ai", "Made", w => w.Author("usr_me", "Me"));
+        app.Vrchat.Json("PUT", "worlds/wrld_ai", """{"id":"wrld_ai","name":"Made","authorId":"usr_me"}""");
+
+        var response = await app.Api.PutAsJsonAsync(app.AccountPath("worlds/wrld_ai"), new { tags = new[] { "ai_code" }, aiDisclosure = "scripts" });
+        app.Vrchat.Json("GET", "worlds/wrld_ai", """{"id":"wrld_ai","name":"Made","authorId":"usr_me","aiDisclosure":"scripts"}""");
+        var live = await app.GetJsonAsync(app.AccountPath("worlds/wrld_ai/live"));
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(app.Vrchat.Bodies["PUT worlds/wrld_ai"]).IsEqualTo("""{"id":"wrld_ai","tags":["ai_code"],"aiDisclosure":"scripts"}""");
+        await Assert.That(live.GetProperty("aiDisclosure").GetString()).IsEqualTo("scripts");
+    }
+
+    [Test]
     public async Task Allowed_video_player_domains_send_the_url_list()
     {
         await using var app = await StartAsync();

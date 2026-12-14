@@ -112,6 +112,15 @@ describe('paging a shelf', () => {
 	});
 });
 
+describe('the names in a shelf', () => {
+	// VRChat swaps punctuation for look-alikes, which the cards showed as they came.
+	test('instance and world names are put back, in an instance shelf only', () => {
+		const page = { results: [instance({ displayName: 'Chill＃1', description: 'a⁄b', world: { name: 'Bar＠night', description: 'ǃ' } })] };
+		expect(applyPage(entry('ip_a'), page, false).items[0]).toMatchObject({ displayName: 'Chill#1', description: 'a/b', world: { name: 'Bar@night', description: '!' } });
+		expect(applyPage(entry('ip_e', { kind: 'calendar' }), page, false).items[0]).toMatchObject({ displayName: 'Chill＃1' });
+	});
+});
+
 describe('friends present', () => {
 	test('friends are listed under the instance they are in, by display name', () => {
 		const names = friendNamesByLocation([
