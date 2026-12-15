@@ -280,21 +280,16 @@
 #555 issue [Feature Request] Batch Operation for Favorites
 #557 issue [Feature Request] LogWatcher.cs: "[Behaviour] OnDisconnected:" and "Restart VRChat on Timeout"
 #565 issue [Feature Request] Ability to see all photos that contain a specific player
-#569 issue [Feature Request] Make a tab of group instances in the group popup
 #571 issue [Feature Request] Blacklist certain lobbies
-#574 issue [Feature Request] Filter out avatars you already know cant be used
 #576 issue [Bug] Groups
 #579 issue [Feature Request] Friend Locations
-#583 issue [Feature Request] Button to enable `Avatar Scaling` on all own words.
 #584 issue [Feature Request] Local Friend and Avatar Favorites
 #594 issue [Feature Request] Log Vote kicks
-#597 issue [Feature Request] Clicking on a specific instance should highlight and be at the top in the world list
 #600 issue [Feature Request] Would like to be able to log merge events
 #602 issue [Bug] Avatar Image
 #609 issue [Feature Request] See friends location in group instance
 #620 issue [Bug] Discord names no longer detected
 #627 pr feat: Add searching & fullscreen mode to screenshot viewer
-#636 issue [Feature Request] Instance Player List fetch info without manual clicking option
 #637 issue [Feature Request] Opt-Out of world/avatar tracking
 #640 issue [Feature Request] auto-invite
 #644 issue [Bug] Player is joining does not work
@@ -306,10 +301,8 @@
 #676 issue unable to detokenize presence data
 #677 pr Update UI to match VRChats Cache Expiry range
 #681 issue [Bug] not changing avatar when cloning or trying to change from avatar list
-#688 issue [Bug] Blank favorite list names
 #708 issue [Feature Request] It is recommended to add specific friend following function
 #711 issue [Bug] VRCX always asks for 2fa code even though there were no changes to prompt for 2fa
-#716 issue Right-click Functionality to open Context Menus of Worlds and Users.
 #718 issue [Bug] Very slow, delayed updates on the Feed tab
 #719 issue [Feature Request] Add notification when app is trying to re-log in
 #724 issue Login not possible with too many accounts saved
@@ -322,7 +315,6 @@
 #754 pr fix: Screenshot search is not working when custom path is set
 #757 issue [Feature Request] Add notification information for invites
 #760 issue [Feature Request] Allow customization of the invite message
-#763 issue [Feature Request] Show favorites group
 #764 issue [Feature Request] Overlay Notification Conditions
 #773 issue [Feature Request] Add support to VRCX for group moderation
 #786 issue [Feature Request] Define custom perf ranks based on the server side provided avatar stats (and automations based on them (hide avatars))
@@ -339,7 +331,6 @@
 #836 pr Add image resizing to LegacyImageUpload
 #842 issue [Bug] Screenshot Metadata Drag and drop not working as intended
 #843 pr Fix ScreenshotMetadata drag drop
-#864 pr feat: kill install process after exiting game
 #866 issue [Bug] Search function doesn't work with banned users
 #885 issue [Feature Request] Group Management Logging Information
 #888 pr Enable compression for http requests
@@ -360,7 +351,6 @@
 #985 pr Implement automatic sticker saving
 #989 issue [Bug] Half the map changes are not logging. v2024.10.25
 #993 issue [Bug] friends list not loading
-#1003 issue [Feature Request] Show badges on profile
 #1004 issue [Feature Request] Discord Webhook Integration for Automatic Photo Backup / Prints & Stickers Saving
 #1006 issue [Bug] Custom Instance ID not working.
 #1014 issue [Feature Request] Extend Auto Status Change functionality
