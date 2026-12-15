@@ -260,9 +260,9 @@ public sealed class VrcxScenario : IAsyncDisposable
     /// A desktop app connecting from a PC that runs VRChat. With signedInAs it first ships the "User
     /// Authenticated" line, as the app does at the top of every log, so the server knows whose PC it is.
     /// </summary>
-    public async Task<FakeDesktop> ConnectDesktopAsync(string clientId = "pc-test", string? signedInAs = null, bool muteEvents = true, IEnumerable<VRCX.Common.Live.Capability>? capabilities = null)
+    public async Task<FakeDesktop> ConnectDesktopAsync(string clientId = "pc-test", string? signedInAs = null, bool muteEvents = true, IEnumerable<VRCX.Common.Live.Capability>? capabilities = null, string os = "windows")
     {
-        var desktop = await FakeDesktop.ConnectAsync(await OpenSocketAsync(), clientId, Time, muteEvents, capabilities);
+        var desktop = await FakeDesktop.ConnectAsync(await OpenSocketAsync(), clientId, Time, muteEvents, capabilities, os);
         lock (_sockets) _sockets.Add(desktop);
         var account = signedInAs ?? AccountId;
         if (account is not null)

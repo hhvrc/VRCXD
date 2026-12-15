@@ -27,6 +27,8 @@ pub struct Settings {
     pub wrist_overlay: bool,
     pub overlay_menu_button: bool,
     pub overlay_hand: u32,
+    /// The original's gameLogDisabled: the log is not read.
+    pub game_log_disabled: bool,
 }
 
 fn path() -> std::path::PathBuf {
@@ -76,6 +78,7 @@ impl From<AgentSettings> for Settings {
             wrist_overlay: s.wrist_overlay,
             overlay_menu_button: s.overlay_menu_button,
             overlay_hand: s.overlay_hand,
+            game_log_disabled: s.game_log_disabled,
         }
     }
 }

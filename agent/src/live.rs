@@ -319,13 +319,27 @@ impl Shipper {
     /// Reads new lines into batches; whether everything was read. `game_running` is whether any
     /// VRChat runs on this PC.
     fn poll(&mut self, game_running: bool) -> bool {
-        self.poll_at(BYTES_PER_POLL, game_running, chrono::Utc::now())
+        let disabled = crate::settings::Settings::current().game_log_disabled;
+        self.poll_at(BYTES_PER_POLL, game_running, chrono::Utc::now(), disabled)
     }
 
-    fn poll_at(&mut self, max_bytes: u64, game_running: bool, now: chrono::DateTime<chrono::Utc>) -> bool {
+    /// `disabled` is the original's gameLogDisabled: the lines are read to keep the watcher at the
+    /// end of the log, so none is sent later when it is turned off again, but nothing is shipped
+    /// or acted on.
+    fn poll_at(
+        &mut self,
+        max_bytes: u64,
+        game_running: bool,
+        now: chrono::DateTime<chrono::Utc>,
+        disabled: bool,
+    ) -> bool {
         let Some(watcher) = self.watcher.as_mut() else { return true };
         let read = watcher.poll(max_bytes, game_running);
         let caught_up = watcher.caught_up();
+        if disabled {
+            self.held.clear();
+            return caught_up;
+        }
         for entry in &read {
             match entry.entry {
                 Some(Entry::VrcQuit(_)) => self.closed_gracefully = true,
@@ -465,14 +479,39 @@ mod tests {
         shipper.watcher = Some(LogWatcher::new(dir.path().into(), chrono::DateTime::UNIX_EPOCH));
         // The byte budget ends the read after the second of the three lines of second 2.
         let now = chrono::Utc::now();
-        assert!(!shipper.poll_at(line(1).len() as u64 * 3, true, now));
+        assert!(!shipper.poll_at(line(1).len() as u64 * 3, true, now, false));
         assert_eq!(shipper.pending.len(), 1, "second 1 is complete and goes out");
         assert_eq!(shipper.held.len(), 2);
 
-        assert!(shipper.poll_at(BYTES_PER_POLL, true, now));
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, now, false));
         assert!(shipper.held.is_empty());
         let sent: Vec<usize> = shipper.pending.iter().map(Vec::len).collect();
         assert_eq!(sent, vec![1, 4], "the three lines of second 2 travel together");
+    }
+
+    // The original's "Disable GameLog": nothing is read for the server, and what was logged while it
+    // was off is not sent when it is turned off again.
+    #[test]
+    fn upstream_1586_a_disabled_game_log_is_read_past_and_not_replayed_later() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let line = |second: u32, name: &str| {
+            format!("2021.06.23 12:02:{second:02} Log        -  [Behaviour] OnPlayerJoined {name}\n")
+        };
+        let mut log = std::fs::File::create(dir.path().join("output_log_2021-06-23_12-00-00.txt")).unwrap();
+        log.write_all([line(1, "a"), line(2, "b")].concat().as_bytes()).unwrap();
+
+        let mut shipper = Shipper::new(Config::default());
+        shipper.watcher = Some(LogWatcher::new(dir.path().into(), chrono::DateTime::UNIX_EPOCH));
+        let later = chrono::Utc::now() + chrono::Duration::hours(1);
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, later, true));
+        assert!(shipper.pending.is_empty() && shipper.held.is_empty(), "nothing is shipped while it is off");
+
+        // Turned on again: only what is logged from now on is sent.
+        log.write_all(line(3, "c").as_bytes()).unwrap();
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, later, false));
+        let sent: Vec<usize> = shipper.pending.iter().map(Vec::len).collect();
+        assert_eq!(sent, vec![1]);
     }
 
     #[test]
@@ -493,7 +532,7 @@ mod tests {
         shipper.watcher = Some(LogWatcher::new(dir.path().into(), chrono::DateTime::UNIX_EPOCH));
         log.write_all([line(1, "a"), line(2, "b")].concat().as_bytes()).unwrap();
         // Half a second into 12:02:02: second 1 is over, second 2 may get more lines.
-        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(500)));
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(500), false));
         assert_eq!(sent(&shipper), vec![1]);
         assert_eq!(shipper.held.len(), 1);
         assert_eq!(shipper.held_for(at(500)), Some(Duration::from_millis(1000)));
@@ -501,16 +540,16 @@ mod tests {
         // VRChat writes another line stamped 12:02:02 after that poll: it joins the held one, and
         // the two go out together once the second is over, so the server never stores half of it.
         log.write_all(line(2, "c").as_bytes()).unwrap();
-        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(900)));
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(900), false));
         assert_eq!(sent(&shipper), vec![1]);
-        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(1500)));
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(1500), false));
         assert_eq!(sent(&shipper), vec![1, 2]);
         assert!(shipper.held.is_empty());
         assert_eq!(shipper.held_for(at(1500)), None);
 
         // A later line does not let the newest second out early, but everything before it goes.
         log.write_all([line(3, "d"), line(3, "e"), line(4, "f")].concat().as_bytes()).unwrap();
-        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(2100)));
+        assert!(shipper.poll_at(BYTES_PER_POLL, true, at(2100), false));
         assert_eq!(sent(&shipper), vec![1, 2, 2]);
         assert_eq!(seconds(&shipper.held).len(), 1);
     }

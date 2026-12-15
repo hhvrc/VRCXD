@@ -466,6 +466,34 @@ public sealed class NotificationRegressions
         await Assert.That(pc.Received.Any(m => m.Action?.UpdateWristFeed is not null)).IsFalse();
     }
 
+    // The original's Linux build labels the XSOverlay switch "WayVR Notifications" and sends the
+    // same message to the same port; OVR Toolkit has no Linux build.
+    [Test, Pr(1635)]
+    public async Task Pr_1635_a_linux_pc_gets_the_xsoverlay_message_and_no_ovr_toolkit()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await app.LoginAsync();
+        await app.Jobs.NotificationsAsync();
+        await SaveNotificationSettingsAsync(app, s =>
+        {
+            foreach (var channel in new[] { "desktop", "xsOverlay", "ovrToolkit" }) s["channels"]![channel]!["Online"] = "Friends";
+            s["desktopToast"] = "Always";
+            s["overlayToast"] = "Always";
+            s["xsNotifications"] = true;
+            s["ovrtHudNotifications"] = true;
+            s["ovrtWristNotifications"] = true;
+        });
+        await using var pc = await app.ConnectDesktopAsync("pc-linux", os: "linux");
+        await pc.GameRunningAsync(true);
+
+        await app.Pipeline.FriendOnlineAsync(alice, Lounge);
+        await RouteAsync(app, pc);
+
+        var shown = Shown(pc).Single();
+        await Assert.That((shown.Xsoverlay, shown.OvrtoolkitHud, shown.OvrtoolkitWrist)).IsEqualTo((true, false, false));
+    }
+
     // A blocked player joining was on the wrist feed but raised no overlay notification, so the
     // user did not notice them in time.
     [Test, Issue(316)]

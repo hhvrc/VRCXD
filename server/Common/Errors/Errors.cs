@@ -81,6 +81,12 @@ public static class DesktopError
     public static VrcxProblem InvalidLaunchUrl => new("Desktop.InvalidLaunchUrl", "That is not a VRChat launch link", HttpStatusCode.BadRequest);
 }
 
+public static class SettingsError
+{
+    /// <summary>The original refuses to turn the game log off while VRChat runs ("VRChat must be closed").</summary>
+    public static VrcxProblem GameRunning => new("Settings.GameRunning", "VRChat must be closed to turn off the game log", HttpStatusCode.Conflict);
+}
+
 public static class SearchError
 {
     public static VrcxProblem BadProvider => new("Search.BadProvider", "The avatar database address must be http or https", HttpStatusCode.BadRequest);

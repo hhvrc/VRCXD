@@ -384,13 +384,11 @@
 #1479 pr Adding keyboard shortcut for direct access + Fixes for Linux clipboard reading
 #1496 issue [Feature Request] Show the whole ID for deleted/private favorites
 #1535 issue [Bug] crash on viewing profile
-#1586 issue [Feature Request] toggle for local game log parsing
 #1601 issue [Bug] Performance mainly and some other issues
 #1609 issue [Bug] Can't process bulk world favorite register if world is private
 #1625 pr OpenAI api add Fetch Models
 #1626 issue [Bug] Only able to see friend list
 #1630 issue [Bug]
-#1635 pr Update wlxoverlay entries to wayvr
 #1639 issue [Feature Request] Add back # of mutual friends in Friend Network bubbles
 #1641 issue [Bug] Missing instance user counter in the user page
 #1655 issue [Feature Request] Allow adding users to custom clientside lists

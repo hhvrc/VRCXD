@@ -921,6 +921,9 @@ message AgentSettings {
     bool overlay_menu_button = 10;
     // 0 either hand, 1 left, 2 right.
     uint32 overlay_hand = 11;
+    // The original's gameLogDisabled: the agent does not read the game log, and the server does not
+    // store what it would have sent.
+    bool game_log_disabled = 12;
 }
 
 // What plays in the game's instance (the original's nowPlayingUpdate): the wrist overlay's now

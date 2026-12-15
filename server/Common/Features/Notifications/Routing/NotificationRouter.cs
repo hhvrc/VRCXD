@@ -553,8 +553,9 @@ public sealed class NotificationRouter : IDisposable
                 {
                     Title = message.Title, Body = message.Body, OverlayText = message.Text, ImageUrl = imageUrl,
                     Desktop = decision.Goes(NotificationChannels.Desktop),
-                    // XSOverlay and OVR Toolkit are Windows programs.
-                    Xsoverlay = decision.Goes(NotificationChannels.XsOverlay) && onWindows,
+                    // The XSOverlay switch is "WayVR Notifications" on Linux, as the original's VrTab
+                    // labels it, and the agent sends the same message there. OVR Toolkit is a Windows program.
+                    Xsoverlay = decision.Goes(NotificationChannels.XsOverlay),
                     OvrtoolkitHud = decision.Goes(NotificationChannels.OvrToolkit) && account.Settings.OvrtHudNotifications && onWindows,
                     OvrtoolkitWrist = decision.Goes(NotificationChannels.OvrToolkit) && account.Settings.OvrtWristNotifications && onWindows,
                     SteamvrOverlay = decision.Goes(NotificationChannels.Overlay) && desktop.Can(Capability.Openvr),

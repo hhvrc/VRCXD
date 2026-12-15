@@ -15,7 +15,8 @@ namespace VRCX.Common.Features.Accounts;
 /// which keep a copy.
 /// </summary>
 public sealed class AccountSettingsStore(
-    VrcxContext db, AccountDesktop desktop, AgentSettingsPush agentSettings, DiscordPresenceService discordPresence, PhotonService photon)
+    VrcxContext db, AccountDesktop desktop, AgentSettingsPush agentSettings, DiscordPresenceService discordPresence, PhotonService photon,
+    VRCX.Common.Features.GameLog.CurrentInstanceWriter currentInstance)
 {
     /// <summary>The account's app settings.</summary>
     public async Task<Result<AccountSettings>> GetAsync(string accountId, CancellationToken cancellationToken) =>
@@ -30,6 +31,10 @@ public sealed class AccountSettingsStore(
     {
         var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, cancellationToken);
         if (account is null) return AccountError.AccountNotFound;
+        var pc = await desktop.FindAsync(accountId, cancellationToken);
+        // As the original: the game log is not turned off while VRChat runs.
+        if (body.GameLogDisabled && !account.Settings.GameLogDisabled && pc is { GameRunning: true }) return SettingsError.GameRunning;
+        var gameLogChanged = body.GameLogDisabled != account.Settings.GameLogDisabled;
         account.Settings = body with
         {
             YoutubeApiKey = body.YoutubeApiKey?.Trim() ?? "",
@@ -44,7 +49,9 @@ public sealed class AccountSettingsStore(
             UgcFolderPath = body.UgcFolderPath?.Trim() ?? "",
         };
         await db.SaveChangesAsync(cancellationToken);
-        await agentSettings.SendAsync(await desktop.FindAsync(accountId, cancellationToken), account.Settings, cancellationToken);
+        await agentSettings.SendAsync(pc, account.Settings, cancellationToken);
+        // The game now counts as running or not (CurrentLocations, the status rules).
+        if (gameLogChanged) currentInstance.GameStateChanged(accountId);
         discordPresence.AccountChanged(accountId);
         photon.SettingsChanged(accountId);
         return account.Settings;

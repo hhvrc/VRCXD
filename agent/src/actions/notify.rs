@@ -174,7 +174,8 @@ pub async fn show(n: ShowNotification) -> Answer {
         }
     }
     if n.xsoverlay {
-        // XSOverlay listens only on Windows; nothing listening is not an error for UDP.
+        // On Linux the same message goes to the same port (the original's Linux build does, and
+        // labels the switch "WayVR Notifications"); nothing listening is not an error for UDP.
         if let Err(e) = send_xsoverlay(xsoverlay_message("VRCX", &n.overlay_text, n.timeout, n.opacity, &n.image)).await
         {
             errors.push(format!("XSOverlay: {e}"));

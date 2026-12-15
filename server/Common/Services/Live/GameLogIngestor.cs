@@ -429,6 +429,20 @@ public sealed class GameLogIngestor(
     private async Task<GameLogBatchResult> ApplyAsync(GameLogSession session, IReadOnlyList<LogEntry> entries, Repeats repeats, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        // The original's addGameLogEntry returns before it stores anything when the game log is
+        // turned off. The lines are still acknowledged and the resume point moves on, or the agent
+        // would send them again; rows stored earlier stay, and turning it back on does not replay these.
+        if (session.AccountId is { } playing && (await db.SettingsOfAsync(playing, ct))?.GameLogDisabled == true)
+        {
+            var skipped = session.LastEntryAt;
+            foreach (var entry in entries)
+                if (ResumeTime(entry) is { } resume && (skipped is null || resume > skipped)) skipped = resume;
+            var row = await ClientRowAsync(db, session, ct);
+            row.LastEntryAt = skipped;
+            await db.SaveChangesAsync(ct);
+            session.LastEntryAt = skipped;
+            return new GameLogBatchResult(entries.Count, []);
+        }
         var lookups = await BatchLookups.LoadAsync(db, session, entries, ct);
         var published = new List<ServerEvent>();
         var actions = new List<ClientAction>();

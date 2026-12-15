@@ -75,6 +75,7 @@ public sealed partial class LegacyImporter
             YoutubeApi = ConfigBool("VRCX_youtubeAPI", d.YoutubeApi),
             YoutubeApiKey = Config("VRCX_youtubeAPIKey") ?? d.YoutubeApiKey,
             VrcQuitFix = ConfigBool("VRCX_vrcQuitFix", d.VrcQuitFix),
+            GameLogDisabled = ConfigBool("VRCX_gameLogDisabled", d.GameLogDisabled),
             RelaunchVrchatAfterCrash = ConfigBool("VRCX_relaunchVRChatAfterCrash", d.RelaunchVrchatAfterCrash),
             VrcRegistryAutoBackup = ConfigBool("VRCX_vrcRegistryAutoBackup", d.VrcRegistryAutoBackup),
             VrcRegistryAskRestore = ConfigBool("VRCX_vrcRegistryAskRestore", d.VrcRegistryAskRestore),

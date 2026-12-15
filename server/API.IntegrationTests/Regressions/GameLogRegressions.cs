@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Live;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
@@ -382,5 +383,92 @@ public sealed class GameLogRegressions
 
         await Assert.That(app.Vrchat.Calls).IsNotEmpty();
         await Assert.That(app.Vrchat.Calls.Where(c => !c.StartsWith("GET ", StringComparison.Ordinal) || c.Contains("shortName", StringComparison.Ordinal))).IsEmpty();
+    }
+
+    private static async Task<HttpResponseMessage> SaveGameLogDisabledAsync(VrcxScenario app, bool disabled)
+    {
+        var body = System.Text.Json.Nodes.JsonNode.Parse((await app.GetJsonAsync(app.AccountPath("settings"))).GetRawText())!.AsObject();
+        body["gameLogDisabled"] = disabled;
+        return await app.Api.PutAsJsonAsync(app.AccountPath("settings"), body);
+    }
+
+    // The original's "Disable GameLog": addGameLogEntry returns before it stores or acts on anything.
+    // The lines are still acknowledged, or the agent would send them again for ever.
+    [Test, Issue(1586)]
+    public async Task Issue_1586_a_disabled_game_log_is_acknowledged_but_stores_nothing()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-1586");
+        var at = DateTimeOffset.UtcNow.AddMinutes(-30);
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me").At(at), GameLog.Location(Here, "Club").At(at.AddSeconds(1)), GameLog.PlayerJoined("Early", "usr_early").At(at.AddSeconds(2)));
+        await VrcxScenario.EnsureSuccessAsync(await SaveGameLogDisabledAsync(app, true), "turn the game log off");
+
+        var later = DateTimeOffset.UtcNow;
+        var result = await pc.SendLogAsync(
+            GameLog.PlayerJoined("Late", "usr_late").At(later.AddSeconds(-5)),
+            GameLog.Screenshot("C:/Pictures/a.png").At(later.AddSeconds(-4)),
+            GameLog.Quit().At(later));
+
+        await Assert.That(result.Accepted).IsEqualTo(3);
+        await Assert.That(result.Actions).IsEmpty();
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.InstanceVisits.AnyAsync(v => v.UserId == "usr_late")).IsFalse();
+        // What was stored before stays, and the stay it left open is not ended by the skipped quit.
+        await Assert.That(await db.InstanceVisits.AnyAsync(v => v.UserId == "usr_early" && v.LeftAt == null)).IsTrue();
+        var served = (await app.GetJsonAsync(app.AccountPath("game-log?types=OnPlayerJoined"))).EnumerateArray().Select(r => r.GetProperty("userId").GetString()).ToList();
+        await Assert.That(served).Contains("usr_early");
+        await Assert.That(served).DoesNotContain("usr_late");
+
+        // The resume point moved on, so the agent does not send the skipped lines again.
+        await pc.DisposeAsync();
+        await using var again = await app.ConnectDesktopAsync("pc-1586");
+        await Assert.That(again.Resume!.LastEntryAt.ToDateTimeOffset()).IsGreaterThanOrEqualTo(later.AddSeconds(-1));
+    }
+
+    // Turning it off again stores what is logged from then on and does not replay the skipped lines.
+    [Test, Issue(1586)]
+    public async Task Issue_1586_turning_the_game_log_back_on_stores_new_lines_and_does_not_replay_the_skipped()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-1586-on");
+        var at = DateTimeOffset.UtcNow.AddMinutes(-30);
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me").At(at), GameLog.Location(Here, "Club").At(at.AddSeconds(1)));
+        await VrcxScenario.EnsureSuccessAsync(await SaveGameLogDisabledAsync(app, true), "turn the game log off");
+        await pc.SendLogAsync(GameLog.PlayerJoined("Skipped", "usr_skipped").At(at.AddMinutes(1)));
+        await VrcxScenario.EnsureSuccessAsync(await SaveGameLogDisabledAsync(app, false), "turn the game log on");
+
+        await pc.SendLogAsync(GameLog.PlayerJoined("Stored", "usr_stored").At(at.AddMinutes(2)));
+
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.InstanceVisits.AnyAsync(v => v.UserId == "usr_stored")).IsTrue();
+        await Assert.That(await db.InstanceVisits.AnyAsync(v => v.UserId == "usr_skipped")).IsFalse();
+    }
+
+    // The original's disableGameLogDialog: "VRChat must be closed", and with the log off the game
+    // counts as not running (runUpdateIsGameRunningFlow returns early), until it is turned on again.
+    [Test, Issue(1586)]
+    public async Task Issue_1586_the_game_log_is_not_turned_off_while_vrchat_runs_and_a_disabled_one_sees_no_game()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-1586-run");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+        await pc.GameRunningAsync(true);
+
+        var refused = await SaveGameLogDisabledAsync(app, true);
+        await Assert.That(refused.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Conflict);
+        await Assert.That((await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("type").GetString()).IsEqualTo("Settings.GameRunning");
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("settings"))).GetProperty("gameLogDisabled").GetBoolean()).IsFalse();
+
+        await pc.GameRunningAsync(false);
+        await VrcxScenario.EnsureSuccessAsync(await SaveGameLogDisabledAsync(app, true), "turn the game log off");
+        await pc.GameRunningAsync(true);
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("gameRunning").GetBoolean()).IsFalse();
+
+        // Turning it off again while the game really runs shows it running at once.
+        await VrcxScenario.EnsureSuccessAsync(await SaveGameLogDisabledAsync(app, false), "turn the game log on");
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("gameRunning").GetBoolean()).IsTrue();
     }
 }

@@ -110,6 +110,8 @@ public sealed class LegacyImportTests
 
         // The other account had no row here: created without a session, with the original's settings.
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM accounts WHERE user_id = '{Other}' AND NOT session_valid")).IsEqualTo(1);
+        // Issue 1586: the original's "Disable GameLog" comes over with them.
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM accounts WHERE user_id = '{Other}' AND settings->>'gameLogDisabled' = 'true'")).IsEqualTo(1);
         // Local favorites belonged to the PC: each account has them.
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM local_favorites WHERE target_id = '{Dave}'")).IsEqualTo(2);
         await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM local_favorite_groups WHERE name = 'Besties'")).IsEqualTo(2);
@@ -804,6 +806,7 @@ public sealed class LegacyImportTests
 
             Run("INSERT INTO configs VALUES ('config:lastuserloggedin', @p0)", Me);
             Run("INSERT INTO configs VALUES ('config:vrcx_screenshothelper', 'true')");
+            Run("INSERT INTO configs VALUES ('config:vrcx_gamelogdisabled', 'true')");
             Run("INSERT INTO configs VALUES ('config:vrcx_id', 'legacy-vrcx-id')");
             Run("INSERT INTO configs VALUES ('config:vrcx_localfavoritefriendsgroups', '[\"Besties\"]')");
             Run("INSERT INTO configs VALUES ('config:savedcredentials', '{\"secret\":true}')");

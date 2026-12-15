@@ -234,22 +234,25 @@ public sealed class LiveSocketHandler(
                         desktops.Complete(message.ActionResult);
                         break;
                     case ClientMessage.MessageOneofCase.GameState:
+                        // With the game log turned off the game counts as not running (the original's
+                        // runUpdateIsGameRunningFlow returns before it learns the state).
+                        var running = message.GameState.Running && desktops.Get(session.ClientId)?.GameLogDisabled != true;
                         // Session times first: the desktop event makes pages read them.
                         await ingestLock.WaitAsync(ct);
-                        try { await gameLog.GameStateAsync(session, message.GameState.Running, time.GetUtcNow(), ct, message.GameState.NoVr); }
+                        try { await gameLog.GameStateAsync(session, running, time.GetUtcNow(), ct, message.GameState.NoVr); }
                         finally { ingestLock.Release(); }
                         if (desktopConnection is not null) desktops.SetGameState(session.ClientId, desktopConnection, message.GameState);
                         var wasRunning = session.GameRunning;
                         // runCheckVRChatDebugLoggingFlow, a minute after the agent says how VRChat is and whenever it starts or stops.
-                        if (wasRunning != message.GameState.Running) debugLogging.Schedule(session.ClientId, session.AccountId);
-                        session.GameRunning = message.GameState.Running;
+                        if (wasRunning != running) debugLogging.Schedule(session.ClientId, session.AccountId);
+                        session.GameRunning = running;
                         // The game starting or stopping is something a status rule may ask about, and while it
                         // runs its log says where the account is (CurrentLocations): the Player List reads again.
-                        if (wasRunning != message.GameState.Running) currentInstance.GameStateChanged(session.AccountId);
+                        if (wasRunning != running) currentInstance.GameStateChanged(session.AccountId);
                         if (desktopConnection is not null) discordPresence.Changed(session.ClientId, session.AccountId, session.CurrentInstanceLocation);
                         quietClose?.Cancel();
                         stoppedAt = null;
-                        if (message.GameState.Running) break;
+                        if (running) break;
                         if (wasRunning == true)
                         {
                             var (sweepClient, sweepAccount) = (session.ClientId, session.AccountId);

@@ -192,6 +192,26 @@ public sealed class AgentSettingsPushTests
         await Assert.That(status.GetProperty("hmdAfk").GetBoolean()).IsTrue();
     }
 
+    // The original's "Disable GameLog": the agent stops reading the log, so it is told.
+    [Test]
+    public async Task Turning_the_game_log_off_reaches_the_pc_and_a_reconnect_gets_it_again()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var pc = await app.ConnectDesktopAsync("pc-gamelog-off");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+        var body = System.Text.Json.Nodes.JsonNode.Parse((await app.GetJsonAsync(app.AccountPath("settings"))).GetRawText())!.AsObject();
+        await Assert.That(AgentSettingsPush.For(new AccountSettings()).ApplyAgentSettings.GameLogDisabled).IsFalse();
+
+        body["gameLogDisabled"] = true;
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync(app.AccountPath("settings"), body), "save settings");
+        await Assert.That((await pc.NextAgentSettingsAsync()).GameLogDisabled).IsTrue();
+
+        await pc.DisposeAsync();
+        await using var again = await app.ConnectDesktopAsync("pc-gamelog-off");
+        await Assert.That((await again.NextAgentSettingsAsync()).GameLogDisabled).IsTrue();
+    }
+
     [Test]
     public async Task An_agent_without_the_settings_capability_is_not_sent_them()
     {

@@ -3,7 +3,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { SUBTEXT_MUTED } from '#lib/details.js';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
-	import ActionDialogs, { type Prompting } from '#lib/components/dialogs/action-dialogs.svelte';
+	import ActionDialogs, { type Confirming, type Prompting } from '#lib/components/dialogs/action-dialogs.svelte';
 	import DatabaseCleanup from '#lib/components/settings/database-cleanup.svelte';
 	import LegacyImport from '#lib/components/settings/legacy-import.svelte';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
@@ -27,6 +27,7 @@
 	import { PHOTON_EVENT_TYPES } from '#lib/photon/photon.svelte.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 	import { errorReporting } from '#lib/settings/error-reporting.svelte.js';
+	import { gameLogSwitchAction } from '#lib/settings/game-log-switch.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 
 	// The settings page's Advanced tab: the game's own options, the Photon HUDs, the progress pie,
@@ -80,6 +81,29 @@
 
 	const openOnPc = (folder: Parameters<typeof openFolder>[0]) => openFolder(folder).catch(toastError);
 
+	// The original's disableGameLogDialog. The server refuses it too while VRChat runs on the PC.
+	let confirming = $state<Confirming | undefined>();
+	async function saveGameLogDisabled(disabled: boolean) {
+		await saveSettings({ gameLogDisabled: disabled });
+		const failure = accountSettings.error;
+		if (!failure) return;
+		await accountSettings.load();
+		toast.error(failure);
+	}
+	function toggleGameLog() {
+		switch (gameLogSwitchAction(settings?.gameLogDisabled ?? false, desktop.gameRunning)) {
+			case 'refuse':
+				toast.error(m.message_gamelog_vrchat_must_be_closed());
+				break;
+			case 'confirm':
+				confirming = { title: m.confirm_title(), description: m.confirm_disable_gamelog(), run: () => saveGameLogDisabled(true) };
+				break;
+			case 'save':
+				void saveGameLogDisabled(false);
+				break;
+		}
+	}
+
 	// The original's promptAutoLoginDelaySeconds.
 	let prompting = $state<Prompting | undefined>();
 	function promptAutoLoginDelaySeconds() {
@@ -108,6 +132,7 @@
 			<SettingsSwitch label={m.view_settings_advanced_advanced_auto_cache_management_header()} description={m.view_settings_advanced_advanced_auto_cache_management_description()} checked={settings.autoSweepVrchatCache} onchange={(v) => saveSettings({ autoSweepVrchatCache: v })} />
 			<SettingsSwitch label={m.view_settings_advanced_advanced_self_invite_header()} description={m.view_settings_advanced_advanced_self_invite_description()} checked={settings.selfInviteOverride} onchange={(v) => saveSettings({ selfInviteOverride: v })} />
 			<SettingsSwitch label={m.view_settings_general_logging_resource_load()} checked={settings.logResourceLoad} onchange={(v) => saveSettings({ logResourceLoad: v })} />
+			<SettingsSwitch label={`${m.view_settings_advanced_advanced_cache_debug_disable_gamelog()} ${m.view_settings_advanced_advanced_cache_debug_disable_gamelog_notice()}`} checked={settings.gameLogDisabled} onchange={toggleGameLog} />
 			<SettingsSwitch label={m.view_settings_advanced_advanced_cache_debug_udon_exception_logging()} description="Written to the server's log" checked={settings.udonExceptionLogging} onchange={(v) => saveSettings({ udonExceptionLogging: v })} />
 		</SettingsGroup>
 		<SettingsGroup title={m.view_settings_advanced_photon_header()}>
@@ -194,4 +219,4 @@
 	{/if}
 </div>
 
-<ActionDialogs bind:prompting />
+<ActionDialogs bind:prompting bind:confirming />

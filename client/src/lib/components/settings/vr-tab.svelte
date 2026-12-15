@@ -15,9 +15,11 @@
 	import { VR_CONDITIONS } from '#lib/notifications/noty.js';
 	import { notySettings } from '#lib/notifications/noty.svelte.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
+	import { vrOverlayChoice } from '#lib/settings/vr-overlay-choice.js';
 
 	// The settings page's VR tab: the SteamVR overlay, the VR notifications and the wrist feed.
 	const settings = $derived(accountSettings.settings);
+	const overlayChoice = $derived(vrOverlayChoice(desktop.os));
 	const saveSettings = (patch: Partial<AccountSettings>) => accountSettings.save(patch);
 	let feedFiltersMode = $state<'' | 'noty' | 'wrist' | 'alarm'>('');
 	let notificationPositionOpen = $state(false);
@@ -38,18 +40,18 @@
 </script>
 
 <div class="flex flex-col gap-10 py-2">
-	{#if !agentCan('notifications')}<p class={SUBTEXT_MUTED}>XSOverlay and OVR Toolkit notifications need the VRCXD agent on your PC.</p>{/if}
+	{#if !agentCan('notifications')}<p class={SUBTEXT_MUTED}>{overlayChoice.ovrToolkit ? 'XSOverlay and OVR Toolkit' : 'WayVR'} notifications need the VRCXD agent on your PC.</p>{/if}
 	<SettingsGroup title={m.view_settings_vr_vr_core_header()}>
 		{#if !agentCan('openvr')}<p class={SUBTEXT_MUTED}>The SteamVR overlay needs the VRCXD agent on your PC.</p>{/if}
 		{#if settings}
 			<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_steamvr_overlay()} checked={settings.openVr} onchange={(v) => saveSettings({ openVr: v })} />
 			<SettingsSelect label={m.view_settings_wrist_overlay_steamvr_wrist_overlay_start_overlay_with()} options={START_OVERLAY_WITH} value={settings.openVrAlways ? 'true' : 'false'} disabled={!settings.openVr} onchange={(v) => saveSettings({ openVrAlways: v === 'true' })} />
 		{/if}
-	{#if desktop.os !== 'linux'}
-			<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_xsoverlay_notifications()} checked={notySettings.settings.xsNotifications} onchange={(v) => notySettings.set('xsNotifications', v)} />
+		<SettingsSwitch label={overlayChoice.xsOverlayWayVr ? m.view_settings_notifications_notifications_steamvr_notifications_wayvr_notifications() : m.view_settings_notifications_notifications_steamvr_notifications_xsoverlay_notifications()} checked={notySettings.settings.xsNotifications} onchange={(v) => notySettings.set('xsNotifications', v)} />
+		{#if overlayChoice.ovrToolkit}
 			<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_hud_notifications()} checked={notySettings.settings.ovrtHudNotifications} onchange={(v) => notySettings.set('ovrtHudNotifications', v)} />
 			<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_wrist_notifications()} checked={notySettings.settings.ovrtWristNotifications} onchange={(v) => notySettings.set('ovrtWristNotifications', v)} />
-	{/if}
+		{/if}
 	</SettingsGroup>
 	<SettingsGroup title={m.view_settings_vr_vr_notifications_header()}>
 		<SettingsSelect

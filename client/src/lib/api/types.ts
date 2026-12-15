@@ -374,6 +374,7 @@ export type AccountSettings = {
 	youtubeApi: boolean;
 	youtubeApiKey: string;
 	vrcQuitFix: boolean;
+	gameLogDisabled: boolean;
 	logResourceLoad: boolean;
 	udonExceptionLogging: boolean;
 	autoStateChangeEnabled: boolean;

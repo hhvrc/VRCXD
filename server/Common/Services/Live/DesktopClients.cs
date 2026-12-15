@@ -16,7 +16,8 @@ public sealed record DesktopClient(
     AgentFolders? Folders = null,
     int UtcOffsetMinutes = 0,
     bool HmdAfk = false,
-    string LaunchArguments = "")
+    string LaunchArguments = "",
+    bool GameLogDisabled = false)
 {
     public bool Can(Capability capability) => (Capabilities ?? []).Contains(CapabilityName(capability));
 
@@ -45,6 +46,9 @@ public sealed class DesktopClients(ILiveEventBus bus)
         public bool SteamVrRunning { get; set; }
         public bool HmdAfk { get; set; }
         public string LaunchArguments { get; set; } = "";
+        /// <summary>The account turned its game log off: the game counts as not running here, as the original's runUpdateIsGameRunningFlow does.</summary>
+        public bool GameLogDisabled { get; set; }
+        public bool EffectiveGameRunning => GameRunning && !GameLogDisabled;
     }
 
     private sealed record Pending(string ClientId, TaskCompletionSource<ActionResult?> Answer);
@@ -55,7 +59,7 @@ public sealed class DesktopClients(ILiveEventBus bus)
     public IReadOnlyCollection<string> ConnectedIds => _connections.Keys.ToList();
 
     /// <summary>The connected apps whose PC reports the game running.</summary>
-    public IReadOnlyList<string> GameRunningIds => _connections.Where(c => c.Value.GameRunning).Select(c => c.Key).ToList();
+    public IReadOnlyList<string> GameRunningIds => _connections.Where(c => c.Value.EffectiveGameRunning).Select(c => c.Key).ToList();
 
     public object Attach(ClientHello hello, Func<ClientAction, CancellationToken, Task> send)
     {
@@ -81,12 +85,23 @@ public sealed class DesktopClients(ILiveEventBus bus)
         current.SteamVrRunning = state.SteamvrRunning;
         current.HmdAfk = state.HmdAfk;
         current.LaunchArguments = state.LaunchArguments;
-        bus.Publish(LiveEvents.Desktop(clientId, connected: true, state.Running));
+        bus.Publish(LiveEvents.Desktop(clientId, connected: true, current.EffectiveGameRunning));
+    }
+
+    /// <summary>
+    /// Whether the PC's account turned its game log off. The state the agent reported is kept, so
+    /// turning it back on while VRChat runs shows the game running again without a new report.
+    /// </summary>
+    public void SetGameLogDisabled(string clientId, bool disabled)
+    {
+        if (!_connections.TryGetValue(clientId, out var current) || current.GameLogDisabled == disabled) return;
+        current.GameLogDisabled = disabled;
+        bus.Publish(LiveEvents.Desktop(clientId, connected: true, current.EffectiveGameRunning));
     }
 
     public DesktopClient? Get(string clientId) =>
         _connections.TryGetValue(clientId, out var c)
-            ? new DesktopClient(clientId, c.Name, c.GameRunning, c.SteamVrRunning, c.Capabilities, c.Os, c.Folders, c.UtcOffsetMinutes, c.HmdAfk, c.LaunchArguments)
+            ? new DesktopClient(clientId, c.Name, c.EffectiveGameRunning, c.SteamVrRunning, c.Capabilities, c.Os, c.Folders, c.UtcOffsetMinutes, c.HmdAfk, c.LaunchArguments, c.GameLogDisabled)
             : null;
 
     public void Complete(ActionResult result)

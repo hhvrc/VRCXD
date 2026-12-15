@@ -83,6 +83,11 @@ public sealed record AccountSettings
     public string YoutubeApiKey { get; init; } = "";
     /// <summary>Kill VRChat after the game logs that it is quitting (it often hangs on exit).</summary>
     public bool VrcQuitFix { get; init; } = true;
+    /// <summary>
+    /// The original's gameLogDisabled ("Disable GameLog (will likely break things)"): the game's log is
+    /// acknowledged but not stored, and the game counts as not running. Cannot be turned on while VRChat runs.
+    /// </summary>
+    public bool GameLogDisabled { get; init; }
     /// <summary>Store Udon string/image loads from the game log.</summary>
     public bool LogResourceLoad { get; init; }
     /// <summary>Write the game log's Udon exceptions to the server log (the original's console).</summary>
