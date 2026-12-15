@@ -162,6 +162,16 @@ describe('upstream #1096 favorite friends under their favorite group', () => {
 	});
 });
 
+// Users wanted the favorites in the friends list grouped by their favorite group, not one global Favorites.
+describe('upstream #763 favorite friends are grouped by their favorite group in the sidebar', () => {
+	beforeEach(sidebarDefaults);
+
+	test('each favorite group, VRChat\'s and local, is its own block; a friend in none is under Online', () => {
+		const rows = panel({ friends: [named('ann'), named('bea'), named('cat')], groups: GROUPS });
+		expect(rows).toEqual(['FAVORITES 2', 'Besties 1', 'Friend_ann', 'Work 1', 'Friend_bea', 'ONLINE 1', 'Friend_cat']);
+	});
+});
+
 // A group picked to be left out still took part: friends sat in the wrong section or were gone.
 describe('upstream #1101 only the favorite groups picked sort friends to the top', () => {
 	beforeEach(sidebarDefaults);

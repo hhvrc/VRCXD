@@ -18,6 +18,7 @@
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
+	import { sortRooms } from '#lib/instances/room-order.js';
 	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import Eye from '@lucide/svelte/icons/eye';
 	import Flag from '@lucide/svelte/icons/flag';
@@ -162,13 +163,6 @@
 		if (location && !listed.has(location)) byLocation.set(location, { ...(byLocation.get(location) ?? { location, occupants: 0, friends: [] }), shortName });
 		// The original's room order: the instance this was opened from, then the game's own instance, then
 		// by friends there (by players when neither has friends), and the instance id to keep it stable (upstream PR 1419).
-		const opened = (room: Room) => (room.location === location ? 2 : room.location === sidebarData.currentLocation ? 1 : 0);
-		const compareRooms = (a: Room, b: Room) => {
-			if (opened(a) !== opened(b)) return opened(b) - opened(a);
-			if (a.friends.length === 0 && b.friends.length === 0 && a.occupants !== b.occupants) return b.occupants - a.occupants;
-			if (a.friends.length !== b.friends.length) return b.friends.length - a.friends.length;
-			return a.location.localeCompare(b.location);
-		};
 		// The original's isRoomVisible: age-gated and closed instances follow their Display settings.
 		const visible = (room: Room) => {
 			if (!appearance.isAgeGatedInstancesVisible.value && room.location.includes('~ageGate')) return false;
@@ -176,7 +170,7 @@
 			return true;
 		};
 		for (const room of byLocation.values()) room.friends = sortInstanceUsers(room.friends);
-		return [...byLocation.values()].filter(visible).sort(compareRooms);
+		return sortRooms([...byLocation.values()].filter(visible), location, sidebarData.currentLocation);
 	});
 
 	const hasDate = (value: string | undefined) => !!value && value !== 'none';

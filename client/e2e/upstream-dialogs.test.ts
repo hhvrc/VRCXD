@@ -235,8 +235,12 @@ test('upstream #204 a config.json that is not valid JSON is said to be so', asyn
 		const put = await fetch(`${CONTROL_URL}/desktop/config`, { method: 'PUT', body: '{ "cache_size": 30 "fov": 60 }' });
 		expect(put.status).toBe(204);
 		await page.goto('/tools');
-		await page.getByRole('main').getByText('VRChat config.json', { exact: false }).first().click();
-		await expect(page.getByText('Invalid JSON in config.json')).toBeVisible();
+		// The page learns of the PC a moment after the control call; until then the click only says
+		// the tool needs the agent, so it is repeated.
+		await expect(async () => {
+			await page.getByRole('main').getByText('VRChat config.json', { exact: false }).first().click();
+			await expect(page.getByText('Invalid JSON in config.json')).toBeVisible({ timeout: 1500 });
+		}).toPass({ timeout: 15000 });
 	} finally {
 		await control('/desktop/disconnect');
 	}

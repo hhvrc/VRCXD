@@ -22,7 +22,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { Friend } from '#lib/api/types.js';
 	import { sortInstanceUsers } from '#lib/settings/appearance.svelte.js';
-	import { sortGroupRooms } from '#lib/groups/group-rooms.js';
+	import { groupRoomsFor } from '#lib/groups/group-rooms.js';
 	import { groupEventEdit, splitCalendar, type Group, type GroupEvent, type GroupPost } from '#lib/groups/group-dialog.svelte.js';
 
 	// The original's GroupDialogInfoTab: the group's instances, description, announcement, events and rules.
@@ -62,13 +62,7 @@
 	// The original's applyGroupDialogInstances: besides the rooms VRChat lists, any of this group's
 	// instances a friend is in, and the account's own, which lists the account too.
 	const ownLocation = $derived(sidebarData.me?.location ?? '');
-	const shownRooms = $derived.by(() => {
-		const tag = `~group(${groupId})`;
-		const listed = new Set(rooms.map((r) => r.location));
-		const extra = [...friends.map((f) => f.location), ownLocation].filter((l): l is string => !!l && l.includes(tag) && !listed.has(l));
-		const all = [...rooms, ...[...new Set(extra)].map((location) => ({ location }) as Room)];
-		return sortGroupRooms(all, friends.map((f) => f.location), ownLocation);
-	});
+	const shownRooms = $derived(groupRoomsFor(groupId, rooms, friends.map((f) => f.location), ownLocation));
 </script>
 
 {#snippet eventCards(list: GroupEvent[], height: string)}

@@ -29,6 +29,7 @@
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { NONE, TAB_CONTENT, TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER, PANEL, PROFILE_SECTION, TITLE_BUTTON } from '#lib/details.js';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
+	import { badgeTitle, profileBadges } from '#lib/people/user-badges.js';
 	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import Check from '@lucide/svelte/icons/check';
 	import Hand from '@lucide/svelte/icons/hand';
@@ -139,7 +140,7 @@
 	const tabs = new UserTabs({ userId: () => userId, activeTab: () => activeTab, friendNumbers: () => friendNumbers, actions });
 	const isSelf = $derived(userId === vrchatAuth.ownerUserId);
 	// The original shows the public profile's badges: the live one once loaded, the stored copy until then.
-	const badges = $derived(userDialog.profileOf(userId)?.badges ?? user?.badges ?? []);
+	const badges = $derived(profileBadges(userDialog.profileOf(userId)?.badges, user?.badges));
 
 	async function showAvatarAuthor() {
 		const image = user?.currentAvatarImageUrl || user?.currentAvatarThumbnailImageUrl;
@@ -644,7 +645,7 @@
 						<div class="flex flex-wrap gap-1.5">
 							{#each badges as badge (badge.badgeId)}
 								<Popover.Root>
-									<Popover.Trigger title={badge.hidden ? `${badge.badgeName} (Hidden)` : badge.badgeName}>
+									<Popover.Trigger title={badgeTitle(badge)}>
 										<img src={imageSrc(badge.badgeImageUrl)} alt={badge.badgeName} loading="lazy" class={['size-7.5 cursor-pointer rounded-sm object-cover hover:grayscale-0', badge.hidden && 'grayscale']} />
 									</Popover.Trigger>
 									<Popover.Content side="right" class="w-75 text-sm">

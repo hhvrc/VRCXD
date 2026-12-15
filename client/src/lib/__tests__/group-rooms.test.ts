@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { sortGroupRooms } from '#lib/groups/group-rooms.js';
+import { groupRoomsFor, sortGroupRooms } from '#lib/groups/group-rooms.js';
 
 const rooms = [
 	{ location: 'wrld_c', memberCount: 9 },
@@ -22,5 +22,23 @@ describe('upstream #1419 sortGroupRooms', () => {
 		const given = [...rooms];
 		expect(order('')[0]).toBe('wrld_friends');
 		expect(rooms).toEqual(given);
+	});
+});
+
+// The group popup had no list of the group's instances.
+describe('upstream #569 the instances tab of a group', () => {
+	const group = 'grp_1';
+	const mine = `wrld_x:1~group(${group})`;
+	const friendsRoom = `wrld_y:2~group(${group})`;
+
+	test('adds the group instances a friend or you are in that VRChat did not list, and no other group\'s', () => {
+		const listed = [{ location: `wrld_z:3~group(${group})`, memberCount: 5 }];
+		const shown = groupRoomsFor(group, listed, [friendsRoom, 'wrld_q:1~group(grp_2)', 'private'], mine).map((r) => r.location);
+		expect(shown).toEqual([mine, friendsRoom, listed[0].location]);
+	});
+
+	test('an instance VRChat listed is not added twice', () => {
+		const listed = [{ location: friendsRoom, memberCount: 1 }];
+		expect(groupRoomsFor(group, listed, [friendsRoom, friendsRoom], '')).toHaveLength(1);
 	});
 });

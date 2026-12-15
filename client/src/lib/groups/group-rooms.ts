@@ -17,3 +17,15 @@ export function sortGroupRooms<T extends GroupRoom>(rooms: readonly T[], friendL
 			a.location.localeCompare(b.location)
 	);
 }
+
+/**
+ * The rooms of a group's Instances tab (upstream issue 569), as the original's applyGroupDialogInstances
+ * builds them: besides the rooms VRChat lists, any of this group's instances a friend is in and the
+ * account's own, in the order `sortGroupRooms` gives.
+ */
+export function groupRoomsFor<T extends GroupRoom>(groupId: string, listed: readonly T[], friendLocations: readonly (string | null | undefined)[], ownLocation: string): T[] {
+	const tag = `~group(${groupId})`;
+	const known = new Set(listed.map((room) => room.location));
+	const extra = [...friendLocations, ownLocation].filter((location): location is string => !!location && location.includes(tag) && !known.has(location));
+	return sortGroupRooms([...listed, ...[...new Set(extra)].map((location) => ({ location }) as T)], friendLocations, ownLocation);
+}

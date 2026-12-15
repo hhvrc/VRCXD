@@ -44,3 +44,39 @@ describe('upstream #564 the repository link in the settings opens the repository
 		expect(tab).not.toContain('pvrcx-team');
 	});
 });
+
+// Users asked for the badges on a profile.
+describe('upstream #1003 a profile shows its badges', () => {
+	const badge = (badgeId: string, extra = {}) => ({ badgeId, badgeName: `Name ${badgeId}`, badgeDescription: '', badgeImageUrl: '', showcased: true, ...extra });
+
+	test('the public profile lists them in VRChat order, hidden ones too, and a hidden one is named so', async () => {
+		const { profileBadges, badgeTitle } = await import('../people/user-badges.js');
+		const shown = profileBadges([badge('b2'), badge('b1', { hidden: true })] as never, [badge('old')] as never);
+		expect(shown.map((b) => b.badgeId)).toEqual(['b2', 'b1']);
+		expect(badgeTitle(shown[0])).toBe('Name b2');
+		expect(badgeTitle(shown[1])).toBe('Name b1 (Hidden)');
+	});
+
+	test('until the profile has loaded the stored copy is shown, and a user without any shows none', async () => {
+		const { profileBadges } = await import('../people/user-badges.js');
+		expect(profileBadges(undefined, [badge('old')] as never).map((b) => b.badgeId)).toEqual(['old']);
+		expect(profileBadges(undefined, undefined)).toEqual([]);
+	});
+
+	test('the user dialog draws them greyed when hidden and lets only the owner change them', () => {
+		const component = source('../components/details/user-details.svelte');
+		expect(component).toMatch(/profileBadges\(userDialog\.profileOf\(userId\)\?\.badges, user\?\.badges\)/);
+		expect(component).toMatch(/badge\.hidden && 'grayscale'/);
+		expect(component).toMatch(/\{#if isSelf\}[^]*?dialog_user_badges_hidden[^]*?dialog_user_badges_showcased/);
+	});
+});
+
+// Right-clicking a user or a world had no menu.
+describe('upstream #716 right-click opens the context menu of users and worlds', () => {
+	test('your own row in the friends sidebar and a world location each have a context menu', () => {
+		const friends = source('../components/sidebar/friends-panel.svelte');
+		expect(friends).toMatch(/<ContextMenu\.Trigger>[^]*?<ContextMenu\.Content>[^]*?dialog_user_actions_edit_status/);
+		const location = source('../components/instance/location-menu.svelte');
+		expect(location).toMatch(/<ContextMenu\.Root>[^]*?createAndSelfInvite/);
+	});
+});

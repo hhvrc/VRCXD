@@ -34,6 +34,8 @@
 	import { userHref } from '#lib/api/links.js';
 	import { formatDateFilter, timeToText } from '#lib/helpers/format.js';
 	import { buildGameLogSessions, isGroup, searchSessions, type GameLogRow, type SessionMember, type SessionEvent, type SessionSegment } from '#lib/activity/game-log-sessions.js';
+	import { dropSessionRows, mergeNewestSessions, removedKeys, type SessionsPage } from '#lib/activity/sessions-merge.js';
+	import { gameLogTopic } from '#lib/live/topics/game-log.svelte.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { horizontalScroll } from '#lib/helpers/horizontal-scroll.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
@@ -41,8 +43,6 @@
 
 	// The original's GameLogSessions: stays with what happened in them, loading more on scroll.
 	let { leading, onpreviousinstances }: { leading: Snippet; onpreviousinstances: (location: string) => void } = $props();
-
-	type SessionsPage = { locations: GameLogRow[]; events: GameLogRow[]; hasMore: boolean };
 
 	const FILTER_TYPES = [
 		{ value: 'OnPlayerJoined', get label() { return m.view_game_log_filters_OnPlayerJoined(); } },
@@ -138,13 +138,9 @@
 		try {
 			const page = await fetchPage(FIRST_BATCH, null);
 			if (mine !== generation) return;
-			const byKey = <T extends { key: string }>(fresh: T[], old: T[]) => {
-				const keys = new Set(fresh.map((row) => row.key));
-				return [...fresh, ...old.filter((row) => !keys.has(row.key))];
-			};
-			const newestFirst = (a: GameLogRow, b: GameLogRow) => b.createdAt.localeCompare(a.createdAt) || (b.id ?? 0) - (a.id ?? 0);
-			rawLocations = byKey(page.locations, rawLocations).sort(newestFirst);
-			rawEvents = byKey(page.events, rawEvents);
+			const merged = mergeNewestSessions({ locations: rawLocations, events: rawEvents }, page);
+			rawLocations = merged.locations;
+			rawEvents = merged.events;
 			if (cursor === null && page.locations.length > 0) {
 				cursor = page.locations[page.locations.length - 1].id;
 				hasMore = page.hasMore;
@@ -252,6 +248,28 @@
 		return watchLive((event) => gameLogEventMatters(event, vrchatAuth.ownerUserId), () => {
 			if (!search.trim() && !hasDateFilter) void refreshNewest();
 		}, 1000);
+	});
+
+	// A row deleted while the view is open (from another tab, or a tool) leaves the game log topic's
+	// rows; the loaded pages drop it too, as the original removes a deleted entry from its list.
+	$effect(() => {
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
+		const topic = gameLogTopic(account);
+		let previous: GameLogRow[] | undefined;
+		const stop = topic.listen((value) => {
+			const gone = previous && value ? removedKeys(previous, value) : [];
+			previous = value;
+			if (gone.length > 0) {
+				const left = dropSessionRows({ locations: rawLocations, events: rawEvents }, gone);
+				rawLocations = left.locations;
+				rawEvents = left.events;
+			}
+		});
+		return () => {
+			stop();
+			topic.release();
+		};
 	});
 </script>
 
