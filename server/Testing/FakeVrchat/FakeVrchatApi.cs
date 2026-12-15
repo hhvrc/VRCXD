@@ -10,7 +10,7 @@ using VRCX.Vrchat;
 namespace VRCX.Testing.FakeVrchat;
 
 /// <summary>One request the server sent to the fake VRChat.</summary>
-public sealed record RecordedRequest(string Method, string Path, string Query, string? Body)
+public sealed record RecordedRequest(string Method, string Path, string Query, string? Body, IReadOnlyDictionary<string, string>? Headers = null)
 {
     /// <summary>"METHOD path?query", the form the older tests compare against.</summary>
     public string Call => $"{Method} {Path}{Query}";
@@ -516,7 +516,7 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
         FakeHold? hold;
         lock (_gate)
         {
-            _requests.Add(new RecordedRequest(method, path, query, body));
+            _requests.Add(new RecordedRequest(method, path, query, body, request.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase)));
             hold = _holds.FirstOrDefault(h => h.Matches(method, path, query));
             for (var i = _routes.Count - 1; i >= 0; i--)
             {

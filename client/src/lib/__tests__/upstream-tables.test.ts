@@ -17,7 +17,7 @@ vi.mock('#lib/live/topics/current-instance.svelte.js', () => ({
 			world: { id: 'wrld_a', name: 'Great Pug', description: '', tags: [], platforms: [], releaseStatus: 'public' },
 			players: [
 				{ userId: 'usr_v', displayName: 'Vera', joinedAt: '2026-01-01T00:00:00Z', platform: 'android', trustLevel: 'Visitor', tags: [], bioLinks: [], ageVerified: true },
-				{ userId: 'usr_t', displayName: 'Tess', joinedAt: '2026-01-01T00:05:00Z', platform: 'android', trustLevel: 'Trusted User', tags: ['system_trust_veteran'], bioLinks: [] }
+				{ userId: 'usr_t', displayName: 'Tess', joinedAt: '2026-01-01T00:05:00Z', platform: 'android', trustLevel: 'Trusted User', tags: ['system_trust_veteran'], bioLinks: [], note: 'Verified adult' }
 			]
 		};
 		follow() {
@@ -174,5 +174,24 @@ describe('the Player List', () => {
 		expect(platform).toBeGreaterThan(0);
 		expect([...body.matchAll(/<col(?: style="([^"]*)")?\s*\/?>/g)][platform][1]).toBe('width: 90px');
 		expect(headers[platform]).toContain('cursor-col-resize');
+	});
+
+	// Players could not be lined up with the game's own list, which is in name order.
+	test('upstream #566 sorts by name, either way', () => {
+		writeTableState('playerList', { sorting: [{ id: 'displayName', desc: false }] });
+		const ascending = shown(html(PlayerList, {}), ['Vera', 'Tess']);
+		writeTableState('playerList', { sorting: [{ id: 'displayName', desc: true }] });
+		const descending = shown(html(PlayerList, {}), ['Vera', 'Tess']);
+		expect(ascending).toEqual(['Tess', 'Vera']);
+		expect(descending).toEqual(['Vera', 'Tess']);
+	});
+
+	// Moderators who keep ages in their notes could not see the notes beside the players.
+	test('upstream #670 has a Note column with the note of a player that has one', () => {
+		const body = html(PlayerList, {});
+		const rows = [...body.matchAll(/<tr [^]*?<\/tr>/g)].map((match) => match[0]);
+		expect(body).toMatch(/<th [^]*?>(?:<!--[^>]*-->)*Note/);
+		expect(rows.find((r) => r.includes('>Tess<'))).toContain('Verified adult');
+		expect(rows.find((r) => r.includes('>Vera<'))).not.toContain('Verified adult');
 	});
 });

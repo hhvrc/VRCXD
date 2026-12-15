@@ -126,7 +126,7 @@ describe('instanceActionBar', () => {
 		desktop.gameRunning = false;
 	});
 
-	test('Launch shows with Invite Yourself where you can invite yourself', () => {
+	test('upstream #615 Launch shows with Invite Yourself where you can invite yourself', () => {
 		expect(instanceActionBar('wrld_123:instance', me, new Set())).toEqual({ visible: true, opensInGame: false, opening: false });
 		expect(instanceActionBar('wrld_123:instance~friends(usr_owner)', me, new Set(['usr_owner'])).visible).toBe(true);
 	});

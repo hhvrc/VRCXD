@@ -99,3 +99,29 @@ describe('upstream #882 #937 sidebar sort', () => {
 		expect(friends.sort(compare).map((f) => f.displayName)).toEqual(['New', 'Old']);
 	});
 });
+
+describe('upstream #617 #618 sidebar sort combinations', () => {
+	// Users saw Sort by Status do nothing for friends in open instances once Sort Private to Bottom was on.
+	test('upstream #617 private to bottom and by status together still sort the open instances by status', () => {
+		const compare = friendComparator(['Sort Private to Bottom', 'Sort by Status']);
+		const friends = [
+			friend({ displayName: 'Hidden', location: 'private', status: 'join me' }),
+			friend({ displayName: 'Busy', location: 'wrld_1:1', status: 'busy' }),
+			friend({ displayName: 'Ask', location: 'wrld_1:2', status: 'ask me' }),
+			friend({ displayName: 'Join', location: 'wrld_1:3', status: 'join me' })
+		];
+		expect(friends.sort(compare).map((f) => f.displayName)).toEqual(['Join', 'Ask', 'Busy', 'Hidden']);
+	});
+
+	// Users asked to have friends in the same instance together in the side panel.
+	test('upstream #618 Sort by Location puts friends of one instance together, then by name', () => {
+		const compare = friendComparator(['Sort by Location']);
+		const friends = [
+			friend({ displayName: 'Zed', location: 'wrld_1:1' }),
+			friend({ displayName: 'Mia', location: 'wrld_1:2' }),
+			friend({ displayName: 'Amy', location: 'wrld_1:1' }),
+			friend({ displayName: 'Bob', location: 'wrld_1:2' })
+		];
+		expect(friends.sort(compare).map((f) => f.displayName)).toEqual(['Amy', 'Zed', 'Bob', 'Mia']);
+	});
+});

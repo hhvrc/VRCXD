@@ -45,6 +45,22 @@ public sealed class InstanceTests
         app.Vrchat.AssertCalled("POST", "invite/myself/to/wrld_self:123");
     }
 
+    // Inviting yourself stopped working when VRChat closed instances/{id}/invite; invite/myself/to is the way now.
+    [Test, Regressions.Issue(414), Regressions.Issue(573)]
+    public async Task Issue_414_a_self_invite_uses_the_invite_myself_endpoint_and_not_the_instance_invite()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json($"invite/myself/to/{Location}", """{"id":"not_self"}""");
+        using var client = await LoginAsync(app);
+
+        var response = await client.PostAsJsonAsync($"/1/accounts/{Account}/instances/self-invite", new { location = Location });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        app.Vrchat.AssertCalled("POST", $"invite/myself/to/{Location}");
+        app.Vrchat.AssertNotCalled("POST", $"instances/{Location}/invite");
+        await Assert.That(app.Vrchat.Calls.Count(c => c.Contains("/invite", StringComparison.Ordinal) && !c.Contains("invite/myself", StringComparison.Ordinal))).IsEqualTo(0);
+    }
+
     [Test]
     public async Task An_account_instance_is_owned_by_the_account_and_sends_no_group_fields()
     {
