@@ -571,6 +571,39 @@ mod tests {
         assert_eq!(steam_app_dir(&steam, "1"), None);
     }
 
+    // VRChat was not found when Steam still listed a library it was no longer in.
+    #[test]
+    fn upstream_1240_a_stale_steam_library_entry_is_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let steam = dir.path().join("Steam");
+        // As Steam lists them: a drive that is gone, a library that kept VRChat's manifest but not
+        // its folder, and the one that has the game.
+        let libraries = ["gone", "left", "games"].map(|name| dir.path().join(name));
+        let entries: String = libraries
+            .iter()
+            .enumerate()
+            .map(|(i, library)| {
+                let escaped = library.display().to_string().replace('\\', "\\\\");
+                format!("\t\"{i}\"\n\t{{\n\t\t\"path\"\t\t\"{escaped}\"\n\t}}\n")
+            })
+            .collect();
+        std::fs::create_dir_all(steam.join("config")).unwrap();
+        let vdf = format!("\"libraryfolders\"\n{{\n{entries}}}\n");
+        std::fs::write(steam.join("config").join("libraryfolders.vdf"), vdf).unwrap();
+        for library in &libraries[1..] {
+            std::fs::create_dir_all(library.join("steamapps")).unwrap();
+            std::fs::write(
+                library.join("steamapps").join("appmanifest_438100.acf"),
+                "\"AppState\"\n{\n\t\"appid\"\t\t\"438100\"\n\t\"installdir\"\t\t\"VRChat\"\n}\n",
+            )
+            .unwrap();
+        }
+        let game = libraries[2].join("steamapps").join("common").join("VRChat");
+        std::fs::create_dir_all(&game).unwrap();
+
+        assert_eq!(steam_app_dir(&steam, "438100"), Some(game));
+    }
+
     #[test]
     fn desktop_files_give_their_command_without_field_codes() {
         let text = "[Desktop Action x]\nExec=nope\n[Desktop Entry]\nName=OBS\nExec=obs --minimize-to-tray %U 100%%\n";
@@ -613,6 +646,110 @@ mod tests {
         assert_eq!(tree(&table, (7, 500)), vec![9, 7]);
     }
 
+    // An app started through a script or a launcher of its own stayed open when VRChat closed: what
+    // the shortcut ran had ended, and what that had started was not followed.
+    #[test]
+    fn upstream_577_578_what_a_started_app_started_is_what_close_on_exit_ends() {
+        let mut started = Started(HashMap::from([("app.lnk".to_owned(), HashMap::from([(700, 10)]))]));
+        // The shortcut's process (700) started the app and ended before the first look; the app has
+        // a helper of its own, and process 900 is somebody else's.
+        started.update(&[entry(701, 700, 11), entry(702, 701, 12), entry(900, 1, 13)]);
+        assert_eq!(started.0["app.lnk"], HashMap::from([(701, 11), (702, 12)]));
+
+        // The app ends too, and the helper it left starts another.
+        let later = [entry(702, 701, 12), entry(703, 702, 14), entry(900, 1, 13)];
+        started.update(&later);
+        assert_eq!(started.0["app.lnk"], HashMap::from([(702, 12), (703, 14)]));
+
+        let mut ended: Vec<u32> =
+            started.0.values().flatten().flat_map(|(&pid, &at)| tree(&later, (pid, at))).collect();
+        ended.sort_unstable();
+        ended.dedup();
+        assert_eq!(ended, [702, 703]);
+    }
+
+    fn open_handles() -> usize {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+            let mut count = 0;
+            // SAFETY: the pseudo handle of this process; the count is the call's to fill.
+            assert_ne!(unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) }, 0);
+            count as usize
+        }
+        #[cfg(not(windows))]
+        std::fs::read_dir("/proc/self/fd").unwrap().count()
+    }
+
+    // The app's handle count grew for as long as it ran: each look at whether a process had ended
+    // left one open.
+    #[test]
+    fn upstream_603_watching_processes_leaks_no_handles() {
+        let me = std::process::id();
+        let before = open_handles();
+        for _ in 0..1000 {
+            assert!(!crate::platform::wait_for_exit(me, Duration::ZERO));
+            assert!(crate::platform::process_arguments(me).is_some());
+        }
+        for _ in 0..10 {
+            assert!(!proc::table().is_empty());
+        }
+        // The other tests of this process open some of their own meanwhile, far fewer than the
+        // thousands a leak would leave.
+        let after = open_handles();
+        assert!(after < before + 700, "{before} handles before, {after} after");
+    }
+
+    // The launcher is something to turn on, and an app left open when VRChat closed is not started a
+    // second time when VRChat comes back.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn upstream_544_the_launcher_is_off_until_enabled_and_starts_a_running_app_once() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test =
+            concat!(module_path!(), "::upstream_544_the_launcher_is_off_until_enabled_and_starts_a_running_app_once");
+        if !in_child(test, &[("XDG_STATE_HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let state = std::path::PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap());
+        let (root, _, _) = folders();
+        assert!(root.starts_with(&state));
+        // Each start writes its process id, which the sleep then keeps.
+        let starts = state.join("starts");
+        let exec = format!("[Desktop Entry]\nExec=sh -c \"echo $$ >> {}; exec sleep 30\"\n", starts.display());
+        std::fs::write(root.join("app.desktop"), exec).unwrap();
+        let pids = || -> Vec<u32> {
+            std::fs::read_to_string(&starts).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect()
+        };
+
+        let (game, status) = watch::channel(GameStatus::default());
+        tokio::spawn(run(status));
+        // Past the launcher's first look, which takes a running VRChat as started before the agent.
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        let vrchat = async |running: bool| {
+            game.send_replace(GameStatus { running, ..GameStatus::default() });
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        };
+        vrchat(true).await;
+        let while_off = pids();
+        vrchat(false).await;
+
+        Settings { app_launcher_enabled: true, ..Settings::default() }.apply().unwrap();
+        vrchat(true).await;
+        let first = pids();
+        vrchat(false).await;
+        vrchat(true).await;
+        let again = pids();
+        for &pid in &again {
+            let _ = crate::platform::terminate(pid);
+        }
+
+        assert!(while_off.is_empty(), "{while_off:?}");
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(again, first);
+    }
+
     // A Microsoft Store (APPX) app in the startup folder, such as VRCFaceTracking, stayed open when
     // VRChat closed. Windows activates such an app itself, so it is no child of what the launcher ran.
     #[test]
@@ -645,13 +782,15 @@ mod tests {
         assert_eq!(steam, vec!["42".to_string()]);
     }
 
-    // Users wanted apps that belong to VR, such as face tracking, left alone in desktop mode.
+    // Users wanted their helper apps started along with VRChat, and those that belong to VR, such as
+    // face tracking, left alone in desktop mode.
     #[cfg(target_os = "linux")]
     #[test]
-    fn upstream_1440_1383_vr_and_desktop_games_start_their_own_folders_apps() {
+    fn upstream_541_1440_1383_vr_and_desktop_games_start_their_own_folders_apps() {
         use crate::platform::tests::in_child;
         let dir = tempfile::tempdir().unwrap();
-        let test = concat!(module_path!(), "::upstream_1440_1383_vr_and_desktop_games_start_their_own_folders_apps");
+        let test =
+            concat!(module_path!(), "::upstream_541_1440_1383_vr_and_desktop_games_start_their_own_folders_apps");
         // The startup folder is under the agent's data folder, which the environment names.
         if !in_child(test, &[("XDG_STATE_HOME", dir.path().as_os_str())]) {
             return;

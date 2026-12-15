@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using VRCX.API.Services;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
+using VRCX.Testing.Desktop;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -77,6 +78,33 @@ public sealed class BackgroundRefreshTests
             // Each try lands a minute after it is due, so the next tick is a minute before the next.
             await TickAsync(TimeSpan.FromMinutes(3), n);
         }
+    }
+
+    // An instance of a group that had since been closed down raised an error wherever its group was
+    // looked up, over and over.
+    [Test, Regressions.Issue(1354)]
+    public async Task Issue_1354_an_instance_of_a_group_that_is_gone_raises_no_error_and_is_not_asked_about_again()
+    {
+        const string location = "wrld_club:5~group(grp_gone)~groupAccessType(public)~region(eu)";
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.World("wrld_club", "Club");
+        app.Vrchat.Fail("GET", "groups/grp_gone", System.Net.HttpStatusCode.Forbidden, "You don't have access to that group");
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-1354");
+        await pc.SendLogAsync(GameLog.Location(location, "Club"));
+        app.Vrchat.ClearRequests();
+
+        await app.Jobs.StubRefreshAsync();
+        app.Time.Advance(TimeSpan.FromMinutes(5));
+        await app.Jobs.StubRefreshAsync();
+
+        await Assert.That(app.Vrchat.CountOf("GET", "groups/grp_gone")).IsEqualTo(1);
+        var history = await app.GetJsonAsync(app.AccountPath("previous-instances?worldId=wrld_club"));
+        await Assert.That(history.EnumerateArray().Single().GetProperty("location").GetString()).IsEqualTo(location);
+        var log = await app.GetJsonAsync(app.AccountPath("game-log?types=Location"));
+        await Assert.That(log.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", "groups/grp_gone")).IsEqualTo(1);
+        await Assert.That(app.Logs.Errors).IsEmpty();
     }
 
     [Test]

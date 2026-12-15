@@ -45,4 +45,23 @@ public sealed class ModerationReportTests
         var second = JsonNode.Parse(app.Vrchat.Bodies["POST moderationReports"])!;
         await Assert.That(second["description"]).IsNull();
     }
+
+    // There was no way to see the reports one had sent once VRChat removed its own menu for it.
+    [Test, Regressions.Issue(1270)]
+    public async Task Issue_1270_the_accounts_own_reports_are_listed_a_page_at_a_time_and_by_type()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.On("GET", "moderationReports", _ => VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(JsonNode.Parse(
+            """{"results":[{"id":"rpt_1","type":"world","contentId":"wrld_bad","contentName":"Bad","category":"behavior","reason":"spam","description":"links","created":"2026-11-01T10:00:00.000Z"}],"hasNext":true}""")!));
+        await app.LoginAsync();
+
+        var page = await app.GetJsonAsync(app.AccountPath("moderation-reports?type=world&n=25&offset=50"));
+
+        await Assert.That(page.GetProperty("hasNext").GetBoolean()).IsTrue();
+        var report = page.GetProperty("results").EnumerateArray().Single();
+        await Assert.That((report.GetProperty("contentName").GetString(), report.GetProperty("reason").GetString())).IsEqualTo(("Bad", "spam"));
+        var query = app.Vrchat.RequestsTo("GET", "moderationReports").Single().Query;
+        foreach (var part in new[] { $"reportingUserId={app.AccountId}", "n=25", "offset=50", "type=world" })
+            await Assert.That(query).Contains(part);
+    }
 }

@@ -52,7 +52,7 @@ test.beforeEach(async ({ page }) => {
 	);
 });
 
-test('the picked folder is walked by file and by folder, in detail and in the grid', async ({ page }) => {
+test('upstream #529 #536 the picked folder is walked by file and by folder, in detail and in the grid', async ({ page }) => {
 	const main = page.getByRole('main');
 	await main.getByRole('button', { name: 'Photos Folder' }).click();
 	await expect(page.getByText('5 pictures in VRChat')).toBeVisible();
@@ -107,4 +107,38 @@ test('the folder is remembered, and the newest photo opens on the next visit', a
 	await page.reload();
 	await expect(main.getByRole('button', { name: 'VRChat', exact: true })).toBeVisible();
 	await expect(main.getByText(base(PHOTOS[3]), { exact: true })).toBeVisible();
+});
+
+// Looking at a picture's metadata meant browsing for the file every time.
+test('upstream #490 #536 a picture dropped on the page is shown with its world, author and players', async ({ page }) => {
+	const main = page.getByRole('main');
+	const data = await page.evaluateHandle(async () => {
+		const canvas = document.createElement('canvas');
+		canvas.width = 64;
+		canvas.height = 36;
+		canvas.getContext('2d')!.fillRect(0, 0, 64, 36);
+		const png = new Uint8Array(await (await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), 'image/png'))).arrayBuffer());
+		const json = JSON.stringify({
+			application: 'VRCX',
+			version: 1,
+			author: { id: 'usr_e2e_author', displayName: 'E2E Photographer' },
+			world: { id: 'wrld_e2e_lobby', name: 'E2E Lobby', instanceId: 'wrld_e2e_lobby:1001' },
+			players: [{ id: 'usr_e2e_sitter', displayName: 'E2E Sitter' }]
+		});
+		// An iTXt chunk after the header; neither this reader nor the browser needs its CRC.
+		const text = new TextEncoder().encode(`Description\0\0\0\0\0${json}`);
+		const chunk = new Uint8Array(12 + text.length);
+		new DataView(chunk.buffer).setUint32(0, text.length);
+		chunk.set(new TextEncoder().encode('iTXt'), 4);
+		chunk.set(text, 8);
+		const transfer = new DataTransfer();
+		transfer.items.add(new File([png.slice(0, 33), chunk, png.slice(33)], 'e2e-dropped.png', { type: 'image/png' }));
+		return transfer;
+	});
+	await main.getByRole('region', { name: 'Screenshot' }).dispatchEvent('drop', { dataTransfer: data });
+
+	await expect(main.getByRole('img', { name: 'e2e-dropped' })).toBeVisible();
+	await expect(main.getByText('E2E Photographer')).toBeVisible();
+	await expect(main.getByText('E2E Sitter')).toBeVisible();
+	await expect(main.getByText('E2E Lobby').first()).toBeVisible();
 });

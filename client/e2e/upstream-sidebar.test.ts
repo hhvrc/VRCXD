@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { control, expect, friends, test } from './fixtures';
 
 // The friends sidebar on the right: how it is closed, reopened and sized.
 test.beforeEach(async ({ page }) => {
@@ -94,5 +94,37 @@ test('upstream #1636 resizing the window leaves the friends sidebar at the width
 	for (const width of [1800, 1200, 1400]) {
 		await page.setViewportSize({ width, height: 800 });
 		await expect.poll(async () => Math.abs((await asideWidth(page)) - dragged)).toBeLessThan(3);
+	}
+});
+
+// A sidebar that was closed opened again on the way back from Friends Locations.
+test('upstream #1461 a closed friends sidebar stays closed coming back from Friends Locations', async ({ page }) => {
+	await page.goto('/feed');
+	await expect(online(page)).toBeVisible();
+	await dragShut(page);
+	await page.locator('a[href="/friends-locations"]').first().click();
+	await expect(page).toHaveURL(/friends-locations$/);
+	await page.locator('a[href="/feed"]').first().click();
+	await expect(page).toHaveURL(/feed$/);
+	await expect(expandButton(page)).toBeVisible();
+	expect(await asideWidth(page)).toBeLessThan(2);
+});
+
+// The group of friends sharing an instance folded, and was open again the next time.
+test('upstream #1097 the folded Same Instance section is still folded after a reload', async ({ page }) => {
+	await control(`/friends/${friends.bob.id}/online?location=${encodeURIComponent('wrld_e2e_lobby:1001~region(eu)')}`);
+	try {
+		await page.goto('/feed');
+		const sidebar = page.locator('[data-pane]').nth(1);
+		const header = sidebar.getByRole('button', { name: /^SAME INSTANCE/ });
+		// Under Same Instance and under Online.
+		await expect(sidebar.getByText(friends.bob.name)).toHaveCount(2);
+		await header.click();
+		await expect(sidebar.getByText(friends.bob.name)).toHaveCount(1);
+		await page.reload();
+		await expect(header).toBeVisible();
+		await expect(sidebar.getByText(friends.bob.name)).toHaveCount(1);
+	} finally {
+		await control(`/friends/${friends.bob.id}/offline`);
 	}
 });

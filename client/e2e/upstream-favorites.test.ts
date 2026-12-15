@@ -1,0 +1,191 @@
+import type { Page } from '@playwright/test';
+import { ACCOUNT_ID, API_TOKEN, expect, test } from './fixtures';
+
+// The Favorites pages' edit mode, local groups and Local History. The shared fake account has no
+// VRChat favorites, so those reads are answered here; local groups are the server's own unless a
+// test says otherwise.
+test.beforeEach(async ({ page }) => {
+	// The first-visit welcome would lie over the page.
+	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
+});
+
+const api = `/1/accounts/${ACCOUNT_ID}`;
+const id = (prefix: string, digit: number) => `${prefix}_${String(digit).repeat(8)}-1111-1111-1111-111111111111`;
+
+/** One VRChat favorite group holding the given items, the last one the newest favorite. */
+async function vrchatFavorites(page: Page, type: 'world' | 'avatar', items: { targetId: string; targetName: string }[]) {
+	const group = { type, name: `${type}s1`, displayName: 'E2E Slot', visibility: 'private' };
+	await page.route(new RegExp(`${api}/favorites\\?type=`), (route) =>
+		route.fulfill({
+			json: {
+				groups: [group],
+				favorites: items.map((item, i) => ({ id: `fvrt_${i}`, type, groupName: group.name, createdAt: `2026-01-0${i + 1}T00:00:00Z`, releaseStatus: 'public', ...item }))
+			}
+		})
+	);
+	// Only the page's own picker read; the dialog's, which names an item, is the server's.
+	await page.route(
+		(url) => url.pathname === `${api}/favorites/picker` && !url.searchParams.get('targetId'),
+		(route) => route.fulfill({ json: { groups: [{ ...group, capacity: 100, count: items.length }], local: [], isSupporter: true } })
+	);
+}
+
+/** Answers the local groups with one, and records what is added to it. */
+async function localGroup(page: Page, name: string) {
+	const added: unknown[] = [];
+	await page.route(new RegExp(`${api}/favorites/local/groups\\?`), (route) => route.fulfill({ json: [{ name, count: 0 }] }));
+	await page.route(new RegExp(`${api}/favorites/local(\\?.*)?$`), async (route) => {
+		if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+		added.push(route.request().postDataJSON());
+		await route.fulfill({ status: 204 });
+	});
+	return added;
+}
+
+// The avatar import's local group list opened but nothing in it could be picked.
+test('upstream #1458 a local group is picked in the avatar import and the avatars go into it', async ({ page }) => {
+	const avatar = id('avtr', 1);
+	const added = await localGroup(page, 'E2E Local Avatars');
+	await page.route(new RegExp(`${api}/avatars/${avatar}/details$`), (route) => route.fulfill({ json: { avatar: { id: avatar, name: 'E2E Imported', authorName: 'Someone', releaseStatus: 'public' } } }));
+	await page.goto('/favorite-avatars');
+	await page.getByRole('main').getByRole('button', { name: 'More', exact: true }).click();
+	await page.getByRole('menuitem', { name: 'Import' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Avatar Favorites Import' });
+	await dialog.locator('textarea').fill(avatar);
+	await dialog.getByRole('button', { name: 'Process List' }).click();
+	await expect(dialog.getByRole('cell', { name: 'E2E Imported' })).toBeVisible();
+
+	await dialog.getByRole('combobox').nth(1).click();
+	await page.getByRole('option', { name: /E2E Local Avatars/ }).click();
+	await expect(dialog.getByRole('combobox').nth(1)).toContainText('E2E Local Avatars');
+	await dialog.getByRole('button', { name: 'Import Avatars' }).click();
+
+	await expect.poll(() => added).toEqual([{ type: 'Avatar', targetId: avatar, group: 'E2E Local Avatars' }]);
+});
+
+// Edit mode could only move favorites between VRChat's groups, not into a local one.
+test('upstream #1186 favorites chosen in edit mode are copied into a local group', async ({ page }) => {
+	const world = id('wrld', 2);
+	const added = await localGroup(page, 'E2E Local Worlds');
+	await vrchatFavorites(page, 'world', [{ targetId: world, targetName: 'E2E Favorite World' }]);
+	await page.route(new RegExp(`${api}/worlds/${world}/live$`), (route) => route.fulfill({ json: { id: world, name: 'E2E Favorite World' } }));
+	await page.goto('/favorite-worlds');
+	const main = page.getByRole('main');
+	await expect(main.getByText('E2E Favorite World')).toBeVisible();
+	await main.getByRole('switch', { name: 'Edit Mode' }).click();
+	await main.getByRole('checkbox').click();
+	await main.getByRole('button', { name: 'Copy', exact: true }).click();
+
+	const dialog = page.getByRole('dialog', { name: 'World Favorites Import' });
+	await expect(dialog.getByRole('cell', { name: 'E2E Favorite World' })).toBeVisible();
+	await dialog.getByRole('combobox').nth(1).click();
+	await page.getByRole('option', { name: /E2E Local Worlds/ }).click();
+	await dialog.getByRole('button', { name: 'Import Worlds' }).click();
+
+	await expect.poll(() => added).toEqual([{ type: 'World', targetId: world, group: 'E2E Local Worlds' }]);
+});
+
+// In edit mode Clear and Copy did nothing on avatars, and their sort could not be changed.
+test('upstream #1350 edit mode on avatar favorites clears, copies and re-sorts', async ({ page }) => {
+	const [zed, alpha] = [id('avtr', 3), id('avtr', 4)];
+	// Zed was favorited after Alpha, so it comes first by date and last by name.
+	await vrchatFavorites(page, 'avatar', [
+		{ targetId: alpha, targetName: 'E2E Alpha' },
+		{ targetId: zed, targetName: 'E2E Zed' }
+	]);
+	await page.route(new RegExp(`${api}/avatars/${zed}/details$`), (route) => route.fulfill({ json: { avatar: { id: zed, name: 'E2E Zed', releaseStatus: 'public' } } }));
+	await page.goto('/favorite-avatars');
+	const main = page.getByRole('main');
+	const cards = main.locator('div[role="button"]').filter({ hasText: /E2E (Alpha|Zed)/ });
+	const names = () => cards.allTextContents().then((all) => all.map((text) => /E2E (Alpha|Zed)/.exec(text)![1]));
+	const sortBy = async (label: string) => {
+		await main.getByRole('combobox').filter({ hasText: /Sort (by date|alphabetically)/ }).click();
+		await page.getByRole('option', { name: label }).click();
+	};
+	await sortBy('Sort by date');
+	await expect.poll(names).toEqual(['Zed', 'Alpha']);
+	await sortBy('Sort alphabetically');
+	await expect.poll(names).toEqual(['Alpha', 'Zed']);
+
+	await main.getByRole('switch', { name: 'Edit Mode' }).click();
+	const boxes = main.getByRole('checkbox');
+	await boxes.nth(0).click();
+	await boxes.nth(1).click();
+	await main.getByRole('button', { name: 'Clear', exact: true }).click();
+	for (const box of await boxes.all()) await expect(box).not.toBeChecked();
+
+	await boxes.nth(1).click();
+	await main.getByRole('button', { name: 'Copy', exact: true }).click();
+	await expect(page.getByRole('dialog', { name: 'Avatar Favorites Import' }).getByRole('cell', { name: 'E2E Zed' })).toBeVisible();
+});
+
+// Moving a favorite world to a local collection took finding the world again elsewhere.
+test("upstream #1251 a favorite world's Edit Favorite adds it to a local group", async ({ page }) => {
+	const group = `E2E Moved ${Date.now()}`;
+	await vrchatFavorites(page, 'world', [{ targetId: 'wrld_e2e_lobby', targetName: 'E2E Lobby' }]);
+	await page.goto('/favorite-worlds');
+	const main = page.getByRole('main');
+	await main.locator('div[role="button"]').filter({ hasText: 'E2E Lobby' }).getByRole('button', { name: 'Manage' }).click();
+	await page.getByRole('menuitem', { name: 'Edit Favorite' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Choose Group' });
+	await dialog.getByPlaceholder('New local group').fill(group);
+	await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(dialog.getByRole('button', { name: `${group} (1)` })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(main.locator('div[role="button"]').filter({ hasText: group })).toContainText('1');
+
+	await page.request.delete(`${api}/favorites/local`, { headers: { Authorization: `Bearer ${API_TOKEN}` }, params: { type: 'world', targetId: 'wrld_e2e_lobby', group } });
+});
+
+/** Opens Local History, answered with two avatars until it is cleared. */
+async function history(page: Page) {
+	const calls: string[] = [];
+	let entries = [5, 6].map((n) => ({ id: id('avtr', n), name: `E2E Worn ${n}`, authorName: 'Someone', lastUsedAt: '2026-01-02T03:04:05Z', isCurrent: false }));
+	await page.route(new RegExp(`${api}/avatar-history$`), async (route) => {
+		if (route.request().method() !== 'DELETE') return route.fulfill({ json: entries });
+		calls.push('clear');
+		entries = [];
+		await route.fulfill({ status: 204 });
+	});
+	await vrchatFavorites(page, 'avatar', []);
+	await page.goto('/favorite-avatars');
+	const main = page.getByRole('main');
+	const card = main.locator('div[role="button"]').filter({ hasText: /^\s*Local History/ });
+	await card.click();
+	await expect(main.getByText('E2E Worn 5')).toBeVisible();
+	return { calls, card, main };
+}
+
+// Deleted and taken-down avatars piled up in Local History with no way to empty it.
+test('upstream #1322 the avatar Local History is cleared after a confirm', async ({ page }) => {
+	const { calls, card, main } = await history(page);
+	await card.getByRole('button', { name: 'Manage' }).click();
+	await page.getByRole('menuitem', { name: 'Clear' }).click();
+	expect(calls).toEqual([]);
+	await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
+
+	await expect.poll(() => calls).toEqual(['clear']);
+	await expect(card).toContainText('0/100');
+	await expect(main.getByText('E2E Worn 5')).toHaveCount(0);
+});
+
+// Selecting an avatar from Local History left the whole window blank.
+test('upstream #1304 an avatar is selected from Local History and the page stays', async ({ page }) => {
+	const errors: Error[] = [];
+	page.on('pageerror', (error) => errors.push(error));
+	const selected: string[] = [];
+	await page.route(new RegExp(`${api}/avatars/[^/]+/select$`), async (route) => {
+		selected.push(new URL(route.request().url()).pathname.split('/').at(-2)!);
+		await route.fulfill({ status: 204 });
+	});
+	const { main } = await history(page);
+	await main.locator('div[role="button"]').filter({ hasText: 'E2E Worn 5' }).getByRole('button', { name: 'Manage' }).click();
+	await page.getByRole('menuitem', { name: 'Select Avatar' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
+
+	await expect(main.getByText('Avatar changed')).toBeVisible();
+	expect(selected).toEqual([id('avtr', 5)]);
+	await expect(main.getByText('E2E Worn 5')).toBeVisible();
+	await expect(main.getByText('E2E Worn 6')).toBeVisible();
+	expect(errors).toEqual([]);
+});

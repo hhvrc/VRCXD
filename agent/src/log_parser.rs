@@ -1058,6 +1058,20 @@ mod tests {
         assert!(parse_line(&mut ctx, cont, dt_utc, far_future()).is_none());
     }
 
+    // Users wanted the strings and pictures a world loads from the web listed in the game log.
+    #[test]
+    fn upstream_513_what_a_world_downloads_is_a_game_log_entry() {
+        let line = |what: &str| format!("2023.03.23 11:37:21 Log        -  {what}");
+        assert_eq!(
+            one(&line("[String Download] Attempting to load String from URL 'https://example.com/list.txt'")),
+            Some(Entry::ResourceLoadString(LogText { text: "https://example.com/list.txt".into() }))
+        );
+        assert_eq!(
+            one(&line("[Image Download] Attempting to load image from URL 'https://example.com/poster.png'")),
+            Some(Entry::ResourceLoadImage(LogText { text: "https://example.com/poster.png".into() }))
+        );
+    }
+
     // The instance reset warning and vote kicks were nowhere in the game log.
     #[test]
     fn upstream_894_instance_reset_and_vote_kick_lines_are_game_log_events() {

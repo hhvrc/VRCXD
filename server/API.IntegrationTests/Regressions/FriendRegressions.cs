@@ -36,6 +36,40 @@ public sealed class FriendRegressions
         await Assert.That(friends.EnumerateArray().Single().GetProperty("displayName").GetString()).IsEqualTo("Newcomer");
     }
 
+    // With more than 5000 friends the list stopped at 5000.
+    [Test, Issue(1142)]
+    public async Task Issue_1142_a_friend_list_past_five_thousand_is_synced_whole()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        for (var i = 0; i < 6085; i++) app.Vrchat.Friend($"usr_crowd{i:D5}", $"Friend {i}");
+
+        await app.LoginAsync();
+
+        var friends = await app.GetJsonAsync(app.AccountPath("friends"));
+        await Assert.That(friends.GetArrayLength()).IsEqualTo(6085);
+    }
+
+    // The friend list took long to appear after logging in, behind slower reads of the account's
+    // groups. It is stored first and can be read while the rest is still coming.
+    [Test, Pr(1116)]
+    public async Task Pr_1116_the_friend_list_is_there_while_the_groups_are_still_loading()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe();
+        app.Vrchat.Friend("usr_early", "Early");
+        var groups = app.Vrchat.Hold("GET", "users/usr_me/groups");
+
+        var login = app.LoginAsync();
+        await groups.Arrived;
+        var friends = await app.GetJsonAsync("/1/accounts/usr_me/friends");
+        var stillLoading = !login.IsCompleted;
+        groups.Release();
+        await login;
+
+        await Assert.That(stillLoading).IsTrue();
+        await Assert.That(friends.EnumerateArray().Single().GetProperty("displayName").GetString()).IsEqualTo("Early");
+    }
+
     // Rows deleted from the friend log came back after closing and reopening the app.
     [Test, Issue(1262)]
     public async Task Issue_1262_rows_removed_from_the_friend_log_stay_removed_after_a_restart()

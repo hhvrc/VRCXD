@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { ACCOUNT_ID, expect, friends, test } from './fixtures';
+import { ACCOUNT_ID, CONTROL_URL, control, expect, friends, test } from './fixtures';
 
 // The user, avatar and link pop-ups, and what their menus do.
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
@@ -217,4 +217,29 @@ test('upstream #1614 a new primary password is typed masked', async ({ page }) =
 	const dialog = page.getByRole('dialog').filter({ has: page.locator('input') });
 	await expect(dialog.locator('input')).toHaveCount(2);
 	for (const input of await dialog.locator('input').all()) await expect(input).toHaveAttribute('type', 'password');
+});
+
+// A very long bio pushed everything under it far down the pop-up.
+test('upstream #1158 a very long bio is held to a box of its own height', async ({ page }) => {
+	await patched(page, aliceProfile, (user) => (user.bio = Array.from({ length: 200 }, (_, i) => `bio line ${i + 1}`).join('\n')));
+	const popup = await openUser(page);
+	const bio = popup.locator('pre').filter({ hasText: 'bio line 200' });
+	await expect(bio).toBeVisible();
+	const box = await bio.evaluate((el) => ({ shown: el.clientHeight, whole: el.scrollHeight }));
+	expect(box.shown).toBeLessThanOrEqual(215);
+	expect(box.whole).toBeGreaterThan(1000);
+});
+
+// With a comma missing from config.json the VRChat config button did nothing at all.
+test('upstream #204 a config.json that is not valid JSON is said to be so', async ({ page }) => {
+	await control('/desktop/connect');
+	try {
+		const put = await fetch(`${CONTROL_URL}/desktop/config`, { method: 'PUT', body: '{ "cache_size": 30 "fov": 60 }' });
+		expect(put.status).toBe(204);
+		await page.goto('/tools');
+		await page.getByRole('main').getByText('VRChat config.json', { exact: false }).first().click();
+		await expect(page.getByText('Invalid JSON in config.json')).toBeVisible();
+	} finally {
+		await control('/desktop/disconnect');
+	}
 });

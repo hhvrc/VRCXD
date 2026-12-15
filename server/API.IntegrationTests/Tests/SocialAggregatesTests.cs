@@ -340,8 +340,9 @@ public sealed class SocialAggregatesTests
         await db.SaveChangesAsync();
     }
 
-    [Test]
-    public async Task Best_time_to_play_counts_distinct_friends_online_per_hour_of_the_callers_week()
+    // People wanted to know the hours their friends are most often online, to plan playing together.
+    [Test, Regressions.Issue(1198)]
+    public async Task Issue_1198_best_time_to_play_counts_distinct_friends_online_per_hour_of_the_callers_week()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();

@@ -277,4 +277,33 @@ public sealed class StoredDataTests
         await Assert.That(v2.GetProperty("responses")[0].GetProperty("text").GetString()).IsEqualTo("Boop back");
         await Assert.That(v2.GetProperty("seen").GetBoolean()).IsFalse();
     }
+
+    // There was no record of how long each avatar had been worn.
+    [Test, Regressions.Pr(1086)]
+    public async Task Pr_1086_the_time_an_avatar_is_worn_adds_up_across_swaps()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe("usr_wearer", "Wearer");
+        app.Vrchat.Avatar("avtr_first", "First", a => a.Author(me.Id, me.DisplayName));
+        app.Vrchat.Avatar("avtr_second", "Second", a => a.Author(me.Id, me.DisplayName));
+        me.Set("currentAvatar", "avtr_first");
+        await app.LoginAsync();
+
+        async Task WearAsync(string avatarId)
+        {
+            me.Set("currentAvatar", avatarId);
+            await app.Pipeline.UserUpdateAsync();
+        }
+        app.Time.Advance(TimeSpan.FromMinutes(60));
+        await WearAsync("avtr_second");
+        app.Time.Advance(TimeSpan.FromMinutes(20));
+        await WearAsync("avtr_first");
+        app.Time.Advance(TimeSpan.FromMinutes(5));
+
+        var own = (await ArrayAsync(app, app.AccountPath("avatars"))).ToDictionary(a => a.GetProperty("avatar").GetProperty("id").GetString()!, a => TimeSpan.FromMilliseconds(a.GetProperty("timeSpentMs").GetInt64()));
+
+        // The wall clock moves on beside the scenario's, so a little more than the steps.
+        await Assert.That(own["avtr_first"]).IsBetween(TimeSpan.FromMinutes(65), TimeSpan.FromMinutes(66));
+        await Assert.That(own["avtr_second"]).IsBetween(TimeSpan.FromMinutes(20), TimeSpan.FromMinutes(21));
+    }
 }

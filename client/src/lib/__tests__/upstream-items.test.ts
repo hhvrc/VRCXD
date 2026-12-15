@@ -13,6 +13,7 @@ const { api } = await import('#lib/api/client.js');
 const { vrchatImageAt } = await import('#lib/api/links.js');
 const { openInGame } = await import('#lib/instances/instance-launch.svelte.js');
 const { formatDifference, replaceBioSymbols } = await import('#lib/helpers/format.js');
+const { LogTable } = await import('#lib/activity/log-table.svelte.js');
 
 describe('upstream #1178 small icons load the image at their size', () => {
 	test('a VRChat file url becomes the image endpoint at the asked size', () => {
@@ -48,6 +49,24 @@ describe('upstream #1384 a quick second open in VRChat is ignored', () => {
 		expect(post).toHaveBeenCalledTimes(2);
 		expect(post.mock.calls[0][1]).toEqual({ url: 'vrchat://launch?ref=vrcx.app&id=wrld_x:1~private(usr_a)&shortName=abc' });
 		vi.advanceTimersByTime(1000);
+	});
+});
+
+// Picking New Friend also listed every Unfriend, and Friend Request every cancelled one, because a
+// type only had to contain the word picked.
+describe('upstream #1427 the friend log type filter', () => {
+	const rows = ['Friend', 'Unfriend', 'FriendRequest', 'CancelFriendRequest'].map((type) => ({ type }));
+	const shown = (picked: string[]) => {
+		const table = new LogTable<{ type: string }>([], 'VRCX_friendLogTableFilters', '/friend-log', () => true);
+		table.rows = rows;
+		table.setTypes(picked);
+		return table.shown.map((row) => row.type);
+	};
+
+	test('a picked type shows only its own rows', () => {
+		expect(shown(['Friend'])).toEqual(['Friend']);
+		expect(shown(['FriendRequest'])).toEqual(['FriendRequest']);
+		expect(shown(['Unfriend', 'CancelFriendRequest'])).toEqual(['Unfriend', 'CancelFriendRequest']);
 	});
 });
 

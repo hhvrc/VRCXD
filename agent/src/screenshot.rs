@@ -339,6 +339,38 @@ mod tests {
         assert!(!renamed.exists());
     }
 
+    // Users could not tell afterwards which world a picture was taken in: the line VRChat logs for
+    // it gives the file, which gets the world's id in its name and in its metadata.
+    #[tokio::test]
+    async fn upstream_483_a_logged_screenshot_gets_the_world_it_was_taken_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("VRChat_2023-01-01_12-00-00.000_1920x1080.png");
+        std::fs::write(&shot, tiny_png()).unwrap();
+        let line = format!("2023.01.01 12:00:00 Log        -  [VRC Camera] Took screenshot to: {}", shot.display());
+        let mut context = crate::log_parser::LogContext::default();
+        let (_, entry) =
+            crate::log_parser::parse_line(&mut context, &line, chrono::DateTime::UNIX_EPOCH, chrono::Utc::now())
+                .expect("a screenshot entry");
+        let crate::proto::log_entry::Entry::Screenshot(logged) = entry else { panic!("{entry:?}") };
+        // What the server answers that line with while the account is in wrld_x.
+        let action = ProcessScreenshot {
+            path: logged.text,
+            metadata_json: r#"{"application":"VRCX","world":{"id":"wrld_x"}}"#.into(),
+            append_world_id: true,
+            world_id: "wrld_x".into(),
+            copy_to_clipboard: false,
+        };
+
+        process(action, &Config::default()).await;
+
+        let renamed = dir.path().join("VRChat_2023-01-01_12-00-00.000_1920x1080_wrld_x.png");
+        let written = std::fs::read(renamed).unwrap();
+        let reader = png::Decoder::new(std::io::Cursor::new(&written)).read_info().unwrap();
+        let text = &reader.info().utf8_text[0];
+        assert_eq!(text.keyword, "Description");
+        assert!(text.get_text().unwrap().contains("wrld_x"));
+    }
+
     // VRChat began writing its own metadata into pictures, and they stopped getting VRCX's.
     #[test]
     fn upstream_1317_1311_a_picture_with_vrchats_own_metadata_gets_vrcxs_too() {

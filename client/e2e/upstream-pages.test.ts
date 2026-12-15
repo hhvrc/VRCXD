@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { ACCOUNT_ID, API_TOKEN, expect, friends, test } from './fixtures';
+import { ACCOUNT_ID, API_TOKEN, control, expect, friends, test } from './fixtures';
 
 // Pages: dashboards, the activity tab, the log tables and lists, the charts and settings.
 test.beforeEach(async ({ page }) => {
@@ -330,4 +330,103 @@ test.skip('upstream #1585 Force pointer on hover gives buttons the pointer curso
 	await page.getByRole('main').locator('label').filter({ hasText: /pointer on hover/i }).getByRole('switch').click();
 	const button = page.getByRole('main').getByRole('button').first();
 	expect(await button.evaluate((el) => getComputedStyle(el).cursor)).toBe('pointer');
+});
+
+/** A PC whose game log has these users join the lobby, a minute apart, in this order. */
+async function inInstance(userIds: string[]) {
+	await control('/desktop/connect');
+	await control(`/desktop/instance?location=${encodeURIComponent('wrld_e2e_lobby:1001~region(eu)')}&players=${userIds.join(',')}`);
+}
+
+async function leaveInstance() {
+	await control('/desktop/instance/leave');
+	await control('/desktop/disconnect');
+}
+
+// The Player List's Timer sort gave the same order twice in a row, and its Rank column could not
+// be sorted or showed nothing.
+test('upstream #1405 #1232 #1236 the Player List sorts by timer both ways and by rank', async ({ page }) => {
+	await inInstance(['usr_e2e_stranger', friends.alice.id, 'usr_e2e_other']);
+	try {
+		await page.goto('/player-list');
+		const main = page.getByRole('main');
+		const rows = (pattern: RegExp) =>
+			main
+				.getByRole('row')
+				.allTextContents()
+				.then((all) => all.flatMap((row) => pattern.exec(row)?.[1] ?? []));
+		// The account itself entered the instance before anyone joined it.
+		const names = () => rows(/(usr_e2e_stranger|usr_e2e_other|Alice Example|E2E Tester)/);
+		const ranks = () => rows(/(Visitor|New User|Known User)/);
+		await expect.poll(async () => (await names()).length).toBe(4);
+		const click = (name: string) => main.getByRole('columnheader').filter({ hasText: name }).getByText(name).click();
+		const latestFirst = ['usr_e2e_other', 'Alice Example', 'usr_e2e_stranger', 'E2E Tester'];
+		for (const expected of [latestFirst, [...latestFirst].reverse(), latestFirst]) {
+			await click('Timer');
+			expect(await names()).toEqual(expected);
+		}
+
+		const ascending = ['Visitor', 'Visitor', 'New User', 'Known User'];
+		await expect.poll(async () => (await ranks()).length).toBe(4);
+		await click('Rank');
+		const first = await ranks();
+		await click('Rank');
+		const second = await ranks();
+		expect([first, second]).toContainEqual(ascending);
+		expect(second).toEqual([...first].reverse());
+	} finally {
+		await leaveInstance();
+	}
+});
+
+// Friends could not be told from strangers among the game log's joins and leaves.
+test('upstream #469 friends are marked in the game log', async ({ page }) => {
+	await inInstance(['usr_e2e_passerby', friends.alice.id]);
+	try {
+		await page.goto('/game-log');
+		const main = page.getByRole('main');
+		await expect(main.getByRole('row').filter({ hasText: friends.alice.name }).first()).toContainText('💚');
+		const stranger = main.getByRole('row').filter({ hasText: 'usr_e2e_passerby' }).first();
+		await expect(stranger).toBeVisible();
+		await expect(stranger).not.toContainText(/💚|⭐/);
+	} finally {
+		await leaveInstance();
+	}
+});
+
+/** The fonts the page's text is drawn with, in order. */
+const fonts = (page: Page) => page.evaluate(() => getComputedStyle(document.body).fontFamily.replaceAll('"', "'"));
+
+// The font could not be changed.
+test('upstream #1276 a font of your own is set in Settings and kept', async ({ page }) => {
+	await page.goto('/settings');
+	await page.getByRole('tab', { name: 'Interface' }).click();
+	await page.getByRole('main').getByRole('button', { name: /Inter/ }).click();
+	await page.getByRole('menuitemcheckbox', { name: 'Custom' }).click();
+	const dialog = page.getByRole('dialog').filter({ has: page.getByPlaceholder("'My Font', Arial, sans-serif") });
+	await dialog.getByPlaceholder("'My Font', Arial, sans-serif").fill("'Courier New', monospace");
+	await dialog.getByRole('button', { name: 'OK' }).click();
+	await expect.poll(() => fonts(page)).toContain("'Courier New', monospace");
+	expect(await fonts(page)).not.toContain('Inter');
+
+	await page.reload();
+	await expect.poll(() => fonts(page)).toContain("'Courier New', monospace");
+});
+
+// Chinese text was drawn with a Japanese font's shapes, with no other to choose.
+test('upstream #1239 Chinese gets its own CJK font first, and the system font can be chosen', async ({ page }) => {
+	await settings(page, { VRCX_appLanguage: 'zh-CN' });
+	await page.goto('/feed');
+	await expect
+		.poll(async () => {
+			const list = await fonts(page);
+			const at = (name: string) => list.indexOf(name);
+			return at('Noto Sans SC') > 0 && at('Noto Sans SC') < at('Noto Sans JP');
+		})
+		.toBe(true);
+
+	await page.evaluate(() => localStorage.setItem('VRCX_cjkFontPack', '"system"'));
+	await page.reload();
+	await expect.poll(() => fonts(page)).not.toContain('Noto Sans SC');
+	expect(await fonts(page)).toContain('system-ui');
 });

@@ -167,9 +167,34 @@ public sealed class AccountsTests
         await Assert.That((await app.GetJsonAsync(app.AccountPath("friends"))).EnumerateArray().Single().GetProperty("displayName").GetString()).IsEqualTo("Alice");
     }
 
+    // Every start asked for the login again. The session VRChat gave is kept, so a restart goes on
+    // with it and sends no password.
+    [Test, Regressions.Issue(127)]
+    public async Task Issue_127_a_restart_keeps_the_account_logged_in_without_the_password()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe();
+        var accountId = await app.LoginAsync();
+        var passwordsSent = 0;
+        app.Vrchat.On("GET", "auth/user", r =>
+        {
+            if (r.Message.Headers.Authorization is not null) Interlocked.Increment(ref passwordsSent);
+            return FakeVrchatApi.Ok(me.Json.DeepClone());
+        });
+
+        await app.RestartAsync();
+        var sessions = app.Services.GetRequiredService<IAccountSessionManager>();
+        await sessions.ResumeAllAsync(CancellationToken.None);
+
+        await VrcxScenario.EventuallyAsync(() => sessions.Get(accountId) is not null, TimeSpan.FromSeconds(20));
+        await Assert.That(sessions.Get(accountId)).IsNotNull();
+        await Assert.That((await app.GetJsonAsync("/1/accounts")).EnumerateArray().Single().GetProperty("sessionValid").GetBoolean()).IsTrue();
+        await Assert.That(passwordsSent).IsEqualTo(0);
+    }
+
     // The verification code was asked for again every time the app was opened. What VRChat hands
     // over after a code is kept, so a restart goes on without one.
-    [Test, Regressions.Issue(1441)]
+    [Test, Regressions.Issue(1441), Regressions.Issue(1136), Regressions.Issue(1153)]
     public async Task Issue_1441_a_restart_does_not_ask_for_the_two_factor_code_again()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -201,5 +226,55 @@ public sealed class AccountsTests
         await Assert.That(sessions.Get(me.Id)).IsNotNull();
         await Assert.That(codesAskedFor).IsEqualTo(asked);
         await Assert.That((await app.GetJsonAsync("/1/accounts")).EnumerateArray().Single().GetProperty("sessionValid").GetBoolean()).IsTrue();
+    }
+
+    // Logging in failed, or no e-mail code arrived, until the saved account was removed: the old
+    // session's cookies went along with the password. A password login starts with none.
+    [Test, Regressions.Issue(1253), Regressions.Issue(1345)]
+    public async Task Issue_1253_logging_in_again_sends_none_of_the_old_sessions_cookies()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe();
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<(bool Password, bool Cookie)>();
+        app.Vrchat.On("GET", "auth/user", r =>
+        {
+            seen.Enqueue((r.Message.Headers.Authorization is not null, r.Message.Headers.Contains("Cookie")));
+            var answer = FakeVrchatApi.Ok(me.Json.DeepClone());
+            answer.Headers.Add("Set-Cookie", "auth=authcookie_stale; Path=/; Expires=Fri, 01 Jan 2100 00:00:00 GMT");
+            return answer;
+        });
+        await app.LoginAsync();
+        // The session holds its cookie and sends it on everything else.
+        await Assert.That(seen.Any(s => !s.Password && s.Cookie)).IsTrue();
+
+        await app.LoginAsync();
+
+        var logins = seen.Where(s => s.Password).ToList();
+        await Assert.That(logins.Count).IsEqualTo(2);
+        await Assert.That(logins.Any(s => s.Cookie)).IsFalse();
+    }
+
+    // Using a second VRChat account meant logging out of the first, or running VRCX twice. The
+    // server keeps every account logged in at once, each with its own friends.
+    [Test, Regressions.Issue(1170)]
+    public async Task Issue_1170_a_second_account_logs_in_without_logging_the_first_out()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe("usr_first_account", "First");
+        app.Vrchat.Friend("usr_first_friend", "Alice");
+        await app.LoginAsync();
+
+        app.Vrchat.Unfriend("usr_first_friend");
+        app.Vrchat.SetMe("usr_second_account", "Second");
+        app.Vrchat.Friend("usr_second_friend", "Bob");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync("/1/accounts/login", new { username = "second", password = "pw" }), "second login");
+
+        var accounts = (await app.GetJsonAsync("/1/accounts")).EnumerateArray()
+            .Select(a => (a.GetProperty("userId").GetString()!, a.GetProperty("sessionValid").GetBoolean())).ToList();
+        await Assert.That(accounts).IsEquivalentTo([("usr_first_account", true), ("usr_second_account", true)]);
+        async Task<List<string>> FriendsOfAsync(string account) =>
+            (await app.GetJsonAsync($"/1/accounts/{account}/friends")).EnumerateArray().Select(f => f.GetProperty("displayName").GetString()!).ToList();
+        await Assert.That(await FriendsOfAsync("usr_first_account")).IsEquivalentTo(["Alice"]);
+        await Assert.That(await FriendsOfAsync("usr_second_account")).IsEquivalentTo(["Bob"]);
     }
 }

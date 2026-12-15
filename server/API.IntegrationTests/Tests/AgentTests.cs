@@ -643,8 +643,9 @@ public sealed class MediaSaverTests
         await Assert.That(MediaSaver.EmojiFileName("Me_inv", still)).IsEqualTo("Me_inv_auraanimationStyle.png");
     }
 
-    [Test]
-    public async Task A_print_and_a_sticker_seen_in_the_log_are_saved_on_the_pc()
+    // With the option on, no sticker placed in an instance was saved to the folder.
+    [Test, Regressions.Issue(1271)]
+    public async Task Issue_1271_a_print_and_a_sticker_seen_in_the_log_are_saved_on_the_pc()
     {
         MediaSaver.Spacing = TimeSpan.Zero;
         await using var app = await VrcxScenario.StartAsync(new() { ConfigureServices = s => s.Replace(ServiceDescriptor.Singleton<VRCX.Common.Services.Images.IImageFetcher>(new PngFetcher())) });
@@ -781,6 +782,23 @@ public sealed class DiscordPresenceTests
         await Assert.That(desktop.State).IsEqualTo("Friends #12345 (Desktop)");
     }
 
+    // A group members only instance showed its world on Discord although world details were off
+    // while in private.
+    [Test, Regressions.Issue(1393)]
+    public async Task Issue_1393_a_members_only_group_instance_shows_no_world_details_while_private_ones_are_hidden()
+    {
+        const string members = "wrld_4cf554b4-430c-4f8f-b53e-1f294eed230b:12345~group(grp_club)~groupAccessType(members)~region(eu)";
+        var hidden = new AccountSettings { DiscordActive = true, DiscordHideInvite = true, DiscordInstance = true, DiscordJoinButton = true };
+
+        var shown = DiscordPresenceService.Build(Input(members), hidden, DateTimeOffset.UtcNow);
+
+        await Assert.That((shown.Details, shown.State, shown.DetailsUrl, shown.PartyId)).IsEqualTo(("Private World", "", "", ""));
+        await Assert.That((shown.PartyMax, shown.StartTime, shown.LargeImageKey, shown.ButtonUrl)).IsEqualTo((0u, 0UL, "vrchat", ""));
+        // With the setting on, the same instance is shown.
+        var open = DiscordPresenceService.Build(Input(members), hidden with { DiscordHideInvite = false }, DateTimeOffset.UtcNow);
+        await Assert.That(open.Details).IsEqualTo("The Black Cat");
+    }
+
     [Test]
     public async Task The_pc_shows_the_presence_while_playing_and_clears_it()
     {
@@ -801,6 +819,48 @@ public sealed class DiscordPresenceTests
         await pc.GameStateAsync(false);
         action = await pc.NextActionAsync();
         await Assert.That(action.SetDiscordPresence.Active).IsFalse();
+    }
+
+    // People asked to keep "Playing VRChat" or to have the world's name instead, and to turn off the
+    // platform and the dance worlds' own apps.
+    [Test, Regressions.Issue(1331), Regressions.Issue(1309)]
+    public async Task Issue_1331_the_activity_name_platform_and_world_integration_are_the_users_choice()
+    {
+        var on = new AccountSettings { DiscordActive = true };
+
+        var plain = DiscordPresenceService.Build(Input(Here), on, DateTimeOffset.UtcNow);
+        // 0 is Discord's "show the app's name", 2 "show the details line", where the world's name is.
+        await Assert.That(plain.StatusDisplayType).IsEqualTo(0u);
+        var named = DiscordPresenceService.Build(Input(Here), on with { DiscordWorldNameAsDiscordStatus = true }, DateTimeOffset.UtcNow);
+        await Assert.That((named.StatusDisplayType, named.Details)).IsEqualTo((2u, "The Black Cat"));
+
+        var noPlatform = DiscordPresenceService.Build(Input(Here), on with { DiscordShowPlatform = false }, DateTimeOffset.UtcNow);
+        await Assert.That(noPlatform.State).IsEqualTo("Friends #12345");
+
+        const string pypy = "wrld_f20326da-f1ac-45fc-a062-609723b097b1:1";
+        var off = DiscordPresenceService.Build(Input(pypy, video: "Song"), on with { DiscordWorldIntegration = false }, DateTimeOffset.UtcNow);
+        await Assert.That((off.AppId, off.Details)).IsEqualTo((DiscordPresenceService.VrchatAppId, "The Black Cat"));
+    }
+
+    // Someone playing on a Quest had no presence: it needed VRChat running on the PC. The original
+    // then shows where VRChat's API says the account is.
+    [Test, Regressions.Issue(1318), Skip("Bug: the presence is only shown while VRChat runs on the agent's PC, see server/Common/Services/Live/DiscordPresence.cs")]
+    public async Task Issue_1318_the_presence_shows_where_the_account_is_while_playing_on_a_quest()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-discord-quest");
+        await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { discordActive = true, discordInstance = true, discordShowPlatform = true });
+        await pc.NextAgentSettingsAsync();
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+
+        me.OnlineAt(Here).Set("last_platform", "android");
+        await app.Pipeline.UserLocationAsync(Here);
+
+        var action = await pc.NextActionAsync(TimeSpan.FromSeconds(40));
+        while (action.SetDiscordPresence is not { Active: true }) action = await pc.NextActionAsync(TimeSpan.FromSeconds(40));
+        await Assert.That(action.SetDiscordPresence.State).Contains("#12345 (Android)");
     }
 
     // The Rich Presence timer kept starting over while the user stayed in the same instance.

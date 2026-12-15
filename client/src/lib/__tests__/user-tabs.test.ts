@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const get = vi.hoisted(() => vi.fn());
-vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('#lib/api/client.js')>()), api: { get } }));
+const send = vi.hoisted(() => ({ put: vi.fn(), post: vi.fn(), delete: vi.fn() }));
+vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('#lib/api/client.js')>()), api: { get, ...send } }));
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 
 const registry = vi.hoisted(() => ({ read: vi.fn(), set: vi.fn() }));
@@ -9,6 +10,8 @@ vi.mock('#lib/agent/desktop.svelte.js', async (original) => ({ ...(await origina
 vi.mock('#lib/agent/agent.js', async (original) => ({ ...(await original<typeof import('#lib/agent/agent.js')>()), readRegistryKey: registry.read, setRegistryKey: registry.set }));
 
 const { UserTabs } = await import('../components/details/user/user-tabs.svelte.js');
+const { translation } = await import('#lib/settings/translation.svelte.js');
+const { shiftKey } = await import('#lib/settings/table-settings.svelte.js');
 
 /** The user pop-up's tabs, showing whoever `shown.id` says. */
 function tabs(userId: string) {
@@ -99,5 +102,100 @@ describe('upstream #1674 your own profile lists your avatars', () => {
 		get.mockImplementation(async (path: string) => (path === '/1/accounts/usr_me/avatars' ? [{ avatar: { id: 'avtr_mine', name: 'Mine', releaseStatus: 'private' } }] : []));
 		const rows = await load(tabs('usr_me').state);
 		expect(rows.map((row) => row.name)).toEqual(['Mine']);
+	});
+});
+
+// A bio in another language could not be read without copying it into a translator.
+describe('upstream #1390 #1432 translating a bio', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	test('shows it in the language picked, and the original again on a second press', async () => {
+		const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => ({ status: 200, json: async () => ({ data: { translations: [{ translatedText: 'こんにちは' }] } }) }) as Response);
+		vi.stubGlobal('fetch', fetchMock);
+		translation.enabled.value = true;
+		translation.saveConfig({ type: 'google', key: 'k', endpoint: '', model: '', prompt: '' });
+		translation.bioLanguage.value = 'ja';
+		const { state } = tabs('usr_other');
+
+		await state.translateBio('Hello');
+		expect(state.translated).toEqual({ userId: 'usr_other', text: 'こんにちは' });
+		expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toMatchObject({ q: 'Hello\n\nTranslated by Google', target: 'ja' });
+
+		await state.translateBio('Hello');
+		expect(state.translated.text).toBe('');
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+});
+
+/** Your own groups tab in edit mode, three groups, with the confirmations it asks for. */
+async function groupEdit() {
+	for (const request of Object.values(send)) request.mockReset().mockResolvedValue({});
+	registry.read.mockResolvedValue('[]');
+	const actions: { confirming?: { run: () => Promise<unknown> | void } } = {};
+	const state = new UserTabs({ userId: () => 'usr_me', activeTab: () => 'groups', friendNumbers: () => new Map(), actions: actions as never });
+	state.lists = { groups: { loading: false, rows: ['a', 'b', 'c'].map((id) => ({ id: `grp_${id}`, name: id, groupInfo: { memberCount: 5 } as never })) } };
+	await state.enterGroupEdit();
+	return { state, actions };
+}
+const paths = (request: typeof send.post) => request.mock.calls.map(([path]) => path);
+const listed = (state: InstanceType<typeof UserTabs>) => state.lists.groups.rows.map((row) => row.id);
+
+// Changing the visibility of many groups, or leaving them, was one group at a time.
+describe('upstream #1244 managing several of your groups at once', () => {
+	test('Select All ticks every group and a second press unticks them', async () => {
+		const { state } = await groupEdit();
+		state.selectAllGroups();
+		expect([...state.groupSelected].sort()).toEqual(['grp_a', 'grp_b', 'grp_c']);
+		state.selectAllGroups();
+		expect(state.groupSelected).toEqual([]);
+	});
+
+	test('a visibility picked is set on each selected group', async () => {
+		const { state } = await groupEdit();
+		state.groupSelected = ['grp_a', 'grp_c'];
+		await state.bulkGroupAction('visibility:friends');
+		expect(send.put.mock.calls).toEqual([
+			['/1/accounts/usr_me/groups/grp_a/members/usr_me', { visibility: 'friends' }],
+			['/1/accounts/usr_me/groups/grp_c/members/usr_me', { visibility: 'friends' }]
+		]);
+	});
+
+	test('Leave asks once, then leaves each selected group and keeps the rest', async () => {
+		const { state, actions } = await groupEdit();
+		state.groupSelected = ['grp_a', 'grp_c'];
+		await state.bulkGroupAction('leave');
+		expect(send.post).not.toHaveBeenCalled();
+		await actions.confirming!.run();
+		expect(paths(send.post)).toEqual(['/1/accounts/usr_me/groups/grp_a/leave', '/1/accounts/usr_me/groups/grp_c/leave']);
+		expect(listed(state)).toEqual(['grp_b']);
+	});
+});
+
+// Holding Shift turned the button red but the confirmation still came up.
+describe('upstream #1268 Shift skips the confirmation when leaving groups', () => {
+	afterEach(() => {
+		shiftKey.held = false;
+	});
+
+	test('one group is left at once with Shift held, and asked about without it', async () => {
+		const { state, actions } = await groupEdit();
+		state.leaveGroupPrompt('grp_a');
+		expect(actions.confirming).toBeDefined();
+		expect(send.post).not.toHaveBeenCalled();
+
+		actions.confirming = undefined;
+		shiftKey.held = true;
+		state.leaveGroupPrompt('grp_b');
+		await vi.waitFor(() => expect(paths(send.post)).toEqual(['/1/accounts/usr_me/groups/grp_b/leave']));
+		expect(actions.confirming).toBeUndefined();
+	});
+
+	test('so are the selected ones', async () => {
+		const { state, actions } = await groupEdit();
+		shiftKey.held = true;
+		state.groupSelected = ['grp_a', 'grp_b'];
+		await state.bulkGroupAction('leave');
+		await vi.waitFor(() => expect(listed(state)).toEqual(['grp_c']));
+		expect(actions.confirming).toBeUndefined();
 	});
 });

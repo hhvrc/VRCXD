@@ -916,6 +916,46 @@ public sealed class LegacyImportTests
         await Assert.That(notificationsDelta.Notifications.Upserts.Select(n => n.Id)).IsEquivalentTo(restNotifications);
     }
 
+    // Merging two VRCX databases stopped with an error on an avatar history row with no time, and on
+    // SQLite's own sqlite_sequence table.
+    [Test, Regressions.Pr(1226)]
+    public async Task Pr_1226_a_database_with_a_null_avatar_time_and_a_sqlite_sequence_table_is_merged()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var first = Fixture.Create(t0);
+        using var second = Fixture.Create(t0);
+        var me = LegacyDatabase.TablePrefix(Me);
+        using (var db = new SqliteConnection($"Data Source={second.Path};Pooling=False"))
+        {
+            db.Open();
+            foreach (var sql in new[]
+                     {
+                         $"UPDATE {me}_avatar_history SET time = NULL",
+                         $"INSERT INTO {me}_avatar_history VALUES ('avtr_untimed', '{Iso(t0)}', NULL)",
+                         $"INSERT INTO {me}_activity_sessions_v2 (user_id, start_at, end_at) VALUES ('{Alice}', 1, 2)",
+                     })
+            {
+                using var command = db.CreateCommand();
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+            using var sequence = db.CreateCommand();
+            sequence.CommandText = "SELECT count(*) FROM sqlite_sequence";
+            await Assert.That(Convert.ToInt64(sequence.ExecuteScalar(), CultureInfo.InvariantCulture)).IsGreaterThan(0);
+        }
+
+        await ImportAsync(app, first.Path);
+        var report = await ImportAsync(app, second.Path);
+
+        // The time the first database had is not lost to the empty one, and a new row without one counts as no time.
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM avatar_usages WHERE owner_user_id = '{Me}' AND avatar_id = 'avtr_cached' AND time_spent = interval '2 minutes'")).IsEqualTo(1);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM avatar_usages WHERE owner_user_id = '{Me}' AND avatar_id = 'avtr_untimed' AND time_spent = interval '0'")).IsEqualTo(1);
+        await Assert.That(report.Tables.Single(t => t.Source == "sqlite_sequence").Inserted ?? 0).IsEqualTo(0);
+    }
+
     // A database VRCX had not upgraded yet has no print favorites table, and reading it failed with
     // "no such table". The import takes what the file has.
     [Test, Regressions.Issue(1862)]

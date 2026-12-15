@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
+using VRCX.Testing.Desktop;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -119,6 +120,30 @@ public sealed class GroupActionsTests
         await Assert.That(posts.GetProperty("posts")[0].GetProperty("title").GetString()).IsEqualTo("Hello");
         await Assert.That(left.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await Assert.That(app.Vrchat.Calls).Contains($"POST groups/{group}/leave");
+    }
+
+    // A group's pop-up did not say when the account was last in one of its instances.
+    [Test, Regressions.Pr(1351)]
+    public async Task Pr_1351_the_group_details_say_when_the_account_was_last_in_one_of_its_instances()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string group = "grp_visited";
+        app.Vrchat.Json($"groups/{group}", """{"id":"grp_visited","name":"Visited"}""");
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-group-visit");
+        var start = app.Time.GetUtcNow().AddHours(-5);
+        start = new DateTimeOffset(start.Ticks - start.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me").At(start));
+        var before = await app.GetJsonAsync(app.AccountPath($"groups/{group}/details"));
+        await Assert.That(before.TryGetProperty("lastVisit", out _)).IsFalse();
+
+        await pc.SendLogAsync(GameLog.Location($"wrld_a:1~group({group})~groupAccessType(public)~region(eu)", "A").At(start.AddHours(1)));
+        await pc.SendLogAsync(GameLog.Location($"wrld_b:2~group({group})~groupAccessType(plus)~region(eu)", "B").At(start.AddHours(2)));
+        await pc.SendLogAsync(GameLog.Location("wrld_c:3~group(grp_other)~groupAccessType(public)~region(eu)", "C").At(start.AddHours(3)));
+
+        var details = await app.GetJsonAsync(app.AccountPath($"groups/{group}/details"));
+        await Assert.That(details.GetProperty("lastVisit").GetDateTimeOffset()).IsEqualTo(start.AddHours(2));
+        await Assert.That(details.GetProperty("joinCount").GetInt32()).IsEqualTo(2);
     }
 
     [Test]

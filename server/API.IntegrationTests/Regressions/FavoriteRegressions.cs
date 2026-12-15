@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Regressions;
@@ -73,5 +74,35 @@ public sealed class FavoriteRegressions
 
         var favorites = await app.GetJsonAsync(app.AccountPath("favorites?type=World"));
         await Assert.That(favorites.GetProperty("favorites").EnumerateArray().Single().GetProperty("targetId").GetString()).IsEqualTo("wrld_plus");
+    }
+
+    // Opening the worlds tab froze the app for seconds with more than a thousand local favorites in
+    // many groups. The list is read in a few round trips however many there are.
+    [Test, Issue(1320)]
+    public async Task Issue_1320_over_a_thousand_local_world_favorites_list_in_a_bounded_number_of_round_trips()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var at = DateTimeOffset.UtcNow;
+        await using (var db = app.CreateDbContext())
+        {
+            for (var i = 0; i < 1200; i++)
+            {
+                db.Worlds.Add(new World { Id = $"wrld_local{i:D4}", Name = $"World {i}", FirstSeenAt = at });
+                db.LocalFavorites.Add(new LocalFavorite { OwnerUserId = app.AccountId!, Type = FavoriteType.World, GroupName = $"Group {i % 40}", TargetId = $"wrld_local{i:D4}", CreatedAt = at.AddSeconds(i) });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        JsonElement favorites = default, groups = default;
+        var trips = await app.Sql.CountAsync(async () =>
+        {
+            favorites = await app.GetJsonAsync(app.AccountPath("favorites/local?type=world"));
+            groups = await app.GetJsonAsync(app.AccountPath("favorites/local/groups?type=world"));
+        });
+
+        await Assert.That(favorites.GetArrayLength()).IsEqualTo(1200);
+        await Assert.That(groups.GetArrayLength()).IsEqualTo(40);
+        await Assert.That(trips).IsLessThanOrEqualTo(8).Because(app.Sql.Describe());
     }
 }

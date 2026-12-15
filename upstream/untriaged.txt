@@ -28,7 +28,6 @@
 #57 issue [feature request] copy image
 #59 issue [feature request] overall timers
 #68 issue Failure to load JSON notifcations
-#72 issue Being in a world with excessively long name causes crash
 #73 issue [feature request] Sort friends by last login.
 #79 issue [Feature Request] Get avatar info by clicking on item in Feed
 #80 issue [Feature Request] Export Friend List
@@ -36,11 +35,8 @@
 #84 pr Remove current user from shared feed
 #88 issue [Feature Request] Desktop Notification
 #94 issue current world no longer shown for logged in user
-#99 issue [Bug - 2020.10.25] Launching an instance from VRCX fails, redirecting you to a different instance.
-#100 issue [Bug - 2020.10.25] Launching VRChat in Desktop mode no longer works.
 #101 issue VRCX 2020.10.25 - Launch through Steam feature doesnt work.
 #102 pr Hide self from shared feed
-#103 pr Display invites, invitation requests and friend requests on wrist feed plus overlay notifications
 #104 pr notification timeout setting
 #106 issue Custom Color options for ranks
 #107 issue Missing Credential issues still ongoing. Unable to use VRCX.
@@ -48,7 +44,6 @@
 #109 issue "Show Avatar Author" User Context Menu is Misnamed
 #111 pr expands avatar favorites from 16 to 25x4
 #112 issue Add support for increased/expanded favorite avatar groups
-#113 issue SteamVR Overlay not working
 #114 issue Searching for Avatars and Users gives JSON error
 #115 pr VRCPlus icons
 #116 issue Increase Favorite Avatar Limit to 25
@@ -59,32 +54,21 @@
 #124 pr VRC Plus icons toggle option
 #125 pr Stuff and things
 #126 issue [2020.12.13] VRCX loses websocket connection after awhile
-#127 issue 401 Missing credentials on every startup
 #128 pr Multi Login
-#129 issue No clue but i just get this error on every startup
-#130 issue [Feature request] disable join/leave from overlay
 #131 issue [Feature request] Advanced notification configurations
 #132 issue [Feature request] Separate VIP list by Favorite Groups
-#133 issue refreshing gamelog too slow
 #135 issue [Feature request] Filter avatar list by public and private.
 #136 issue [Feature] Windows Notification
 #138 issue Desktop Notifications Bug When Selecting When to Display Them
-#139 issue [Feature request] Enable notifications without wrist overlay/general overlay
 #140 issue [Feature Request] I would like to see a Notification filter added.
 #141 issue [Feature Request] Readd lastplatform to online/offline for
-#142 issue No longer see Location, OnPlayerJoined, and OnPlayerLeft entries in game log
 #143 issue High gpu usage
-#144 issue Game Log is not working
-#145 issue [BUG] SteamOverlay - random joining + other thing + feature at the end
 #146 issue [Feature Request] Export all friends discord names
 #147 issue [Feature Request] Detailed friends table
 #150 issue Block: log and options
 #151 issue Error that i dont understand
-#152 issue [BUG] Can't Change Desktop Notifications if SteamVR Overlay isn't enabled
 #153 issue Friends list doesn't update sometimes
 #154 issue App hangs, stops refreshing/reacting to any user input
-#155 issue [Feature request] vrchat configuration
-#156 issue [Feature request] Login with saved credentials in registry
 #157 issue White Screen with SharedVariable is not defined error
 #158 pr Bump pug-code-gen from 3.0.1 to 3.0.2 in /html
 #159 pr Bump pug from 3.0.0 to 3.0.1 in /html
@@ -103,40 +87,31 @@
 #178 pr update api stance image
 #179 issue [Feature Request] Use favicons for bio link icons
 #180 issue 404 while user is in default avatars
-#181 issue [Bug - 2021.04.10] Disabling Overlay Notifications breaks the SteamVR Overlay toggle
 #182 issue Error 400 and Error 401 (List Own Avatars/Public Avatars)
 #185 issue Public avatars are no longer listable
 #186 issue Built VRCX using .NET Visual Studio but there's an issue
 #187 issue Refresh option is missing in avatars menu
 #188 pr One-click build
 #189 issue Error 404 Requesting other users avatars
-#192 issue [Feature Request] Cache instance ids
 #193 issue synchronisation bug in VRCX
 #194 pr fix date grabbing
 #195 issue Any way to define the large image key for rich presence?
 #196 issue [Feature Request] Calculate instance player list
-#197 issue app just wont launch
 #198 issue [Feature Request] Moderated Notifacation filter
 #199 issue Launch
 #200 issue [Feature Request] Implement 2fa directly inside vrcx
 #201 issue New update
 #202 issue [Feature Request] Windows 'toast' notifications.
-#203 issue Wrist overlay and notifications do not work in latest release
-#204 issue Config.json editor doesn't appear at all
 #205 issue [Feature Request] List all your uploaded avatar's IDs
 #206 issue Token auth error, any solution?
 #207 issue Notifications issue since latest vrcx update
-#208 issue Failed to process file
 #209 issue 400 Bad request when using Notifications + Recieving blank incoming notifications
-#210 issue Trying to cache a world manually or automatically errors out with "VRChat can't be located"
-#211 issue On trying to launch, an error occurs.
 #212 issue VRCX HAS RANSOMWARE, DO NOT DOWNLOAD
 #213 issue Orange status remains for yourself regardless if you change it
 #214 pr Change getFaviconUrl to DuckDuckGo #179
 #215 pr Limit the type of input
 #216 issue [Feature request] Theme sync with system
 #219 issue [Feature request] Use a Primary Password to protect stored passwords
-#220 issue [Feature request] Infinite feed/game logs
 #221 issue vrcx making me look like i am offline
 #222 pr More language
 #223 issue Max Favorite slot count to match latest update
@@ -153,8 +128,6 @@
 #236 issue Notifications not working anymore. [at least for me they aren't]
 #237 issue Prevent blocking VRChat devs
 #238 issue Sort Private to Bottom doesnt update properly
-#239 issue tts voices
-#240 issue ui typo: Text-To-Speach should be Text-To-Speech
 #241 issue ui dark theme not affecting tab colors
 #242 issue feature suggestion: have an option to display status and gps together in feed
 #243 issue [Feature Request] Auto Download Avatars
@@ -171,23 +144,18 @@
 #257 issue Error 401 Unauthorised "Missing Credentials"
 #258 issue vrc
 #259 issue 401 unauthorized
-#260 issue TTS voices again
 #261 issue In the new update, the function of adding an avatar by id has disappeared
 #267 issue Attack of the Robots
 #268 issue [Feature Request] Have an option to accept join request and invites
-#270 issue XSOverlay notifications don't work
 #271 issue Can't see peoples Created Avatars or worlds list anymore!
 #272 issue Import/Export world favorite lists
 #276 issue [Feature Request] Add Join Count to Friends List tab
 #277 issue IP roaming breaks autologin
 #278 issue Blank Screen
 #279 issue [Feature Request] Set fallback avatar
-#281 issue Having too many Text-To-Speech packs installed results in an unusable menu.
 #282 issue [Bug Report] Clearing the search results does not clear previous pages
 #286 issue VRCX is getting very slow/freezes when VRC is running
-#287 issue [Feature Request] Change the maximum limits of cached entires
 #288 issue High idle GPU usage
-#289 issue Problem with VRCX and steam vr
 #292 issue [Feature Request] Use short link for instance join links
 #293 issue [Feature Suggestion - WEIRD] Remote database for storing records ?
 #296 issue VRCX freezing again while in vr
@@ -196,18 +164,15 @@
 #300 issue Two notifications when a person leaves the instance
 #301 issue Opening VRChat while having VRCX open will now spam 429 errors
 #302 issue VRCX freezes shortly after opening
-#303 issue Game log search filtering
 #304 issue 403 Forbidden "config"
 #305 issue blank screen when starting VRCX.exe
 #306 issue Pop-ups lose focus when releasing mouse outside pop-up
 #315 issue Add mic resetting to default mic log watcher + notification when it happens
-#316 issue Overlay Notification vs Wrist Feed
 #317 issue photon id parsing is still broken for me without VRCX companion
 #319 issue [Feature request] Finer control for desktop notifcations
 #320 issue [Feature request] Don't close the application when attempting to Auto-Update
 #321 issue [Feature Request] Specify VRC executable path
 #322 issue dumb question
-#323 issue [Feedback] Toggle for game up time on wrist feed
 #324 pr Light/Dark themer added for Winform title bar
 #328 issue [April fools] Titlebar is reversed (toggle theme to disable)
 #330 issue [FEEDBACK] Add option to sort and group friends together in sidebar by location
@@ -218,7 +183,6 @@
 #337 issue System Trust
 #338 issue [Feature Request] Capture Udon Exceptions
 #339 issue [Report] Veteran and Legend ranks gone in 2022.1.2p4 build 1194?
-#340 issue VRCX Wrist Overlay doesn't seems to start up?
 #341 pr check if Override Path points to folder or exe
 #344 issue Installer desktop shortcut FIX for all users on pc
 #346 issue [Bug] Adjusting sort by date in Moderation resets sort by date in Notifications and vice versa
@@ -241,7 +205,6 @@
 #368 issue No longer getting notifications for Avatar changes ingame same world?
 #369 issue Instance ID in new instance menu doesnt allow hyphens
 #370 issue VRCX makes me appear offline
-#372 issue Add 'Avatar Change' to wrist feed filters / VRCX notifications
 #373 issue Add tooltip to "Online For" in User Dialog to display exact online timestamp
 #375 issue Add local world favorite and categorys
 #378 issue avatar search not working
@@ -250,14 +213,12 @@
 #383 issue New Instance-Invite-Invite myself, not workin'
 #384 issue New Vrchat rules
 #385 issue Unable to view avatars of VRC+ members
-#386 issue Lauching the game through VRCX does not use the EAC launcher
 #387 pr Replace Osu! emojis with Twemoji
 #388 pr Update README.md concerning VRChatRPC.dll
 #389 issue Self inviting no longer fuctional
 #390 issue [Feature Request] Increase Avatar Favoriting Capabilities
 #391 issue "Avatar Privated or Deleted"
 #392 issue Adding in Synced User Notes
-#393 issue Steam Overlay Features
 #394 issue Instance API region change for US West
 #396 issue Can't login
 #397 issue I did a question now I want to ask to get it deleted
@@ -265,20 +226,14 @@
 #399 issue Just a quick question
 #402 issue [Bug] Feed is not automatically updated in time
 #403 issue VRCX Discord Rich Presence stuck after closing game
-#404 issue [Help] Notification and wrist overlays stopped working
 #405 issue New version scrubbed settings
 #407 issue In the Friends List tab, the unfriend button is off screen
 #410 issue [Feature Request] Export log lists, especially friends
 #411 issue it always logs me out
-#412 issue Avatar Search and Cache Working Unexpectedly
 #413 issue Force shutdown and delete executable when running VRCX
 #414 issue Self-inviting to an instance you have been in or been invited to is still possible
-#415 issue VRChat vrchat:// protocol launch URL is not generated correctly
 #416 issue ¿Asset Url no longer work?
 #417 issue CurrentAvatarAssetUrl
-#418 issue Uploading Image from VRCX Crashes app / Force closes self
-#419 issue Change Image on Avatar crash VRCX Release 2022.10.05.1
-#420 issue [Feature] Startup to tray
 #421 issue Avatar local history shows the oldest 100 records instead of the latest one.
 #422 issue Friends list doesn't work
 #423 issue VRCX won't open at all after install
@@ -290,12 +245,10 @@
 #430 issue VRCX avatar lookup fail (Solved!)
 #431 issue Clear Moderations (Block, Show Avatar, Hide Avatar ...)
 #432 issue Is it currently possible to have some sort of remote databases?
-#433 pr (Minor) Added argument to set VROverlay GPU to index
 #435 issue showAvatar and hideAvatar no longer stored remotely
 #436 issue CEFsharp used only for aesthetics?
 #437 issue Two-Factor authentication issue
 #440 issue [Feature Request] Hide Avatar Globally
-#441 issue [Question] Linux build support
 #442 issue Softlock When removing 2FA
 #443 issue World Information
 #444 issue Icons are lower
@@ -303,20 +256,15 @@
 #447 issue [Question] Discord Presence
 #448 issue Game-Log doesnt work
 #449 issue [Feature Request] Have option for instead of asking "Start another instance?", show the current instance.
-#450 issue Clearing Game Log
 #452 issue Yet again
 #453 issue Disable window animation?
 #454 issue Getting Logs From Another Account.
-#455 issue Unable to launch on Linux (followed all instructions)
 #456 pr Update README.md
 #458 pr feat: Localization
-#459 issue Game log not working
 #460 issue VRCX is detected a virus.
-#462 issue After 12/30 Update, VRCX Won't Launch
 #463 issue Windows sees VRCX as malware
 #466 issue VRCX 2022.12.30 - Login with 2FA not possible
 #468 issue [Feature Request] Add a way to change the status colors.
-#469 issue [Feature] Highlight friends in game log
 #472 issue [Feature Request] Add groups to the search bar
 #474 issue 2fa suddenly?
 #475 issue [Feature Request] Group List & More
@@ -327,14 +275,12 @@
 #480 issue [Feature Request] A seperate toggle for displaying desktop/VR mode on the Discord Presence
 #481 issue [Feature Request] Change VRCX appdata folder location
 #482 issue Group Names/Description don't wrap and go off the screen
-#483 pr feat: Add the current world name/id to screenshots captured in-game
 #484 issue 2FA suddenly active and doesn't let me log in
 #485 issue 20230218 Release not loading properly on Windows 10
 #486 issue Can't Login, Error 401
 #487 issue VRCX Performance Issue
 #488 pr feat: Add zh_CN Localization
 #489 issue Two-Factor Authenticator needed.
-#490 pr Screenshot metadata dialog
 #491 issue Add to Winget
 #492 issue VRChat User-Agent compliance?
 #494 issue 2fa authentication spamming
@@ -343,40 +289,26 @@
 #497 pr fix:localization update
 #498 issue How to make this? (group in group)
 #499 issue Allow multiple sqlite dbs.
-#500 issue XSNotifications not sent out on Linux
 #501 issue [Feature Request] Sorting friends by Time Together
 #502 issue Incompatibility with VRHandsFrame
 #503 pr update localization for zh_CN
 #504 pr Update Traditional Chinese Translation File
 #507 issue [Feature request] Add player info when use camera
-#508 issue [Feature Request] Ability to clear entries in the Game Log
-#509 issue [linux/wine] GPU selection regression between release 2022.11.04 and 2022.12.08
 #510 issue [Feature Request] Better Thumbnail Preview
 #512 pr Update README.md
-#513 pr Add GameLog entries for resource loading
 #514 issue Command Parameter Doesn't work
-#515 issue [Feature Request] Allow Database Relocate using GUI or Launcher
 #516 pr Update localization
 #517 issue another probably dumb question
 #518 issue [Feature Request] Add Recently used display names to a friend
 #520 issue Cant Change Image
-#521 issue Failed to launch VRCX on linux
 #522 pr Add japanese localization
-#523 issue [Feature Request] OSC integration with the inclusion of useful system parameters
 #527 issue [Feature Request] Search box for Group member lists
 #528 issue [Feature request] Plugin support
-#529 issue [Feature Request] Better Screenshot manager
-#530 issue [Maybe a Bug] SteamVR Dashboard won't close
 #533 pr fix: repository url
 #534 pr fix translation & add japanese link (readme.md)
-#536 pr feat: Add drag/drop functionality to the screenshot viewer
-#537 issue [Fixed] Wrist Overlay - Keybind
 #538 issue [Bug] VRCX Fails to latch into SteamVR
 #539 pr update translation PR #536
-#541 pr feat: Add an automatic app launcher
-#542 pr Load GPUFix and LaunchDebug from config
 #543 pr Update zh_TW.json
-#544 pr Add applauncher settings, refactor some pug code
 #546 pr chore: zh_TW.json Translation quality update
 #547 pr Adding French language
 #548 issue Feed does not seem to be getting new data all the time
@@ -401,11 +333,8 @@
 #574 issue [Feature Request] Filter out avatars you already know cant be used
 #575 pr Update github_actions
 #576 issue [Bug] Groups
-#577 issue [Bug] Auto Launch not closing apps after closing VRchat
-#578 pr Improve monitoring of auto-started apps' processes.
 #579 issue [Feature Request] Friend Locations
 #580 pr Update zh_CN localization and README.md
-#581 issue [Feature Request] Display group queue information on wrist feed
 #582 pr feat: new login layout
 #583 issue [Feature Request] Button to enable `Avatar Scaling` on all own words.
 #584 issue [Feature Request] Local Friend and Avatar Favorites
@@ -419,12 +348,10 @@
 #594 issue [Feature Request] Log Vote kicks
 #595 issue [Feature Request] Avatar memo
 #597 issue [Feature Request] Clicking on a specific instance should highlight and be at the top in the world list
-#598 pr Open world cache directory
 #599 pr update jp translation (to 2023-07-14T16.30-891dd51)
 #600 issue [Feature Request] Would like to be able to log merge events
 #601 pr refactor: Replace UUID dependency with window.crypto.randomUUID()
 #602 issue [Bug] Avatar Image
-#603 pr fix: Stop HasProcessExited from leaking process handles
 #604 pr feat: fancy menu item indicator
 #605 pr feat: add Contributors panel to display developer avatars
 #606 pr feat: enable dark default color schemes for browsers in dark mode
@@ -446,7 +373,6 @@
 #631 pr Fixes Vietnamese grammar
 #633 issue [Feature Request] SQLite Database Location in vrcx.json
 #634 issue [Bug] Boot option --affinity=<ARG> settings can not be load correct.
-#635 issue [Feature Request] Avatar Wear Times
 #636 issue [Feature Request] Instance Player List fetch info without manual clicking option
 #637 issue [Feature Request] Opt-Out of world/avatar tracking
 #638 pr Adding French Language to README.md
@@ -722,45 +648,26 @@
 #1083 pr refactor: simplify unnecessary mixin components
 #1084 pr Refactor moderation tab using Vue SFC
 #1085 pr Get True Home Path from possible symbolic link (Important for Atomic Distros like Fedora Silverblue or Bazzite)
-#1086 pr Add Avatar Wear Timers
 #1087 pr feat: Friends Sidebar Group By Instance (#1069)
 #1088 pr feat: groupLogsModerationTable data export (#1052)
-#1089 pr Use Wayland when available
 #1091 issue [Feature Request] platform icons on avatars menu
 #1092 pr i18n: Update zh-CN translation and readme
 #1094 pr feat: groups sidebar collapsible
-#1096 pr feat: favorite friends divide by different favorite group
-#1097 pr improve: Group all friends by the same instance
-#1101 pr fix: fix the bug of favorite friends
-#1102 issue [Bug] Disabling "group by instance" deletes friends from side panel
-#1103 pr Ux improves
-#1104 pr fix: fix the bug of favorite friends hidding
 #1106 pr Optimize Favorite Tab Loading Performance
 #1108 pr Optimize userDialog rendering performance
 #1109 pr Update Traditional Chinese
-#1110 pr Auto enables Vue 2's development mode
 #1111 pr Update Traditional Chinese
 #1112 issue [Bug] Fail fast exception after latest VRCX update
 #1115 pr Update Japanese Translation
-#1116 pr Improve friend list loading speed
-#1117 issue Building Electron version on macOS? (SQLite.Interop.dll.dylib issues)
-#1118 issue [Feature Request] Add tags to the new "group by instance" and "group by favorites" headers for css stylization
 #1119 pr Display All Friends When Grouped by Instance
-#1120 issue Failed to rename appimage error?
 #1121 pr Update ru_RU localization
 #1122 pr UI/UX and Performance Improvement
-#1123 issue I'm sorry, I'm clumbsy. Thought it was a bug, will just make a new post instead.
 #1125 pr Japanese localization en.json file Update and Typo fix
 #1127 issue [Bug] I can't start vrcx after the update
-#1128 issue [Feature Request] Change Install Location & Remove UAC Requirement
 #1133 issue [Bug] node-api-dotnet searches for dotnet lib folder in wrong directory
 #1134 pr fix: Make userDialog group icon background transparent
-#1135 pr Fix DirectoryNotFoundException in ImageSaving.cs:CropAllPrints
-#1136 issue [Bug] VRCX asks for the 2FA code every time it starts
 #1139 issue [Bug] VRCX incorrectly shows verified users as 18+
-#1140 pr Change 18+ badge from Red to Blue to reflect current changes in VRChat
 #1141 pr feat: Instance Activity Chart
-#1142 issue Various issues with the friend list；Friend 6085
 #1144 pr improve: instance activity chart
 #1146 pr Update Japanese translation
 #1147 pr Merge multiple joining of the same player into a single series in the instance activity details chart
@@ -768,170 +675,32 @@
 #1150 pr improve: Instance Activity Chart
 #1151 pr i18n: Update Simplified Chinese Translation
 #1152 pr improve: UI
-#1153 issue [Bug] VRCX keeps asking for TOTP every day
-#1154 pr Fix: debug source code issues with .vue files
 #1156 issue [Bug] Button Click Takes Over 5 Seconds to Respond with Large Favorite List
 #1157 issue [Feature Request] Include an age-verified icon in player list / friend list
-#1158 issue [Feature Request] Collapse especially long bios
 #1162 pr Split component, improve UI, fix and refactor
-#1163 pr chore: bump vue to 2.7.16
-#1166 pr refactor: Splitting API requests from app.js
 #1168 pr refactor: resolve lag issues when opening the world dialog in the favorites worlds tab (#1156)
-#1169 issue [Feature Request] Periodically (or on demand) perform sqlite PRAGMA optimize for large databases
-#1170 issue [Feature Request] Switch VRC account without logging out
-#1172 issue [Feature Request] Allow only one instance of VRCX by default (AppImage)
 #1173 pr refactor: Friends List Tab
 #1174 issue [Feature Request] Add Webhook Notification for Friend Status Updates
-#1175 pr refactor: Splitting API requests from app.js
 #1176 issue [Bug] Enabling edit mode doesn't show check boxes next to Local Favorites
 #1177 pr refactor: favorites tab
 #1179 pr ui: Change the request user icon resolution (#1178)
-#1180 issue Add Logic to Automatically Crop White Borders From Prints That Were Uploaded Directly Via VRCX
 #1181 pr chore: Enable the right-click context menu within DevTools for debug mode
-#1183 pr perf: Reduce image load size by adjusting resolution
 #1184 pr Update ru_RU localization
-#1185 issue [Bug] HostFXR not found
-#1186 issue [Feature Request] Favorites Edit Mode Allow Move To Local Collection
 #1187 pr refactor: import dialogs
 #1188 issue [Feature Request] Toggle for display of age gated instances (in group sidebar and word pages)
 #1189 issue [Bug] Bars in Charts sometimes end far later than they should
 #1190 pr chore: Dialog files moving
 #1191 pr refactor: launch dialog and new instance dialog
-#1192 issue the lines are too narrow and cannot fit two lines of text
-#1193 issue .
 #1194 pr Add & Fix Ja localization
 #1195 pr feat: Limit bio display height(#1158), Toggle for display of age gate…
 #1197 pr Fix ja localization
-#1198 issue [Feature Request] Optimal Time
 #1200 pr refactor: dialogs
-#1206 pr Treditional Chinese Update
-#1207 pr refactor: Group Dialog
-#1208 pr refactor: Avatar dialog
-#1210 issue [Bug] "Hide Friends in Same Instance" hides players in unrelated private instances
-#1211 pr refactor: Organize Project Structure
-#1212 pr Detect WiVRn when looking for if VR is running
-#1213 issue [Bug] The SUID sandbox helper binary was found, but is not configured correctly.
-#1216 pr refactor: dialogs
-#1218 issue [Bug] Portal Spawn Filter
-#1220 pr chore(i18n): Update localization files
-#1221 issue [Feature Request] Change Email option
-#1223 issue [Feature Request] Pronouns Filter for Feed
-#1224 pr refactor: dialogs
-#1226 pr fix(dbmerger): merge reserved table, Exception due null time in avatar_history
-#1227 pr fix sort arrows on dark vanilla colors
-#1230 issue [Bug] Sorting Arrows Revert to Default When Switching Pages
-#1231 issue [Bug] (Nightly) Local favorite dialog not functioning
-#1232 pr Fix: bugs in nightly 2025-05-14T10.18-bde763d
-#1233 issue [Bug] Error When Creating Group Members/Plus Instance
-#1234 pr fix: Error When Creating Group Members/Plus Instance
-#1236 pr fix: bugs in nightly 2025-05-17T17.03-a19e01b
-#1237 issue [Bug] Minor Visual Bug in Friends Sidebar
-#1238 issue [Feature Request] Add option to re-order Same Instance category
-#1239 issue About the display problem of the current default font in Chinese environment
-#1240 pr Check if Vrchat path is stale
-#1242 issue [Bug] Installer unpacks DBMerger to same folder as main VRCX install
-#1244 pr groups bulk management & fix vue warning
-#1246 pr Far less jank fix to previous pr
 #1247 issue [Feature Request] Group management & instance sorting.
-#1249 issue [Bug] Information loading really slow after long login
-#1251 issue [Feature Request] Add menu options to allow moving worlds to local collection
-#1253 issue [Bug] security code not emailing
-#1255 issue [Bug] Changing the Update action of the VRCX Updater is not getting saved
-#1256 issue [Feature Request] Charts using feed data
-#1258 issue [Feature Request] Request to Remove Optional Limit on Table Max Size and Increase Items Displayed per Page in Appearance Settings
-#1260 issue [Feature Request] Bump Stickers and Emoji slots to 18
-#1263 issue [Bug] Friend list not showing when inviting to Group
-#1264 pr updated installer for winget & added versioning
-#1266 issue [Bug] Group info/desc+name disappear after requesting on any group
-#1268 issue [Bug] Holding shift to bypass confirmation prompts doesn't work on in some places
-#1269 issue [Feature Request] Swap "Filter" and "Search" bars on some pages
-#1270 issue [Feature Request] Moderation Reports page.
-#1271 issue [Bug] Save instance stickers to file not working
-#1274 issue [Bug] Blank window on Windows portable build
-#1275 issue [Feature Request] List, Search, and Filter Local World Favorites Using VRChat World Tags
-#1276 issue [Feature Request] Cusmize Font
 #1278 issue [Bug] not tracking friends list
-#1279 pr Add & Fix Ja localization
-#1281 issue i need help with this im dumb and dont know what to do
 #1290 issue [Bug] Minor UI typo with favorites
-#1291 pr refactor: app.js
-#1293 pr Update src\localization\zh-CN\en.json
-#1294 pr feat: Add Thai localization to support Thai-speaking community
-#1296 issue 我做了一个错误的点击，请帮帮我
-#1300 issue [Feature Request] Opt-In Sentry Logging for Nightly Builds
-#1302 issue Unable to start VRCX
-#1303 pr chore(i18n): Update localization files
-#1304 issue [Bug] VRCX Goes Blank When Attempting to Switch Avatar
-#1308 issue [Feature Request] Hide username from my own profile
-#1309 issue [Feature Request] Set Discord Presence name for every World
 #1312 issue [Bug] Duplicate toggle "OVR Toolkit Wrist Notifications"
-#1313 issue [Bug] Word-breaking Erroneously Splits Words
-#1315 pr slightly modernized & updated default dark theme
-#1318 issue [Feature Request] Quest VRChat Discord Rich Presence/Always on RPC
-#1319 issue MacOS Problem
-#1320 issue [Bug] VRCX becomes very slow and unresponsive with many local favorites
-#1322 issue [Feature Request] A button to delete local history in avatars
-#1323 issue [Bug] Uneven Spaces With Some Badge Descriptions
-#1326 issue [UI Feedback] Give Tooltips a Drop Shadow for Better Legibility
-#1331 issue [Feature Request] Add more control to Discord RPC
-#1333 issue [Bug] updating to nightly on mac os installs the windows version
-#1334 issue [Bug] Error "A problem has occurred and the program has stopped working"
-#1335 issue [Feature Request] Add custom events api
-#1336 issue [Bug] Does not run on macOS
-#1337 pr allow logging external events without notification
-#1338 issue [Bug] Clicking on a Calendar Day Highlights The Previous Day
-#1339 issue [Bug] Wrong Day Highlighted as The Active Day
-#1340 issue [Bug] 'Next Month' Button Doesn't Actually Take You to the Next Month
-#1341 issue [Bug] 'Previous Month' Sometimes Shows No Events
-#1342 issue [Bug] The Last Day of Every Month is Dark Gray
-#1343 issue [UI Feedback] Group Calendar Button Should be More Prominent
-#1345 issue [Bug] Does not want to authenticate at all for the past three days
-#1346 pr Update Treditional Chinese
-#1348 issue Its unclear that you need the X64 .net runtime for macOS.
-#1349 issue [Bug] Calendar Days Do Not Line Up With Day of the Week
-#1350 issue [Bug] Copy and paste aren't working in edit mode
-#1351 pr Group add last visited
-#1353 issue [Bug] Group Moderation Tool Member Search Frature Not Working
-#1354 issue [Bug] 403 Error message when searching a name in notification
-#1356 pr chore(i18n): Update Simplified Chinese localization
-#1364 pr Add & Fix Ja localization
-#1366 issue [Feature Request] Create instance dialog display name
-#1375 pr Add localization support to Tools page and update translation
-#1376 pr Update Treditional Chinese
-#1377 pr Update Simplified Chinese
-#1380 pr Update Chinese Simplified localization
 #1381 issue [Bug] Text-to-Speech (TTS) dropdown menu broken
-#1390 issue Some way to translate user info/bio/etc to another language
-#1393 issue [Bug] World details are shown for groupMemberOnly instances even when “Show world details while in private” is off in DiscordPresence
-#1403 pr Update ru_RU localization
-#1405 issue [Bug] Default Sorting in Player List Repeats Sort By Earliest
-#1407 pr Add & Fix Ja localization
-#1408 issue [Bug] Interface language changed to English after update
-#1416 pr Fixed Material 3 theme
-#1419 pr Make sorting of group instances stable
-#1422 pr [Material 3] Fix many text inputs and colors in the tools menu
-#1427 issue [Bug] Some filters in friends log return more than they should
-#1429 issue [Bug] Cannot "Invite to Group" due to GUI bug issue.
-#1432 pr Translate bio button
-#1435 issue [Bug] Badges Disappear From UserDialog on Occasion
-#1436 issue [Bug] Sorting Filters Reset When Navigating to Another Page
-#1437 pr Update Chinese Simplified localization
-#1453 issue [Feature Request] Add Age Verification Status to Friend List and Player List Tables
-#1456 issue [Bug] Some gallery buttons are not clickable
-#1457 pr Material3 update
-#1458 issue [Bug] Nightly 10-29: Avatar favorites import can't select local group
-#1459 issue update from libindicator-gtk2
-#1461 issue [Bug] Sidebar Uncollapses When Navigating Back From Friends Location Tab
-#1463 pr [Material 3] Friend Location Update
-#1465 issue [Feature Request] add flag to disable automatic updates during build
-#1467 pr Update Traditional Chinese
-#1470 pr 🌐 Add message for view.settings.general.vrcx_updater.updater_disabled
-#1473 pr [Material 3] Update
 #1479 pr Adding keyboard shortcut for direct access + Fixes for Linux clipboard reading
-#1483 pr Update Chinese Simplified localization
-#1486 pr Update Traditional Chinese
-#1489 issue [Bug] Login.vue remains updater when use --no-updater
-#1490 issue [Bug] .no-updater doesn't work when after build
 #1496 issue [Feature Request] Show the whole ID for deleted/private favorites
 #1535 issue [Bug] crash on viewing profile
 #1586 issue [Feature Request] toggle for local game log parsing

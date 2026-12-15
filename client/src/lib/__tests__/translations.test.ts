@@ -29,7 +29,7 @@ const placeholders = (text: string) => [...text.matchAll(/\{\s*([^}]*?)\s*\}/g)]
 // Still in every language file though English dropped it; nothing shows it.
 const LEFT_OVER = new Set(['dialog_gallery_icons_header']);
 
-describe("upstream #1957 #1937 #1916 #1914 #1876 #1855 #1836 #1834 #1823 #1818 #1809 #1757 #1755 #1753 #1750 #1716 #1701 #1699 #1693 #1673 #1668 #1665 #1650 #1642 #1638 #1628 #1603 #1587 #1577 #1571 #1561 #1555 #1539 #1514 #1513 the original's translations", () => {
+describe("upstream #1957 #1937 #1916 #1914 #1876 #1855 #1836 #1834 #1823 #1818 #1809 #1757 #1755 #1753 #1750 #1716 #1701 #1699 #1693 #1673 #1668 #1665 #1650 #1642 #1638 #1628 #1603 #1587 #1577 #1571 #1561 #1555 #1539 #1514 #1513 #1486 #1483 #1470 #1467 #1437 #1407 #1403 #1380 #1377 #1376 #1375 #1364 #1356 #1346 #1303 #1294 #1293 #1279 #1220 #1206 the original's translations", () => {
 	test.each(translated)('%s reads as the original wherever the client kept its English', (locale) => {
 		const mine = port(locale);
 		const theirs = original(locale);
@@ -69,5 +69,13 @@ describe('upstream #1892 #1915 #1706 no English written into a component', () =>
 		expect(newInstance).not.toContain('>{level}</Select.Item>');
 		expect(newInstance).not.toContain("|| 'None'}</span>");
 		expect(component('lib/components/details/avatar-details.svelte')).not.toContain("'Avatar changed'");
+	});
+});
+
+// The settings spelled it "Text-To-Speach".
+describe('upstream #240 Text-To-Speech is spelled right', () => {
+	test('no language file says Speach', () => {
+		for (const locale of locales) expect(Object.values(port(locale)).join('\n')).not.toMatch(/speach/i);
+		expect(m.view_settings_notifications_notifications_text_to_speech_header({}, { locale: 'en' })).toBe('Text-To-Speech');
 	});
 });

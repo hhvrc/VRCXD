@@ -210,4 +210,23 @@ public sealed class InventoryTests
         await Assert.That(vrc.GetProperty("isUgc").GetBoolean()).IsFalse();
         await Assert.That(Called(app, "GET files?tag=emoji&n=100")).IsFalse();
     }
+
+    // VRChat doubled the emoji and sticker slots and the page went on showing the old maximum.
+    [Test, Regressions.Issue(1260)]
+    public async Task Issue_1260_the_emoji_and_sticker_maximums_are_the_ones_vrchat_grants()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json("auth/permissions", "[]");
+        using var client = await LoginAsync(app);
+
+        async Task<(int, int)> LimitsAsync()
+        {
+            var limits = (await client.GetFromJsonAsync<JsonElement>($"{Base}/gallery/info")).GetProperty("limits");
+            return (limits.GetProperty("emoji").GetInt32(), limits.GetProperty("stickers").GetInt32());
+        }
+        await Assert.That(await LimitsAsync()).IsEqualTo((18, 18));
+
+        app.Vrchat.Json("auth/permissions", """[{"name":"permission-user-emoji","data":{"max":36}},{"name":"permission-user-stickers","data":{"max":36}}]""");
+        await Assert.That(await LimitsAsync()).IsEqualTo((36, 36));
+    }
 }

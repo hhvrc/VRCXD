@@ -152,6 +152,23 @@ mod tests {
         assert!(!is_user_id(""));
     }
 
+    // Users wanted to set VRChat's cache settings from the app: what is written to config.json is
+    // what VRChat reads, and the cache the app then shows is the one it names.
+    #[tokio::test]
+    async fn upstream_155_the_cache_settings_written_to_config_json_are_the_ones_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, moved) = (dir.path().join("VRChat"), dir.path().join("moved"));
+        std::fs::create_dir_all(&moved).unwrap();
+        let config = Config { vrchat_log_dir: app.display().to_string(), ..Default::default() };
+        let body = json!({ "cache_directory": moved, "cache_size": 50 }).to_string();
+
+        assert_eq!(write_config(WriteVrchatConfig { json: body.clone() }, &config).await.status, ActionStatus::Ok);
+
+        assert_eq!(std::fs::read_to_string(app.join("config.json")).unwrap(), body);
+        assert_eq!(folders::cache(&config), Some(moved.join("Cache-WindowsPlayer")));
+        assert_eq!(folders::vrchat_config(&config).unwrap()["cache_size"], json!(50));
+    }
+
     #[tokio::test]
     async fn config_json_reads_and_only_objects_are_written() {
         let dir = tempfile::tempdir().unwrap();

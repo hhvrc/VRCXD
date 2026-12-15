@@ -290,6 +290,25 @@ mod tests {
         assert!(found["path"].as_str().unwrap().ends_with(newer), "{found}");
     }
 
+    // Users wanted to get at a cached world's files: the folder the check names is one that can be
+    // opened as a path inside the cache folder, which is how the web client asks for it.
+    #[test]
+    fn upstream_598_a_cached_worlds_folder_can_be_opened_inside_the_cache_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config { vrchat_log_dir: dir.path().display().to_string(), ..Config::default() };
+        let base = folders::resolve(crate::proto::Folder::Cache, &config).expect("the cache folder");
+        let entry = CacheEntry { id: "wrld_a".into(), version: 3, variant: String::new(), variant_version: 0 };
+        let asset = asset_id("wrld_a", "");
+        fs::create_dir_all(base.join(&asset).join(asset_version(3, 0))).unwrap();
+        fs::write(base.join(&asset).join(asset_version(3, 0)).join("__data"), [0u8; 4]).unwrap();
+
+        let found = PathBuf::from(check(&base, &entry)["path"].as_str().unwrap());
+
+        let relative = format!("{asset}/{}", asset_version(3, 0));
+        let opened = folders::inside(&base, &relative).expect("inside the cache folder");
+        assert!(opened.is_dir() && opened == found, "{} and {}", opened.display(), found.display());
+    }
+
     // "Sweep Cache" raised an error and swept nothing.
     #[tokio::test]
     async fn upstream_935_sweeping_the_cache_answers_with_what_it_removed() {

@@ -615,13 +615,13 @@ pub(crate) mod tests {
     }
 
     // Opening a folder on Linux ran GNOME's file manager by name, which other desktops do not have:
-    // a web page opened instead.
+    // a web page opened instead. And "Open folder" on a picture opened the picture, not its folder.
     #[cfg(target_os = "linux")]
     #[test]
-    fn upstream_1295_1288_folders_open_in_the_desktops_own_file_manager() {
+    fn upstream_1246_1295_1288_folders_open_in_the_desktops_own_file_manager() {
         let dir = tempfile::tempdir().unwrap();
         let path = fake_programs(dir.path(), &["xdg-open", "nautilus"]);
-        let test = concat!(module_path!(), "::upstream_1295_1288_folders_open_in_the_desktops_own_file_manager");
+        let test = concat!(module_path!(), "::upstream_1246_1295_1288_folders_open_in_the_desktops_own_file_manager");
         if !in_child(test, &[("PATH", &path), ("VRCXD_TEST_DIR", dir.path().as_os_str())]) {
             return;
         }

@@ -169,6 +169,30 @@ mod tests {
         out
     }
 
+    // Turning on print cropping failed on a PC that had saved no print: there was no Prints folder.
+    #[tokio::test]
+    async fn upstream_1135_cropping_all_prints_with_no_prints_folder_crops_none() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_1135_cropping_all_prints_with_no_prints_folder_crops_none");
+        // The agent's settings name the UGC folder: not this PC's, whose prints would be cropped.
+        let data = dir.path().as_os_str();
+        if !in_child(test, &[("LOCALAPPDATA", data), ("XDG_STATE_HOME", data)]) {
+            return;
+        }
+        let (app, photos) = (dir.path().join("VRChat"), dir.path().join("photos"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(app.join("config.json"), json!({ "picture_output_folder": photos }).to_string()).unwrap();
+        let config = Config { vrchat_log_dir: app.display().to_string(), ..Default::default() };
+        assert_eq!(ugc(&config), Some(photos.clone()));
+
+        let answer = crop_prints(CropPrints { confirm: true }, &config).await;
+
+        assert_eq!(answer, Answer::json(json!({ "cropped": 0 })));
+        assert!(!photos.join("Prints").exists());
+    }
+
     #[test]
     fn file_names_are_made_valid() {
         assert_eq!(valid_file_name("a/b\\c:d*e?.png"), "abcde.png");
@@ -224,8 +248,10 @@ mod tests {
         assert_eq!(text_chunks(&late).len(), 1);
     }
 
+    // A print uploaded from the app kept its blank border: it has no metadata, and is cropped like
+    // any other.
     #[test]
-    fn a_saved_print_is_cropped_in_place() {
+    fn upstream_1180_a_saved_print_without_metadata_is_cropped_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let media = SaveMedia {
             kind: MediaKind::Print as i32,

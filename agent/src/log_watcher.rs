@@ -471,6 +471,88 @@ mod tests {
         assert!(watcher.caught_up());
     }
 
+    // The game log stopped showing instances, joins and leaves after VRChat put "[Behaviour]" into
+    // those lines.
+    #[test]
+    fn upstream_142_144_145_the_bracketed_location_and_player_lines_reach_the_game_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let line =
+            |second: u32, what: &str| format!("2021.02.04 20:50:{second:02} Log        -  [Behaviour] {what}\r\n");
+        append(
+            &dir.path().join("output_log_2021-02-04_20-50-00.txt"),
+            &[
+                line(1, "Entering Room: Japan Shrine"),
+                line(2, "Joining wrld_a:1"),
+                line(3, "OnPlayerJoined Bee"),
+                line(4, "OnPlayerLeft Bee"),
+            ]
+            .concat(),
+        );
+
+        let entries = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH).poll(u64::MAX, true);
+
+        let read: Vec<_> = entries.iter().filter_map(|e| e.entry.as_ref()).collect();
+        assert!(
+            matches!(
+                read[..],
+                [Entry::Location(at), Entry::PlayerJoined(joined), Entry::PlayerLeft(left)]
+                    if at.location == "wrld_a:1"
+                        && at.world_name == "Japan Shrine"
+                        && joined.display_name == "Bee"
+                        && left.display_name == "Bee"
+            ),
+            "{read:?}"
+        );
+    }
+
+    // A world with a name thousands of characters long closed the app while it read the log.
+    #[test]
+    fn upstream_72_a_world_name_of_many_thousands_of_characters_is_read_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        // Longer than what the watcher reads at a time.
+        let name = "\u{3042}a".repeat(50_000);
+        let log = dir.path().join("output_log_2020-09-01_12-00-00.txt");
+        append(
+            &log,
+            &format!(
+                "2020.09.01 12:00:00 Log        -  [Behaviour] Entering Room: {name}\r\n\
+                 2020.09.01 12:00:01 Log        -  [Behaviour] Joining wrld_long:1\r\n"
+            ),
+        );
+        append(&log, &joined(2, "after"));
+
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH);
+        let entries = watcher.poll(u64::MAX, true);
+
+        assert_eq!(entries.len(), 2);
+        assert!(matches!(&entries[0].entry, Some(Entry::Location(l)) if l.world_name == name));
+        assert!(matches!(&entries[1].entry, Some(Entry::PlayerJoined(p)) if p.display_name == "after"));
+        assert!(watcher.caught_up());
+    }
+
+    // VRChat keeps its old logs, hundreds of megabytes of them, and every refresh of the game log
+    // went through all of them again.
+    #[test]
+    fn upstream_133_logs_from_before_what_the_server_has_are_not_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        // Lines newer than what the server has, so that only the file's age can keep them out.
+        let now = chrono::Local::now().format("%Y.%m.%d %H:%M:%S");
+        let line = |name: &str| format!("{now} Log        -  [Behaviour] OnPlayerJoined {name}\r\n");
+        let mut old = live(&dir.path().join("output_log_2025-01-10_00-00-01.txt"));
+        old.write_all(line("old").as_bytes()).unwrap();
+        old.set_modified(SystemTime::now() - std::time::Duration::from_secs(7 * 24 * 3600)).unwrap();
+        append(&dir.path().join("output_log_2025-01-10_00-00-02.txt"), &line("new"));
+
+        let mut watcher = LogWatcher::new(dir.path().into(), Utc::now() - Duration::days(1));
+        let entries = watcher.poll(u64::MAX, true);
+
+        assert!(
+            matches!(&entries[..], [e] if matches!(&e.entry, Some(Entry::PlayerJoined(p)) if p.display_name == "new")),
+            "{entries:?}"
+        );
+        assert!(watcher.poll(u64::MAX, true).is_empty(), "what was read is not read again");
+    }
+
     // The app crashed at once when VRChat's log folder was a link to a drive that was not there. It
     // waits for the folder, and goes on when it is back.
     #[test]

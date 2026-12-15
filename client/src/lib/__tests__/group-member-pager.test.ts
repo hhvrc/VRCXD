@@ -134,6 +134,21 @@ describe('group member pager', () => {
 		expect(state.loading).toBe(false);
 	});
 
+	// Typing in the moderation tool's member search found nothing.
+	test('upstream #1353 the moderation tool’s one table shows what its search finds', async () => {
+		vi.useFakeTimers();
+		get.mockImplementation(async (path: string) => (path.endsWith('/search') ? { results: [member('usr_bob', 'Bob')] } : page('early', 3)));
+		const { p, state } = pager({ pagesAreResults: true });
+		p.restart('joinedAt:desc', null);
+		await p.loadMore();
+		p.search = 'bob';
+		p.onSearch();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(get.mock.calls[1]).toEqual([`${base}/members/search`, { query: 'bob', n: 100, offset: 0 }]);
+		expect(p.results.map((m) => m.userId)).toEqual(['usr_bob']);
+		expect(state.loading).toBe(false);
+	});
+
 	test('upstream #1934 rapid typing asks once, with the loaded members that match added', async () => {
 		vi.useFakeTimers();
 		get.mockResolvedValueOnce(page('alice', 2));

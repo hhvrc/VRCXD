@@ -121,6 +121,30 @@ public sealed class DesktopActionTests
         await WaitForAsync(async () => !(await http.GetFromJsonAsync<JsonElement>(AccountPath(account, "desktop"))).GetProperty("connected").GetBoolean());
     }
 
+    // Joining a private instance from a link failed in the game: VRChat wants the instance's short
+    // (or secure) name in the launch link, and none was sent.
+    [Test, Regressions.Issue(415)]
+    public async Task Issue_415_a_private_instances_launch_link_carries_vrchats_short_name()
+    {
+        const string location = "wrld_a:37056~private(usr_a)~region(eu)~nonce(0123ABCD)";
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.On("GET", $"instances/{location}/shortName", _ => VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(
+            new System.Text.Json.Nodes.JsonObject { ["shortName"] = null, ["secureName"] = "k7pw7nu5" }));
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-launch-415", signedInAs: app.AccountId);
+        await pc.GameRunningAsync(true);
+
+        var names = await app.GetJsonAsync(app.AccountPath($"instances/short-name?location={Uri.EscapeDataString(location)}"));
+        var link = $"vrchat://launch?ref=vrcx.app&id={location}&shortName={names.GetProperty("secureName").GetString()}";
+        var opening = app.Api.PostAsJsonAsync(app.AccountPath("game/open"), new { url = link });
+        var action = await pc.NextActionAsync();
+        while (action.ActionCase != ClientAction.ActionOneofCase.OpenInstance) action = await pc.NextActionAsync();
+        await pc.CompleteAsync(action);
+
+        await Assert.That(action.OpenInstance.LaunchUrl).EndsWith("~nonce(0123ABCD)&shortName=k7pw7nu5");
+        await Assert.That((await opening).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+    }
+
     private static async Task WaitForAsync(Func<Task<bool>> condition)
     {
         if (!await VrcxScenario.EventuallyAsync(condition, TimeSpan.FromSeconds(5))) throw new TimeoutException("condition never held");

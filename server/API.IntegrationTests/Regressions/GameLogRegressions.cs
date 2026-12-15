@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using VRCX.Common.Live;
+using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 using VRCX.Testing.Desktop;
 
@@ -260,6 +261,94 @@ public sealed class GameLogRegressions
         await app.GetJsonAsync($"/1/users/{app.AccountId}?refresh=true&account={app.AccountId}");
 
         await Assert.That(await TimersAsync()).IsEqualTo(before);
+    }
+
+    // A full private instance could not be returned to: nothing kept its whole tag, nonce and all,
+    // to create or invite oneself to it again.
+    [Test, Issue(192)]
+    public async Task Issue_192_previous_instances_keep_the_whole_location_tag()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-192");
+        const string tag = "wrld_club:4242~private(usr_host)~canRequestInvite~region(jp)~nonce(0123ABCD-0000-4000-8000-000000000192)";
+        await pc.SendLogAsync(GameLog.Location(tag, "Club"), GameLog.Location(Here, "Club"));
+        await app.RestartAsync();
+
+        var history = await app.GetJsonAsync(app.AccountPath("previous-instances?worldId=wrld_club"));
+
+        await Assert.That(history.EnumerateArray().Select(r => r.GetProperty("location").GetString()!)).Contains(tag);
+    }
+
+    // Only the last few days, or a fixed few thousand rows, could be looked back at. The original
+    // capped what it held at 5000 rows; everything stored is kept and can be asked for.
+    [Test, Issue(220), Issue(287)]
+    public async Task Issue_287_feed_and_game_log_history_past_5000_entries_is_all_there()
+    {
+        const int rows = 5_100;
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await app.LoginAsync();
+        var start = app.Time.GetUtcNow().AddDays(-400);
+        await using (var db = app.CreateDbContext())
+        {
+            for (var i = 0; i < rows; i++)
+            {
+                var at = start.AddMinutes(i);
+                db.UserStatusChanges.Add(new UserStatusChange { UserId = alice.Id, ChangedAt = at, Status = "busy", StatusDescription = $"entry {i}", PreviousStatus = "active" });
+                db.GameLogEvents.Add(new GameLogEvent { At = at, Kind = "Event", Data = $"entry {i}" });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var feed = (await app.GetJsonAsync(app.AccountPath("feed?types=Status&limit=10000"))).EnumerateArray().ToList();
+        var log = (await app.GetJsonAsync(app.AccountPath("game-log?types=Event&limit=10000"))).EnumerateArray().ToList();
+
+        await Assert.That(feed.Count).IsEqualTo(rows);
+        await Assert.That(log.Count).IsEqualTo(rows);
+        await Assert.That(log[^1].GetProperty("data").GetString()).IsEqualTo("entry 0");
+    }
+
+    // Finding who was in a room a month ago meant raising the table size and reading through it:
+    // the search goes through everything stored, not just the rows on the page.
+    [Test, Issue(303)]
+    public async Task Issue_303_a_name_search_finds_an_entry_older_than_the_page_shows()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-303");
+        var old = app.Time.GetUtcNow().AddDays(-35);
+        await pc.SendLogAsync(
+            GameLog.Location(Here, "Club").At(old),
+            GameLog.PlayerJoined("Long Ago Pal", "usr_long_ago").At(old.AddMinutes(1)),
+            GameLog.Location("wrld_club:778~region(eu)", "Club").At(old.AddMinutes(30)));
+        await pc.SendLogAsync(Enumerable.Range(0, 60).Select(i => GameLog.PlayerJoined($"Guest {i}", $"usr_guest{i:D2}")).ToArray());
+
+        var page = (await app.GetJsonAsync(app.AccountPath("game-log?types=OnPlayerJoined&limit=50"))).EnumerateArray().ToList();
+        var found = (await app.GetJsonAsync(app.AccountPath("game-log?types=OnPlayerJoined&limit=50&search=long%20ago"))).EnumerateArray().ToList();
+
+        await Assert.That(page.Any(r => r.GetProperty("userId").GetString() == "usr_long_ago")).IsFalse();
+        await Assert.That(found.Single().GetProperty("displayName").GetString()).IsEqualTo("Long Ago Pal");
+    }
+
+    // A video that was not really watched stayed in the game log with no way to clear just that line.
+    [Test, Issue(508)]
+    public async Task Issue_508_one_game_log_entry_can_be_deleted_on_its_own()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-508");
+        await pc.SendLogAsync(
+            GameLog.Location(Here, "Club"),
+            GameLog.VideoPlay("https://example.com/episode-1.mp4"),
+            GameLog.VideoPlay("https://example.com/episode-2.mp4"));
+        async Task<List<JsonElement>> VideosAsync() => (await app.GetJsonAsync(app.AccountPath("game-log?types=VideoPlay"))).EnumerateArray().ToList();
+        var second = (await VideosAsync()).Single(r => r.GetProperty("videoUrl").GetString()!.EndsWith("episode-2.mp4", StringComparison.Ordinal));
+
+        var response = await app.Api.DeleteAsync(app.AccountPath($"game-log/{second.GetProperty("key").GetString()}"));
+        await VrcxScenario.EnsureSuccessAsync(response, "delete game log entry");
+
+        await Assert.That((await VideosAsync()).Select(r => r.GetProperty("videoUrl").GetString()!)).IsEquivalentTo(["https://example.com/episode-1.mp4"]);
     }
 
     // Looking through a user's previous instances made VRChat open those instances again, which a

@@ -49,6 +49,9 @@ app.Vrchat.Group("grp_e2e_mine", "E2E Own Group", g => g.Set("ownerId", "usr_e2e
 }));
 app.Vrchat.Json("POST", "groups/grp_e2e_mine/nameplate/image",
     """{"nameplateAnchor":"anchored","nameplateId":"file_e2e_np","nameplateUrl":"https://api.vrchat.cloud/api/1/file/file_e2e_np/1/file"}""");
+// A group the account is not in that takes join requests, and VRChat's answer to one.
+app.Vrchat.Group("grp_e2e_ask", "E2E Ask Group", g => g.Set("joinState", "request").Set("description", "E2E ask to join"));
+app.Vrchat.Json("POST", "groups/grp_e2e_ask/join", """{"groupId":"grp_e2e_ask","userId":"usr_e2e_me","membershipStatus":"requested"}""");
 await app.LoginAsync();
 
 var friends = new Dictionary<string, FakeUser>(StringComparer.Ordinal) { [alice.Id] = alice, [bob.Id] = bob, [carol.Id] = carol };
@@ -90,12 +93,14 @@ control.MapPost("/pipeline", async (JsonObject frame) =>
 FakeDesktop? pc = null;
 CancellationTokenSource? pcStop = null;
 var registry = new ConcurrentDictionary<string, JsonNode?>(StringComparer.Ordinal);
+// VRChat's config.json on that PC, as text; null while there is none.
+string? vrchatConfig = null;
 control.MapPost("/desktop/connect", async () =>
 {
     if (pc is not null) return Results.Conflict();
     pc = await app.ConnectDesktopAsync("pc-e2e");
     pcStop = new CancellationTokenSource();
-    _ = AnswerActionsAsync(pc, registry, pcStop.Token);
+    _ = AnswerActionsAsync(pc, registry, () => vrchatConfig, pcStop.Token);
     return Results.NoContent();
 });
 control.MapPost("/desktop/game", async (bool running) =>
@@ -111,6 +116,37 @@ control.MapPost("/desktop/disconnect", async () =>
     await pc.DisposeAsync();
     pc = null;
     registry.Clear();
+    vrchatConfig = null;
+    return Results.NoContent();
+});
+// The game log of the connected PC: it enters an instance and these users join it, a minute apart,
+// in the order given. Leaving is VRChat quitting.
+control.MapPost("/desktop/instance", async (string location, string players) =>
+{
+    if (pc is null) return Results.NotFound();
+    await pc.GameRunningAsync(true);
+    var ids = players.Split(',');
+    var start = app.Time.GetUtcNow().AddMinutes(-ids.Length - 1);
+    var entries = new List<LogEntry> { GameLog.Location(location, "E2E Lobby").At(start) };
+    for (var i = 0; i < ids.Length; i++)
+    {
+        var name = friends.TryGetValue(ids[i], out var friend) ? (string)friend.Json["displayName"]! : ids[i];
+        entries.Add(GameLog.PlayerJoined(name, ids[i]).At(start.AddMinutes(i + 1)));
+    }
+    await pc.SendLogAsync([.. entries]);
+    return Results.NoContent();
+});
+control.MapPost("/desktop/instance/leave", async () =>
+{
+    if (pc is null) return Results.NotFound();
+    await pc.SendLogAsync(GameLog.Quit());
+    await pc.GameRunningAsync(false);
+    return Results.NoContent();
+});
+control.MapPut("/desktop/config", async (HttpRequest request) =>
+{
+    using var reader = new StreamReader(request.Body);
+    vrchatConfig = await reader.ReadToEndAsync();
     return Results.NoContent();
 });
 control.MapGet("/desktop/registry", () => Results.Ok(registry));
@@ -130,7 +166,7 @@ await control.StopAsync();
 
 // The agent's side of the registry actions, as agent/ answers them: a read hands back the value
 // ({"value": ...}, null when VRChat has none), a write keeps it. Anything else is done and answered.
-static async Task AnswerActionsAsync(FakeDesktop pc, ConcurrentDictionary<string, JsonNode?> registry, CancellationToken stop)
+static async Task AnswerActionsAsync(FakeDesktop pc, ConcurrentDictionary<string, JsonNode?> registry, Func<string?> config, CancellationToken stop)
 {
     while (!stop.IsCancellationRequested)
     {
@@ -145,6 +181,9 @@ static async Task AnswerActionsAsync(FakeDesktop pc, ConcurrentDictionary<string
             case ClientAction.ActionOneofCase.ReadVrchatRegistryKey:
                 registry.TryGetValue(action.ReadVrchatRegistryKey.Key, out var value);
                 json = new JsonObject { ["value"] = value?.DeepClone() }.ToJsonString();
+                break;
+            case ClientAction.ActionOneofCase.ReadVrchatConfig:
+                json = new JsonObject { ["exists"] = config() is not null, ["json"] = config() ?? "" }.ToJsonString();
                 break;
             case ClientAction.ActionOneofCase.SetVrchatRegistryKey:
                 registry[action.SetVrchatRegistryKey.Key] = JsonNode.Parse(action.SetVrchatRegistryKey.ValueJson);

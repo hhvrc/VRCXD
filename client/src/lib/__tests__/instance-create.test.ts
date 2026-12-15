@@ -38,6 +38,14 @@ describe('createInstanceBody', () => {
     });
 });
 
+// A new instance could not be given a name of its own.
+describe('upstream #1366 an instance display name', () => {
+    test('typed in the dialog is sent with the new instance, and none when left empty', () => {
+        expect(createInstanceBody('wrld_a', choices({ displayName: 'Movie night' })).displayName).toBe('Movie night');
+        expect(createInstanceBody('wrld_a', choices({ displayName: '' })).displayName).toBeNull();
+    });
+});
+
 describe('quickInstanceChoices', () => {
     test('keeps only what the original reads without the dialog', () => {
         const quick = quickInstanceChoices(choices({ accessType: 'group', groupId: 'grp_a', ageGate: true, displayName: 'Room', description: 'd', categoryId: 'c', languages: ['eng'], vibeIds: ['v'], minimumAvatarPerformance: 'Good' }));
@@ -50,5 +58,19 @@ describe('categories and vibes', () => {
         expect(usableCategories([{ id: 'b', name: 'B', order: 2 }, { id: 'x', name: 'X', order: 0, deleted: true }, { id: 'a', name: 'A', order: 1 }]).map((c) => c.id)).toEqual(['a', 'b']);
         expect(usableVibes([{ id: 'a', title: 'A' }, { id: 'b', title: 'B', deleted: true }]).map((v) => v.id)).toEqual(['a']);
         expect(usableCategories(null)).toEqual([]);
+    });
+});
+
+// Creating a Group Members or Group+ instance failed with "Cannot add canRequestInvite to
+// non-private instances".
+describe('upstream #1233 #1234 a group instance never asks for request invite', () => {
+    test.each(['members', 'plus', 'public'])('group access %s', (groupAccessType) => {
+        const body = createInstanceBody('wrld_a', { ...DEFAULT_INSTANCE_CHOICES, accessType: 'group', groupId: 'grp_a', groupAccessType });
+        expect(body).toMatchObject({ type: 'group', groupAccessType, canRequestInvite: false });
+    });
+
+    test('only invite+ asks for it', () => {
+        const asks = ['public', 'friends+', 'friends', 'invite+', 'invite'].filter((accessType) => createInstanceBody('wrld_a', { ...DEFAULT_INSTANCE_CHOICES, accessType }).canRequestInvite);
+        expect(asks).toEqual(['invite+']);
     });
 });

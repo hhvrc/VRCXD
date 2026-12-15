@@ -221,6 +221,35 @@ mod tests {
         assert_eq!(xsoverlay_message("VRCX", &"x".repeat(201), 3, 1.0, &[1])["height"], json!(200.0));
     }
 
+    // XSOverlay notifications never showed: the message was never sent, or on Linux never tried.
+    #[tokio::test]
+    async fn upstream_270_500_an_xsoverlay_notification_reaches_its_port() {
+        // The agent sends to XSOverlay's own port and no other, so the test listens there, on this PC
+        // only. When something holds it the send cannot be seen, and the test must not pass unseen.
+        let overlay = tokio::net::UdpSocket::bind(XSOVERLAY)
+            .await
+            .expect("UDP port 42069 is taken: close XSOverlay, or whatever else holds it, and run this again");
+        let notification = ShowNotification {
+            xsoverlay: true,
+            overlay_text: "Bee has joined".into(),
+            timeout: 3,
+            opacity: 1.0,
+            // Small, so the datagram is one any loopback carries.
+            image: vec![1, 2, 3],
+            ..ShowNotification::default()
+        };
+
+        assert_eq!(show(notification).await, Answer::ok());
+
+        let mut buffer = vec![0u8; 65_536];
+        let n = tokio::time::timeout(Duration::from_secs(5), overlay.recv(&mut buffer)).await.unwrap().unwrap();
+        let message: serde_json::Value = serde_json::from_slice(&buffer[..n]).unwrap();
+        assert_eq!(message["messageType"], 1);
+        assert_eq!(message["content"], "Bee has joined");
+        assert_eq!(message["sourceApp"], "VRCX");
+        assert_eq!(message["icon"], base64(&[1, 2, 3]));
+    }
+
     #[test]
     fn ovr_toolkit_gets_wrist_and_hud_messages() {
         let messages = ovrt_messages(true, true, "VRCX", "Bee is online", &[]);

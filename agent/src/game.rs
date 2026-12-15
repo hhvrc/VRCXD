@@ -463,6 +463,32 @@ mod tests {
         args.iter().map(|s| (*s).to_owned()).collect()
     }
 
+    // A desktop launch came up in VR, and a launch into an instance ended up in another one: the
+    // link and the options reached the game escaped and run together.
+    #[test]
+    fn upstream_99_100_the_link_and_desktop_mode_reach_the_game_as_arguments_of_their_own() {
+        let url = "vrchat://launch?ref=vrcx.app&id=wrld_a:20564~private(usr_b)~nonce(c)&shortName=d";
+        assert!(is_valid_launch_url(url));
+        assert_eq!(game_arguments(url, "", true, None), vec![url, "--no-vr"]);
+        assert_eq!(game_arguments(url, "--fps=90", true, None), vec![url, "--fps=90", "--no-vr"]);
+        assert!(has_no_vr(&game_arguments(url, "", true, None)));
+    }
+
+    // The game was started without Easy Anti-Cheat and could not load into a world: only VRChat's
+    // launch.exe starts it, never VRChat.exe.
+    #[test]
+    fn upstream_386_a_custom_vrchat_folder_starts_the_anti_cheat_launcher_not_the_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("VRChat.exe");
+        std::fs::write(&game, b"").unwrap();
+        assert_eq!(launch_exe_from_path(&dir.path().to_string_lossy()), None);
+        assert_eq!(launch_exe_from_path(&game.to_string_lossy()), None);
+
+        let launcher = dir.path().join("launch.exe");
+        std::fs::write(&launcher, b"").unwrap();
+        assert_eq!(launch_exe_from_path(&dir.path().to_string_lossy()), Some(std::path::absolute(&launcher).unwrap()));
+    }
+
     #[test]
     fn upstream_645_a_relaunch_after_a_crash_keeps_the_crashed_games_profile() {
         let url = "vrchat://launch?ref=vrcx.app&id=a";
@@ -660,5 +686,34 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(std::fs::read_to_string(calls).unwrap().contains(VRCHAT_STEAM_APP_ID));
+    }
+
+    // A game played through WiVRn was taken for a desktop one: VR counted as running only with
+    // SteamVR's or Monado's process, and WiVRn has a server of its own.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "Bug: the Linux agent takes only vrserver for VR running, not wivrn-server, see STEAMVR_PROCESS"]
+    async fn upstream_1212_a_running_wivrn_server_counts_as_vr_running() {
+        use crate::platform::tests::in_child;
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_1212_a_running_wivrn_server_counts_as_vr_running");
+        // What the watcher keeps about the game is in the agent's data folder: not this PC's.
+        if !in_child(test, &[("XDG_STATE_HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        // A link, so the process has WiVRn's name without WiVRn being installed.
+        let server = dir.path().join("wivrn-server");
+        std::os::unix::fs::symlink("/bin/sleep", &server).unwrap();
+        let mut child = std::process::Command::new(&server).arg0("sleep").arg("30").spawn().unwrap();
+        let (tx, mut status) = watch::channel(GameStatus::default());
+        let watcher = tokio::spawn(watch(std::sync::Arc::new(tx)));
+
+        let seen = tokio::time::timeout(Duration::from_secs(5), status.wait_for(|s| s.steamvr_running)).await.is_ok();
+
+        watcher.abort();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(seen);
     }
 }

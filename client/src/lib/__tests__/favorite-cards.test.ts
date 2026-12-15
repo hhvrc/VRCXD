@@ -145,3 +145,16 @@ describe('favorite card grid', () => {
 		expect(cardPadding(0.1, 0.1)).toBe('padding: 4px 4px; gap: 4px;');
 	});
 });
+
+// Thousands of locally saved worlds could not be narrowed by the tags VRChat shows on them.
+describe('upstream #1275 searching local world favorites by tag', () => {
+	test('finds the saved worlds whose author tags match, whatever their names', () => {
+		const lists = {
+			localFavorites: [local('wrld_1', 'Alpha', { tags: ['author_tag_horror', 'system_approved'] }), local('wrld_2', 'Horror Hall', { tags: ['author_tag_chill'] })],
+			favorites: [],
+			friends: []
+		};
+		expect(searchCards('HORR', 'tag', 'world', lists, byName).map((c) => c.id)).toEqual(['wrld_1']);
+		expect(searchCards('approved', 'tag', 'world', lists, byName)).toEqual([]);
+	});
+});

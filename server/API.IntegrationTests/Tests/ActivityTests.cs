@@ -56,6 +56,33 @@ public sealed class ActivityTests
         await Assert.That(withoutHome.GetArrayLength()).IsEqualTo(1);
     }
 
+    // With VRChat on another PC or a headset there is no game log, and the charts stayed empty. They
+    // are drawn from the online and offline history VRChat's own events leave.
+    [Test, Regressions.Issue(1256)]
+    public async Task Issue_1256_a_friends_activity_is_charted_from_online_and_offline_history_without_a_game_log()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await app.LoginAsync();
+
+        await app.Pipeline.FriendOnlineAsync(alice, "private");
+        app.Time.Advance(TimeSpan.FromHours(2));
+        await app.Pipeline.FriendOfflineAsync(alice);
+        app.Time.Advance(VRCX.Common.Services.Ingestion.PresenceDebouncer.Delay + TimeSpan.FromSeconds(1));
+        await app.Jobs.SweepPendingPresenceAsync();
+
+        var activity = await app.GetJsonAsync(app.AccountPath($"users/{alice.Id}/activity?days=30"));
+
+        // The login's sync may add its own "offline" first; the stretch they were online is what a chart needs.
+        var events = activity.GetProperty("events").EnumerateArray()
+            .Select(e => (Type: e.GetProperty("type").GetString()!, At: e.GetProperty("createdAt").GetDateTimeOffset())).ToList();
+        var online = events.FindIndex(e => e.Type == "Online");
+        await Assert.That(online).IsGreaterThanOrEqualTo(0);
+        await Assert.That(events[online + 1].Type).IsEqualTo("Offline");
+        await Assert.That(events[online + 1].At - events[online].At).IsGreaterThanOrEqualTo(TimeSpan.FromHours(2));
+        await Assert.That(activity.GetProperty("selfVisits").GetArrayLength()).IsEqualTo(0);
+    }
+
     [Test]
     public async Task Own_stays_count_once_end_where_the_next_one_begins_and_fall_back_to_the_connection_without_a_game_log()
     {

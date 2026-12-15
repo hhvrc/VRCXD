@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
 });
 
-test('a world is added to a local group and taken out of it again', async ({ page }) => {
+test('upstream #1231 #1232 a world is added to a local group and taken out of it again', async ({ page }) => {
 	// A name of its own each run, with characters a query string has to encode.
 	const group = `E2E & Local+ ${Date.now()}`;
 	const deletes: { status: number; query: Record<string, string> }[] = [];

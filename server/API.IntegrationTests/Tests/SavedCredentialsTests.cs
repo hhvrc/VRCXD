@@ -300,8 +300,10 @@ public sealed class SavedCredentialsTests
         });
     }
 
-    [Test]
-    public async Task Clicking_a_saved_account_logs_in_with_its_password()
+    // Users had to type the login in again although they had saved it: a saved account logs in with
+    // one click.
+    [Test, Regressions.Issue(156)]
+    public async Task Issue_156_clicking_a_saved_account_logs_in_with_its_password()
     {
         await using var app = await VrcxScenario.StartAsync();
         var accountId = await LoginSavingAsync(app);
