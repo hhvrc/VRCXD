@@ -69,17 +69,36 @@ public sealed class NotificationActions(VrcxContext db, AccountSessionRunner run
         await writer.HideAnsweredRequestsAsync(db, accountId, requests, ct);
     }
 
-    /// <summary>Tells VRChat the unseen notifications have been seen.</summary>
+    /// <summary>How many rows "mark all seen" tells VRChat about before it saves them.</summary>
+    private const int SeenPerSave = 10;
+
+    /// <summary>
+    /// Tells VRChat the unseen notifications have been seen, one at a time as the original's
+    /// processSeeQueue does. They are saved as it goes, so open pages see them clear and a failure
+    /// partway keeps the ones VRChat already has.
+    /// </summary>
     public Task<VrcxProblem?> SeeAllAsync(string accountId, CancellationToken ct) =>
         runner.RunAsync(accountId, async client =>
         {
             var unseen = await db.Notifications.Where(n => n.OwnerUserId == accountId && !n.Seen && !n.Hidden).ToListAsync(ct);
-            foreach (var row in unseen)
+            try
             {
-                await SeeOnVrchatAsync(client, row, ct);
-                row.Seen = true;
+                foreach (var rows in unseen.Chunk(SeenPerSave))
+                {
+                    foreach (var row in rows)
+                    {
+                        await SeeOnVrchatAsync(client, row, ct);
+                        row.Seen = true;
+                    }
+                    await db.SaveChangesAsync(ct);
+                }
             }
-            await db.SaveChangesAsync(ct);
+            catch
+            {
+                // Also when the request was given up on: VRChat has these either way.
+                await db.SaveChangesAsync(CancellationToken.None);
+                throw;
+            }
         }, ct);
 
     /// <summary>

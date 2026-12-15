@@ -5,7 +5,7 @@ using VRCX.Vrchat;
 
 namespace VRCX.Common.Tests;
 
-// How the server paces what it sends to VRChat: exactly the original's two paced reads, a 429
+// How the server paces what it sends to VRChat: exactly the original's two paced reads and its retried writes, a 429
 // handled as the original does, and VRChat's own Retry-After honoured for every client.
 public class VrchatRateLimiterTests
 {
@@ -26,7 +26,15 @@ public class VrchatRateLimiterTests
         await Assert.That(mutuals.Limiter.Windows.Select(w => (w.Limit, w.Interval))).IsEquivalentTo([(5, TimeSpan.FromSeconds(1))]);
         await Assert.That((mutuals.MaxRetries, mutuals.RetryBaseDelay)).IsEqualTo((4, TimeSpan.FromMilliseconds(500)));
 
-        foreach (var path in new[] { "auth/user", "users/usr_a", "users/usr_a/mutuals", "users/usr_a/friendStatus", "worlds/wrld_a", "instances/wrld_a:1", "file/file_a/1/file", "auth/user/friends/usr_a" })
+        // processSeeQueue in src/stores/notification/index.js: no pace, three retries from one second.
+        foreach (var path in new[] { "auth/user/notifications/not_a/see", "notifications/not_a/see" })
+        {
+            var see = policy.For(new Uri(Api, path))!;
+            await Assert.That(see.Limiter.Windows).IsEmpty();
+            await Assert.That((see.MaxRetries, see.RetryBaseDelay)).IsEqualTo((3, TimeSpan.FromSeconds(1)));
+        }
+
+        foreach (var path in new[] { "notifications/not_a/hide", "notifications/not_a/respond", "auth/user", "users/usr_a", "users/usr_a/mutuals", "users/usr_a/friendStatus", "worlds/wrld_a", "instances/wrld_a:1", "file/file_a/1/file", "auth/user/friends/usr_a" })
             await Assert.That(policy.For(new Uri(Api, path))).IsNull();
         await Assert.That(VrchatRatePolicy.None.Rules.Count).IsEqualTo(0);
     }
@@ -74,7 +82,26 @@ public class VrchatRateLimiterTests
         await Assert.That(clock.Elapsed).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(250));
     }
 
-    // The original's request layer throws a 429 like any other status; only the two paced reads retry it.
+    // Opening the notification center with many unread group notifications ran into VRChat's rate
+    // limit, and the ones refused stayed unread. A refused mark-as-seen is tried again after a wait.
+    [Test, Issue(1656)]
+    public async Task Issue_1656_a_mark_as_seen_vrchat_rate_limits_is_tried_again()
+    {
+        var refused = false;
+        var backend = new ScriptedBackend(() =>
+        {
+            if (refused) return Ok();
+            refused = true;
+            return TooManyRequests(null);
+        });
+        using var client = VrchatApiClient.Create(inner: backend, rates: VrchatRatePolicy.Upstream);
+
+        await client.SeeNotificationV2Async("not_a");
+
+        await Assert.That(backend.Calls).IsEqualTo(2);
+    }
+
+    // The original's request layer throws a 429 like any other status; only what a rule names is retried.
     [Test]
     public async Task A_429_on_an_unpaced_request_is_handed_back_at_once()
     {

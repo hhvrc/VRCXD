@@ -96,7 +96,8 @@ These are decided. Follow them; do not work around them.
   it comes. A 403 or 404 on a GET is not asked again for 15 minutes, and an identical GET under
   way is shared. VRChat's own `Retry-After` on a 429 pauses every account, and while a refused
   paced request backs off, the other requests under its pace wait with it (every account queues
-  on one pace here; the original has one account). A friend whose presence contradicts itself is
+  on one pace here; the original has one account). A mark-as-seen refused with a 429 is retried three times
+  from one second, without a pace, as the original's see queue does. A friend whose presence contradicts itself is
   fetched as the original does, at most once in 10 seconds per friend. Do not add a pace
   upstream does not have, and do not drop one it has; when upstream changes its own, port it.
   Never make a second `HttpClient` to VRChat, never call VRChat in a loop per item when a list

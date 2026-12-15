@@ -221,23 +221,26 @@ public sealed class NotificationRegressions
         await Assert.That(memberships.Single(m => m.GroupId == guild.Id).LeftAt).IsNotNull();
     }
 
-    // Opening the notification center with many unread group notifications ran into VRChat's rate
-    // limit, and the ones refused stayed unread. A refused mark-as-seen is tried again after a wait.
-    [Test, Issue(1656), Skip("Bug: a mark-as-seen VRChat answers with 429 is not tried again, so the notification stays unread, see server/Common/Features/Notifications/NotificationActions.cs")]
-    public async Task Issue_1656_a_mark_as_seen_vrchat_rate_limits_is_tried_again()
+    // Marking many at once: a refusal partway used to leave every row unread here, although VRChat
+    // already had the ones before it.
+    [Test, Issue(1656)]
+    public async Task Issue_1656_mark_all_seen_keeps_the_ones_vrchat_took_before_it_refused_one()
     {
         await using var app = await VrcxScenario.StartAsync();
-        app.Vrchat.NotificationV2("group.announcement", new JsonObject { ["title"] = "News", ["message"] = "hello" }, "not_1656");
+        foreach (var i in Enumerable.Range(0, 12))
+            app.Vrchat.NotificationV2("group.announcement", new JsonObject { ["title"] = "News", ["message"] = "hello" }, $"not_all{i:00}");
         await app.LoginAsync();
-        var refused = 0;
-        app.Vrchat.On("POST", "notifications/not_1656/see", _ => Interlocked.Increment(ref refused) == 1
-            ? VRCX.Testing.FakeVrchat.FakeVrchatApi.Error(HttpStatusCode.TooManyRequests, "slow down")
-            : VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(new JsonObject()));
+        var asked = 0;
+        foreach (var i in Enumerable.Range(0, 12))
+            app.Vrchat.On("POST", $"notifications/not_all{i:00}/see", _ => Interlocked.Increment(ref asked) == 12
+                ? VRCX.Testing.FakeVrchat.FakeVrchatApi.Error(HttpStatusCode.InternalServerError, "broken")
+                : VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(new JsonObject()));
 
-        var see = await app.Api.PostAsync(app.AccountPath("notifications/not_1656/see"), null);
+        var response = await app.Api.PostAsync(app.AccountPath("notifications/see-all"), null);
 
-        await Assert.That(see.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-        await Assert.That((await NotificationsAsync(app)).Single(n => n.GetProperty("id").GetString() == "not_1656").GetProperty("seen").GetBoolean()).IsTrue();
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadGateway);
+        var seen = (await NotificationsAsync(app)).Count(n => n.GetProperty("seen").GetBoolean());
+        await Assert.That(seen).IsEqualTo(11);
     }
 
     // Another program could add an entry to the game log but not without a notification popping up

@@ -117,14 +117,16 @@ public sealed record VrchatRateRule(string Name, Regex Path, VrchatRateLimiter L
 }
 
 /// <summary>
-/// Which requests to VRChat are paced. The server holds itself to exactly what the original VRCX
-/// does, no more and no less: the original paces two bulk reads and sends everything else as it
-/// comes, answering a 429 as the error it is.
+/// Which requests to VRChat are paced or retried. The server holds itself to exactly what the
+/// original VRCX does, no more and no less: the original paces two bulk reads, retries those and
+/// mark-as-seen on a 429, and sends everything else as it comes, answering a 429 as the error it is.
 ///
 /// - The friend list's pages: 60 a minute, a 429 retried five times from one second
 ///   (<c>bulkRefreshFriends</c> in <c>src/stores/friend.js</c>).
 /// - A user's mutual friends' pages: 5 a second, a 429 retried four times from half a second
 ///   (<c>fetchMutualGraph</c> and <c>fetchMutualFriendsForUser</c> in <c>src/stores/charts.js</c>).
+/// - Marking a notification seen: no pace, a 429 retried three times from one second
+///   (<c>processSeeQueue</c> in <c>src/stores/notification/index.js</c>).
 ///
 /// The original builds a limiter per run on one PC with one account. Here each pace is one for the
 /// whole process, since VRChat counts per source IP and every account on this server shares one.
@@ -174,6 +176,8 @@ public sealed class VrchatRatePolicy(IReadOnlyList<VrchatRateRule> rules, TimePr
             new VrchatRateLimiter([new(60, TimeSpan.FromMinutes(1))]), MaxRetries: 5, RetryBaseDelay: TimeSpan.FromSeconds(1)),
         new VrchatRateRule("mutual friends", new Regex("/users/[^/]+/mutuals/friends$", RegexOptions.CultureInvariant),
             new VrchatRateLimiter([new(5, TimeSpan.FromSeconds(1))]), MaxRetries: 4, RetryBaseDelay: TimeSpan.FromMilliseconds(500)),
+        new VrchatRateRule("mark as seen", new Regex("/notifications/[^/]+/see$", RegexOptions.CultureInvariant),
+            new VrchatRateLimiter([]), MaxRetries: 3, RetryBaseDelay: TimeSpan.FromSeconds(1)),
     ]);
 
     /// <summary>No pacing and no retries. For tests against a fake VRChat.</summary>
