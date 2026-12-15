@@ -50,6 +50,7 @@ public sealed class NotificationRouter : IDisposable
     public const int MaxImagesPerBatch = 5;
 
     private static readonly string[] GameLogKinds = ["event", "video", "portal", "avatar", "external"];
+    private static readonly string[] NewestRowKinds = ["event", "video", "portal", "avatar"];
 
     private readonly IDbContextFactory<VrcxContext> _dbFactory;
     private readonly ILiveEventBus _bus;
@@ -240,21 +241,27 @@ public sealed class NotificationRouter : IDisposable
                 .Select(v => new { v.UserId, v.InstanceLocation, v.JoinedAt }).ToListAsync(ct))
             .GroupBy(v => v.UserId).ToDictionary(g => g.Key, g => g.MaxBy(v => v.JoinedAt)!, StringComparer.Ordinal);
 
-        // The game log rows the batch announced, newest of each type per account.
+        // The game log rows the batch announced: the newest of each type per account, and every
+        // External row that asks for a notification.
         var gameLogRows = new List<(string AccountId, GameLogRowResponse Row)>();
         foreach (var group in relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.GameLog).GroupBy(e => e.GameLog.AccountId))
         {
             if (!accounts.ContainsKey(group.Key)) continue;
             var queries = new GameLogQueries(db, _presence, _desktops);
-            foreach (var kind in group.SelectMany(e => e.GameLog.Kinds).Where(GameLogKinds.Contains).Distinct())
+            foreach (var kind in group.SelectMany(e => e.GameLog.Kinds).Where(NewestRowKinds.Contains).Distinct())
             {
-                var type = kind switch { "event" => "Event", "video" => "VideoPlay", "portal" => "PortalSpawn", "avatar" => "AvatarChange", _ => "External" };
+                var type = kind switch { "event" => "Event", "video" => "VideoPlay", "portal" => "PortalSpawn", _ => "AvatarChange" };
                 if ((await queries.ListAsync(group.Key, type, null, false, 1, ct)).FirstOrDefault() is not { } row) continue;
                 var state = State(group.Key);
                 if (state.LastGameLog.GetValueOrDefault(type) == row.Key) continue;
                 state.LastGameLog[type] = row.Key;
                 gameLogRows.Add((group.Key, row));
             }
+            // As the original's External case, which queues each one that asks to notify as it comes:
+            // the newest row may be one that asked for none. One read for all of them.
+            var external = group.SelectMany(e => e.GameLog.NotifyingExternalIds).Select(id => $"External:{id}").ToArray();
+            if (external.Length == 0) continue;
+            gameLogRows.AddRange((await queries.RowsAsync(group.Key, external, ct)).Reverse().Select(row => (group.Key, row)));
         }
 
         var photon = new List<(string AccountId, NotificationEvent Event)>();

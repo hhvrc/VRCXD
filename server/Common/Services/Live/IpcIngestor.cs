@@ -61,7 +61,7 @@ public sealed class IpcIngestor(IDbContextFactory<VrcxContext> dbFactory, ILiveE
                     };
                     // Stored either way; only a notifying one plays as a notification.
                     var notify = !external.HasNotify || external.Notify;
-                    await AddEventAsync(session, row, notify ? "external" : "external_quiet", ct);
+                    await AddEventAsync(session, row, notify ? "external" : "external_quiet", ct, notify);
                     break;
                 }
             default:
@@ -111,11 +111,12 @@ public sealed class IpcIngestor(IDbContextFactory<VrcxContext> dbFactory, ILiveE
         bus.Publish(LiveEvents.CustomTag(account, "", "", "", cleared: true));
     }
 
-    private async Task AddEventAsync(GameLogSession session, GameLogEvent row, string kind, CancellationToken ct)
+    private async Task AddEventAsync(GameLogSession session, GameLogEvent row, string kind, CancellationToken ct, bool notifyingExternal = false)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         db.GameLogEvents.Add(row);
         await db.SaveChangesAsync(ct);
-        bus.Publish(LiveEvents.GameLog(session.AccountId ?? await AccountAsync(db, session, ct), session.CurrentInstanceLocation, [kind]));
+        var account = session.AccountId ?? await AccountAsync(db, session, ct);
+        bus.Publish(LiveEvents.GameLog(account, session.CurrentInstanceLocation, [kind], notifyingExternal ? [row.Id] : []));
     }
 }

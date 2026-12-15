@@ -120,10 +120,11 @@ public static class LiveEvents
         User = new UserChanged { UserId = userId, DisplayName = displayName, Changed = { changed } },
     };
 
-    public static ServerEvent GameLog(string? accountId, string? instanceLocation, IEnumerable<string> kinds)
+    public static ServerEvent GameLog(string? accountId, string? instanceLocation, IEnumerable<string> kinds, params long[] notifyingExternalIds)
     {
         var stored = new GameLogStored { AccountId = accountId ?? "", InstanceLocation = instanceLocation ?? "" };
         stored.Kinds.AddRange(kinds);
+        stored.NotifyingExternalIds.AddRange(notifyingExternalIds);
         return new ServerEvent { GameLog = stored };
     }
 

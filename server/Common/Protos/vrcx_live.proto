@@ -1179,6 +1179,9 @@ message GameLogStored {
     string instance_location = 2;
     // video, event, portal, sticker, resource
     repeated string kinds = 3;
+    // The External rows of this change that ask for a notification. The rows themselves do not say:
+    // one that asks for none is stored like any other.
+    repeated int64 notifying_external_ids = 4;
 }
 
 // A world, group or avatar row was created or updated, from any path: the pipeline, a sync, a

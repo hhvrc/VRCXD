@@ -175,7 +175,7 @@ public sealed class UserActionsTests
         await Assert.That(after.GetProperty("friends").EnumerateArray().Any(f => f.GetProperty("userId").GetString() == friend)).IsFalse();
     }
 
-    [Test, Skip("Bug: GameLogQueries.SessionsAsync does not filter GameLogHiddenEntries, so a deleted row is still shown in the sessions view")]
+    [Test]
     public async Task A_row_deleted_from_the_game_log_is_gone_from_the_sessions_view_too()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -188,6 +188,38 @@ public sealed class UserActionsTests
         var sessions = await app.GetJsonAsync(app.AccountPath("game-log/sessions"));
 
         await Assert.That(sessions.GetProperty("events").EnumerateArray().Any(e => e.GetProperty("type").GetString() == "VideoPlay")).IsFalse();
+    }
+
+    // A removed stay takes what happened in it along, and the pages of the view stay full: the
+    // newest is filtered out by the query itself, and paging from a stay removed since still works.
+    [Test]
+    public async Task A_stay_deleted_from_the_game_log_is_no_session_and_leaves_paging_whole()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-hidden-stay");
+        var t = app.Time.GetUtcNow().AddHours(-5);
+        await pc.SendLogAsync(
+            GameLog.Location("wrld_stay:1~region(eu)", "One").At(t),
+            GameLog.Location("wrld_stay:2~region(eu)", "Two").At(t.AddHours(1)),
+            GameLog.Location("wrld_stay:3~region(eu)", "Three").At(t.AddHours(2)),
+            GameLog.PlayerJoined("Guest", "usr_stay_guest").At(t.AddHours(2).AddSeconds(30)));
+        async Task<(List<long> Ids, List<string> Stays, int Events, bool HasMore)> PageAsync(string query)
+        {
+            var page = await app.GetJsonAsync(app.AccountPath($"game-log/sessions?{query}"));
+            var stays = page.GetProperty("locations").EnumerateArray().ToList();
+            return (stays.Select(s => s.GetProperty("id").GetInt64()).ToList(), stays.Select(s => s.GetProperty("location").GetString()!).ToList(),
+                page.GetProperty("events").GetArrayLength(), page.GetProperty("hasMore").GetBoolean());
+        }
+        var newest = (await PageAsync("limit=1")).Ids.Single();
+
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.DeleteAsync(app.AccountPath($"game-log/Location:{newest}")), "delete");
+        var first = await PageAsync("limit=1");
+        var after = await PageAsync($"limit=1&beforeId={newest}");
+
+        await Assert.That(first.Stays).IsEquivalentTo(["wrld_stay:2~region(eu)"]);
+        await Assert.That((first.Events, first.HasMore)).IsEqualTo((0, true));
+        await Assert.That(after.Stays).IsEquivalentTo(["wrld_stay:2~region(eu)"]);
     }
 
     [Test]

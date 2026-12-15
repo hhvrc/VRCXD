@@ -45,7 +45,7 @@ public sealed class AccountSettingsStore(
         };
         await db.SaveChangesAsync(cancellationToken);
         await agentSettings.SendAsync(await desktop.FindAsync(accountId, cancellationToken), account.Settings, cancellationToken);
-        discordPresence.SettingsChanged(accountId);
+        discordPresence.AccountChanged(accountId);
         photon.SettingsChanged(accountId);
         return account.Settings;
 

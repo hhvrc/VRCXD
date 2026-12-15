@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using VRCX.Common.Live;
 using VRCX.Common.Services.Live;
+using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
 using VRCX.Testing;
@@ -844,23 +846,85 @@ public sealed class DiscordPresenceTests
 
     // Someone playing on a Quest had no presence: it needed VRChat running on the PC. The original
     // then shows where VRChat's API says the account is.
-    [Test, Regressions.Issue(1318), Skip("Bug: the presence is only shown while VRChat runs on the agent's PC, see server/Common/Services/Live/DiscordPresence.cs")]
+    [Test, Regressions.Issue(1318)]
     public async Task Issue_1318_the_presence_shows_where_the_account_is_while_playing_on_a_quest()
     {
         await using var app = await VrcxScenario.StartAsync();
-        var me = app.Vrchat.SetMe();
+        // The platform is auth/user's presence.platform, as the original's label reads it.
+        var me = app.Vrchat.SetMe(configure: u => u.Set("presence", new JsonObject { ["platform"] = "android" }));
         await app.LoginAsync();
         await using var pc = await app.ConnectDesktopAsync("pc-discord-quest");
         await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { discordActive = true, discordInstance = true, discordShowPlatform = true });
         await pc.NextAgentSettingsAsync();
         await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
 
-        me.OnlineAt(Here).Set("last_platform", "android");
+        me.OnlineAt(Here);
         await app.Pipeline.UserLocationAsync(Here);
 
         var action = await pc.NextActionAsync(TimeSpan.FromSeconds(40));
         while (action.SetDiscordPresence is not { Active: true }) action = await pc.NextActionAsync(TimeSpan.FromSeconds(40));
         await Assert.That(action.SetDiscordPresence.State).Contains("#12345 (Android)");
+    }
+
+    // With VRChat running on the PC its log says the instance; once it stops, VRChat does, the
+    // destination while the account travels, and nothing once it is offline or logged out. All of it
+    // is what the server was already told: nothing more is asked of VRChat.
+    [Test, Regressions.Issue(1318)]
+    public async Task Issue_1318_the_pcs_log_comes_first_then_what_vrchat_says()
+    {
+        const string headset = "wrld_4cf554b4-430c-4f8f-b53e-1f294eed230b:222~region(eu)";
+        const string next = "wrld_4cf554b4-430c-4f8f-b53e-1f294eed230b:333~region(eu)";
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-discord-sources");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+        await app.Pipeline.UserLocationAsync(headset);
+        async Task<(bool Active, string State, uint Players)> NextAsync(Func<(bool Active, string State, uint Players), bool> ready)
+        {
+            while (true)
+            {
+                if ((await pc.NextActionAsync()).SetDiscordPresence is not { } p) continue;
+                var seen = (p.Active, p.State, p.PartySize);
+                if (ready(seen)) return seen;
+            }
+        }
+
+        await pc.GameStateAsync(true);
+        await pc.SendLogAsync(GameLog.Location(Here, "Club"));
+        await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { discordActive = true, discordInstance = true, discordShowPlatform = true });
+        await pc.NextAgentSettingsAsync();
+        await Assert.That((await NextAsync(p => p.Active)).State).IsEqualTo("Friends #12345 (VR)");
+
+        var asked = app.Vrchat.Calls.Count;
+        await pc.GameStateAsync(false);
+        var reported = await NextAsync(p => p.State.Contains("#222"));
+        await Assert.That(reported).IsEqualTo((true, "Public #222", 0u));
+
+        await app.Pipeline.UserLocationAsync("traveling", travelingTo: next);
+        await Assert.That((await NextAsync(p => !p.State.Contains("#222"))).State).IsEqualTo("Public #333");
+
+        await app.Pipeline.UserLocationAsync("offline");
+        await Assert.That((await NextAsync(p => !p.State.Contains("#333"))).Active).IsFalse();
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(asked);
+
+        // A logged out account's stored place is no longer being kept up to date.
+        await app.Pipeline.UserLocationAsync(headset);
+        await NextAsync(p => p.Active);
+        await app.Services.GetRequiredService<IAccountSessionManager>().LogoutAsync(app.AccountId!, CancellationToken.None);
+        await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { discordActive = true, discordInstance = true, discordShowPlatform = false });
+        await Assert.That((await NextAsync(_ => true)).Active).IsFalse();
+    }
+
+    [Test]
+    public async Task Without_the_game_the_platform_is_the_one_vrchat_reports()
+    {
+        var on = new AccountSettings { DiscordActive = true, DiscordInstance = true };
+        foreach (var (platform, label) in new[] { ("standalonewindows", " (PC)"), ("android", " (Android)"), ("ios", " (iOS)"), ("web", ""), ("", ""), ("quest9", " (quest9)") })
+        {
+            var p = DiscordPresenceService.Build(Input(Here) with { GameRunning = false, Platform = platform }, on, DateTimeOffset.UtcNow);
+            await Assert.That(p.State).IsEqualTo($"Friends #12345{label}");
+        }
     }
 
     // The Rich Presence timer kept starting over while the user stayed in the same instance.

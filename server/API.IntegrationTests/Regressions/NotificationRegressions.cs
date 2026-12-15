@@ -269,7 +269,7 @@ public sealed class NotificationRegressions
 
     // The same, with the quiet entry arriving before the router has handled a notifying one: the
     // notifying one is the one to show.
-    [Test, Pr(1337), Skip("Bug: the router reads the newest External row, so a quiet entry stored after a notifying one in the same pass is shown in its place, see server/Common/Features/Notifications/Routing/NotificationRouter.cs")]
+    [Test, Pr(1337)]
     public async Task Pr_1337_a_quiet_external_event_does_not_take_a_notifying_ones_place()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -284,6 +284,31 @@ public sealed class NotificationRegressions
 
         var shown = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "External");
         await Assert.That(shown.Body).Contains("headset battery low");
+    }
+
+    // Each one that asks to be notified is, however many arrive between two passes of the router, and
+    // none of the quiet ones between them.
+    [Test, Pr(1337)]
+    public async Task Pr_1337_every_notifying_external_event_of_a_pass_is_shown_in_order()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await using var pc = await QuietPcAsync(app);
+        await using var live = await app.ConnectLiveAsync();
+
+        await pc.SendIpcAsync(Ipc.External("headset battery low"));
+        await pc.SendIpcAsync(Ipc.External("sleep mode enabled", notify: false));
+        await pc.SendIpcAsync(Ipc.External("controller battery low"));
+        await live.WaitForAsync<GameLogStored>(g => g.Kinds.Contains("external"));
+        await live.WaitForAsync<GameLogStored>(g => g.Kinds.Contains("external_quiet"));
+        await live.WaitForAsync<GameLogStored>(g => g.Kinds.Contains("external"));
+        await app.Jobs.NotificationsAsync();
+
+        var first = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "External");
+        var second = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "External");
+        await Assert.That(first.Body).Contains("headset battery low");
+        await Assert.That(second.Body).Contains("controller battery low");
+        await live.PingAsync();
+        await Assert.That(live.All<BrowserNotification>().Count).IsEqualTo(2);
     }
 
     private const string Lounge = "wrld_lounge:100~region(eu)";

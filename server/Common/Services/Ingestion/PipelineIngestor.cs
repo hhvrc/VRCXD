@@ -19,7 +19,7 @@ public interface IPipelineIngestor
 }
 
 /// <inheritdoc />
-public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, ILiveEventBus bus, PresenceDebouncer debouncer, FriendWriter friends, ILogger<PipelineIngestor> logger, TimeProvider time, VRCX.Common.Services.Live.DesktopClients desktops, VRCX.Common.Services.Live.InstanceQueues queues, Sessions.CurrentUserCache currentUsers, VRCX.Common.Services.Presence.PresenceLocks presenceLocks) : IPipelineIngestor
+public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, ILiveEventBus bus, PresenceDebouncer debouncer, FriendWriter friends, ILogger<PipelineIngestor> logger, TimeProvider time, VRCX.Common.Services.Live.DesktopClients desktops, VRCX.Common.Services.Live.InstanceQueues queues, Sessions.CurrentUserCache currentUsers, VRCX.Common.Services.Presence.PresenceLocks presenceLocks, VRCX.Common.Services.Live.DiscordPresenceService? discordPresence = null) : IPipelineIngestor
 {
     private readonly TimeProvider _time = time;
     private readonly VRCX.Common.Services.Presence.PresenceLocks _presenceLocks = presenceLocks;
@@ -146,6 +146,8 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
 
         await db.SaveChangesAsync(ct);
         foreach (var serverEvent in published) bus.Publish(serverEvent);
+        // After the save, which is what puts the new place in the presence cache it reads.
+        if (e is CurrentUserEvent { Type: "user-location" }) discordPresence?.AccountChanged(accountId);
         return refetch;
     }
 

@@ -5,12 +5,14 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
+using VRCX.Common.Services.Presence;
+using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
 
 namespace VRCX.Common.Services.Live;
 
-/// <summary>What the presence is made from: the PC's instance and what the server knows about it.</summary>
+/// <summary>What the presence is made from: the account's instance and what the server knows about it.</summary>
 public sealed record PresenceInput(
     VrchatLocation Location,
     DateTimeOffset? JoinedAt,
@@ -24,17 +26,24 @@ public sealed record PresenceInput(
     string? Status,
     string? VideoName,
     DateTimeOffset? VideoStartedAt,
-    double VideoLength);
+    double VideoLength,
+    bool GameRunning = true,
+    string? Platform = null);
 
 /// <summary>
 /// The original's Discord Rich Presence (discordPresence.js updateDiscord, shown by Discord.cs):
-/// built here from the PC's game log session and sent to its agent, which talks to Discord. It is
-/// rebuilt when the log, the game's state or the settings change, and every 30 seconds for the
-/// status and the video; only a change is sent.
+/// built here and sent to the PC's agent, which talks to Discord. The instance is the one the PC's
+/// game log says while VRChat runs there, else the one VRChat reports for the account, so it shows
+/// while the account plays on a headset of its own (upstream #1318). It is
+/// rebuilt when the log, the game's state, the settings or the account's reported location change,
+/// and every 30 seconds for the status and the video; only a change is sent.
 /// </summary>
 public sealed class DiscordPresenceService(
     IDbContextFactory<VrcxContext> dbFactory,
     DesktopClients desktops,
+    IPresenceCache presence,
+    CurrentUserCache currentUsers,
+    IAccountSessionManager sessions,
     ILogger<DiscordPresenceService> logger) : BackgroundService
 {
     public const string VrchatAppId = "883308884863901717";
@@ -94,13 +103,25 @@ public sealed class DiscordPresenceService(
         return text[..end];
     }
 
+    /// <summary>getPlatformLabel: how the PC runs the game, else what VRChat says the account is on.</summary>
+    private static string PlatformLabel(PresenceInput input) => input.GameRunning
+        ? input.GameNoVr ? " (Desktop)" : " (VR)"
+        : input.Platform switch
+        {
+            null or "" or "web" => "",
+            "standalonewindows" => " (PC)",
+            "android" => " (Android)",
+            "ios" => " (iOS)",
+            var other => $" ({other})",
+        };
+
     /// <summary>updateDiscord: the presence for this instance, or an inactive one to clear it.</summary>
     public static DiscordPresence Build(PresenceInput input, AccountSettings settings, DateTimeOffset now)
     {
         var l = input.Location;
         if (!settings.DiscordActive || !l.IsRealInstance) return new DiscordPresence { Active = false };
 
-        var platform = settings.DiscordShowPlatform ? (input.GameNoVr ? " (Desktop)" : " (VR)") : "";
+        var platform = settings.DiscordShowPlatform ? PlatformLabel(input) : "";
         var groupAccessName = l.GroupAccessType switch { "public" => "Public", "plus" => "Plus", _ => "" };
         var joinUrl = "";
         // The original switches on its own accessType (invite, friends+), not on VRChat's instance type.
@@ -208,8 +229,8 @@ public sealed class DiscordPresenceService(
         _ = Task.Run(() => UpdateAsync(clientId, CancellationToken.None), CancellationToken.None);
     }
 
-    /// <summary>The account's settings were saved: rebuild the presence of each of its PCs.</summary>
-    public void SettingsChanged(string accountId)
+    /// <summary>The account's settings were saved, or VRChat says it moved: rebuild the presence of each of its PCs.</summary>
+    public void AccountChanged(string accountId)
     {
         foreach (var (clientId, tracked) in _clients)
             if (tracked.AccountId == accountId)
@@ -248,34 +269,64 @@ public sealed class DiscordPresenceService(
         }
     }
 
-    private async Task<DiscordPresence> PresenceForAsync(string clientId, string accountId, string? location, bool gameRunning, CancellationToken ct)
+    private async Task<DiscordPresence> PresenceForAsync(string clientId, string accountId, string? loggedLocation, bool gameRunning, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var settings = await db.SettingsOfAsync(accountId, ct);
-        if (settings is not { DiscordActive: true } || !gameRunning || location is null) return new DiscordPresence { Active = false };
-        var l = VrchatLocation.Parse(location);
+        if (settings is not { DiscordActive: true }) return new DiscordPresence { Active = false };
+        // A stopped game's log says nothing about where the account is now.
+        var fromLog = gameRunning && loggedLocation is not null;
+        var (location, reportedSince) = fromLog ? (loggedLocation, null) : await ReportedLocationAsync(accountId, ct);
+        var l = VrchatLocation.Parse(location ?? "");
         if (!l.IsRealInstance) return new DiscordPresence { Active = false };
 
         var world = await db.Worlds.AsNoTracking().Where(w => w.Id == l.WorldId).Select(w => new { w.Name, w.ThumbnailImageUrl, w.Capacity, w.ReleaseStatus }).FirstOrDefaultAsync(ct);
         var group = l.GroupId is { } groupId ? await db.Groups.AsNoTracking().Where(g => g.Id == groupId).Select(g => g.Name).FirstOrDefaultAsync(ct) : null;
+        var noVr = gameRunning && await db.GameLogClients.AsNoTracking().Where(c => c.ClientId == clientId).Select(c => c.GameNoVr).FirstOrDefaultAsync(ct);
+        var status = await db.Users.AsNoTracking().Where(u => u.Id == accountId).Select(u => u.Status).FirstOrDefaultAsync(ct);
+        var input = new PresenceInput(
+            l, reportedSince, world?.Name, world?.ThumbnailImageUrl, world?.Capacity ?? 0, world?.ReleaseStatus == "public", group, 0, noVr, status,
+            null, null, 0, gameRunning, currentUsers.PresencePlatform(accountId));
+        // Who is there and what plays come from the game log, as the original's player list and
+        // nowPlaying do: without one there is neither.
+        if (fromLog) input = await WithLogAsync(db, input, accountId, location!, ct);
+        return Build(input, settings, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    /// The original's fallback to currentUser.$locationTag, or the destination while travelling: where
+    /// VRChat last said the account is. It is already stored, so nothing is asked of VRChat. An
+    /// account with no live session is not being told about, so its stored place is not shown.
+    /// </summary>
+    private async Task<(string? Location, DateTimeOffset? Since)> ReportedLocationAsync(string accountId, CancellationToken ct)
+    {
+        if (sessions.Get(accountId) is null) return (null, null);
+        var where = await presence.GetAsync(accountId, ct);
+        return VrchatLocation.Parse(where.TravelingToLocation ?? "").IsRealInstance
+            ? (where.TravelingToLocation, where.TravelingSince)
+            : (where.Location, where.LocationSince);
+    }
+
+    private static async Task<PresenceInput> WithLogAsync(VrcxContext db, PresenceInput input, string accountId, string location, CancellationToken ct)
+    {
         var visits = db.InstanceVisits.AsNoTracking().Where(v => v.InstanceLocation == location && v.Source == VisitSource.GameLog && v.LeftAt == null);
         var players = await visits.CountAsync(ct);
         var joinedAt = await visits.Where(v => v.UserId == accountId).OrderByDescending(v => v.JoinedAt).Select(v => (DateTimeOffset?)v.JoinedAt).FirstOrDefaultAsync(ct);
-        var noVr = await db.GameLogClients.AsNoTracking().Where(c => c.ClientId == clientId).Select(c => c.GameNoVr).FirstOrDefaultAsync(ct);
-        var status = await db.Users.AsNoTracking().Where(u => u.Id == accountId).Select(u => u.Status).FirstOrDefaultAsync(ct);
         // nowPlaying: the instance's last video since joining, while it plays.
         var video = await db.VideoPlays.AsNoTracking()
             .Where(v => v.InstanceLocation == location && (joinedAt == null || v.At >= joinedAt))
             .OrderByDescending(v => v.At)
             .Select(v => new { v.At, v.VideoName, v.VideoPos, v.VideoLength })
             .FirstOrDefaultAsync(ct);
-        var now = DateTimeOffset.UtcNow;
         var videoStart = video is null ? (DateTimeOffset?)null : video.At.AddSeconds(-(video.VideoPos ?? 0));
-        var playing = video is { VideoName.Length: > 0 } && (video.VideoLength is not > 0 || videoStart!.Value.AddSeconds(video.VideoLength.Value) > now);
-
-        var input = new PresenceInput(
-            l, joinedAt, world?.Name, world?.ThumbnailImageUrl, world?.Capacity ?? 0, world?.ReleaseStatus == "public", group, players, noVr, status,
-            playing ? video!.VideoName : null, playing ? videoStart : null, playing ? video!.VideoLength ?? 0 : 0);
-        return Build(input, settings, now);
+        var playing = video is { VideoName.Length: > 0 } && (video.VideoLength is not > 0 || videoStart!.Value.AddSeconds(video.VideoLength.Value) > DateTimeOffset.UtcNow);
+        return input with
+        {
+            JoinedAt = joinedAt,
+            Players = players,
+            VideoName = playing ? video!.VideoName : null,
+            VideoStartedAt = playing ? videoStart : null,
+            VideoLength = playing ? video!.VideoLength ?? 0 : 0,
+        };
     }
 }

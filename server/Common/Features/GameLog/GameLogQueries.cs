@@ -166,7 +166,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
     private async Task<GameLogRowResponse[]> ShownAsync(string accountId, List<GameLogRowResponse> rows, bool vip, int limit, CancellationToken cancellationToken)
     {
         var (friends, favorites) = await FriendSetsAsync(accountId, cancellationToken);
-        var hidden = (await db.GameLogHiddenEntries.AsNoTracking().Where(h => h.OwnerUserId == accountId).Select(h => h.EntryKey).ToListAsync(cancellationToken)).ToHashSet();
+        var hidden = await HiddenKeysAsync(accountId, cancellationToken);
 
         return rows
             .Where(r => !hidden.Contains(r.Key))
@@ -177,12 +177,19 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
             .ToArray();
     }
 
+    /// <summary>The rows the account removed from its game log, by key.</summary>
+    private async Task<HashSet<string>> HiddenKeysAsync(string accountId, CancellationToken cancellationToken) =>
+        (await db.GameLogHiddenEntries.AsNoTracking().Where(h => h.OwnerUserId == accountId).Select(h => h.EntryKey).ToListAsync(cancellationToken)).ToHashSet();
+
     /// <summary>Instances the account was in, newest first, with who came and went and what played there.</summary>
     public async Task<GameLogSessionsResponse> SessionsAsync(string accountId, long? beforeId, DateTimeOffset? from, DateTimeOffset? to, int limit, CancellationToken cancellationToken)
     {
         limit = Math.Clamp(limit, 1, 200);
 
         var query = db.InstanceVisits.AsNoTracking().Where(v => v.UserId == accountId && v.Source == VisitSource.GameLog);
+        var hidden = await HiddenKeysAsync(accountId, cancellationToken);
+        var hiddenStays = hidden.Where(k => k.StartsWith("Location:", StringComparison.Ordinal))
+            .Select(k => long.TryParse(k.AsSpan("Location:".Length), out var id) ? id : 0).ToArray();
         if (beforeId is { } before)
         {
             var anchor = await query.Where(v => v.Id == before).Select(v => (DateTimeOffset?)v.JoinedAt).FirstOrDefaultAsync(cancellationToken);
@@ -190,6 +197,8 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         }
         if (from is { } since) query = query.Where(v => v.JoinedAt >= since);
         if (to is { } until) query = query.Where(v => v.JoinedAt <= until);
+        // In the query, so a page stays full; after the anchor, which may itself have been removed since.
+        if (hiddenStays.Length > 0) query = query.Where(v => !hiddenStays.Contains(v.Id));
 
         var found = await query.OrderByDescending(v => v.JoinedAt).ThenByDescending(v => v.Id).Take(limit + 1)
             .Select(v => new GameLogRowResponse
@@ -209,7 +218,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         return new GameLogSessionsResponse
         {
             Locations = locations,
-            Events = events.Select(r => r.WithFriend(friends, favorites)).ToArray(),
+            Events = events.Where(r => !hidden.Contains(r.Key)).Select(r => r.WithFriend(friends, favorites)).ToArray(),
             HasMore = hasMore,
         };
     }
