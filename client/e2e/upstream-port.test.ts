@@ -9,9 +9,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 /** The own-profile answer as VRChat would give it for a verified account, changed by a save. */
-async function verified(page: Page, ageVerified: boolean) {
+async function verified(page: Page, ageVerified: boolean, shown = '18+') {
 	const saves: unknown[] = [];
-	let status = '18+';
+	let status = shown;
 	await page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/me(/options)?(\\?.*)?$`), async (route) => {
 		const request = route.request();
 		if (request.method() === 'PUT') {
@@ -36,6 +36,18 @@ test('a verified account chooses whether its age verification is shown', async (
 	await page.getByRole('dialog', { name: 'Confirm' }).getByRole('button', { name: /confirm/i }).click();
 	await expect(toggle).toContainText('Disabled');
 	expect(saves).toEqual([{ ageVerificationStatus: 'hidden' }]);
+});
+
+test('a verified account that hid its age verification turns it back on', async ({ page }) => {
+	const saves = await verified(page, true, 'hidden');
+	await page.goto(`/user?id=${ACCOUNT_ID}`);
+	const toggle = ownProfile(page).getByRole('button', { name: /Display Age Verification/ });
+
+	await expect(toggle).toContainText('Disabled');
+	await toggle.click();
+	await page.getByRole('dialog', { name: 'Confirm' }).getByRole('button', { name: /confirm/i }).click();
+	await expect(toggle).toContainText('Enabled');
+	expect(saves).toEqual([{ ageVerificationStatus: '18+' }]);
 });
 
 test('an account VRChat has not verified has no age verification to show', async ({ page }) => {
@@ -64,4 +76,55 @@ test('the notification alarm has its own group, between desktop notifications an
 	const alarm = texts.indexOf('Notification Alarm');
 	expect(alarm).toBeGreaterThan(texts.indexOf('Desktop Notifications'));
 	expect(alarm).toBeLessThan(texts.indexOf('Text-To-Speech'));
+});
+
+/** The lobby world as its author's pop-up shows it, with tags and a disclosure already set. */
+async function ownWorld(page: Page) {
+	const saves: Record<string, unknown>[] = [];
+	await page.route(
+		(url) => /\/worlds\/wrld_e2e_lobby(\/live)?$/.test(url.pathname),
+		async (route) => {
+			const request = route.request();
+			if (request.method() === 'PUT') {
+				saves.push(request.postDataJSON());
+				return route.fulfill({ json: {} });
+			}
+			const response = await route.fetch();
+			const body = (await response.json()) as Record<string, unknown> | null;
+			if (!body) return route.fulfill({ response });
+			return route.fulfill({ response, json: { ...body, authorId: ACCOUNT_ID, tags: ['author_tag_cozy', 'ai_assets'], aiDisclosure: 'Textures by a model' } });
+		}
+	);
+	return saves;
+}
+
+test('the world tags dialog shows what the world has and saves the AI boxes and a changed disclosure', async ({ page }) => {
+	const saves = await ownWorld(page);
+	await page.goto('/world?id=wrld_e2e_lobby');
+	await page.locator('[data-slot="world-details"]').getByRole('button', { name: 'Manage' }).click();
+	await page.getByRole('menuitem', { name: 'Change Content Warnings, Settings and Tags' }).click();
+	const dialog = page.getByRole('dialog');
+
+	await expect(dialog.getByLabel('AI Disclosure')).toHaveValue('Textures by a model');
+	const assets = dialog.locator('label').filter({ hasText: /Assets/ }).getByRole('checkbox');
+	const code = dialog.locator('label').filter({ hasText: /Code/ }).getByRole('checkbox');
+	await expect(assets).toBeChecked();
+	await expect(code).not.toBeChecked();
+
+	await code.click();
+	await dialog.getByLabel('AI Disclosure').fill('Textures and scripts by a model');
+	await dialog.getByRole('button', { name: 'Save' }).click();
+	await expect.poll(() => saves.length).toBe(1);
+	expect(saves[0].tags).toEqual(expect.arrayContaining(['ai_assets', 'ai_code', 'author_tag_cozy']));
+	expect(saves[0].aiDisclosure).toBe('Textures and scripts by a model');
+});
+
+test('saving the world tags dialog without touching the disclosure does not send it', async ({ page }) => {
+	const saves = await ownWorld(page);
+	await page.goto('/world?id=wrld_e2e_lobby');
+	await page.locator('[data-slot="world-details"]').getByRole('button', { name: 'Manage' }).click();
+	await page.getByRole('menuitem', { name: 'Change Content Warnings, Settings and Tags' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+	await expect.poll(() => saves.length).toBe(1);
+	expect(saves[0]).not.toHaveProperty('aiDisclosure');
 });
