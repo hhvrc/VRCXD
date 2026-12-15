@@ -471,4 +471,124 @@ public sealed class GameLogRegressions
         await VrcxScenario.EnsureSuccessAsync(await SaveGameLogDisabledAsync(app, false), "turn the game log on");
         await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("gameRunning").GetBoolean()).IsTrue();
     }
+
+    // The agent filters on the resume point, so one that a wrong PC clock pushed into the future would
+    // make it skip every real line until then after its next restart. The point never passes the
+    // server's now (and a few minutes of tolerance); the rows keep the time the agent gave them.
+    [Test]
+    public async Task A_line_stamped_in_the_future_does_not_move_the_resume_point_past_now()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-clamp");
+        var now = app.Time.GetUtcNow();
+        var future = now.AddHours(5);
+        var metric = GameLogMetricProbe.Watch("vrcx_gamelog_resume_clamped");
+
+        await pc.SendLogAsync(GameLog.Location(Here, "Club").At(future), GameLog.PlayerJoined("Guest", "usr_guest").At(future.AddSeconds(1)));
+
+        await using (var db = app.CreateDbContext())
+        {
+            var stored = (await db.GameLogClients.SingleAsync(c => c.ClientId == "pc-clamp")).LastEntryAt!.Value;
+            await Assert.That(stored).IsLessThanOrEqualTo(now.AddMinutes(10));
+            // Rows are as the agent stamped them.
+            await Assert.That((await db.InstanceVisits.SingleAsync(v => v.UserId == "usr_guest")).JoinedAt).IsEqualTo(future.AddSeconds(1));
+        }
+        await Assert.That(metric.Total).IsGreaterThanOrEqualTo(1);
+
+        // After a restart the agent is told a point it can still read real lines past.
+        await pc.DisposeAsync();
+        await using var again = await app.ConnectDesktopAsync("pc-clamp");
+        await Assert.That(again.Resume!.LastEntryAt.ToDateTimeOffset()).IsLessThanOrEqualTo(now.AddMinutes(10));
+    }
+
+    // A line within the tolerance of now (a PC clock a little ahead) still moves the point as it did.
+    [Test]
+    public async Task A_line_a_minute_ahead_of_the_server_still_moves_the_resume_point()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-clamp-ok");
+        var ahead = app.Time.GetUtcNow().AddMinutes(1);
+
+        await pc.SendLogAsync(GameLog.Location(Here, "Club").At(ahead));
+
+        await using var db = app.CreateDbContext();
+        await Assert.That((await db.GameLogClients.SingleAsync(c => c.ClientId == "pc-clamp-ok")).LastEntryAt!.Value).IsEqualTo(ahead);
+    }
+
+    // The account a log names scopes every later row, so only something shaped like a VRChat user id may
+    // become the PC's account; anything else leaves the session's account as it was, and is counted.
+    [Test]
+    public async Task A_user_authenticated_line_that_is_not_a_user_id_does_not_change_the_account()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-spoof");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+        var metric = GameLogMetricProbe.Watch("vrcx_gamelog_account_rejected");
+
+        foreach (var bad in new[] { "admin", "usr_has space", "usr_<script>", "usr_" + new string('a', 200), "wrld_abc" })
+            await pc.SendLogAsync(GameLog.UserAuthenticated(bad, "Evil"));
+
+        await using var db = app.CreateDbContext();
+        await Assert.That((await db.GameLogClients.SingleAsync(c => c.ClientId == "pc-spoof")).AccountId).IsEqualTo(app.AccountId);
+        await Assert.That(await db.Users.AnyAsync(u => u.DisplayName == "Evil")).IsFalse();
+        await Assert.That(metric.Total).IsGreaterThanOrEqualTo(5);
+    }
+
+    // An account the server holds no login for is legitimate: the PC may play one, in either id shape.
+    [Test]
+    public async Task A_user_authenticated_line_names_an_account_the_server_does_not_hold()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-other");
+        const string guid = "usr_4c6f6e67-0000-4000-8000-0123456789ab";
+
+        await pc.SendLogAsync(GameLog.UserAuthenticated(guid, "Alt"));
+        await using (var db = app.CreateDbContext())
+            await Assert.That((await db.GameLogClients.SingleAsync(c => c.ClientId == "pc-other")).AccountId).IsEqualTo(guid);
+
+        await pc.SendLogAsync(GameLog.UserAuthenticated("8JoV9XEdpo", "Old"));
+        await using (var db = app.CreateDbContext())
+            await Assert.That((await db.GameLogClients.SingleAsync(c => c.ClientId == "pc-other")).AccountId).IsEqualTo("8JoV9XEdpo");
+    }
+
+    // A line kind a newer agent knows and this server does not arrives as an entry with no case. It is
+    // dropped, as before, but no longer silently: it is counted.
+    [Test]
+    public async Task A_log_line_of_a_kind_the_server_does_not_know_is_counted()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-unknown");
+        var metric = GameLogMetricProbe.Watch("vrcx_gamelog_entries_unknown");
+
+        await pc.SendLogAsync(new LogEntry { CreatedAt = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(app.Time.GetUtcNow()) });
+
+        await Assert.That(metric.Total).IsGreaterThanOrEqualTo(1);
+    }
+}
+
+/// <summary>Counts what a game-log counter adds while a test runs. Other tests add to the same process-wide counters, so a test asserts "at least".</summary>
+internal sealed class GameLogMetricProbe : IDisposable
+{
+    private readonly System.Diagnostics.Metrics.MeterListener _listener = new();
+    private long _total;
+    public long Total => Interlocked.Read(ref _total);
+
+    public static GameLogMetricProbe Watch(string instrument)
+    {
+        var probe = new GameLogMetricProbe();
+        probe._listener.InstrumentPublished = (i, l) =>
+        {
+            if (i.Meter.Name == VRCX.Common.Services.Live.GameLogMetrics.MeterName && i.Name == instrument) l.EnableMeasurementEvents(i);
+        };
+        probe._listener.SetMeasurementEventCallback<long>((_, value, _, _) => Interlocked.Add(ref probe._total, value));
+        probe._listener.Start();
+        return probe;
+    }
+
+    public void Dispose() => _listener.Dispose();
 }

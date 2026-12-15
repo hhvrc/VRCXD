@@ -40,6 +40,8 @@ public sealed class GameLogSession
     public NowPlayingProducers NowPlaying { get; } = new();
     /// <summary>The PC was told something plays, so a stop has to be sent.</summary>
     public bool PieShown { get; set; }
+    /// <summary>The unknown-line warning went out on this connection already.</summary>
+    public bool WarnedUnknownEntry { get; set; }
 }
 
 /// <summary>What a batch produced: how many lines were understood, and what the client should do now.</summary>
@@ -52,7 +54,7 @@ public sealed record GameLogBatchResult(int Accepted, IReadOnlyList<ClientAction
 /// loads. Lines the schema has no home for (api-request, avatar change, screenshots, ...) are
 /// counted as understood and dropped.
 /// </summary>
-public sealed class GameLogIngestor(
+public sealed partial class GameLogIngestor(
     IDbContextFactory<VrcxContext> dbFactory,
     VrchatStore store,
     IGameClientState clientState,
@@ -80,7 +82,8 @@ public sealed class GameLogIngestor(
                 .Where(v => v.UserId == row.AccountId)
                 .Select(v => v.InstanceLocation).FirstOrDefaultAsync(ct);
         await clientState.SetAsync(session.ClientId, new GameClientLive(session.CurrentInstanceLocation, now), ct);
-        session.LastEntryAt = row.LastEntryAt;
+        // A point an earlier version left in the future would still hold the agent back.
+        session.LastEntryAt = ClampResume(row.LastEntryAt);
     }
 
     /// <summary>Stores a batch of parsed log lines in one unit of work and publishes what changed. Returns how many entries were understood and the actions to send back.</summary>
@@ -144,7 +147,7 @@ public sealed class GameLogIngestor(
         }
     }
 
-    private static void AdvanceResume(GameLogSession session, LogEntry entry)
+    private void AdvanceResume(GameLogSession session, LogEntry entry)
     {
         if (ResumeTime(entry) is { } at && (session.LastEntryAt is null || at > session.LastEntryAt)) session.LastEntryAt = at;
     }
@@ -277,8 +280,30 @@ public sealed class GameLogIngestor(
     /// their own (older desktop apps stamp them with the moment they were read), so they never move it:
     /// during catch-up that would jump the resume point past everything not yet read.
     /// </summary>
-    private static DateTimeOffset? ResumeTime(LogEntry entry) =>
-        entry.EntryCase == LogEntry.EntryOneofCase.UdonException ? null : entry.CreatedAt?.ToDateTimeOffset();
+    private DateTimeOffset? ResumeTime(LogEntry entry) =>
+        entry.EntryCase == LogEntry.EntryOneofCase.UdonException ? null : ClampResume(entry.CreatedAt?.ToDateTimeOffset());
+
+    /// <summary>How far ahead of the server's clock a line may be stamped (a PC clock a little fast) and still move the resume point.</summary>
+    private static readonly TimeSpan ResumeTolerance = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// The agent skips every line before the resume point as "already stored", and VRChat stamps its log
+    /// in the PC's local time. A clock or zone that was wrong and then put right would leave the point in
+    /// the future, and the next restart would skip every real line until then. So the point never passes
+    /// the server's now plus a tolerance. The rows keep the time the agent gave them.
+    /// </summary>
+    private DateTimeOffset? ClampResume(DateTimeOffset? at)
+    {
+        if (at is not { } value) return null;
+        var limit = time.GetUtcNow() + ResumeTolerance;
+        if (value <= limit) return value;
+        GameLogMetrics.ResumeClamped.Add(1);
+        return limit;
+    }
+
+    /// <summary>VRChat's own id shapes: usr_ and a GUID, or the ten characters of the oldest accounts. Loose on the GUID's digits, strict on what may appear and how long.</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(usr_[0-9A-Za-z_\-]{1,64}|[0-9A-Za-z_\-]{10})$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex UserIdShape();
 
     /// <summary>
     /// What a batch will look up for its players, read in a few queries before its lines are applied:
@@ -517,7 +542,13 @@ public sealed class GameLogIngestor(
             switch (entry.EntryCase)
             {
                 case LogEntry.EntryOneofCase.UserAuthenticated:
-                    if (!string.IsNullOrEmpty(entry.UserAuthenticated.UserId))
+                    if (!string.IsNullOrEmpty(entry.UserAuthenticated.UserId) && !UserIdShape().IsMatch(entry.UserAuthenticated.UserId))
+                    {
+                        // Whatever the log says here scopes every later row: only a user id may become the PC's account.
+                        GameLogMetrics.AccountRejected.Add(1);
+                        logger.LogWarning("Ignored a User Authenticated line from {Client} that does not name a VRChat user id", session.ClientId);
+                    }
+                    else if (!string.IsNullOrEmpty(entry.UserAuthenticated.UserId))
                     {
                         await store.EnsureUserAsync(db, entry.UserAuthenticated.UserId, entry.UserAuthenticated.DisplayName, at, ct);
                         session.AccountId = entry.UserAuthenticated.UserId;
@@ -727,6 +758,13 @@ public sealed class GameLogIngestor(
                     break;
 
                 case LogEntry.EntryOneofCase.None:
+                    // A kind a newer agent knows: dropped, but counted, and said once per connection.
+                    GameLogMetrics.UnknownEntries.Add(1);
+                    if (!session.WarnedUnknownEntry)
+                    {
+                        session.WarnedUnknownEntry = true;
+                        logger.LogWarning("{Client} sent a game-log line of a kind this server does not know; the agent is newer than the server and such lines are dropped", session.ClientId);
+                    }
                     break;
 
                 default:
@@ -982,4 +1020,16 @@ public static class GameLogMetrics
     /// <summary>Lines dropped because they could not be stored, so one bad line does not block the rest.</summary>
     public static readonly System.Diagnostics.Metrics.Counter<long> SkippedLines =
         Meter.CreateCounter<long>("vrcx_gamelog_lines_skipped", description: "Game-log lines that could not be stored and were skipped");
+
+    /// <summary>Times a line's time was beyond now plus the tolerance, so the resume point was held back (a PC clock that is wrong).</summary>
+    public static readonly System.Diagnostics.Metrics.Counter<long> ResumeClamped =
+        Meter.CreateCounter<long>("vrcx_gamelog_resume_clamped", description: "Game-log resume points held back because the line's time is in the future");
+
+    /// <summary>User Authenticated lines whose id is not shaped like a VRChat user id, so the PC's account was left as it was.</summary>
+    public static readonly System.Diagnostics.Metrics.Counter<long> AccountRejected =
+        Meter.CreateCounter<long>("vrcx_gamelog_account_rejected", description: "User Authenticated lines naming something that is not a VRChat user id");
+
+    /// <summary>Lines of a kind this server does not know (an agent newer than the server); they are dropped.</summary>
+    public static readonly System.Diagnostics.Metrics.Counter<long> UnknownEntries =
+        Meter.CreateCounter<long>("vrcx_gamelog_entries_unknown", description: "Game-log lines of a kind the server does not know");
 }

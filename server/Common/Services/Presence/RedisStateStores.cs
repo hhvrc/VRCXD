@@ -199,3 +199,39 @@ public sealed class RedisGameClientState(IConnectionMultiplexer redis, ILogger<R
         }
     }
 }
+
+/// <summary>
+/// The end of VRChat's Retry-After pause, in Redis, so a restart (or a crash loop) does not forget it
+/// and ask VRChat again at once. Redis being away only means the pause is not kept.
+/// </summary>
+public sealed class RedisRetryAfterStore(IConnectionMultiplexer redis, TimeProvider time, ILogger<RedisRetryAfterStore> logger) : VRCX.Vrchat.IRetryAfterStore
+{
+    private const string Key = "vrcx:vrchat:retry-after-until";
+
+    public DateTimeOffset? Load()
+    {
+        try
+        {
+            var value = redis.GetDatabase().StringGet(Key);
+            return value.HasValue && long.TryParse(value.ToString(), out var ms) ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
+        }
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, "Redis is unavailable, VRChat's Retry-After pause was not read");
+            return null;
+        }
+    }
+
+    public void Save(DateTimeOffset until)
+    {
+        try
+        {
+            // Gone with the pause: a key that outlives it would only ever be stale.
+            redis.GetDatabase().StringSet(Key, until.ToUnixTimeMilliseconds().ToString(), until - time.GetUtcNow(), flags: CommandFlags.FireAndForget);
+        }
+        catch (RedisException ex)
+        {
+            logger.LogWarning(ex, "Redis is unavailable, VRChat's Retry-After pause was not kept");
+        }
+    }
+}

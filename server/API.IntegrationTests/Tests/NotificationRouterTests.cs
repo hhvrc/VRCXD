@@ -1016,4 +1016,38 @@ public sealed class NotificationRouterTests
         foreach (var said in new[] { "has invited you", "has requested an invite", "has responded to your invite ", "has responded to your invite request" })
             await Assert.That(rows.Any(r => r.Text.Contains(said, StringComparison.Ordinal))).IsTrue().Because(said);
     }
+
+    // The router heard the bus through a browser's lossy buffer (1024 events, the oldest dropped), so a
+    // first sync or an import that published more while it was inside one pass lost notifications for
+    // good. It has a subscription of its own that drops nothing.
+    [Test]
+    public async Task A_burst_of_more_events_than_a_browsers_buffer_holds_is_all_routed()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        await SaveAsync(app);
+        await using var pc = await ConnectPcAsync(app);
+        var bus = app.Services.GetRequiredService<VRCX.Common.Services.Live.ILiveEventBus>();
+        const int count = 1500;
+
+        for (var i = 0; i < count; i++)
+            bus.Publish(VRCX.Common.Services.Live.LiveEvents.Friendship(app.AccountId!, $"usr_burst{i}", $"Burst {i}", isFriend: true, friendNumber: i + 1));
+        var routed = await RouteAsync(app, pc);
+
+        await Assert.That(routed.Count(r => r.Kind == "Friend")).IsEqualTo(count);
+    }
+
+    // What the router does not read costs it no memory: a burst of events it has no use for is not queued.
+    [Test]
+    public async Task Events_that_are_none_of_the_routers_business_are_not_queued_for_it()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        var bus = app.Services.GetRequiredService<VRCX.Common.Services.Live.ILiveEventBus>();
+        var router = app.Services.GetRequiredService<NotificationRouter>();
+
+        for (var i = 0; i < 5000; i++) bus.Publish(VRCX.Common.Services.Live.LiveEvents.Content("avatar", $"avtr_{i}", "x"));
+
+        await Assert.That(router.QueuedEvents).IsEqualTo(0);
+    }
 }

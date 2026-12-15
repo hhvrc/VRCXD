@@ -177,6 +177,72 @@ public class VrchatRateLimiterTests
         await Assert.That(backend.SentAt[2] - backend.SentAt[0]).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(350));
     }
 
+    // A restart loop forgot the pause and asked VRChat again at once. The pause is kept where a restart finds
+    // it; it is the same pause the original holds for its process lifetime, not a new one.
+    [Test]
+    public async Task A_retry_after_pause_is_kept_and_taken_up_by_the_next_run()
+    {
+        var store = new MemoryStore();
+        var first = new VrchatRatePolicy([], store: store);
+        first.Pause(TimeSpan.FromMilliseconds(400));
+        await Assert.That(store.Saved.Count).IsEqualTo(1);
+
+        // The next run: a fresh policy, which sends nothing until the kept pause has passed.
+        var second = new VrchatRatePolicy([]);
+        second.UseStore(store);
+        var backend = new ScriptedBackend(Ok);
+        using var http = new HttpClient(new VrchatThrottlingHandler(backend, second));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        using var response = await http.GetAsync(new Uri(Api, "users/usr_a"));
+
+        await Assert.That(clock.Elapsed).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(300));
+        await Assert.That(backend.Calls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_pause_that_is_over_or_shorter_than_the_running_one_is_not_kept_again_and_a_stale_one_is_ignored()
+    {
+        var store = new MemoryStore { Stored = DateTimeOffset.UtcNow.AddMinutes(-5) };
+        var policy = new VrchatRatePolicy([]);
+        policy.UseStore(store);
+        await Assert.That(policy.PausedUntil).IsLessThan(DateTimeOffset.UtcNow);
+
+        policy.Pause(TimeSpan.FromMinutes(10));
+        policy.Pause(TimeSpan.FromMinutes(1));
+        policy.Pause(TimeSpan.Zero);
+
+        await Assert.That(store.Saved.Count).IsEqualTo(1);
+        await Assert.That(policy.PausedUntil).IsEqualTo(store.Saved[0]);
+        // A later run that finds a longer pause kept holds to it.
+        var next = new VrchatRatePolicy([]);
+        next.UseStore(store);
+        await Assert.That(next.PausedUntil).IsEqualTo(store.Saved[0]);
+    }
+
+    [Test]
+    public async Task A_policy_without_a_store_pauses_as_before()
+    {
+        var policy = new VrchatRatePolicy([]);
+
+        policy.Pause(TimeSpan.FromMinutes(1));
+
+        await Assert.That(policy.PausedUntil).IsGreaterThan(DateTimeOffset.UtcNow.AddSeconds(30));
+    }
+
+    private sealed class MemoryStore : IRetryAfterStore
+    {
+        public DateTimeOffset? Stored { get; set; }
+        public List<DateTimeOffset> Saved { get; } = [];
+        public DateTimeOffset? Load() => Stored;
+
+        public void Save(DateTimeOffset until)
+        {
+            Saved.Add(until);
+            Stored = until;
+        }
+    }
+
     [Test]
     public async Task A_request_refused_with_a_retry_after_every_time_is_handed_back_in_the_end()
     {

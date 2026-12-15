@@ -82,8 +82,12 @@ public sealed class NotificationRouter : IDisposable
     {
         (_dbFactory, _bus, _desktops, _webhooks, _webhookQueue, _images, _presence, _time, _logger) = (dbFactory, bus, desktops, webhooks, webhookQueue, images, presence, time, logger);
         // From construction on, which is at startup: an event published before the loop runs waits here.
-        _events = bus.Subscribe();
+        // Its own queue that drops nothing: a browser may lose an event, the decider may not.
+        _events = bus.SubscribeLossless(IsRelevant);
     }
+
+    /// <summary>Events waiting for the next pass.</summary>
+    public int QueuedEvents => _events.Reader.Count;
 
     public void Dispose() => _events.Dispose();
 
@@ -111,6 +115,13 @@ public sealed class NotificationRouter : IDisposable
     private sealed record ClientRow(string ClientId, string? AccountId, DateTimeOffset? GameStartedAt, bool GameNoVr);
 
     private sealed record UserRow(string Id, string DisplayName, string Status, string? StatusDescription, string TrustLevel, string? IconUrl, string? ProfilePicOverride, string? CurrentAvatarThumbnailImageUrl);
+
+    /// <summary>Whether an event is the router's business at all. Most are not (now playing positions, content changes) and cost nothing here.</summary>
+    private static bool IsRelevant(ServerEvent e) =>
+        e.EventCase is ServerEvent.EventOneofCase.Presence or ServerEvent.EventOneofCase.User or ServerEvent.EventOneofCase.Friendship
+            or ServerEvent.EventOneofCase.Notification or ServerEvent.EventOneofCase.Photon or ServerEvent.EventOneofCase.Desktop
+        || (e.EventCase == ServerEvent.EventOneofCase.Visit && e.Visit is { Source: "game_log", AccountId.Length: > 0 })
+        || (e.EventCase == ServerEvent.EventOneofCase.GameLog && e.GameLog.AccountId.Length > 0 && e.GameLog.Kinds.Any(GameLogKinds.Contains));
 
     /// <summary>A commit changed these users' presence (in Redis by now). Costs nothing here; the next pass reads where they are.</summary>
     public void PresenceChanged(IReadOnlyCollection<string> userIds)
@@ -202,10 +213,7 @@ public sealed class NotificationRouter : IDisposable
 
         // Most events are none of the router's business (now playing positions, content changes):
         // those cost nothing here.
-        var relevant = events.Where(e => e.EventCase is ServerEvent.EventOneofCase.Presence or ServerEvent.EventOneofCase.User or ServerEvent.EventOneofCase.Friendship
-            or ServerEvent.EventOneofCase.Notification or ServerEvent.EventOneofCase.Photon or ServerEvent.EventOneofCase.Desktop
-            || (e.EventCase == ServerEvent.EventOneofCase.Visit && e.Visit is { Source: "game_log", AccountId.Length: > 0 })
-            || (e.EventCase == ServerEvent.EventOneofCase.GameLog && e.GameLog.AccountId.Length > 0 && e.GameLog.Kinds.Any(GameLogKinds.Contains))).ToList();
+        var relevant = events.Where(IsRelevant).ToList();
         if (relevant.Count == 0 && forced is null && travelling.Count == 0 && arrived.Count == 0) return [];
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);

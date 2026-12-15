@@ -8,13 +8,21 @@ namespace VRCX.Common.Services.Live;
 /// <summary>
 /// In-process fan-out of <see cref="ServerEvent"/>s to every open websocket. Publishers are
 /// the ingestion services, right after their SaveChanges; subscribers are the live socket
-/// connections. A slow subscriber drops its oldest events rather than stalling the publisher.
+/// connections. A slow subscriber drops its oldest events rather than stalling the publisher,
+/// which is right for a page (it refetches on reconnect) and wrong for the notification router:
+/// that one subscribes with <see cref="SubscribeLossless"/>.
 /// </summary>
 public interface ILiveEventBus
 {
     void Publish(ServerEvent serverEvent);
     /// <summary>Subscribes until the returned subscription is disposed.</summary>
     LiveSubscription Subscribe();
+    /// <summary>
+    /// Subscribes with a queue that never drops: events <paramref name="relevant"/> refuses are not queued
+    /// at all, so what waits is only what the reader will act on. Only for an in-process reader that
+    /// always drains; a browser must use <see cref="Subscribe"/>.
+    /// </summary>
+    LiveSubscription SubscribeLossless(Func<ServerEvent, bool> relevant);
     int SubscriberCount { get; }
 }
 
@@ -27,34 +35,77 @@ public sealed class LiveSubscription(Channel<ServerEvent> channel, Action onDisp
 public sealed class LiveEventBus(ILogger<LiveEventBus> logger, TimeProvider time) : ILiveEventBus
 {
     private const int PerSubscriberBuffer = 1024;
-    private readonly ConcurrentDictionary<Guid, Channel<ServerEvent>> _subscribers = new();
+    private static readonly TimeSpan DropWarningInterval = TimeSpan.FromMinutes(1);
+    private readonly ConcurrentDictionary<Guid, Subscriber> _subscribers = new();
+    private long _droppedSinceWarning;
+    private long _lastWarningAt = long.MinValue;
+
+    private sealed record Subscriber(Channel<ServerEvent> Channel, Func<ServerEvent, bool>? Relevant, bool Lossy);
 
     public int SubscriberCount => _subscribers.Count;
 
     public void Publish(ServerEvent serverEvent)
     {
         if (serverEvent.At is null) serverEvent.At = Timestamp.FromDateTimeOffset(time.GetUtcNow());
-        foreach (var channel in _subscribers.Values)
+        foreach (var subscriber in _subscribers.Values)
         {
-            if (!channel.Writer.TryWrite(serverEvent))
-                logger.LogDebug("Dropped a {Event} for a slow live subscriber", serverEvent.EventCase);
+            if (subscriber.Relevant is { } relevant && !relevant(serverEvent)) continue;
+            if (subscriber.Lossy)
+            {
+                // DropOldest accepts the write and discards the oldest event when full, so TryWrite
+                // cannot tell a drop; a full queue is the sign.
+                if (subscriber.Channel.Reader.Count >= PerSubscriberBuffer) Dropped(serverEvent);
+                subscriber.Channel.Writer.TryWrite(serverEvent);
+            }
+            else subscriber.Channel.Writer.TryWrite(serverEvent);
         }
+    }
+
+    private void Dropped(ServerEvent serverEvent)
+    {
+        LiveMetrics.Dropped.Add(1);
+        Interlocked.Increment(ref _droppedSinceWarning);
+        var now = time.GetTimestamp();
+        var last = Interlocked.Read(ref _lastWarningAt);
+        if (last != long.MinValue && time.GetElapsedTime(last, now) < DropWarningInterval) return;
+        if (Interlocked.CompareExchange(ref _lastWarningAt, now, last) != last) return;
+        logger.LogWarning("Live subscribers are too slow: {Dropped} events were dropped from their queues since the last warning (latest a {Event})",
+            Interlocked.Exchange(ref _droppedSinceWarning, 0), serverEvent.EventCase);
     }
 
     public LiveSubscription Subscribe()
     {
-        var id = Guid.NewGuid();
         var channel = Channel.CreateBounded<ServerEvent>(new BoundedChannelOptions(PerSubscriberBuffer)
         {
             SingleReader = true,
             FullMode = BoundedChannelFullMode.DropOldest,
         });
-        _subscribers[id] = channel;
-        return new LiveSubscription(channel, () =>
+        return Add(new Subscriber(channel, null, Lossy: true));
+    }
+
+    public LiveSubscription SubscribeLossless(Func<ServerEvent, bool> relevant) =>
+        Add(new Subscriber(Channel.CreateUnbounded<ServerEvent>(new UnboundedChannelOptions()), relevant, Lossy: false));
+
+    private LiveSubscription Add(Subscriber subscriber)
+    {
+        var id = Guid.NewGuid();
+        _subscribers[id] = subscriber;
+        return new LiveSubscription(subscriber.Channel, () =>
         {
-            if (_subscribers.TryRemove(id, out var removed)) removed.Writer.TryComplete();
+            if (_subscribers.TryRemove(id, out var removed)) removed.Channel.Writer.TryComplete();
         });
     }
+}
+
+/// <summary>Live-bus counters on /metrics.</summary>
+public static class LiveMetrics
+{
+    public const string MeterName = "VRCX.Live";
+    private static readonly System.Diagnostics.Metrics.Meter Meter = new(MeterName);
+
+    /// <summary>Events a slow browser's queue discarded, oldest first. The router's queue never does.</summary>
+    public static readonly System.Diagnostics.Metrics.Counter<long> Dropped =
+        Meter.CreateCounter<long>("vrcx_live_events_dropped", description: "Events dropped from a slow live subscriber's queue");
 }
 
 /// <summary>Builders for the events the ingestion code publishes, so the shapes live in one place.</summary>

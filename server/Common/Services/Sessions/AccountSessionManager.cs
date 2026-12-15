@@ -17,10 +17,22 @@ public interface IVrchatClientFactory
 }
 
 /// <summary>Every client shares <see cref="VrchatRatePolicy.Upstream"/>: VRChat counts per IP, so accounts must not each get a pace of their own.</summary>
-public sealed class VrchatClientFactory(TimeProvider time) : IVrchatClientFactory
+public sealed class VrchatClientFactory : IVrchatClientFactory
 {
+    private readonly TimeProvider _time;
+
+    /// <summary>
+    /// The factory is built with the session manager at startup, before any client sends: that is when a
+    /// Retry-After pause a previous run left is taken up (<see cref="VrchatRatePolicy.UseStore"/>).
+    /// </summary>
+    public VrchatClientFactory(TimeProvider time, IRetryAfterStore? retryAfter = null)
+    {
+        _time = time;
+        if (retryAfter is not null) VrchatRatePolicy.Upstream.UseStore(retryAfter);
+    }
+
     public VrchatApiClient Create(CookieContainer? cookies = null, VrchatEndpoint? endpoint = null) =>
-        VrchatApiClient.Create(cookies, rates: VrchatRatePolicy.Upstream, endpoint: endpoint, time: time);
+        VrchatApiClient.Create(cookies, rates: VrchatRatePolicy.Upstream, endpoint: endpoint, time: _time);
 }
 
 /// <summary>

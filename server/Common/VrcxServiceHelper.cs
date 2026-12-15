@@ -109,6 +109,7 @@ public static class VrcxServiceHelper
         services.AddSingleton<IPresenceCache>(sp => sp.GetRequiredService<RedisPresenceCache>());
         services.AddSingleton<IPendingPresenceQueue, RedisPendingPresenceQueue>();
         services.AddSingleton<IGameClientState, RedisGameClientState>();
+        services.AddSingleton<VRCX.Vrchat.IRetryAfterStore, RedisRetryAfterStore>();
         services.AddHealthChecks().AddRedis(sp => sp.GetRequiredService<IConnectionMultiplexer>(), name: "redis", tags: [HealthCheckTags.Ready], timeout: HealthCheckTimeout);
         return services;
     }
@@ -232,6 +233,7 @@ public static class VrcxServiceHelper
             {
                 metrics
                     .AddMeter(VRCX.Common.Services.Live.GameLogMetrics.MeterName)
+                    .AddMeter(VRCX.Common.Services.Live.LiveMetrics.MeterName)
                     .AddMeter(VRCX.Common.Profiling.RequestMetrics.MeterName)
                     .AddRuntimeInstrumentation()
                     .AddAspNetCoreInstrumentation()

@@ -116,6 +116,13 @@ public sealed record VrchatRateRule(string Name, Regex Path, VrchatRateLimiter L
     public bool Matches(Uri? uri) => uri is not null && Path.IsMatch(uri.IsAbsoluteUri ? uri.AbsolutePath : uri.OriginalString.Split('?')[0]);
 }
 
+/// <summary>Where the end of VRChat's Retry-After pause is kept across a restart. Both calls must not throw and not block for long.</summary>
+public interface IRetryAfterStore
+{
+    DateTimeOffset? Load();
+    void Save(DateTimeOffset until);
+}
+
 /// <summary>
 /// Which requests to VRChat are paced or retried. The server holds itself to exactly what the
 /// original VRCX does, no more and no less: the original paces two bulk reads, retries those and
@@ -137,7 +144,7 @@ public sealed record VrchatRateRule(string Name, Regex Path, VrchatRateLimiter L
 /// request backs off, the other requests under the same pace wait with it
 /// (<see cref="VrchatRateLimiter.Hold"/>): they would be refused the same way.
 /// </summary>
-public sealed class VrchatRatePolicy(IReadOnlyList<VrchatRateRule> rules, TimeProvider? time = null)
+public sealed class VrchatRatePolicy(IReadOnlyList<VrchatRateRule> rules, TimeProvider? time = null, IRetryAfterStore? store = null)
 {
     /// <summary>How often a request VRChat refused with a Retry-After is sent again once it has passed.</summary>
     public const int RetryAfterRetries = 3;
@@ -145,16 +152,46 @@ public sealed class VrchatRatePolicy(IReadOnlyList<VrchatRateRule> rules, TimePr
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Lock _blockedLock = new();
     private DateTimeOffset _blockedUntil = DateTimeOffset.MinValue;
+    private IRetryAfterStore? _store = store;
+
+    /// <summary>
+    /// Keeps the pause VRChat asked for where a restart finds it, and takes up one a previous run left. The
+    /// original holds its pause for as long as its process lives; this only keeps that pause across a
+    /// restart of ours, so a crash loop does not ask VRChat again at once. It adds no pace and no request.
+    /// </summary>
+    public void UseStore(IRetryAfterStore store)
+    {
+        _store = store;
+        if (store.Load() is { } until && until > _time.GetUtcNow())
+        {
+            lock (_blockedLock)
+            {
+                if (until > _blockedUntil) _blockedUntil = until;
+            }
+        }
+    }
+
+    /// <summary>When the pause now running ends; in the past (or <see cref="DateTimeOffset.MinValue"/>) when none runs.</summary>
+    public DateTimeOffset PausedUntil
+    {
+        get { lock (_blockedLock) return _blockedUntil; }
+    }
 
     /// <summary>VRChat asked for a pause: nothing goes out for <paramref name="retryAfter"/> (longer if an earlier pause outlasts it).</summary>
     public void Pause(TimeSpan retryAfter)
     {
         if (retryAfter <= TimeSpan.Zero) return;
         var until = _time.GetUtcNow() + retryAfter;
+        var extended = false;
         lock (_blockedLock)
         {
-            if (until > _blockedUntil) _blockedUntil = until;
+            if (until > _blockedUntil)
+            {
+                _blockedUntil = until;
+                extended = true;
+            }
         }
+        if (extended) _store?.Save(until);
     }
 
     /// <summary>Returns once no pause VRChat asked for is running.</summary>

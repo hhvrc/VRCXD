@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using VRCX.API.Services;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Sessions;
@@ -773,5 +774,49 @@ public sealed class VrchatRequestBudgetTests
         await Assert.That(app.Vrchat.CountOf("GET", "inventory")).IsEqualTo(3);
         await Assert.That(app.Vrchat.CountOf("GET", "inventory/global")).IsEqualTo(1);
         await Assert.That(app.Vrchat.CountOf("GET", "files")).IsEqualTo(0);
+    }
+
+    // ---- VRChat's Retry-After across a restart ---------------------------------
+
+    // VRChat answered 429 with a Retry-After and the server restarted: the new process asked again at
+    // once. The pause is kept in Redis; the next run sends nothing until it has passed. It is the pause
+    // upstream holds within one process, so no request is added and none is paced differently.
+    [Test]
+    public async Task A_retry_after_pause_survives_a_restart_and_no_request_goes_out_before_it_ends()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var store = app.Services.GetRequiredService<VRCX.Vrchat.IRetryAfterStore>();
+        var redis = app.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>();
+        try
+        {
+            new VRCX.Vrchat.VrchatRatePolicy([], store: store).Pause(TimeSpan.FromMilliseconds(1500));
+
+            var restarted = new VRCX.Vrchat.VrchatRatePolicy([]);
+            restarted.UseStore(store);
+            var calls = 0;
+            using var client = VRCX.Vrchat.VrchatApiClient.Create(inner: new CountingHandler(() => Interlocked.Increment(ref calls)), rates: restarted);
+            var request = client.GetUserAsync("usr_after_restart");
+            await Task.Delay(500);
+            await Assert.That(calls).IsEqualTo(0);
+
+            await request;
+            await Assert.That(calls).IsEqualTo(1);
+        }
+        finally
+        {
+            await redis.GetDatabase().KeyDeleteAsync("vrcx:vrchat:retry-after-until");
+        }
+    }
+
+    private sealed class CountingHandler(Func<int> counted) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            counted();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"usr_after_restart","displayName":"x"}""", System.Text.Encoding.UTF8, "application/json"),
+            });
+        }
     }
 }
