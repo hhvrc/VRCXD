@@ -224,7 +224,6 @@ const stillSwallowed: Record<string, number> = {
 	// ones to look at next: some hide a failure the user would want to know about.
 	'lib/components/activity/game-log-sessions.svelte': 1,
 	'lib/components/common/user-context-menu.svelte': 1,
-	'lib/components/details/avatar-details.svelte': 1,
 	'lib/components/details/user-details.svelte': 9,
 	'lib/components/details/world-details.svelte': 4,
 	'lib/components/dialogs/store-check-dialogs.svelte': 1,
@@ -242,8 +241,7 @@ const stillSwallowed: Record<string, number> = {
 	'lib/people/friend-groups.ts': 1,
 	'lib/people/names.svelte.ts': 1,
 	'lib/people/sidebar-data.svelte.ts': 4,
-	'lib/people/user-lookup.ts': 1,
-	'routes/player-list/+page.svelte': 1
+	'lib/people/user-lookup.ts': 1
 };
 
 function swallowedByFile(): Record<string, number> {
@@ -320,5 +318,248 @@ describe('notification decisions ratchet', () => {
 	test('nothing in the client decides or relays a notification', () => {
 		const files = sourceFiles(src).map((file) => ({ name: relative(src, file).replaceAll('\\', '/'), source: readFileSync(file, 'utf8') }));
 		expect(notificationDecisions(files)).toEqual([]);
+	});
+});
+
+// The account's settings are read and written whole, so two writers with their own copies revert
+// each other's fields. Only the module that holds the one copy requests them.
+const settingsRequest = /\b(?:ownPath|accountPath|path)\(\s*(?:\w+,\s*)?['"`]\/settings(?=['"`/?])/;
+const settingsOwner = 'lib/settings/account-settings.svelte.ts';
+
+function settingsRequesters(files: { name: string; source: string }[]): string[] {
+	return files.filter(({ name, source }) => name !== settingsOwner && settingsRequest.test(source)).map(({ name }) => name);
+}
+
+describe('account settings ratchet', () => {
+	test('the scan sees a settings request outside the module and leaves a page link alone', () => {
+		const planted = [
+			{ name: 'lib/components/x.svelte', source: "settings = await api.get(ownPath('/settings'));" },
+			{ name: 'lib/components/y.svelte', source: "await api.put(path('/settings'), next);" },
+			{ name: 'lib/components/z.svelte', source: "goto('/settings'); page.url.pathname === '/settings'" },
+			{ name: settingsOwner, source: "api.get(ownPath('/settings'))" }
+		];
+		expect(settingsRequesters(planted)).toEqual(['lib/components/x.svelte', 'lib/components/y.svelte']);
+	});
+
+	test('only the account settings module requests them', () => {
+		const files = sourceFiles(src).map((file) => ({ name: relative(src, file).replaceAll('\\', '/'), source: readFileSync(file, 'utf8') }));
+		expect(settingsRequesters(files)).toEqual([]);
+	});
+});
+
+
+// A third and a fourth ratchet count, per file, what the direction of the client says should go
+// down. REST calls belong in the plain modules under lib (the details dialogs' modules, the
+// stores), not in components; and wording belongs in paraglide messages, not in English literals
+// handed to a toast or to the details dialogs' `actions.act` / `actions.confirm`. Counts may only
+// fall, no file joins either list, and a count higher than what the file still does fails too,
+// so each extraction lowers its own. Text in markup is not scanned: too many false positives.
+
+const restCalls = /\bapi\.(?:get|post|put|patch|delete)\b/g;
+
+function restCallCount(source: string): number {
+	return [...source.matchAll(restCalls)].length;
+}
+
+/** The arguments of the call whose `(` is at `open`, split at top-level commas, strings and brackets respected. */
+function callArguments(source: string, open: number): string[] {
+	const args: string[] = [];
+	let depth = 0;
+	let start = open + 1;
+	for (let i = open; i < source.length; i++) {
+		const c = source[i];
+		if (c === '"' || c === "'" || c === '`') {
+			// Skip the literal; a template's `${}` is not parsed, which is good enough for a message.
+			for (i++; i < source.length && source[i] !== c; i++) if (source[i] === '\\') i++;
+		} else if (c === '(' || c === '[' || c === '{') {
+			depth++;
+		} else if (c === ')' || c === ']' || c === '}') {
+			depth--;
+			if (depth === 0) {
+				args.push(source.slice(start, i).trim());
+				return args;
+			}
+		} else if (c === ',' && depth === 1) {
+			args.push(source.slice(start, i).trim());
+			start = i + 1;
+		}
+	}
+	return args;
+}
+
+const englishLiteral = /^(['"`])[A-Z]/;
+
+/** Literal English messages given to `toast.*(...)` and as the message of `actions.act(...)` / `actions.confirm(...)`. */
+function englishMessages(source: string): number {
+	let count = 0;
+	for (const match of source.matchAll(/\btoast\.\w+\(|\bactions\.(act|confirm)\(/g)) {
+		const args = callArguments(source, match.index + match[0].length - 1);
+		// act(run, done), confirm(command, run, done); a toast's message is its first argument.
+		const message = match[1] === 'act' ? args[1] : match[1] === 'confirm' ? args[2] : args[0];
+		if (message && englishLiteral.test(message)) count++;
+	}
+	return count;
+}
+
+function countsByFile(count: (source: string) => number, files: string[]): Record<string, number> {
+	const found: Record<string, number> = {};
+	for (const file of files) {
+		const n = count(readFileSync(file, 'utf8'));
+		if (n > 0) found[relative(src, file).replaceAll('\\', '/')] = n;
+	}
+	return found;
+}
+
+function ratchetFailures(now: Record<string, number>, listed: Record<string, number>): { more: string[]; stale: string[] } {
+	return {
+		more: Object.entries(now).filter(([file, n]) => n > (listed[file] ?? 0)).map(([file, n]) => `${file}: ${n}, listed ${listed[file] ?? 0}`),
+		stale: Object.entries(listed).filter(([file, n]) => (now[file] ?? 0) < n).map(([file, n]) => `${file}: listed ${n}, now ${now[file] ?? 0}`)
+	};
+}
+
+/** REST calls per component and page as they were when the rule came. Lower a count when you move calls into a module; never raise one or add a file. */
+const stillRequesting: Record<string, number> = {
+	'lib/components/activity/game-log-sessions.svelte': 1,
+	'lib/components/common/emoji.svelte': 1,
+	'lib/components/common/user-context-menu.svelte': 1,
+	'lib/components/dashboard/feed-widget.svelte': 1,
+	'lib/components/details/avatar-gallery.svelte': 3,
+	'lib/components/details/group-details.svelte': 15,
+	'lib/components/details/memo-card.svelte': 2,
+	'lib/components/details/set-avatar-styles-dialog.svelte': 2,
+	'lib/components/details/set-world-tags-dialog.svelte': 1,
+	'lib/components/details/user-activity-tab.svelte': 2,
+	'lib/components/details/user-details.svelte': 16,
+	'lib/components/details/user/user-info-tab.svelte': 1,
+	'lib/components/details/world-allowed-domains-dialog.svelte': 1,
+	'lib/components/details/world-details.svelte': 13,
+	'lib/components/details/world-rating.svelte': 3,
+	'lib/components/details/world-store-tab.svelte': 1,
+	'lib/components/dialogs/edit-profile-dialog.svelte': 9,
+	'lib/components/dialogs/gallery-select-dialog.svelte': 2,
+	'lib/components/dialogs/moderate-group-dialog.svelte': 1,
+	'lib/components/dialogs/moderation-report-dialog.svelte': 1,
+	'lib/components/dialogs/store-check-dialogs.svelte': 5,
+	'lib/components/favorites/favorite-button.svelte': 6,
+	'lib/components/favorites/favorites-transfer.svelte': 5,
+	'lib/components/favorites/favorites-view.svelte': 23,
+	'lib/components/group-moderation/ban-import-dialog.svelte': 1,
+	'lib/components/group/group-edit-dialog.svelte': 3,
+	'lib/components/group/group-event-edit-dialog.svelte': 3,
+	'lib/components/group/group-members-tab.svelte': 1,
+	'lib/components/group/group-photos-tab.svelte': 6,
+	'lib/components/group/group-post-edit-dialog.svelte': 2,
+	'lib/components/group/group-roles.svelte': 12,
+	'lib/components/group/group-store-tab.svelte': 1,
+	'lib/components/group/group-transfer-dialog.svelte': 3,
+	'lib/components/instance/instance-announcement-dialog.svelte': 1,
+	'lib/components/instance/instance-calendar-link-dialog.svelte': 2,
+	'lib/components/instance/instance-info.svelte': 4,
+	'lib/components/instance/instance-queue-toasts.svelte': 1,
+	'lib/components/instance/launch-dialog.svelte': 1,
+	'lib/components/instance/new-instance-dialog.svelte': 2,
+	'lib/components/instance/previous-instance-info.svelte': 1,
+	'lib/components/instance/previous-instances-dialog.svelte': 1,
+	'lib/components/invite/boop-dialog.svelte': 1,
+	'lib/components/invite/invite-dialog.svelte': 4,
+	'lib/components/invite/invite-group-dialog.svelte': 1,
+	'lib/components/invite/invite-message-dialog.svelte': 2,
+	'lib/components/invite/invite-response-dialog.svelte': 1,
+	'lib/components/layout/app-sidebar.svelte': 1,
+	'lib/components/layout/server-token-gate.svelte': 1,
+	'lib/components/layout/vrchat-login-gate.svelte': 11,
+	'lib/components/settings/advanced-tab.svelte': 2,
+	'lib/components/settings/database-cleanup.svelte': 1,
+	'lib/components/settings/session-webhook.svelte': 3,
+	'lib/components/settings/system-tab.svelte': 3,
+	'lib/components/tools/auto-change-status-dialog.svelte': 2,
+	'lib/components/tools/calendar-dialog.svelte': 3,
+	'lib/components/tools/calendar-event-details.svelte': 1,
+	'lib/components/tools/export-dialogs.svelte': 3,
+	'lib/components/tools/group-lists-dialog.svelte': 6,
+	'lib/components/tools/info-push-dialog.svelte': 1,
+	'lib/components/tools/invite-messages-dialog.svelte': 2,
+	'lib/components/tools/moderation-reports-dialog.svelte': 1,
+	'lib/components/tools/note-export-dialog.svelte': 2,
+	'lib/components/tools/purchase-history-dialog.svelte': 2,
+	'lib/components/tools/set-avatar-tags-dialog.svelte': 2,
+	'lib/components/tools/status-rules-editor.svelte': 8,
+	'routes/charts-hot-worlds/+page.svelte': 2,
+	'routes/charts-instance/+page.svelte': 2,
+	'routes/charts-mutual/+page.svelte': 5,
+	'routes/feed/+page.svelte': 1,
+	'routes/game-log/+page.svelte': 1,
+	'routes/launch/+page.svelte': 2,
+	'routes/moderation/+page.svelte': 3,
+	'routes/my-avatars/+page.svelte': 8,
+	'routes/player-list/+page.svelte': 1,
+	'routes/search/+page.svelte': 6,
+	'routes/tools/gallery/+page.svelte': 15,
+	'routes/tools/screenshot-metadata/+page.svelte': 1,
+	'routes/tools/vrchat-store/+page.svelte': 2
+};
+
+/** Literal English messages per file as they were when the rule came. Replace one with a paraglide message and lower the count; never raise one or add a file. */
+const stillEnglish: Record<string, number> = {
+	'lib/components/details/set-world-tags-dialog.svelte': 1,
+	'lib/components/details/user/user-tabs.svelte.ts': 1,
+	'lib/components/details/world-allowed-domains-dialog.svelte': 1,
+	'lib/components/details/world-details.svelte': 8,
+	'lib/components/dialogs/image-viewer-host.svelte': 2,
+	'lib/components/dialogs/store-check-dialogs.svelte': 1,
+	'lib/components/group/group-post-edit-dialog.svelte': 1,
+	'lib/components/instance/instance-queue-toasts.svelte': 2,
+	'lib/components/instance/new-instance-dialog.svelte': 1,
+	'lib/components/invite/invite-group-dialog.svelte': 1,
+	'lib/components/layout/vrchat-login-gate.svelte': 1,
+	'lib/components/settings/interface-tab.svelte': 1,
+	'lib/components/tools/launch-options-dialog.svelte': 1,
+	'lib/groups/group-moderation.svelte.ts': 1,
+	'lib/helpers/download.ts': 1,
+	'lib/settings/account-settings.svelte.ts': 3,
+	'lib/settings/appearance.svelte.ts': 1,
+	'lib/settings/translation.svelte.ts': 4,
+	'routes/launch/+page.svelte': 1,
+	'routes/search/+page.svelte': 1,
+	'routes/tools/screenshot-metadata/+page.svelte': 5
+};
+
+describe('REST calls in components ratchet', () => {
+	test('the scan counts each REST call and leaves a module or a comment about one alone', () => {
+		expect(restCallCount("const a = await api.get<Friend[]>(path);\nawait api.post(path, {});\napi.delete(path)")).toBe(3);
+		expect(restCallCount("await actions.act(() => api.put(base, { name }), 'x');")).toBe(1);
+		expect(restCallCount('const apiary = 1; mapi.get(1); fetchApi.get(x);')).toBe(0);
+	});
+
+	test('no component or page makes a REST call it did not make before', () => {
+		const files = [...svelteFiles(join(src, 'lib/components')), ...svelteFiles(join(src, 'routes'))];
+		expect(ratchetFailures(countsByFile(restCallCount, files), stillRequesting).more).toEqual([]);
+	});
+
+	test('the list counts only what is still requested', () => {
+		const files = [...svelteFiles(join(src, 'lib/components')), ...svelteFiles(join(src, 'routes'))];
+		expect(ratchetFailures(countsByFile(restCallCount, files), stillRequesting).stale).toEqual([]);
+	});
+});
+
+describe('literal English message ratchet', () => {
+	test('the scan sees a literal toast and action message and leaves messages and other arguments alone', () => {
+		expect(englishMessages("toast.success('Saved');")).toBe(1);
+		expect(englishMessages('toast.error("Could not save");')).toBe(1);
+		expect(englishMessages("actions.act(() => api.put(base, { name }), 'Avatar renamed');")).toBe(1);
+		expect(englishMessages("actions.confirm(m.x(), async () => {\n\tawait api.delete(a, { reason: 'Because' });\n}, 'Deleted', false);")).toBe(1);
+		expect(englishMessages('toast.success(m.message_saved());')).toBe(0);
+		expect(englishMessages("toast.success(`${count} saved`);")).toBe(0);
+		expect(englishMessages("actions.confirm('Not a message', () => api.post(a), m.done());")).toBe(0);
+		expect(englishMessages("actions.act(() => api.put(base, { name: 'Alice' }));")).toBe(0);
+		expect(englishMessages("toast.dismiss(); logger.toast('Hi');")).toBe(0);
+	});
+
+	test('no file hands a toast or an action a literal English message it did not before', () => {
+		expect(ratchetFailures(countsByFile(englishMessages, sourceFiles(src)), stillEnglish).more).toEqual([]);
+	});
+
+	test('the list counts only what is still literal', () => {
+		expect(ratchetFailures(countsByFile(englishMessages, sourceFiles(src)), stillEnglish).stale).toEqual([]);
 	});
 });

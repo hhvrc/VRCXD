@@ -32,7 +32,8 @@
 	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import type { CacheRef } from '#lib/agent/cache.js';
 	import type { AccountSettings } from '#lib/api/types.js';
-	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
+	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
+	import { toast } from 'svelte-sonner';
 	import PhotonEventTable from '#lib/components/photon/photon-event-table.svelte';
 	import ChatboxBlacklistDialog from '#lib/components/photon/chatbox-blacklist-dialog.svelte';
 	import { PhotonLobby, photonMarks, type PhotonMarks } from '#lib/photon/photon.svelte.js';
@@ -87,14 +88,14 @@
 	const markOf = (player: Player) => marks.get(player.userId);
 
 	// The Photon options kept with the account's settings (VRCX_chatboxUserBlacklist and the rest).
-	let settings = $state<AccountSettings | undefined>();
+	const settings = $derived(accountSettings.settings ?? undefined);
 	$effect(() => {
 		if (!account) return;
-		api.get<AccountSettings>(ownPath('/settings')).then((s) => (settings = s)).catch(() => {});
+		void accountSettings.load();
 	});
 	async function saveSettings(patch: Partial<AccountSettings>) {
-		if (!settings) return;
-		settings = await api.put<AccountSettings>(ownPath('/settings'), { ...settings, ...patch });
+		await accountSettings.save(patch);
+		if (accountSettings.error) toast.error(accountSettings.error);
 	}
 	const chatboxUsers = $derived(settings?.chatboxUserBlacklist ?? {});
 	function blockChatbox(player: Player) {

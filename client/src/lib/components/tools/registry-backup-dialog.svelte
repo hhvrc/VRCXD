@@ -10,9 +10,9 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import ActionDialogs, { type Confirming, type Prompting } from '#lib/components/dialogs/action-dialogs.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import type { AccountSettings } from '#lib/api/types.js';
-	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
+	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { downloadJson } from '#lib/helpers/download.js';
@@ -33,7 +33,7 @@
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
 	let backups = $state<RegistryBackup[]>([]);
-	let settings = $state<AccountSettings | undefined>();
+	const settings = $derived(accountSettings.settings ?? undefined);
 	let confirming = $state<Confirming | undefined>();
 	let prompting = $state<Prompting | undefined>();
 	let fileInput = $state<HTMLInputElement | undefined>();
@@ -45,19 +45,17 @@
 
 	async function refresh() {
 		try {
-			[backups, settings] = await Promise.all([listRegistryBackups(), api.get<AccountSettings>(ownPath('/settings'))]);
+			[backups] = await Promise.all([listRegistryBackups(), accountSettings.load()]);
 		} catch (err) {
 			toastError(err);
 		}
+		// The module keeps a failed read as its error rather than throwing.
+		if (accountSettings.error) toast.error(accountSettings.error);
 	}
 
 	async function saveSetting(patch: Partial<AccountSettings>) {
-		if (!settings) return;
-		try {
-			settings = await api.put<AccountSettings>(ownPath('/settings'), { ...settings, ...patch });
-		} catch (err) {
-			toastError(err);
-		}
+		await accountSettings.save(patch);
+		if (accountSettings.error) toast.error(accountSettings.error);
 	}
 
 	const restoreFailed = (err: unknown) => toast.error(m.message_registry_restore_failed({ error: ApiError.from(err).message }));

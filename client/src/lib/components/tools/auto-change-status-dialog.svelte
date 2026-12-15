@@ -9,6 +9,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
 	import type { AccountSettings } from '#lib/api/types.js';
+	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import StatusRulesEditor from '#lib/components/tools/status-rules-editor.svelte';
 	import { STATUS_SWATCH, statusMenuLabel, USER_STATUSES } from '#lib/people/user-status.js';
@@ -31,10 +32,18 @@
 		{ value: 'groupOnly', label: 'Group Members' }
 	];
 
-	let settings = $state<AccountSettings | null>(null);
+	/** Settings stored before the keys matched the original's held bare group names. */
+	const keyed = (values: string[]) => values.map((v) => (v.includes(':') ? v : `friend:${v}`));
+	/** The account's settings from the one shared copy, with the group keys as the original writes them. */
+	const settings = $derived(
+		accountSettings.settings
+			? { ...accountSettings.settings, autoStateChangeGroups: keyed(accountSettings.settings.autoStateChangeGroups), autoAcceptInviteGroups: keyed(accountSettings.settings.autoAcceptInviteGroups) }
+			: null
+	);
 	let groups = $state<{ name: string; displayName: string }[]>([]);
 	let localGroups = $state<{ name: string }[]>([]);
-	let error = $state('');
+	let loadError = $state('');
+	const error = $derived(loadError || accountSettings.error);
 	let rulesActive = $state(false);
 
 	const path = ownPath;
@@ -44,25 +53,22 @@
 		...groups.map((g) => ({ value: `friend:${g.name}`, label: g.displayName || g.name })),
 		...localGroups.map((g) => ({ value: `local:${g.name}`, label: g.name }))
 	]);
-	/** Settings stored before the keys matched the original's held bare group names. */
-	const keyed = (values: string[]) => values.map((v) => (v.includes(':') ? v : `friend:${v}`));
 	const enabled = $derived(settings?.autoStateChangeEnabled ?? false);
 	const accepting = $derived(settings ? settings.autoAcceptInviteRequests !== 'Off' : false);
 	const acceptMode = $derived(accepting && settings ? settings.autoAcceptInviteRequests : 'All Favorites');
 
 	async function load() {
-		error = '';
+		loadError = '';
 		try {
-			const [loaded, favorites, locals] = await Promise.all([
-				api.get<AccountSettings>(path('/settings')),
+			const [, favorites, locals] = await Promise.all([
+				accountSettings.load(),
 				api.get<{ groups: { name: string; displayName: string }[] }>(path('/favorites'), { type: 'friend' }),
 				api.get<{ name: string }[]>(path('/favorites/local/groups'), { type: 'Friend' })
 			]);
-			settings = { ...loaded, autoStateChangeGroups: keyed(loaded.autoStateChangeGroups), autoAcceptInviteGroups: keyed(loaded.autoAcceptInviteGroups) };
 			groups = favorites.groups;
 			localGroups = locals;
 		} catch (err) {
-			error = ApiError.from(err).message;
+			loadError = ApiError.from(err).message;
 		}
 	}
 
@@ -72,14 +78,8 @@
 
 	async function save(changes: Partial<AccountSettings>) {
 		if (!settings) return;
-		const next = { ...settings, ...changes };
-		settings = next;
-		try {
-			settings = await api.put<AccountSettings>(path('/settings'), next);
-			error = '';
-		} catch (err) {
-			error = ApiError.from(err).message;
-		}
+		// Both group lists are saved in the original's keys, as before.
+		await accountSettings.save({ autoStateChangeGroups: settings.autoStateChangeGroups, autoAcceptInviteGroups: settings.autoAcceptInviteGroups, ...changes });
 	}
 </script>
 

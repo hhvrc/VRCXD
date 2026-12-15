@@ -73,6 +73,15 @@ describe('account settings', () => {
 		expect(accountSettings.error).toBe('');
 	});
 
+	// The registry backup dialog, the auto status dialog and the player list used to PUT their own
+	// copy; every caller now saves through this one, so a later change carries an earlier one.
+	test('a change saved by one caller is kept by the next, from whichever view it comes', async () => {
+		await accountSettings.save({ vrcRegistryAutoBackup: false } as Partial<AccountSettings>);
+		await accountSettings.save({ screenshotHelper: true });
+
+		expect(calls[1]).toEqual({ request: 'PUT /1/accounts/usr_me/settings', body: { ...initial, vrcRegistryAutoBackup: false, screenshotHelper: true } });
+	});
+
 	test('a failed save says why', async () => {
 		server.putFails = true;
 		await accountSettings.save({ screenshotHelper: true });

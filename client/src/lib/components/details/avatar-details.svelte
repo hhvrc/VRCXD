@@ -2,7 +2,7 @@
 	import LoadFallback from '#lib/components/details/load-fallback.svelte';
 	import { openItem } from '#lib/helpers/open-item.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { loadFileAnalysis, type FileAnalysis } from '#lib/content/file-analysis.js';
+	import { AvatarDetails } from '#lib/avatars/avatar-details.svelte.js';
 	import { onItemChanged } from '#lib/api/live.svelte.js';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
@@ -32,21 +32,16 @@
 	import SectionCard from '#lib/components/details/section-card.svelte';
 	import ShareMenu from '#lib/components/details/share-menu.svelte';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
-	import { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
-	import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
-	import { showStoredThenLive } from '#lib/api/stored-then-live.js';
-	import { formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
+	import { accountPath } from '#lib/api/client.js';
+	import { formatDate, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { userHref, vrchatUrl } from '#lib/api/links.js';
-	import type { Avatar } from '#lib/api/types.js';
 	import { sdkUnityVersion } from '#lib/content/sdk-unity-version.svelte.js';
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { authorTagsText, contentLabel, contentTagsOf, NONE, openPackage, platformPackage, platformText, SECTION, TAB_CONTENT, TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER, CARD, HEADER_CARD, RAIL, TITLE_BUTTON } from '#lib/details.js';
-	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's avatar dialog (AvatarDialog.vue), class for class.
@@ -54,44 +49,22 @@
 
 	const RATINGS: Record<string, string> = { VeryPoor: 'Very Poor' };
 
-	type Package = { platform?: string; unityVersion?: string; unitySortNumber?: number; performanceRating?: string; variant?: string; assetUrl?: string };
-	type LiveAvatar = {
-		id: string;
-		name: string;
-		description?: string | null;
-		authorId?: string | null;
-		authorName?: string | null;
-		imageUrl?: string | null;
-		thumbnailImageUrl?: string | null;
-		releaseStatus?: string | null;
-		tags?: string[];
-		version?: number | null;
-		created_at?: string | null;
-		updated_at?: string | null;
-		styles?: { primary?: string; secondary?: string } | null;
-		unityPackages?: Package[];
-		performance?: { standalonewindows?: string; android?: string; ios?: string } | null;
-		unityPackageUrl?: string | null;
-		productId?: string | null;
-		publishedListings?: { listingId: string; displayName?: string; description?: string; priceTokens?: number; imageId?: string | null }[] | null;
-	};
-	type Details = { avatar?: LiveAvatar | null; isBlocked: boolean; isCurrent: boolean; timeSpentMs: number };
-
-	let avatar = $state<LiveAvatar | undefined>();
-	let isBlocked = $state(false);
-	let isCurrent = $state(false);
-	let timeSpentMs = $state(0);
-	let loadError = $state('');
+	const owner = $derived(vrchatAuth.ownerUserId);
+	const details = new AvatarDetails(() => owner);
+	const actions = details.actions;
+	const avatar = $derived(details.avatar);
+	const isBlocked = $derived(details.isBlocked);
+	const isCurrent = $derived(details.isCurrent);
+	const timeSpentMs = $derived(details.timeSpentMs);
+	const loadError = $derived(details.loadError);
+	const fileAnalysis = $derived(details.fileAnalysis);
+	const base = $derived(details.base);
+	const isOwner = $derived(details.isOwner);
 	let refreshing = $state(false);
 	let imageError = $state(false);
 	let activeTab = $state('info');
 	let stylesOpen = $state(false);
 	let imageUpload = $state<ContentImageUpload | undefined>();
-
-	const actions = new DetailActions(() => load(avatarId));
-	const owner = $derived(vrchatAuth.ownerUserId);
-	const base = $derived(`${accountPath(owner)}/avatars/${encodeURIComponent(avatarId)}`);
-	const isOwner = $derived(!!avatar && avatar.authorId === owner);
 	const tags = $derived(avatar?.tags ?? []);
 	const packages = $derived(avatar?.unityPackages ?? []);
 	const contentTags = $derived(contentTagsOf(tags));
@@ -109,7 +82,6 @@
 	const hasPlatform = (platform: string) => packages.some((p) => p.platform === platform) || !!ratingFor(platform);
 
 	// The original's fileAnalysis: each platform's bundle size, shown on its badge.
-	let fileAnalysis = $state<Record<string, FileAnalysis>>({});
 	// The Performance tab is there once VRChat's analysis of some bundle has the avatar's stats.
 	const hasStats = $derived(Object.values(fileAnalysis).some((analysis) => !!analysis.avatarStats));
 
@@ -121,56 +93,9 @@
 		bundle.refresh(ref, sdk);
 	});
 
-	async function load(id: string) {
-		if (!owner || !id) return;
-		loadError = '';
-		const path = `${accountPath(owner)}/avatars/${encodeURIComponent(id)}`;
-		const stillOpen = () => id === avatarId;
-		try {
-			// Both go out at once: the stored avatar shows at once, and VRChat's answer replaces it when it comes.
-			const shown = await showStoredThenLive({
-				// The stored row is what the memo hangs off, and what shows when VRChat hides the avatar.
-				stored: getStoredOrFresh<Avatar | undefined>(`/1/avatars/${encodeURIComponent(id)}`, owner, { onlyWhenMissing: true, freshMayFail: true }),
-				live: api.get<Details>(`${path}/details`).catch(() => undefined),
-				isCurrent: stillOpen,
-				isStub: (stored) => !!stored?.isStub,
-				showStored: (stored) => {
-					if (!stored) return false;
-					// A reload keeps what it shows until VRChat's answer replaces it.
-					if (avatar) return true;
-					avatar = {
-						...stored,
-						created_at: stored.createdAt,
-						updated_at: stored.updatedAt,
-						performance: { standalonewindows: stored.performancePc, android: stored.performanceAndroid, ios: stored.performanceIos }
-					} as unknown as LiveAvatar;
-					return true;
-				},
-				showLive: (details) => {
-					isBlocked = details?.isBlocked ?? false;
-					isCurrent = details?.isCurrent ?? false;
-					timeSpentMs = details?.timeSpentMs ?? 0;
-					if (!details?.avatar) return false;
-					// The original's sanitizeEntityJson on an avatar it applies; the stored row is clean already.
-					avatar = sanitizeEntity(details.avatar, ['name', 'description']);
-					return true;
-				}
-			});
-			if (!stillOpen()) return;
-			if (!shown || !avatar) {
-				loadError = 'VRChat will not show this avatar, and the server has never seen it.';
-				return;
-			}
-			userDialog.setLabel(id, avatar.name);
-			loadFileAnalysis(owner, 'avatars', id).then((found) => stillOpen() && (fileAnalysis = found));
-		} catch (err) {
-			if (stillOpen()) loadError = ApiError.from(err).message;
-		}
-	}
-
 	async function refresh() {
 		refreshing = true;
-		await load(avatarId);
+		await details.load(avatarId);
 		refreshing = false;
 	}
 
@@ -178,19 +103,16 @@
 		() => owner,
 		() => avatarId,
 		(id) => {
-			avatar = undefined;
-			fileAnalysis = {};
-			actions.reset();
 			activeTab = 'info';
 			imageError = false;
-			load(id);
+			details.open(id);
 		}
 	);
 
 
 
 
-	$effect(() => onItemChanged('avatar', () => avatarId, () => load(avatarId)));
+	$effect(() => onItemChanged('avatar', () => avatarId, () => details.load(avatarId)));
 </script>
 
 {#snippet platformBadge(platform: Platform)}
@@ -254,40 +176,25 @@
 								<ShareMenu kind="avatar" url={vrchatUrl('avatar', avatarId)} name={avatar.name} id={avatarId} {actions} />
 								<DropdownMenu.Separator />
 								{#if isBlocked}
-									<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_avatar_actions_unblock(), () => api.delete(`${base}/block`), 'Avatar unblocked')}><CheckCircle class="size-4" /> {m.dialog_avatar_actions_unblock()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.unblock()}><CheckCircle class="size-4" /> {m.dialog_avatar_actions_unblock()}</DropdownMenu.Item>
 								{:else}
-									<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_avatar_actions_block(), () => api.post(`${base}/block`), 'Avatar blocked')}><XCircle class="size-4" /> {m.dialog_avatar_actions_block()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.block()}><XCircle class="size-4" /> {m.dialog_avatar_actions_block()}</DropdownMenu.Item>
 								{/if}
 								{#if isQuestFallback}
-									<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_avatar_actions_select_fallback(), () => api.post(`${base}/fallback`), 'Fallback avatar changed')}><Check class="size-4" /> {m.dialog_avatar_actions_select_fallback()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.selectFallback()}><Check class="size-4" /> {m.dialog_avatar_actions_select_fallback()}</DropdownMenu.Item>
 								{/if}
 								{#if isOwner}
 									<DropdownMenu.Separator />
 									{#if avatar.releaseStatus === 'public'}
-										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_avatar_actions_make_private(), () => api.put(base, { releaseStatus: 'private' }), 'Avatar updated to private')}><UserIcon class="size-4" /> {m.dialog_avatar_actions_make_private()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.setReleaseStatus('private')}><UserIcon class="size-4" /> {m.dialog_avatar_actions_make_private()}</DropdownMenu.Item>
 									{:else}
-										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_avatar_actions_make_public(), () => api.put(base, { releaseStatus: 'public' }), 'Avatar updated to public')}><UserIcon class="size-4" /> {m.dialog_avatar_actions_make_public()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.setReleaseStatus('public')}><UserIcon class="size-4" /> {m.dialog_avatar_actions_make_public()}</DropdownMenu.Item>
 									{/if}
 									<DropdownMenu.Item
-										onSelect={() =>
-											(actions.prompting = {
-												get title() { return m.prompt_rename_avatar_header(); },
-												get description() { return m.prompt_rename_avatar_description(); },
-												errorMessage: 'Valid name is required',
-												value: avatar?.name ?? '',
-												run: (name) => actions.act(() => api.put(base, { name }), 'Avatar renamed')
-											})}><Pencil class="size-4" /> {m.dialog_avatar_actions_rename()}</DropdownMenu.Item
+										onSelect={() => details.rename()}><Pencil class="size-4" /> {m.dialog_avatar_actions_rename()}</DropdownMenu.Item
 									>
 									<DropdownMenu.Item
-										onSelect={() =>
-											(actions.prompting = {
-												get title() { return m.prompt_change_avatar_description_header(); },
-												get description() { return m.prompt_change_avatar_description_description(); },
-												errorMessage: 'Valid description is required',
-												value: avatar?.description ?? '',
-												multiline: true,
-												run: (description) => actions.act(() => api.put(base, { description }), 'Avatar description changed')
-											})}><Pencil class="size-4" /> {m.dialog_avatar_actions_change_description()}</DropdownMenu.Item
+										onSelect={() => details.changeDescription()}><Pencil class="size-4" /> {m.dialog_avatar_actions_change_description()}</DropdownMenu.Item
 									>
 									<DropdownMenu.Item onSelect={() => avatar && showSetAvatarTagsDialog(avatar, goto)}><Pencil class="size-4" /> {m.dialog_avatar_actions_change_content_tags()}</DropdownMenu.Item>
 									<DropdownMenu.Item onSelect={() => (stylesOpen = true)}><Pencil class="size-4" /> {m.dialog_avatar_actions_change_styles_author_tags()}</DropdownMenu.Item>
@@ -298,30 +205,15 @@
 									<DropdownMenu.Separator />
 									{#if hasImpostor}
 										<DropdownMenu.Item
-											onSelect={() =>
-												actions.confirm(
-													m.dialog_avatar_actions_regenerate_impostor(),
-													async () => {
-														await api.delete(`${base}/impostor`);
-														await api.post(`${base}/impostor`);
-													},
-													'Impostor queued for regeneration'
-												)}><RefreshCw class="size-4" /> {m.dialog_avatar_actions_regenerate_impostor()}</DropdownMenu.Item
+											onSelect={() => details.regenerateImpostor()}><RefreshCw class="size-4" /> {m.dialog_avatar_actions_regenerate_impostor()}</DropdownMenu.Item
 										>
-										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_avatar_actions_delete_impostor(), () => api.delete(`${base}/impostor`), 'Impostor deleted')}><Trash2 class="size-4" /> {m.dialog_avatar_actions_delete_impostor()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.deleteImpostor()}><Trash2 class="size-4" /> {m.dialog_avatar_actions_delete_impostor()}</DropdownMenu.Item>
 									{:else}
-										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_avatar_actions_create_impostor(), () => api.post(`${base}/impostor`), 'Impostor queued for creation')}><UserIcon class="size-4" /> {m.dialog_avatar_actions_create_impostor()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.createImpostor()}><UserIcon class="size-4" /> {m.dialog_avatar_actions_create_impostor()}</DropdownMenu.Item>
 									{/if}
 									<DropdownMenu.Item
 										variant="destructive"
-										onSelect={() =>
-											(actions.confirming = {
-												command: m.dialog_avatar_actions_delete(),
-												run: async () => {
-													await actions.act(() => api.delete(base), 'Avatar deleted', false);
-													if (!actions.error) userDialog.back();
-												}
-											})}><Trash2 class="size-4" /> {m.dialog_avatar_actions_delete()}</DropdownMenu.Item
+										onSelect={() => details.remove()}><Trash2 class="size-4" /> {m.dialog_avatar_actions_delete()}</DropdownMenu.Item
 									>
 								{/if}
 							</DropdownMenu.Content>
@@ -336,11 +228,17 @@
 							title={m.dialog_avatar_actions_select()}
 							aria-label={m.dialog_avatar_actions_select()}
 							disabled={isCurrent || actions.busy}
-							onclick={() => actions.act(() => api.post(`${base}/select`), m.message_avatar_selected())}><Check /></Button
+							onclick={() => details.select()}><Check /></Button
 						>
 					</div>
 					{#if actions.error}
 						<p class="col-span-2 mt-2 text-xs text-destructive">{actions.error}</p>
+					{/if}
+					{#if details.parts.live === 'failed'}
+						<p class="col-span-2 mt-2 text-xs text-destructive">{m.dialog_avatar_live_failed({ error: details.liveError })}</p>
+					{/if}
+					{#if details.parts.files === 'failed'}
+						<p class="col-span-2 mt-2 text-xs text-destructive">{m.dialog_avatar_files_failed({ error: details.filesError })}</p>
 					{/if}
 				</div>
 			</div>
