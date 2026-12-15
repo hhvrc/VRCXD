@@ -208,7 +208,12 @@ public sealed partial class AccountProfileController
                 () => client.GetUserGroupInstancesAsync(accountId, cancellationToken));
             var groupIds = instances.Select(i => i.OwnerIdString).OfType<string>().Distinct().ToList();
             // Groups this server has never seen are read once and kept, as the original does.
-            var groups = await groupStore.KnownOrFetchAsync(groupIds, id => client.GetGroupAsync(id, false, cancellationToken), cancellationToken);
+            var groups = await groupStore.KnownOrFetchAsync(groupIds, async id =>
+            {
+                // A group VRChat will not show is left out of the list, not the list failed.
+                try { return await client.GetGroupAsync(id, false, cancellationToken); }
+                catch (VrchatApiException) { return null; }
+            }, cancellationToken);
             return instances
                 .Where(i => i.OwnerIdString is not null && groups.ContainsKey(i.OwnerIdString))
                 .Select(i =>

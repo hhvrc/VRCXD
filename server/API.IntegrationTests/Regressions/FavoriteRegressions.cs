@@ -8,6 +8,28 @@ namespace VRCX.API.IntegrationTests.Regressions;
 [Category("Regression")]
 public sealed class FavoriteRegressions
 {
+    // A favorite list VRChat sent without a display name showed blank. The original's
+    // buildFavoriteGroups names the slot "Group 1", "VRC+ Group 1" and so on instead.
+    [Test, Issue(688)]
+    public async Task Issue_688_a_favorite_group_without_a_display_name_is_named_after_its_slot()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.World("wrld_blank", "Blank");
+        app.Vrchat.FavoriteGroup("world", "worlds2", "");
+        app.Vrchat.FavoriteGroup("vrcPlusWorld", "vrcPlusWorlds1", "");
+        app.Vrchat.FavoriteGroup("world", "worlds3", "Kept");
+        app.Vrchat.Favorite("world", "wrld_blank", "worlds2");
+        await app.LoginAsync();
+
+        var list = await app.GetJsonAsync(app.AccountPath("favorites?type=world"));
+
+        var names = list.GetProperty("groups").EnumerateArray().ToDictionary(g => g.GetProperty("name").GetString()!, g => g.GetProperty("displayName").GetString());
+        await Assert.That(names["worlds2"]).IsEqualTo("Group 2");
+        await Assert.That(names["vrcPlusWorlds1"]).IsEqualTo("VRC+ Group 1");
+        await Assert.That(names["worlds3"]).IsEqualTo("Kept");
+        await Assert.That(list.GetProperty("favorites")[0].GetProperty("groupDisplayName").GetString()).IsEqualTo("Group 2");
+    }
+
     // Refreshing the favorites after moving or removing one on VRChat left the group counters wrong:
     // a moved favorite counted in both groups, and a removed one stayed.
     [Test, Pr(1749)]

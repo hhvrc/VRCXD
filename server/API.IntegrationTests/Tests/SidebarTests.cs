@@ -86,6 +86,28 @@ public sealed class SidebarTests
         await Assert.That(row.GetProperty("ageGate").GetBoolean()).IsTrue();
     }
 
+    // A group VRChat will not show (403) left the whole Groups tab failing. The original skips the
+    // group it cannot read and lists the rest.
+    [Test]
+    public async Task Group_instances_skip_a_group_vrchat_refuses()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
+        const string hidden = "wrld_side:1~group(grp_hidden)~groupAccessType(public)~region(us)";
+        const string shown = "wrld_side:2~group(grp_side)~groupAccessType(public)~region(us)";
+        app.Vrchat
+            .Json($"users/{Account}/instances/groups", $$"""{"instances":[{"id":"{{hidden}}","location":"{{hidden}}","worldId":"wrld_side","instanceId":"1~group(grp_hidden)","ownerId":"grp_hidden","n_users":1,"capacity":16},{"id":"{{shown}}","location":"{{shown}}","worldId":"wrld_side","instanceId":"2~group(grp_side)","ownerId":"grp_side","n_users":3,"capacity":16}],"fetchedAt":"2026-11-08T00:00:00Z"}""")
+            .Fail("GET", "groups/grp_hidden?includeRoles=false", HttpStatusCode.Forbidden)
+            .Json("groups/grp_side?includeRoles=false", """{"id":"grp_side","name":"Side Group","iconUrl":"https://img/icon"}""");
+
+        var response = await client.GetAsync($"/1/accounts/{Account}/group-instances");
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var list = await response.Content.ReadFromJsonAsync<JsonElement>();
+        await Assert.That(list.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(list[0].GetProperty("groupName").GetString()).IsEqualTo("Side Group");
+    }
+
     [Test]
     public async Task Quick_search_lists_every_category()
     {

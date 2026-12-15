@@ -94,6 +94,15 @@ public sealed record LocalFavoriteRefreshResponse(bool Available);
 /// </summary>
 public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
 {
+    /// <summary>The name the original gives a favorite slot, by VRChat's name for it; the name itself for one it does not know.</summary>
+    public static string SlotDisplayName(string name)
+    {
+        foreach (var (prefix, label, first) in new[] { ("vrcPlusWorlds", "VRC+ Group ", 1), ("worlds", "Group ", 1), ("avatars", "Group ", 1), ("group_", "Group ", 0) })
+            if (name.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(name.AsSpan(prefix.Length), out var n))
+                return label + (n + 1 - first);
+        return name;
+    }
+
     /// <summary>The account's VRChat favorites of one kind, with their groups.</summary>
     public async Task<FavoritesResponse> FavoritesAsync(string accountId, FavoriteType type, CancellationToken cancellationToken)
     {
@@ -103,6 +112,11 @@ public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
             .OrderBy(g => g.Name)
             .Select(g => new FavoriteGroupResponse { Id = g.Id, Type = g.Type, Name = g.Name, DisplayName = g.DisplayName, Visibility = g.Visibility })
             .ToListAsync(cancellationToken);
+        // A list VRChat sends no display name for is named after its slot, as the original's
+        // buildFavoriteGroups does ("Group 1", "VRC+ Group 1"), not left blank.
+        groups = groups.Select(g => string.IsNullOrWhiteSpace(g.DisplayName)
+            ? new FavoriteGroupResponse { Id = g.Id, Type = g.Type, Name = g.Name, DisplayName = SlotDisplayName(g.Name), Visibility = g.Visibility }
+            : g).ToList();
         var groupNames = groups.ToDictionary(g => g.Name, g => g.DisplayName);
 
         var rows = await db.Favorites.AsNoTracking()

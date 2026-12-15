@@ -311,6 +311,40 @@ public sealed class NotificationRegressions
         await Assert.That(live.All<BrowserNotification>().Count).IsEqualTo(2);
     }
 
+    // The original queues the game log's notification as each entry is stored, so two events,
+    // videos or portals that arrive between two passes of the router are each shown, oldest first.
+    [Test]
+    public async Task Every_event_video_and_portal_row_of_a_pass_is_shown_in_order()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await using var pc = await QuietPcAsync(app);
+        await using var live = await app.ConnectLiveAsync();
+        var path = app.AccountPath("notification-settings");
+        var settings = JsonNode.Parse((await app.GetJsonAsync(path)).GetProperty("settings").GetRawText())!.AsObject();
+        foreach (var channel in settings["channels"]!.AsObject())
+        {
+            var kinds = channel.Value!.AsObject();
+            if (kinds.ContainsKey("Event")) kinds["Event"] = "On";
+            if (kinds.ContainsKey("VideoPlay")) kinds["VideoPlay"] = "On";
+            if (kinds.ContainsKey("PortalSpawn")) kinds["PortalSpawn"] = "Everyone";
+        }
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync(path, settings), "save notification settings");
+
+        await pc.SendLogAsync(
+            GameLog.Event("first event"), GameLog.Event("second event"),
+            GameLog.VideoPlay("https://videos.test/one.mp4"), GameLog.VideoPlay("https://videos.test/two.mp4"),
+            GameLog.PortalSpawn(), GameLog.PortalSpawn());
+        var routed = await app.Jobs.NotificationsAsync();
+
+        await Assert.That(routed.Count(r => r.Kind == "Event")).IsEqualTo(2);
+        await Assert.That(routed.Count(r => r.Kind == "VideoPlay")).IsEqualTo(2);
+        await Assert.That(routed.Count(r => r.Kind == "PortalSpawn")).IsEqualTo(2);
+        var first = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "Event");
+        var second = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "Event");
+        await Assert.That(first.Body).Contains("first event");
+        await Assert.That(second.Body).Contains("second event");
+    }
+
     private const string Lounge = "wrld_lounge:100~region(eu)";
 
     /// <summary>Saves the account's notification settings after <paramref name="change"/>.</summary>

@@ -50,6 +50,12 @@ public sealed class NotificationRouter : IDisposable
     public const int MaxImagesPerBatch = 5;
 
     private static readonly string[] GameLogKinds = ["event", "video", "portal", "avatar", "external"];
+    /// <summary>How many rows of one type a pass reads back to find those newer than the last shown.</summary>
+    private const int MaxGameLogRowsPerKind = 50;
+
+    /// <summary>How far back from the newest row the first pass of an account looks.</summary>
+    private static readonly TimeSpan FirstPassWindow = TimeSpan.FromMinutes(1);
+
     private static readonly string[] NewestRowKinds = ["event", "video", "portal", "avatar"];
 
     private readonly IDbContextFactory<VrcxContext> _dbFactory;
@@ -241,7 +247,7 @@ public sealed class NotificationRouter : IDisposable
                 .Select(v => new { v.UserId, v.InstanceLocation, v.JoinedAt }).ToListAsync(ct))
             .GroupBy(v => v.UserId).ToDictionary(g => g.Key, g => g.MaxBy(v => v.JoinedAt)!, StringComparer.Ordinal);
 
-        // The game log rows the batch announced: the newest of each type per account, and every
+        // The game log rows the batch announced: every Event, Video, Portal and Avatar row stored since the last pass, and every
         // External row that asks for a notification.
         var gameLogRows = new List<(string AccountId, GameLogRowResponse Row)>();
         foreach (var group in relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.GameLog).GroupBy(e => e.GameLog.AccountId))
@@ -251,11 +257,17 @@ public sealed class NotificationRouter : IDisposable
             foreach (var kind in group.SelectMany(e => e.GameLog.Kinds).Where(NewestRowKinds.Contains).Distinct())
             {
                 var type = kind switch { "event" => "Event", "video" => "VideoPlay", "portal" => "PortalSpawn", _ => "AvatarChange" };
-                if ((await queries.ListAsync(group.Key, type, null, false, 1, ct)).FirstOrDefault() is not { } row) continue;
+                // Every row stored since the last one shown, as the original queues each entry as it
+                // comes. With none shown yet (a restart), those within a minute of the newest, not the history.
                 var state = State(group.Key);
-                if (state.LastGameLog.GetValueOrDefault(type) == row.Key) continue;
-                state.LastGameLog[type] = row.Key;
-                gameLogRows.Add((group.Key, row));
+                var shown = state.LastGameLog.TryGetValue(type, out var lastKey) && long.TryParse(lastKey.AsSpan(lastKey.IndexOf(':') + 1), out var id) ? id : (long?)null;
+                var recent = await queries.ListAsync(group.Key, type, null, false, MaxGameLogRowsPerKind, ct);
+                var newer = (shown is { } last
+                    ? recent.Where(r => r.Id > last)
+                    : recent.Where(r => r.CreatedAt >= recent[0].CreatedAt - FirstPassWindow)).ToArray();
+                if (newer.Length == 0) continue;
+                state.LastGameLog[type] = newer.MaxBy(r => r.Id)!.Key;
+                gameLogRows.AddRange(newer.OrderBy(r => r.Id).Select(r => (group.Key, r)));
             }
             // As the original's External case, which queues each one that asks to notify as it comes:
             // the newest row may be one that asked for none. One read for all of them.
