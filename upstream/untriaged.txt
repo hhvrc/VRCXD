@@ -284,7 +284,6 @@
 #491 issue Add to Winget
 #492 issue VRChat User-Agent compliance?
 #494 issue 2fa authentication spamming
-#495 issue [Feature Request] Auto Accept Requests or Invites
 #496 issue Vrcx unity project downloader
 #497 pr fix:localization update
 #498 issue How to make this? (group in group)
@@ -342,37 +341,28 @@
 #586 issue [Bug] Latest Nightly build flagging windows defender with Wacatac.B1ml
 #587 issue VRChat API Change Notification - Header Changes
 #589 issue [Bug]
-#590 pr Implement auto state change
 #591 pr Update localization
 #593 pr update jp translation to nightly 2023-07-01T20.53
 #594 issue [Feature Request] Log Vote kicks
-#595 issue [Feature Request] Avatar memo
 #597 issue [Feature Request] Clicking on a specific instance should highlight and be at the top in the world list
 #599 pr update jp translation (to 2023-07-14T16.30-891dd51)
 #600 issue [Feature Request] Would like to be able to log merge events
-#601 pr refactor: Replace UUID dependency with window.crypto.randomUUID()
 #602 issue [Bug] Avatar Image
 #604 pr feat: fancy menu item indicator
 #605 pr feat: add Contributors panel to display developer avatars
 #606 pr feat: enable dark default color schemes for browsers in dark mode
 #607 pr update jp translation
 #609 issue [Feature Request] See friends location in group instance
-#611 issue vrcx stuck on white screen[Bug]
-#613 pr Feature: Added avatar memo addressing issue #595
 #614 pr Update JP README
 #615 issue Self invite button does not work half the time
 #617 issue [Bug] Sort by status and private to bottom do not play nicely together
 #618 issue [Feature Request] Sort by instance ID for visible instances
 #620 issue [Bug] Discord names no longer detected
-#624 issue [Bug] Player list not updating number of users in instance
 #625 issue [Bug] Theme Issue
 #626 pr Vietnamese translation + English fixes
 #627 pr feat: Add searching & fullscreen mode to screenshot viewer
 #629 pr Update zh_CN localization
 #630 pr Update JP Translation
-#631 pr Fixes Vietnamese grammar
-#633 issue [Feature Request] SQLite Database Location in vrcx.json
-#634 issue [Bug] Boot option --affinity=<ARG> settings can not be load correct.
 #636 issue [Feature Request] Instance Player List fetch info without manual clicking option
 #637 issue [Feature Request] Opt-Out of world/avatar tracking
 #638 pr Adding French Language to README.md
@@ -380,74 +370,52 @@
 #644 issue [Bug] Player is joining does not work
 #646 issue [Feature Request] New Indicator for Android Mobile Devices
 #650 issue [Feature Request] Logging own info as the app does for other users
-#652 issue [Bug] Not enough issues
-#653 issue [Bug] Not enough issues
 #655 issue [Bug] 401 Unauthorized "Invalid Username/Email or Password" (Even though the credentials are correct)
-#658 issue [Feature Request] Non world ID specifc persistance
 #659 pr Localization: Sync with Crowdin (2023-10-04T11:25:43Z)
 #661 issue [Feature Request] Group Member Join/Leave Notification
 #662 pr Adding Italian Language to README.md
 #663 issue [Feature Request] Separate own groups by visibility
-#664 pr Add Readme.ru_RU.md (synchronized with crowdin with minor fixes), minor fixes to references in other Readme.
 #666 pr Translation of the posts section into Russian
 #667 pr Update JP Translation to VRCX Latest Nightly Release
 #670 issue [Feature Request] ADD Notes column to Player List
-#672 issue [Bug] white screen, and dev tool got two error message
 #675 pr Update zh_CN localization
 #676 issue unable to detokenize presence data
 #677 pr Update UI to match VRChats Cache Expiry range
-#678 issue [Bug] Vrcx not doing anything
 #679 pr Update zh_CN localization
 #680 issue [Bug] Japanese Sign Language is not shown.
 #681 issue [Bug] not changing avatar when cloning or trying to change from avatar list
 #683 pr Fixed some buttons in the Pink theme that were not consistent in appearance.
-#684 issue [Feature Request] Add an endpoint that gives the list of users in the world you are in
 #685 issue [Bug] Copy User URL Missing
-#687 pr NET 8 Upgrade
 #688 issue [Bug] Blank favorite list names
-#691 issue [Feature Request] Auto accept invite requests
 #692 pr Update localization ru_RU
 #695 issue [Bug] VRCX showing .NET 8 Install/Update Prompt even when it is installed.
 #696 pr update localization for zh-CN
-#698 pr refactor: convert input document to JSDoc format
-#699 pr Fixed issues with saving window resize and move
 #700 pr Update JP Translation
 #701 issue [Feature Request] Enhancing UI Responsiveness by Modifying Animation Interactions
 #702 issue playerlist not showing anyone
 #703 issue [Bug] Location display wrong in special cases
-#706 issue [Feature Request] port conflict with flashpoint archive
 #707 pr Material 3 Theme fixes.
 #708 issue [Feature Request] It is recommended to add specific friend following function
 #709 pr Update Material 3 Theme
-#710 issue [Feature Request] Ability to disable the world persistence feature.
 #711 issue [Bug] VRCX always asks for 2fa code even though there were no changes to prompt for 2fa
-#713 issue [Bug] Game Security Violation Detected (#0000000E)
 #715 pr Update localization ru_RU (synchronized with crowdin)
 #716 issue Right-click Functionality to open Context Menus of Worlds and Users.
 #717 pr Update localization for zh-CN (synchronized with crowdin too)
 #718 issue [Bug] Very slow, delayed updates on the Feed tab
 #719 issue [Feature Request] Add notification when app is trying to re-log in
-#720 issue [Bug] Mutiple VRCX Instances
-#721 issue [Feature Request] Add option to bulk select user on invite screen + put people inside same instance on top
 #722 issue All tabs show "No data"
 #723 pr Update localization ru_RU
 #724 issue Login not possible with too many accounts saved
-#725 issue [Bug] I can't open vrcx.
 #726 pr fix: saved account scrollbar
 #728 issue [Bug] Screenshot Metadata Loading Issue
-#730 issue Unable to run under Wine
-#731 issue [Feature Request] Separation of region management on New Instance Creation Window
 #734 pr Add Spanish localization (synchronized with crowdin)
 #736 issue [Feature Request] webhook
 #737 issue invite users group
 #743 issue [Bug] When "Show PC Uptime" is enabled, steady high CPU usage
 #745 pr Update localization for zh-CN
-#747 issue [Feature Request] mobile version of the app
-#748 issue [Feature Request] Change database location
 #749 issue [Feature Request] OVR Toolkit notification support
 #750 pr Update localization for ru_RU
 #751 pr OVR Toolkit Notifications
-#752 issue [Bug] Windows Defender detects a Trojan in Nightly VRCX
 #753 pr Add OVR Toolkit Images
 #754 pr fix: Screenshot search is not working when custom path is set
 #755 pr Update zh-CN localization
@@ -459,123 +427,52 @@
 #763 issue [Feature Request] Show favorites group
 #764 issue [Feature Request] Overlay Notification Conditions
 #766 pr feat(localization): add Polish localization and README
-#767 issue [Bug]
 #768 pr Update flags to support the newly added languages
 #769 pr chore(localization): update Polish localization and READMEs
-#770 pr Update ru_RU localization
 #773 issue [Feature Request] Add support to VRCX for group moderation
-#775 issue [Bug] self invide while on red
-#776 issue [Feature Request] Option to Hide/Disable unfriend logging
-#778 pr various fixes to material theme, arrows direction, cell padding
-#779 pr Update ru_RU localization
-#780 pr Update zh-CN localization
-#784 issue [Feature Request] Add ability to merge 2 vrcx databases
 #786 issue [Feature Request] Define custom perf ranks based on the server side provided avatar stats (and automations based on them (hide avatars))
-#788 issue [Bug] Arrow direction broken after "fix" in Material UI
-#791 issue [Bug] Database error from no disk space
 #792 issue [Feature Request] Met User Location Stat / Friended User Location Stat
 #796 issue [Bug] Favorite Friends are not grouped on startup if custom groups are selected
-#797 pr [New Feature] Implement Auto Accept Invite Request
-#798 issue Exceeding maximum bio links
 #800 issue [Feature Request] Allow opening "Previous Instance Info" window directly from Game Log
-#801 pr Allow providing database location via config json
 #802 issue [Bug] Filtering favorites in feed (sometimes) doesn't work with custom favorite groups
 #803 pr Add "Previous Instance Info" button to game log
-#805 pr chore: Update localization for zh-CN
-#809 issue [Feature Request] Indicator for people you've recently invited / requested
-#813 pr Add and edit French translations
-#814 pr Update Spanish localization
-#815 pr Update ru_RU localization
-#816 issue [Bug] Wrong Country Flag Used On Language
-#819 pr Update Spanish localization
 #822 issue [Feature Request] Add an option to disable the colourblind friendly status indicators.
 #824 issue [Feature Request] Put 2 different launch buttons instead of "Start as Desktop" checkbox
-#829 pr Update flags to support Bahasa Melayu language (#816)
 #830 issue [Bug] WebSocket error
 #831 pr Automatically resize images to fit limits
 #834 pr Allow user to review bulk unfriend list before processing
 #836 pr Add image resizing to LegacyImageUpload
 #842 issue [Bug] Screenshot Metadata Drag and drop not working as intended
 #843 pr Fix ScreenshotMetadata drag drop
-#851 pr Update Spanish localization
-#854 pr Update JP Translation
-#860 pr Update ru_RU localization
 #864 pr feat: kill install process after exiting game
-#865 pr update jp translation
 #866 issue [Bug] Search function doesn't work with banned users
-#867 pr Update Dark Vanilla Theme
-#869 pr [Theme-Dark Vanilla] Removed Blur
-#870 pr Update zh_cn translation
-#871 pr New Crowdin updates
-#875 issue VRCX API Update Prep
-#876 pr VRCX API Update Changes
-#882 pr [feat] Make user list sorting match the website's sorting
 #885 issue [Feature Request] Group Management Logging Information
-#887 pr Update zh_cn translation
 #888 pr Enable compression for http requests
-#892 pr Make VRCX update rate uniform
-#897 issue [Bug] No proxy settings applied when downloading the VRCX update package
-#898 pr Use user set proxy for downloading updates
-#901 pr Fix a small error in Japanese translation
-#903 pr Fix group dialog not showing when user is traveling
-#907 pr Add tools to make localization development easier
 #908 pr Use Avatar thumbnail for previous Avatar in feed.
-#909 issue [Bug] Post-Login UI Rendering Issue
 #913 pr rework sort, clean up old sort settings, and refactor badly named friend groups
-#914 pr improve search matching significantly for special characters and characters that look similar to latin characters
-#915 pr add validation command to localization tools and validate translation files
 #920 issue [Bug] Discord Rich Presence shows Group Instances as public when they should be hidden & private
-#921 pr Update zh_cn translation
 #923 issue can no longer login
 #924 issue [Bug] Friend log not loading, 'Friended' not loading on all friends
 #925 pr Stickers and Focus view for world
 #926 issue [Bug] Overlay Notification doesn't appear unless XSOverlay Notification is enabled?
-#929 pr Update ru_RU localization
-#930 pr Update Spanish localization
 #934 issue [Feature Request] Allow the "Auto Status Change" feature to be used in the opposite way (Company/Alone), or to customize what it does.
-#937 issue [Feature Request] Add a "Last Seen" sort method for the Side Panel's sort order.
-#939 issue [Bug] Searching Friends Function not work
 #943 pr Add UserId parsing on player joined or left
 #945 issue [Feature Request] Show Local Collections in Move context menu
-#947 issue [Feature Request] Sort group order of own groups / Alphabatize feature
-#948 pr fix search not working for zh languages
 #952 pr Fix parsing of User ID in VRChat open beta.
 #956 issue [Bug] player list couldn't loaded any data
 #960 issue [Feature Request] Request for the addition of a token-based login feature.
-#964 pr Update JP Translation
-#971 issue [Bug] Blurry text on every version past Stable v2024.10.11 (nightly included)
-#972 pr Highlight the differences of the updated bio text in Feed
 #975 issue [Bug] Friend log is spammed with name changes from friends switching between VRC account and non-vrc account
-#976 pr Update Spanish localization
-#977 pr Fixed window will never show up again if the window is closed when minimized
 #985 pr Implement automatic sticker saving
-#986 pr Fix error when searching through favs
-#987 pr 补全中文翻译 Complete Chinese translation
-#988 pr fix: Set executable permission to nvpatch
 #989 issue [Bug] Half the map changes are not logging. v2024.10.25
 #993 issue [Bug] friends list not loading
-#995 pr Continue to complete the Chinese translation
-#997 pr Update zh_cn translation
-#1002 issue [Bug] Friends list won't load on latest stable
 #1003 issue [Feature Request] Show badges on profile
 #1004 issue [Feature Request] Discord Webhook Integration for Automatic Photo Backup / Prints & Stickers Saving
 #1006 issue [Bug] Custom Instance ID not working.
-#1007 pr Fix character input prompt on login button click
-#1008 pr Update ru_RU localization
-#1009 pr [i18n] localized ja
-#1011 pr style: alignment issue of el-table header
 #1014 issue [Feature Request] Extend Auto Status Change functionality
 #1015 issue [Feature Request] Add friend filter to Game Log
-#1016 pr Update install-vrcx.sh
-#1018 pr i18n: add Chinese and Japanese language support for message box
 #1019 pr Additional fav world avatar/world export data
-#1022 pr i18n: add zh-cn and ja-jp translations for API error messages
 #1023 pr feat: add vip friend filter for gamelog page (#1015)
-#1026 pr fix(style): correct Arrow direction in Material UI theme (#788)
-#1029 issue [Bug] Bio Links do not show when connection to icons.duckduckgo.com fails
 #1030 issue [Feature Request] Separate functionality by individual VRChat favorites groups instead of just VRCX favorites
-#1031 pr Fallback for bio link icons
-#1032 pr i18n: Update zh-cn translation
 #1036 issue [Feature Request] Different save location for prints and stickeres
 #1040 issue [Bug] Auto login doesn't work anymore (?)
 #1041 pr Custom save locations for prints & stickers (#1036)

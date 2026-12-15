@@ -30,6 +30,21 @@ public sealed class InstanceTests
 
     private static void FakeCreated(VrcxScenario app) => app.Vrchat.Json("instances", $$"""{"id":"{{Location}}","location":"{{Location}}","worldId":"{{World}}","instanceId":"12345~hidden(usr_instances_account)~region(eu)","shortName":"short1","secureName":"secure1"}""");
 
+    // The original refused to invite yourself while on Do Not Disturb; the website does not, and the server leaves the answer to VRChat.
+    [Test, Regressions.Issue(775)]
+    public async Task Issue_775_inviting_yourself_while_busy_is_sent_to_vrchat()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json("POST", "invite/myself/to/wrld_self:123", """{"id":"not_self"}""");
+        using var client = await LoginAsync(app);
+        app.Vrchat.Json("auth/user", $$"""{"id":"{{Account}}","displayName":"Instances","username":"instances","status":"busy"}""");
+
+        var response = await client.PostAsJsonAsync($"/1/accounts/{Account}/instances/self-invite", new { location = "wrld_self:123" });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        app.Vrchat.AssertCalled("POST", "invite/myself/to/wrld_self:123");
+    }
+
     [Test]
     public async Task An_account_instance_is_owned_by_the_account_and_sends_no_group_fields()
     {
@@ -97,6 +112,7 @@ public sealed class InstanceTests
         var path = $"invite/myself/to/{Location}";
         app.Vrchat.Json(path, """{"id":"not_a"}""");
         using var client = await LoginAsync(app);
+        app.Vrchat.Json("auth/user", $$"""{"id":"{{Account}}","displayName":"Instances","username":"instances","status":"busy"}""");
 
         var response = await client.PostAsJsonAsync($"/1/accounts/{Account}/instances/self-invite", new { location = Location, shortName = "short1" });
 

@@ -188,7 +188,8 @@ public sealed class GameLogRegressions
 
     // A friend whose location VRChat hides but who is in the game's instance belongs under Same
     // Instance; the sidebar learns who is there from the game log.
-    [Test, Pr(1138)]
+    // Third party apps and the player list's count read who is in the world from the game instance, which follows joins and leaves.
+    [Test, Pr(1138), Issue(684), Issue(624)]
     public async Task Pr_1138_the_game_instance_lists_who_the_game_log_has_there()
     {
         await using var app = await VrcxScenario.StartAsync();

@@ -83,3 +83,19 @@ describe('friend sort', () => {
 		expect(compare(friend({ displayName: 'Zack', status: 'join me' }), friend({ displayName: 'Alice', status: 'busy' }))).toBeLessThan(0);
 	});
 });
+
+describe('upstream #882 #937 sidebar sort', () => {
+	// Users saw names starting with an accented letter sorted after Z.
+	test('upstream #882 alphabetical order compares as the website does, accents beside their letters', () => {
+		const compare = friendComparator(['Sort Alphabetically']);
+		const names = ['Zed', 'Émile', 'Adam'].map((displayName) => friend({ displayName }));
+		expect(names.sort(compare).map((f) => f.displayName)).toEqual(['Adam', 'Émile', 'Zed']);
+	});
+
+	// Users asked for a Last Seen order for the side panel.
+	test('upstream #937 Sort by Last Seen orders friends by their last activity, newest first', () => {
+		const compare = friendComparator(['Sort by Last Seen']);
+		const friends = [friend({ displayName: 'Old', lastActivity: '2023-01-01' }), friend({ displayName: 'New', lastActivity: '2023-06-01' })];
+		expect(friends.sort(compare).map((f) => f.displayName)).toEqual(['New', 'Old']);
+	});
+});

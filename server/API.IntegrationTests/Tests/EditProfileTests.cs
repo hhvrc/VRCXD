@@ -65,6 +65,23 @@ public sealed class EditProfileTests
             """{"bio":"new bio","bioLinks":["https://a.example",""],"bannerCustomUrl":"https://api.vrchat.cloud/api/1/file/file_banner/1/file","bannerType":"customImage","iconFrame":""}""");
     }
 
+    // VRChat allows three links on a profile; a fourth was sent and refused by VRChat.
+    [Test, Regressions.Issue(798)]
+    public async Task Issue_798_a_fourth_bio_link_is_refused_before_vrchat_is_asked()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Json("PUT", "profile/usr_me", """{"id":"usr_me"}""");
+        await app.LoginAsync(sync: false);
+
+        var four = await app.Api.PutAsJsonAsync(app.AccountPath("profile"), new { bioLinks = new[] { "https://a.example", "https://b.example", "https://c.example", "https://d.example" } });
+        await Assert.That(four.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        app.Vrchat.AssertNotCalled("PUT", "profile/usr_me");
+
+        var three = await app.Api.PutAsJsonAsync(app.AccountPath("profile"), new { bioLinks = new[] { "https://a.example", "https://b.example", "https://c.example" } });
+        await Assert.That(three.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        app.Vrchat.AssertCalled("PUT", "profile/usr_me");
+    }
+
     [Test]
     public async Task Status_text_and_pronouns_go_to_the_current_user()
     {

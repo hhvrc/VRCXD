@@ -71,8 +71,9 @@ public sealed class AutomationTests
         await db.SaveChangesAsync();
     }
 
-    [Test]
-    public async Task Status_follows_who_shares_the_instance()
+    // Auto state change set the status from who shares the instance.
+    [Test, Regressions.Pr(590)]
+    public async Task Pr_590_status_follows_who_shares_the_instance()
     {
         await using var app = await VrcxScenario.StartAsync();
         using var client = await SetUpAsync(app);
@@ -170,8 +171,9 @@ public sealed class AutomationTests
         }
     }
 
-    [Test]
-    public async Task Invite_requests_count_local_favorite_groups_and_the_originals_keys()
+    // Auto accept for invite requests answers a favorite's request and no one else's.
+    [Test, Regressions.Pr(797), Regressions.Issue(691)]
+    public async Task Pr_797_invite_requests_count_local_favorite_groups_and_the_originals_keys()
     {
         await using var app = await VrcxScenario.StartAsync();
         using var client = await SetUpAsync(app);

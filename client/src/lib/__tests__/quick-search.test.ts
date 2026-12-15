@@ -161,3 +161,25 @@ describe('quick search history', () => {
 		expect(quickSearch.history).toEqual([]);
 	});
 });
+
+describe('upstream #914 #939 #948 names are found by look-alike and Chinese queries', () => {
+	beforeEach(() => {
+		auth.ownerUserId = 'usr_me';
+		quickSearch.clear();
+		get.mockReset();
+	});
+
+	// Users saw a fancy-lettered name missed by the plain letters it looks like.
+	test('upstream #914 a name in look-alike characters is found by the plain letters', async () => {
+		await withIndex({ friends: [friend('u1', 'Ⓗⓔⓛⓛⓞ'), friend('u2', 'Ｗｏｒｌｄ'), friend('u3', 'Bob')] });
+		expect(search('hello').friends.map((f) => f.id)).toEqual(['u1']);
+		expect(search('world').friends.map((f) => f.id)).toEqual(['u2']);
+	});
+
+	// Users saw searching friends find nothing for Chinese names.
+	test('upstream #939 #948 a Chinese name is found by part of it', async () => {
+		await withIndex({ friends: [friend('u1', '星空旅人'), friend('u2', 'Alice')] });
+		expect(search('空旅').friends.map((f) => f.id)).toEqual(['u1']);
+		expect(search('旅人').friends.map((f) => f.id)).toEqual(['u1']);
+	});
+});

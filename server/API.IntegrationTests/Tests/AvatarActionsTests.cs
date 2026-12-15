@@ -68,8 +68,9 @@ public sealed class AvatarActionsTests
         await Assert.That(unblocked.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
     }
 
-    [Test]
-    public async Task An_avatar_memo_is_kept_and_an_empty_one_removes_it()
+    // An avatar can carry a memo of the owner's own.
+    [Test, Regressions.Pr(613), Regressions.Issue(595)]
+    public async Task Pr_613_an_avatar_memo_is_kept_and_an_empty_one_removes_it()
     {
         await using var app = await VrcxScenario.StartAsync();
         const string avatar = "avtr_memo";
