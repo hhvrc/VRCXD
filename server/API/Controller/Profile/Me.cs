@@ -107,7 +107,6 @@ public sealed partial class AccountProfileController
     /// <param name="accountId">usr_…</param>
     /// <param name="refresh">Read auth/user from VRChat whatever the age of the stored copy</param>
     /// <param name="locations">Where the account is</param>
-    /// <param name="currentUsers">The stored copy</param>
     /// <param name="cancellationToken"></param>
     /// <response code="200">The profile</response>
     /// <response code="409">No live session</response>
@@ -115,13 +114,13 @@ public sealed partial class AccountProfileController
     [ProducesResponseType<MeResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> GetMe([FromRoute] string accountId, [FromQuery] bool refresh, [FromServices] VRCX.Common.Features.Locations.CurrentLocations locations, [FromServices] VRCX.Common.Services.Sessions.CurrentUserCache currentUsers, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetMe([FromRoute] string accountId, [FromQuery] bool refresh, [FromServices] VRCX.Common.Features.Locations.CurrentLocations locations, CancellationToken cancellationToken)
     {
         // The original's runUpdateCurrentUserLocationFlow: while the game runs, its log says where the
         // account is, ahead of what VRChat reports.
         async Task<string?> CurrentLocationAsync() => (await locations.CurrentLocationAsync(accountId, cancellationToken))?.Location;
 
-        if (!refresh && Runner.HasSession(accountId) && currentUsers.Get(accountId) is { } stored)
+        if (!refresh && Runner.HasSession(accountId) && profileStore.KeptCurrentUser(accountId) is { } stored)
             return Ok(MeResponse.From(stored, await CurrentLocationAsync()));
 
         return await FetchAsync(accountId, async client =>
@@ -201,11 +200,10 @@ public sealed partial class AccountProfileController
     [ProducesResponseType<IReadOnlyList<GroupInstanceResponse>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public Task<IActionResult> ListGroupInstances([FromRoute] string accountId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
+    public Task<IActionResult> ListGroupInstances([FromRoute] string accountId, CancellationToken cancellationToken) =>
         FetchAsync(accountId, async client =>
         {
-            var instances = await cache.DialogAsync(accountId, VrchatReadCache.GroupInstances, "",
-                () => client.GetUserGroupInstancesAsync(accountId, cancellationToken));
+            var instances = await profileStore.GroupInstancesAsync(client, accountId, cancellationToken);
             var groupIds = instances.Select(i => i.OwnerIdString).OfType<string>().Distinct().ToList();
             // Groups this server has never seen are read once and kept, as the original does.
             var groups = await groupStore.KnownOrFetchAsync(groupIds, async id =>

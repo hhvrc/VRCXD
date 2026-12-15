@@ -20,4 +20,4 @@ namespace VRCX.API.Controller.Users;
 [ApiVersion("1")]
 public sealed partial class AccountUsersController(
     AccountSessionRunner runner, UserQueries userQueries, UserNotes notes, ContentQueries content, OwnAvatars ownAvatars,
-    NotificationActions notificationActions, ProfileStore profileStore) : AccountForwardController(runner);
+    NotificationActions notificationActions, ProfileStore profileStore, UserDialogReads dialogReads) : AccountForwardController(runner);

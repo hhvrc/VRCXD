@@ -9,7 +9,6 @@ using VRCX.Common;
 using VRCX.Common.Errors;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Services.Sessions;
-using VRCX.Common.Services.Sync;
 
 namespace VRCX.API.Controller.Accounts;
 
@@ -20,7 +19,7 @@ namespace VRCX.API.Controller.Accounts;
 /// </summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed class AccountsController(AccountSessionRunner runner, AccountQueries accounts, AccountLogin login, IAccountSyncService sync) : AccountForwardController(runner)
+public sealed class AccountsController(AccountSessionRunner runner, AccountQueries accounts, AccountLogin login) : AccountForwardController(runner)
 {
     /// <summary>
     /// Every VRChat account that has logged into this server, with its session and sync state.
@@ -64,7 +63,7 @@ public sealed class AccountsController(AccountSessionRunner runner, AccountQueri
     [MapToApiVersion("1")]
     public async Task<IActionResult> Sync([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        return await RunAsync(accountId, _ => sync.SyncEverythingAsync(accountId, cancellationToken));
+        return await RunAsync(accountId, _ => login.SyncEverythingAsync(accountId, cancellationToken));
     }
 
     /// <summary>

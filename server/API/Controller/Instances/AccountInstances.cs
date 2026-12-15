@@ -61,7 +61,7 @@ public sealed partial class AccountInstancesController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetInstanceOptions([FromRoute] string accountId, [FromServices] VRCX.Common.Features.Locations.CurrentLocations locations,
-        [FromServices] VRCX.Common.Services.Sessions.CurrentUserCache currentUsers, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         // Where the account is as GET me and the Player List have it: the game log while the game runs.
         var currentLocation = (await locations.CurrentLocationAsync(accountId, cancellationToken))?.Location;
@@ -70,7 +70,7 @@ public sealed partial class AccountInstancesController
             // The original's dialog reads the current user it holds; the auth/user GET me answers from
             // while it is under a minute old (and kept current by the pipeline) stands in for it.
             // The three reads are not paced (VrchatRatePolicy.Upstream), so they go out together.
-            var meRead = currentUsers.Get(accountId) is { } stored ? Task.FromResult(stored) : client.GetCurrentUserAsync(cancellationToken);
+            var meRead = profileStore.KeptCurrentUser(accountId) is { } stored ? Task.FromResult(stored) : client.GetCurrentUserAsync(cancellationToken);
             var groupsRead = client.GetUserGroupsAsync(accountId, cancellationToken);
             var permissionsRead = client.GetGroupPermissionsAsync(accountId, cancellationToken);
             await Task.WhenAll(meRead, groupsRead, permissionsRead);
@@ -176,8 +176,6 @@ public sealed partial class AccountInstancesController
     /// <param name="accountId">usr_…</param>
     /// <param name="location">The instance</param>
     /// <param name="refresh">Read it from VRChat whatever the age of the kept answer</param>
-    /// <param name="automation">Whether the account's game is in it</param>
-    /// <param name="cache">The kept answers</param>
     /// <param name="cancellationToken"></param>
     /// <response code="200">The instance</response>
     /// <response code="409">No live session</response>
@@ -185,21 +183,11 @@ public sealed partial class AccountInstancesController
     [ProducesResponseType<LiveInstanceResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetLiveInstance([FromRoute] string accountId, [FromQuery] string location, [FromQuery] bool refresh, [FromServices] VRCX.Common.Services.Automation.AccountAutomation automation, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
+    public Task<IActionResult> GetLiveInstance([FromRoute] string accountId, [FromQuery] string location, [FromQuery] bool refresh, CancellationToken cancellationToken) =>
         ReadLiveAsync(accountId, async client =>
         {
-            var (instance, permissions) = await cache.GetOrFetchAsync(VrchatReadCache.Key(accountId, VrchatReadCache.InstanceLive, location), VrchatReadCache.LiveInstanceTtl, async () =>
-            {
-                var json = await client.GetInstanceJsonAsync(location, cancellationToken);
-                var owner = json.TryGetProperty("ownerId", out var o) && o.ValueKind == JsonValueKind.String ? o.GetString() : null;
-                IReadOnlyList<string>? held = null;
-                if (owner?.StartsWith("grp_", StringComparison.Ordinal) == true)
-                    held = (await client.GetGroupPermissionsAsync(accountId, cancellationToken)).TryGetValue(owner, out var list) ? list : [];
-                return (json, held);
-            }, fresh: refresh);
-            var here = await automation.GameLocationAsync(accountId, cancellationToken);
-            var lastJoined = await instanceQueries.LastJoinedAsync(accountId, location, cancellationToken);
-            return new LiveInstanceResponse { Instance = instance, GroupPermissions = permissions, InThisInstance = here is not null && here == location, LastJoinedAt = lastJoined };
+            var live = await instanceQueries.LiveAsync(client, accountId, location, refresh, cancellationToken);
+            return new LiveInstanceResponse { Instance = live.Instance, GroupPermissions = live.GroupPermissions, InThisInstance = live.InThisInstance, LastJoinedAt = live.LastJoinedAt };
         });
 
     /// <summary>The instance join queues this account is waiting in, oldest first (the original's queuedInstances).</summary>
@@ -207,8 +195,8 @@ public sealed partial class AccountInstancesController
     [HttpGet("{accountId}/instance-queue")]
     [ProducesResponseType<IReadOnlyList<VRCX.Common.Services.Live.QueuedInstance>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]
-    public IActionResult ListInstanceQueues([FromRoute] string accountId, [FromServices] VRCX.Common.Services.Live.InstanceQueues queues) =>
-        Ok(queues.List(accountId));
+    public IActionResult ListInstanceQueues([FromRoute] string accountId) =>
+        Ok(instanceQueries.QueuedBy(accountId));
 
     /// <summary>Link a group calendar event to an instance, or unlink with null (the original's Calendar Link).</summary>
     /// <response code="200">The instance, as VRChat sends it</response>

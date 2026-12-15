@@ -2,7 +2,9 @@ using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.Common.Errors;
 using VRCX.Common.Live;
+using VRCX.Common.Services.Automation;
 using VRCX.Common.Services.Live;
+using VRCX.Common.Services.Live.Photon;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Desktop;
@@ -21,8 +23,34 @@ public sealed record GameInstancePlayers(List<string> PlayerIds, DateTimeOffset?
 /// something, and what this server keeps for it (the registry backups, the custom tags programs
 /// on the PC set, the game's instance by its log). The endpoints are in API/Controller/Desktop.
 /// </summary>
-public sealed class AccountDesktop(VrcxContext db, DesktopClients desktops)
+public sealed class AccountDesktop(VrcxContext db, DesktopClients desktops, RegistryBackups registryBackups, PhotonService photon, AccountAutomation automation)
 {
+    /// <summary>The Photon lobby of the account's PC, empty while no Photon logger has run there.</summary>
+    public PhotonSnapshot PhotonLobby(string accountId) =>
+        photon.Snapshot(accountId) ?? new PhotonSnapshot(false, null, 0, 0, [], [], [], []);
+
+    /// <summary>The location the game log says the game is in, or null when it is in none.</summary>
+    public Task<string?> GameLocationAsync(string accountId, CancellationToken ct) => automation.GameLocationAsync(accountId, ct);
+
+    /// <summary>Backs up the PC's registry now under a name (the original's backupVrcRegistry).</summary>
+    public async Task<Result<VrchatRegistryBackup>> BackUpRegistryAsync(string accountId, string name, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return AgentError.NotConfirmed;
+        if (await FindAsync(accountId, ct) is not { } pc) return DesktopError.NotConnected;
+        if (!pc.Can(Capability.Registry)) return AgentError.Unsupported;
+        var read = await registryBackups.ReadAsync(pc, ct);
+        if (read.Missing) return AgentError.NotFound(read.Error);
+        if (read.Data is null) return DesktopError.ActionFailed(read.Error);
+        return await KeepRegistryBackupAsync(accountId, name, read.Data, ct);
+    }
+
+    /// <summary>
+    /// The original's checkAutoBackupRestoreVrcRegistry: whether VRChat's registry is gone and the
+    /// backups should be offered; otherwise an auto backup is made when due.
+    /// </summary>
+    public async Task<bool> CheckRegistryBackupsAsync(string accountId, CancellationToken ct) =>
+        await FindAsync(accountId, ct) is { } pc && pc.Can(Capability.Registry) && await registryBackups.CheckAsync(accountId, pc, ct);
+
     /// <summary>The PC this account last played on, if connected; else a connected app whose log has not named an account yet.</summary>
     public async Task<DesktopClient?> FindAsync(string accountId, CancellationToken ct)
     {

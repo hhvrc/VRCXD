@@ -16,6 +16,6 @@ public sealed partial class AccountDesktopController
     [HttpGet("{accountId}/photon")]
     [ProducesResponseType<PhotonSnapshot>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]
-    public IActionResult GetPhoton([FromRoute] string accountId, [FromServices] PhotonService photon) =>
-        Ok(photon.Snapshot(accountId) ?? new PhotonSnapshot(false, null, 0, 0, [], [], [], []));
+    public IActionResult GetPhoton([FromRoute] string accountId) =>
+        Ok(desktop.PhotonLobby(accountId));
 }

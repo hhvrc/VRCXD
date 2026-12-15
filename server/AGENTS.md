@@ -70,9 +70,10 @@ is where its code lives.
   `VRCX.Common.Services.*` (ingest and infrastructure) or an `IDbContextFactory<>`: it takes
   `Features/*` classes, and a service it needs is wrapped in a small feature method
   (`UserPresenceQueries` over `IPresenceCache` is the example). The second rule's list,
-  `NotYetAllowed`, holds today's violations. It only shrinks: the test fails when an entry stops
-  violating, and a new line is never the fix. `InfrastructureAllowed` names the `Services` types
-  that are plain infrastructure and exempt; it is empty.
+  `NotYetAllowed`, holds today's violations; it is empty now, and a new line is never the fix.
+  `InfrastructureAllowed` names the `Services` types that are plain infrastructure and exempt
+  (`ImageCache`, `VrchatStatus`: a feature method over them would only pass the call through);
+  add one only for that reason, with a comment.
 - Friends is the moved feature to copy: `Common/Features/Friends/` (`FriendQueries`,
   `FriendActions` for what goes to VRChat, `FriendWriter`, `FriendsTopic`) and
   `API/Controller/Friends/FriendsController.cs`. GameLog, Memos, Feed, Notifications,

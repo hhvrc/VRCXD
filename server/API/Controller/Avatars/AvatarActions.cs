@@ -139,7 +139,7 @@ public sealed partial class AccountAvatarsController
         ReadLiveAsync(accountId, async client =>
         {
             var imageUrl = await VrchatContentImage.ChangeAsync(client, "avatar", avatarId, form.ImageUrl, await ReadAllAsync(form.Image, cancellationToken), cancellationToken);
-            await _sync.RefreshAvatarAsync(accountId, avatarId, cancellationToken);
+            await ownAvatars.RefreshAsync(accountId, avatarId, cancellationToken);
             return new ContentImageResponse { ImageUrl = imageUrl };
         });
 

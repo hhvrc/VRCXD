@@ -22,6 +22,9 @@ public sealed record DeviceLoginStart(string PendingId, DeviceCodeGrant Code);
 public sealed class AccountLogin(
     VrcxContext db, IAccountSessionManager sessions, SavedCredentialStore credentials, IAccountSyncService sync, IServiceProvider services, ILogger<AccountLogin> logger)
 {
+    /// <summary>The full sync on request: friends, favorites, notifications and the rest, as a fresh login starts it.</summary>
+    public Task SyncEverythingAsync(string accountId, CancellationToken cancellationToken) => sync.SyncEverythingAsync(accountId, cancellationToken);
+
     /// <summary>
     /// Logs an account in with its password. The outcome is logged in, needs a second factor, or
     /// rejected. With <paramref name="saveCredentials"/> the password is kept for logging in again.

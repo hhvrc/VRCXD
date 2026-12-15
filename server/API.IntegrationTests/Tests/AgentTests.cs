@@ -37,6 +37,22 @@ public sealed class AgentStatusTests
         await Assert.That((await app.GetJsonAsync(app.AccountPath("desktop"))).GetProperty("steamVrRunning").GetBoolean()).IsFalse();
     }
 
+    [Test]
+    public async Task The_game_instance_is_where_the_game_log_has_the_game_and_empty_without_one()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var none = await app.GetJsonAsync(app.AccountPath("game/instance"));
+        await Assert.That(none.TryGetProperty("location", out var noLocation) && noLocation.ValueKind != System.Text.Json.JsonValueKind.Null).IsFalse();
+
+        await using var pc = await app.ConnectDesktopAsync("pc-game-instance");
+        const string here = "wrld_4cf554b4-430c-4f8f-b53e-1f294eed230b:1";
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location(here, "Club"));
+
+        var inInstance = await app.GetJsonAsync(app.AccountPath("game/instance"));
+        await Assert.That(inInstance.GetProperty("location").GetString()).IsEqualTo(here);
+    }
+
     // The original's GetVRChatLaunchArguments, which its launch options show as "Last VRChat Launch
     // Arguments": what the running or last game was started with, as the agent read it from the process.
     [Test]

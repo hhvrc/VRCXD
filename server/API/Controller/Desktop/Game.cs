@@ -30,9 +30,9 @@ public sealed partial class AccountDesktopController
     [HttpGet("{accountId}/game/instance")]
     [ProducesResponseType<GameInstanceResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> GetGameInstance([FromRoute] string accountId, [FromServices] VRCX.Common.Services.Automation.AccountAutomation automation, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetGameInstance([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        var location = await automation.GameLocationAsync(accountId, cancellationToken);
+        var location = await desktop.GameLocationAsync(accountId, cancellationToken);
         if (location is null) return Ok(new GameInstanceResponse(null, []));
         // JoinedAt is the original's lastLocation.date: when the game joined, for the wrist overlay's timer.
         var players = await desktop.PlayersInAsync(accountId, location, cancellationToken);

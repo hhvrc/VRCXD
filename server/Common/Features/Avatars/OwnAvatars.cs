@@ -40,9 +40,13 @@ public sealed class AvatarLookupResponse
 /// original offered. What only forwards to VRChat is in API/Controller/Avatars.
 /// </summary>
 public sealed class OwnAvatars(
-    VrcxContext db, AccountSessionRunner runner, VrchatStore store, OwnAvatarsFetchLog fetchLog, IAvatarImageResolver resolver, ILogger<OwnAvatars> logger, TimeProvider time)
+    VrcxContext db, AccountSessionRunner runner, VrchatStore store, OwnAvatarsFetchLog fetchLog, IAvatarImageResolver resolver, ILogger<OwnAvatars> logger, TimeProvider time, IAccountSyncService sync)
 {
     private static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(10);
+
+    /// <summary>Reads the avatar from VRChat again and stores it, after an edit that went straight to VRChat (its image).</summary>
+    public Task RefreshAsync(string accountId, string avatarId, CancellationToken cancellationToken) =>
+        sync.RefreshAvatarAsync(accountId, avatarId, cancellationToken);
 
     /// <summary>
     /// The account's own avatars, newest update first. With a live session they are fetched from

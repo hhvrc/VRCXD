@@ -1,5 +1,8 @@
 using VRCX.Common.Services.Ingestion;
+using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
+using VRCX.Common.Services;
+using VRCX.Vrchat;
 using VRCX.Vrchat.Models;
 
 namespace VRCX.Common.Features.Profile;
@@ -9,8 +12,18 @@ namespace VRCX.Common.Features.Profile;
 /// read from or changed on VRChat. Those endpoints forward to VRChat (API/Controller/Profile); this
 /// is the part of them that is this server's own.
 /// </summary>
-public sealed class ProfileStore(VrcxContext db, VrchatStore store)
+public sealed class ProfileStore(VrcxContext db, VrchatStore store, CurrentUserCache currentUsers, VrchatReadCache cache)
 {
+    /// <summary>
+    /// The profile as VRChat last sent it, while it is under a minute old, or null. GET me and the
+    /// New Instance dialog answer from it so the sidebar's own row does not ask VRChat each time.
+    /// </summary>
+    public CurrentUser? KeptCurrentUser(string accountId) => currentUsers.Get(accountId);
+
+    /// <summary>The instances of the groups the account is in, kept for a short while like the dialogs' other reads.</summary>
+    public Task<IReadOnlyList<VRCX.Vrchat.Models.Instance>> GroupInstancesAsync(VrchatApiClient client, string accountId, CancellationToken cancellationToken) =>
+        cache.DialogAsync(accountId, VrchatReadCache.GroupInstances, "", () => client.GetUserGroupInstancesAsync(accountId, cancellationToken));
+
     /// <summary>Stores the account as VRChat just returned it (auth/user).</summary>
     public async Task StoreAsync(CurrentUser me, CancellationToken cancellationToken)
     {

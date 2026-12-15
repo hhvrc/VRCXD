@@ -49,9 +49,8 @@ public sealed partial class AccountUsersController
     [ProducesResponseType<PublicProfile>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetUserPublicProfile([FromRoute] string accountId, [FromRoute] string userId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => cache.DialogAsync(accountId, VrchatReadCache.PublicProfile, userId,
-            () => client.GetPublicProfileAsync(userId, cancellationToken)));
+    public Task<IActionResult> GetUserPublicProfile([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => dialogReads.PublicProfileAsync(client, accountId, userId, cancellationToken));
 
     /// <summary>How many friends and groups this account shares with a user, live from VRChat.</summary>
     /// <response code="200">The counts</response>
@@ -60,9 +59,8 @@ public sealed partial class AccountUsersController
     [ProducesResponseType<MutualCounts>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> GetUserMutualCounts([FromRoute] string accountId, [FromRoute] string userId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => cache.DialogAsync(accountId, VrchatReadCache.MutualCounts, userId,
-            () => client.GetMutualCountsAsync(userId, cancellationToken)));
+    public Task<IActionResult> GetUserMutualCounts([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => dialogReads.MutualCountsAsync(client, accountId, userId, cancellationToken));
 
     /// <summary>
     /// The original's lookupUser, for rows that only have a display name: a friend or stored user with
@@ -99,9 +97,8 @@ public sealed partial class AccountUsersController
     [ProducesResponseType<LimitedUserGroup[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> ListUserGroups([FromRoute] string accountId, [FromRoute] string userId, [FromServices] VrchatReadCache cache, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => cache.DialogAsync(accountId, VrchatReadCache.UserGroups, userId,
-            () => client.GetUserGroupsWithRepresentationAsync(userId, cancellationToken)));
+    public Task<IActionResult> ListUserGroups([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => dialogReads.GroupsAsync(client, accountId, userId, cancellationToken));
 
     /// <summary>The worlds a user made, live from VRChat: public ones, or all of them for the account itself.</summary>
     /// <response code="200">The worlds</response>

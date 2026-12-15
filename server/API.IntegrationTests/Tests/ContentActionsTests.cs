@@ -111,6 +111,8 @@ public sealed class ContentActionsTests
         app.Vrchat.AssertCalled("PUT", "worlds/wrld_pub/publish");
         app.Vrchat.AssertCalled("DELETE", "worlds/wrld_pub/publish");
         app.Vrchat.AssertCalled("DELETE", $"users/{me.Id}/wrld_pub/persist");
+        // Both publication changes read the world again, so the stored copy follows.
+        await Assert.That(app.Vrchat.CountOf("GET", "worlds/wrld_pub")).IsEqualTo(2);
     }
 
     [Test]

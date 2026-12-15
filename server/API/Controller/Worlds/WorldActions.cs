@@ -121,7 +121,7 @@ public sealed partial class AccountWorldsController
             if (body.UrlList is not null) changes["urlList"] = body.UrlList;
             if (body.AiDisclosure is not null) changes["aiDisclosure"] = body.AiDisclosure;
             await client.SaveWorldAsync(worldId, changes, cancellationToken);
-            await _sync.RefreshWorldAsync(accountId, worldId, cancellationToken);
+            await worlds.RefreshAsync(accountId, worldId, cancellationToken);
         });
 
     /// <summary>Change the image of a world this account made: the original's uploadImageLegacy (file and signature uploads, then the world's imageUrl).</summary>
@@ -137,7 +137,7 @@ public sealed partial class AccountWorldsController
         ReadLiveAsync(accountId, async client =>
         {
             var imageUrl = await VrchatContentImage.ChangeAsync(client, "world", worldId, form.ImageUrl, await ReadAllAsync(form.Image, cancellationToken), cancellationToken);
-            await _sync.RefreshWorldAsync(accountId, worldId, cancellationToken);
+            await worlds.RefreshAsync(accountId, worldId, cancellationToken);
             return new ContentImageResponse { ImageUrl = imageUrl };
         });
 
@@ -169,7 +169,7 @@ public sealed partial class AccountWorldsController
         RunAsync(accountId, async client =>
         {
             await client.PublishWorldAsync(worldId, cancellationToken);
-            await _sync.RefreshWorldAsync(accountId, worldId, cancellationToken);
+            await worlds.RefreshAsync(accountId, worldId, cancellationToken);
         });
 
     /// <summary>Take a world this account made out of publication.</summary>
@@ -184,7 +184,7 @@ public sealed partial class AccountWorldsController
         RunAsync(accountId, async client =>
         {
             await client.UnpublishWorldAsync(worldId, cancellationToken);
-            await _sync.RefreshWorldAsync(accountId, worldId, cancellationToken);
+            await worlds.RefreshAsync(accountId, worldId, cancellationToken);
         });
 
     /// <summary>Delete a world this account made, on VRChat. The stored copy and its logs stay.</summary>

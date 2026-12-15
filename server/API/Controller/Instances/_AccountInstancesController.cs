@@ -2,6 +2,7 @@ using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Instances;
+using VRCX.Common.Features.Profile;
 
 namespace VRCX.API.Controller.Instances;
 
@@ -13,4 +14,4 @@ namespace VRCX.API.Controller.Instances;
 /// </summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed partial class AccountInstancesController(AccountSessionRunner runner, InstanceQueries instanceQueries) : AccountForwardController(runner);
+public sealed partial class AccountInstancesController(AccountSessionRunner runner, InstanceQueries instanceQueries, ProfileStore profileStore) : AccountForwardController(runner);

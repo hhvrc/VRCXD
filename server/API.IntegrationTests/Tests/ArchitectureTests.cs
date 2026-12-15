@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ModelContextProtocol.Server;
 using VRCX.API.Controller.Friends;
+using VRCX.Common.Services;
+using VRCX.Common.Services.Images;
 using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
@@ -32,9 +34,16 @@ public sealed class ArchitectureTests
 
     /// <summary>
     /// Types from <c>VRCX.Common.Services</c> a controller or tool may still take: infrastructure
-    /// without domain rules. Empty on purpose; add one only when the type is plain infrastructure.
+    /// without domain rules. Add one only when the type is plain infrastructure and a feature method
+    /// over it would only pass the call through.
     /// </summary>
-    private static readonly HashSet<Type> InfrastructureAllowed = [];
+    private static readonly HashSet<Type> InfrastructureAllowed =
+    [
+        // Serves a VRChat image's bytes from disk; the controller only checks the URL and sets headers.
+        typeof(ImageCache),
+        // A cached read of status.vrchat.com, which needs no account and has no stored data.
+        typeof(VrchatStatus),
+    ];
 
     /// <summary>
     /// Violations of the allow-list rule that predate it, as "Type: what it takes". The list only
@@ -43,22 +52,6 @@ public sealed class ArchitectureTests
     /// </summary>
     private static readonly string[] NotYetAllowed =
     [
-        "AccountAvatarsController: IAccountSyncService",
-        "AccountDesktopController: AccountAutomation",
-        "AccountDesktopController: PhotonService",
-        "AccountDesktopController: RegistryBackups",
-        "AccountInstancesController: AccountAutomation",
-        "AccountInstancesController: CurrentUserCache",
-        "AccountInstancesController: InstanceQueues",
-        "AccountInstancesController: VrchatReadCache",
-        "AccountProfileController: CurrentUserCache",
-        "AccountProfileController: VrchatReadCache",
-        "AccountSettingsController: YouTubeLookup",
-        "AccountUsersController: VrchatReadCache",
-        "AccountWorldsController: IAccountSyncService",
-        "AccountsController: IAccountSyncService",
-        "ImagesController: ImageCache",
-        "VrchatStatusController: VrchatStatus",
     ];
 
     private static IEnumerable<Type> ControllerAndToolTypes() =>

@@ -25,6 +25,8 @@ public sealed class AvatarEditingTests
 
         await VrcxScenario.EnsureSuccessAsync(response, "change avatar image");
         await AssertFileFlowAsync(app, uploads, "file_avatar", 5, "PUT avatars/avtr_img", "avtr_img");
+        // The stored avatar is read again once the image is set.
+        await Assert.That(app.Vrchat.CountOf("GET", "avatars/avtr_img")).IsEqualTo(1);
     }
 
     [Test]

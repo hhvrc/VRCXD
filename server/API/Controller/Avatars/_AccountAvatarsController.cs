@@ -2,7 +2,6 @@ using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Avatars;
-using VRCX.Common.Services.Sync;
 
 namespace VRCX.API.Controller.Avatars;
 
@@ -14,4 +13,4 @@ namespace VRCX.API.Controller.Avatars;
 /// </summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed partial class AccountAvatarsController(AccountSessionRunner runner, IAccountSyncService _sync, OwnAvatars ownAvatars) : AccountForwardController(runner);
+public sealed partial class AccountAvatarsController(AccountSessionRunner runner, OwnAvatars ownAvatars) : AccountForwardController(runner);

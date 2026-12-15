@@ -2,7 +2,6 @@ using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.Common.Features.Accounts;
 using VRCX.Common.Features.Worlds;
-using VRCX.Common.Services.Sync;
 
 namespace VRCX.API.Controller.Worlds;
 
@@ -14,4 +13,4 @@ namespace VRCX.API.Controller.Worlds;
 /// </summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed partial class AccountWorldsController(AccountSessionRunner runner, IAccountSyncService _sync, AccountWorlds worlds) : AccountForwardController(runner);
+public sealed partial class AccountWorldsController(AccountSessionRunner runner, AccountWorlds worlds) : AccountForwardController(runner);

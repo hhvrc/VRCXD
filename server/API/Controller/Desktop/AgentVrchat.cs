@@ -121,16 +121,8 @@ public sealed partial class AccountDesktopController
     [ProducesResponseType<RegistryBackupResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> CreateRegistryBackup([FromRoute] string accountId, [FromBody] RegistryBackupBody body, [FromServices] RegistryBackups backups, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(body.Name)) return Problem(AgentError.NotConfirmed);
-        if (await desktop.FindAsync(accountId, cancellationToken) is not { } pc) return Problem(DesktopError.NotConnected);
-        if (!pc.Can(Capability.Registry)) return Problem(AgentError.Unsupported);
-        var read = await backups.ReadAsync(pc, cancellationToken);
-        if (read.Missing) return Problem(AgentError.NotFound(read.Error));
-        if (read.Data is null) return Problem(DesktopError.ActionFailed(read.Error));
-        return Ok(ToResponse(await desktop.KeepRegistryBackupAsync(accountId, body.Name, read.Data, cancellationToken)));
-    }
+    public async Task<IActionResult> CreateRegistryBackup([FromRoute] string accountId, [FromBody] RegistryBackupBody body, CancellationToken cancellationToken) =>
+        Answer(await desktop.BackUpRegistryAsync(accountId, body.Name, cancellationToken), b => Ok(ToResponse(b)));
 
     /// <summary>Writes a kept backup back into the PC's registry (restoreVrcRegistryBackup).</summary>
     [HttpPost("{accountId}/registry-backups/{id:long}/restore")]
@@ -162,12 +154,8 @@ public sealed partial class AccountDesktopController
     [HttpPost("{accountId}/registry-backups/check")]
     [ProducesResponseType<RegistryCheckResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> CheckRegistryBackups([FromRoute] string accountId, [FromServices] RegistryBackups backups, CancellationToken cancellationToken)
-    {
-        if (await desktop.FindAsync(accountId, cancellationToken) is not { } pc || !pc.Can(Capability.Registry))
-            return Ok(new RegistryCheckResponse(false));
-        return Ok(new RegistryCheckResponse(await backups.CheckAsync(accountId, pc, cancellationToken)));
-    }
+    public async Task<IActionResult> CheckRegistryBackups([FromRoute] string accountId, CancellationToken cancellationToken) =>
+        Ok(new RegistryCheckResponse(await desktop.CheckRegistryBackupsAsync(accountId, cancellationToken)));
 
     private static RegistryBackupResponse ToResponse(VrchatRegistryBackup b) => new(b.Id, b.Name, b.CreatedAt, b.Data.RootElement.Clone());
 }

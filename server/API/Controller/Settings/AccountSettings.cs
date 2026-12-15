@@ -24,21 +24,14 @@ public sealed partial class AccountSettingsController
     public async Task<IActionResult> GetSettings([FromRoute] string accountId, CancellationToken cancellationToken) =>
         Answer(await settings.GetAsync(accountId, cancellationToken));
 
-    /// <summary>
-    /// The original's YouTube API dialog test: looks up one known video with the key, whether or not
-    /// the YouTube API is turned on (upstream PR 1450). Nothing is stored.
-    /// </summary>
+    /// <summary>Whether YouTube accepts a key, as the original's YouTube API dialog test (upstream PR 1450). Nothing is stored.</summary>
     /// <response code="200">Whether YouTube accepted the key</response>
     [HttpPost("{accountId}/settings/youtube-key-test")]
     [Consumes(MediaTypeNames.Application.Json)]
     [ProducesResponseType<YouTubeKeyTestResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> TestYouTubeKey([FromRoute] string accountId, [FromBody] YouTubeKeyTestBody body, [FromServices] VRCX.Common.Services.Live.YouTubeLookup youTube, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(body.ApiKey)) return Ok(new YouTubeKeyTestResponse(false));
-        var video = await youTube.LookupAsync("dQw4w9WgXcQ", body.ApiKey.Trim(), cancellationToken);
-        return Ok(new YouTubeKeyTestResponse(video is not null));
-    }
+    public async Task<IActionResult> TestYouTubeKey([FromRoute] string accountId, [FromBody] YouTubeKeyTestBody body, CancellationToken cancellationToken) =>
+        Ok(new YouTubeKeyTestResponse(await settings.YouTubeKeyWorksAsync(body.ApiKey, cancellationToken)));
 
     /// <summary>Replaces the account's app settings. Takes effect on the next log line the desktop app ships.</summary>
     /// <response code="200">The stored settings</response>

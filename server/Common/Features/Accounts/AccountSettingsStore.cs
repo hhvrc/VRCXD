@@ -16,8 +16,15 @@ namespace VRCX.Common.Features.Accounts;
 /// </summary>
 public sealed class AccountSettingsStore(
     VrcxContext db, AccountDesktop desktop, AgentSettingsPush agentSettings, DiscordPresenceService discordPresence, PhotonService photon,
-    VRCX.Common.Features.GameLog.CurrentInstanceWriter currentInstance)
+    VRCX.Common.Features.GameLog.CurrentInstanceWriter currentInstance, YouTubeLookup youTube)
 {
+    /// <summary>
+    /// The original's YouTube API dialog test: looks up one known video with the key, whether or not
+    /// the YouTube API is turned on (upstream PR 1450). Nothing is stored.
+    /// </summary>
+    public async Task<bool> YouTubeKeyWorksAsync(string? apiKey, CancellationToken cancellationToken) =>
+        !string.IsNullOrWhiteSpace(apiKey) && await youTube.LookupAsync("dQw4w9WgXcQ", apiKey.Trim(), cancellationToken) is not null;
+
     /// <summary>The account's app settings.</summary>
     public async Task<Result<AccountSettings>> GetAsync(string accountId, CancellationToken cancellationToken) =>
         await db.SettingsOfAsync(accountId, cancellationToken) is { } settings ? settings : AccountError.AccountNotFound;
