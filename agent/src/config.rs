@@ -127,7 +127,7 @@ impl Config {
 
     /// `vrchat_log_dir` if set, else `%LocalAppData%Low\VRChat\VRChat` (where the original's
     /// GetVRChatAppDataLocation looks); on Linux VRChat's Proton prefix, in whichever Steam library
-    /// holds it.
+    /// holds it, of the Steam `steam_install_dir` finds and then of `$XDG_DATA_HOME/Steam`.
     pub fn log_dir(&self) -> Option<PathBuf> {
         if !self.vrchat_log_dir.trim().is_empty() {
             return Some(self.vrchat_log_dir.trim().into());
@@ -137,7 +137,7 @@ impl Config {
         } else {
             let data = env("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"));
             let roots: Vec<_> =
-                std::iter::once(data.join("Steam")).chain(crate::platform::steam_install_dir()).collect();
+                crate::platform::steam_install_dir().into_iter().chain(std::iter::once(data.join("Steam"))).collect();
             proton_log_dir(&roots)
         }
     }
@@ -279,7 +279,6 @@ mod tests {
     // ~/.local/share/Steam, a folder that may exist without Steam in it.
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "Bug: a ~/.local/share/Steam without Steam in it hides the Steam in ~/.steam/steam, see steam_install_dir"]
     fn upstream_1113_debians_steam_is_found_beside_an_empty_local_share_folder() {
         use crate::platform::tests::in_child;
         let dir = tempfile::tempdir().unwrap();
@@ -380,7 +379,6 @@ mod tests {
     // The same install script looked for the Flatpak Steam's VRChat too.
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "Bug: a Flatpak Steam's folder is not looked in, see Config::log_dir and steam_install_dir"]
     fn upstream_789_a_flatpak_steams_vrchat_logs_are_found() {
         use crate::platform::tests::in_child;
         let dir = tempfile::tempdir().unwrap();
@@ -390,8 +388,37 @@ mod tests {
             return;
         }
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-        let logs = proton_logs(&home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+        let flatpak = home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam");
+        // What makes a folder Steam's, to the original: its library list.
+        steam_with_libraries(&flatpak, &[]);
+        let logs = proton_logs(&flatpak);
 
         assert_eq!(Config::default().log_dir(), Some(logs));
+    }
+
+    // The original's order: the native Steam, the Flatpak one, then ~/.steam/steam, and only a
+    // folder with a library list counts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_789_1113_steam_is_looked_for_in_the_originals_order() {
+        use crate::platform::steam_install_dir;
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_789_1113_steam_is_looked_for_in_the_originals_order");
+        if !in_child(test, &[("HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let native = home.join(".local/share/Steam");
+        let flatpak = home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam");
+        let linked = home.join(".steam/steam");
+        assert_eq!(steam_install_dir(), None);
+        // With no list anywhere, a folder that is there.
+        std::fs::create_dir_all(&linked).unwrap();
+        assert_eq!(steam_install_dir(), Some(linked.clone()));
+        for steam in [&linked, &flatpak, &native] {
+            steam_with_libraries(steam, &[]);
+            assert_eq!(steam_install_dir().as_ref(), Some(steam));
+        }
     }
 }

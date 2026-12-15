@@ -1,5 +1,7 @@
 //! Starting and stopping VRChat: the original's `GameHandler.StartGame`, `StartGameFromPath`,
-//! `QuitGame` and `VRCIPC` (handing an instance to the running game), as the Qt app ported them.
+//! `QuitGame` and `VRCIPC` (handing an instance to the running game), as the Qt app ported them. On
+//! Linux, where Steam runs VRChat under Proton, starting and handing over follow the original's
+//! `Dotnet/AppApi/Electron/GameHandler.cs`.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -236,7 +238,7 @@ pub fn launch_exe_from_path(path: &str) -> Option<PathBuf> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum StartResult {
     Started,
-    /// Neither Steam nor a VRChat install is registered.
+    /// Neither Steam nor a VRChat install is registered (on Linux: no Steam).
     NotFound,
     /// The custom path is not a launch.exe that exists.
     InvalidOverride,
@@ -248,7 +250,8 @@ fn start_process(program: &Path, args: &[String]) -> bool {
     info!("starting {} {args:?}", program.display());
     let mut command = std::process::Command::new(program);
     command.args(args);
-    if let Some(dir) = program.parent() {
+    // A bare name, looked up on the PATH, has an empty parent, which is no folder to start in.
+    if let Some(dir) = program.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         command.current_dir(dir);
     }
     platform::detach(&mut command);
@@ -263,10 +266,29 @@ fn start_process(program: &Path, args: &[String]) -> bool {
 
 pub fn start(url: &str, config: &Config, desktop_mode: bool, previous: Option<&[String]>) -> StartResult {
     let args = game_arguments(url, &config.launch_arguments, desktop_mode, previous);
+    if cfg!(windows) { start_on_windows(&args, config) } else { start_through_steam(&args) }
+}
+
+/// Linux, as the original: `steam` from the PATH, else the `steam.sh` in Steam's folder. It has no
+/// custom VRChat folder there: a launch.exe needs the Proton that only Steam runs it in.
+fn start_through_steam(args: &[String]) -> StartResult {
+    let steam_args: Vec<_> =
+        ["-applaunch", VRCHAT_STEAM_APP_ID].into_iter().map(str::to_owned).chain(args.iter().cloned()).collect();
+    if start_process(Path::new("steam"), &steam_args) {
+        return StartResult::Started;
+    }
+    match platform::steam_install_dir().map(|steam| steam.join("steam.sh")).filter(|sh| sh.is_file()) {
+        None => StartResult::NotFound,
+        Some(sh) if start_process(&sh, &steam_args) => StartResult::Started,
+        Some(_) => StartResult::Failed,
+    }
+}
+
+fn start_on_windows(args: &[String], config: &Config) -> StartResult {
     if !config.vrc_launch_path_override.trim().is_empty() {
         return match launch_exe_from_path(config.vrc_launch_path_override.trim()) {
             None => StartResult::InvalidOverride,
-            Some(exe) if start_process(&exe, &args) => StartResult::Started,
+            Some(exe) if start_process(&exe, args) => StartResult::Started,
             Some(_) => StartResult::Failed,
         };
     }
@@ -291,7 +313,7 @@ pub fn start(url: &str, config: &Config, desktop_mode: bool, previous: Option<&[
         .and_then(|c| LAUNCH.captures(&c).map(|m| m[1].to_owned()))
         .and_then(|p| launch_exe_from_path(&p))
     {
-        return if start_process(&exe, &args) { StartResult::Started } else { StartResult::Failed };
+        return if start_process(&exe, args) { StartResult::Started } else { StartResult::Failed };
     }
     StartResult::NotFound
 }
@@ -314,10 +336,12 @@ pub fn quit() {
 }
 
 /// Hands the link to the running game over its URL pipe; whether it accepted.
+#[cfg(windows)]
 pub async fn open_in_running_game(url: &str) -> bool {
     open_in_running_game_on(url, platform::GAME_URL_PIPE).await
 }
 
+#[cfg(windows)]
 pub async fn open_in_running_game_on(url: &str, pipe: &str) -> bool {
     match tokio::time::timeout(Duration::from_secs(5), platform::pipe_request(pipe, url.as_bytes())).await {
         Ok(Ok(answer)) => answer == 1,
@@ -330,6 +354,62 @@ pub async fn open_in_running_game_on(url: &str, pipe: &str) -> bool {
             false
         }
     }
+}
+
+/// The game's URL pipe is inside its Wine, out of the agent's reach, so the original has VRChat's
+/// own launch.exe hand the link over from inside the running game (`TryOpenInstanceInVrc`); whether
+/// that could be started. Its exit code says nothing reliable and is not waited for, or the self
+/// invite a failure falls back to could be sent as well.
+#[cfg(not(windows))]
+pub async fn open_in_running_game(url: &str) -> bool {
+    let url = url.to_owned();
+    let Ok(Some(command)) = tokio::task::spawn_blocking(move || attach_command(&url)).await else { return false };
+    // Tokio's, which reaps the child once it ends.
+    match tokio::process::Command::from(command).stdin(std::process::Stdio::null()).spawn() {
+        Ok(_) => true,
+        Err(e) => {
+            warn!("could not hand the link to VRChat: {e}");
+            false
+        }
+    }
+}
+
+/// The original's command: enter the running game's user and mount namespaces (Steam's container,
+/// which is the user's own, so this needs no privilege), take over the game's environment, and run
+/// `launch.exe` with its Wine. `attach=1` has launch.exe forward to the running client.
+#[cfg(not(windows))]
+fn attach_command(url: &str) -> Option<std::process::Command> {
+    const INNER: &str =
+        r#"while IFS= read -r -d '' kv; do export "$kv"; done < "/proc/$1/environ"; exec wine "$2" "$3""#;
+    let pid = attach_target()?.to_string();
+    let steam = platform::steam_install_dir()?;
+    let launch_exe = crate::launcher::steam_app_dir(&steam, VRCHAT_STEAM_APP_ID)
+        .unwrap_or_else(|| steam.join("steamapps/common/VRChat"))
+        .join("launch.exe");
+    if !launch_exe.is_file() {
+        warn!("cannot hand the link to VRChat: no {}", launch_exe.display());
+        return None;
+    }
+    let url = if url.contains("attach=1") { url.to_owned() } else { format!("{url}&attach=1") };
+    let mut command = std::process::Command::new("nsenter");
+    command
+        .args(["-t", &pid, "-U", "-m", "--preserve-credentials", "--", "/bin/bash", "-c", INNER, "_", &pid])
+        .arg(launch_exe)
+        .arg(url);
+    Some(command)
+}
+
+/// The VRChat to hand a link to, as the original's `FindVRChatPid`: the one whose environment
+/// names VRChat's Proton prefix, else any.
+#[cfg(not(windows))]
+fn attach_target() -> Option<u32> {
+    let pids = platform::processes_named(GAME_PROCESS);
+    let in_prefix = |pid: &u32| {
+        let marker = format!("compatdata/{VRCHAT_STEAM_APP_ID}");
+        std::fs::read(format!("/proc/{pid}/environ"))
+            .is_ok_and(|environ| String::from_utf8_lossy(&environ).contains(&marker))
+    };
+    pids.iter().copied().find(in_prefix).or_else(|| pids.first().copied())
 }
 
 /// The open_instance action.
@@ -358,9 +438,11 @@ pub async fn launch(launch: &LaunchVrchat, config: &Config) -> Answer {
     let previous = if launch.after_crash { game_arguments_seen().after_crash() } else { None };
     match tokio::task::spawn_blocking(move || start(&url, &config, desktop, previous.as_deref())).await {
         Ok(StartResult::Started) => Answer::ok(),
-        Ok(StartResult::NotFound) => {
-            Answer::failed("VRChat was not found; set its folder with `vrcxd-agent setup --vrchat-path <folder>`")
-        }
+        Ok(StartResult::NotFound) => Answer::failed(if cfg!(windows) {
+            "VRChat was not found; set its folder with `vrcxd-agent setup --vrchat-path <folder>`"
+        } else {
+            "Steam was not found on this PC"
+        }),
         Ok(StartResult::InvalidOverride) => {
             Answer::failed("The VRChat folder in the agent's settings has no launch.exe")
         }
@@ -368,7 +450,7 @@ pub async fn launch(launch: &LaunchVrchat, config: &Config) -> Answer {
     }
 }
 
-/// Whether VRChat and SteamVR run (the original's ProcessMonitor, which watched vrchat and vrserver).
+/// Whether VRChat and VR run (the original's ProcessMonitor, which watched vrchat and vrserver).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GameStatus {
     pub running: bool,
@@ -382,10 +464,16 @@ pub struct GameStatus {
     pub pid: Option<u32>,
 }
 
-#[cfg(windows)]
-const STEAMVR_PROCESS: &str = "vrserver.exe";
-#[cfg(not(windows))]
-const STEAMVR_PROCESS: &str = "vrserver";
+/// Whether a process of this name means VR runs, which the server and the app launcher know as
+/// SteamVR running: SteamVR's server, and on Linux also the runtimes that stand in its place, as the
+/// original's `AppApiElectron.IsSteamVRRunning` counts them (Monado, and WiVRn under any prefix).
+fn is_vr_runtime(name: &str) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case("vrserver.exe")
+    } else {
+        name == "vrserver" || name == "monado-service" || name.ends_with("wivrn-server")
+    }
+}
 
 /// While VRChat runs, waits on its process (waking every 10 seconds to look at SteamVR); while it
 /// does not, looks every 5 seconds.
@@ -402,7 +490,7 @@ pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
                 crate::vr::set_game_no_vr(true);
             }
             drop(seen);
-            (game, !platform::processes_named(STEAMVR_PROCESS).is_empty())
+            (game, platform::process_names().iter().any(|name| is_vr_runtime(name)))
         })
         .await
         .unwrap_or_default();
@@ -663,7 +751,6 @@ mod tests {
     // Linux users could not start VRChat from the app: under Proton it is Steam that runs it.
     #[cfg(target_os = "linux")]
     #[test]
-    #[ignore = "Bug: the Linux agent cannot launch VRChat through Steam, url_handler_command is None there"]
     fn upstream_804_the_linux_agent_launches_vrchat_through_steam() {
         use crate::platform::tests::{fake_programs, in_child};
         let dir = tempfile::tempdir().unwrap();
@@ -685,14 +772,129 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(std::fs::read_to_string(calls).unwrap().contains(VRCHAT_STEAM_APP_ID));
+        assert_eq!(
+            std::fs::read_to_string(calls).unwrap().trim(),
+            "steam -applaunch 438100 vrchat://launch?ref=vrcx.app&id=a"
+        );
+    }
+
+    // With no `steam` on the PATH, Steam's own script is run; a custom VRChat folder is Windows'.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_804_without_steam_on_the_path_its_own_script_starts_vrchat() {
+        use crate::platform::tests::{fake_programs, in_child};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        let test = concat!(module_path!(), "::upstream_804_without_steam_on_the_path_its_own_script_starts_vrchat");
+        // Nothing but the empty folder, so no real Steam is found.
+        if !in_child(test, &[("PATH", empty.as_os_str()), ("HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let config = Config { vrc_launch_path_override: "/games/VRChat".into(), ..Default::default() };
+        let url = "vrchat://launch?ref=vrcx.app&id=a";
+        assert_eq!(start(url, &config, true, None), StartResult::NotFound);
+
+        let steam = home.join(".local/share/Steam");
+        std::fs::create_dir_all(&steam).unwrap();
+        // Writes `steam.sh` where the other stand-ins are, and it is moved into Steam's folder.
+        fake_programs(&home, &["steam.sh"]);
+        std::fs::rename(home.join("bin/steam.sh"), steam.join("steam.sh")).unwrap();
+        assert_eq!(std::fs::metadata(steam.join("steam.sh")).unwrap().permissions().mode() & 0o111, 0o111);
+
+        assert_eq!(start(url, &config, true, None), StartResult::Started);
+
+        let calls = home.join("calls");
+        for _ in 0..100 {
+            if std::fs::read_to_string(&calls).is_ok_and(|c| c.ends_with('\n')) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(std::fs::read_to_string(calls).unwrap().trim(), format!("steam.sh -applaunch 438100 {url} --no-vr"));
+    }
+
+    // "Open in Game" on Linux: VRChat's launch.exe, run inside the running game's namespaces.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn upstream_1837_a_link_is_handed_to_the_running_game_by_its_launch_exe() {
+        use crate::platform::tests::{fake_programs, in_child};
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        // A stand-in: no namespace is entered and nothing of Wine runs.
+        let path = fake_programs(dir.path(), &["nsenter"]);
+        let test = concat!(module_path!(), "::upstream_1837_a_link_is_handed_to_the_running_game_by_its_launch_exe");
+        if !in_child(test, &[("PATH", path.as_os_str()), ("HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let steam = home.join(".local/share/Steam");
+        // VRChat in a second library, as Steam records it.
+        let apps = home.join("games/steamapps");
+        let vrchat = apps.join("common/VRChat");
+        std::fs::create_dir_all(&vrchat).unwrap();
+        std::fs::create_dir_all(steam.join("config")).unwrap();
+        std::fs::write(
+            steam.join("config/libraryfolders.vdf"),
+            format!("\"libraryfolders\"\n{{\n\"0\"\n{{\n\"path\"\t\t\"{}\"\n}}\n}}\n", home.join("games").display()),
+        )
+        .unwrap();
+        std::fs::write(
+            apps.join("appmanifest_438100.acf"),
+            "\"AppState\"\n{\n\"appid\"\t\t\"438100\"\n\"installdir\"\t\t\"VRChat\"\n}\n",
+        )
+        .unwrap();
+        let game = home.join(GAME_PROCESS);
+        std::os::unix::fs::symlink("/bin/sleep", &game).unwrap();
+        let mut child = std::process::Command::new(&game)
+            .arg0("sleep")
+            .arg("30")
+            .env("STEAM_COMPAT_DATA_PATH", apps.join("compatdata/438100"))
+            .spawn()
+            .unwrap();
+        let url = "vrchat://launch?ref=vrcx.app&id=a";
+
+        let without_launch_exe = open_instance(url).await;
+        std::fs::write(vrchat.join("launch.exe"), b"").unwrap();
+        let answer = open_instance(url).await;
+
+        let calls = home.join("calls");
+        for _ in 0..100 {
+            if std::fs::read_to_string(&calls).is_ok_and(|c| c.ends_with('\n')) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let pid = child.id();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(without_launch_exe.status, ActionStatus::Failed);
+        assert_eq!(answer, Answer::ok());
+        let called = std::fs::read_to_string(calls).unwrap();
+        let entered = format!("nsenter -t {pid} -U -m --preserve-credentials -- /bin/bash -c ");
+        let handed = format!(" _ {pid} {} {url}&attach=1\n", vrchat.join("launch.exe").display());
+        assert!(called.starts_with(&entered) && called.ends_with(&handed), "{called}");
+        assert_eq!(called.lines().count(), 1, "{called}");
+    }
+
+    // Monado and WiVRn are VR runtimes in SteamVR's place; their other programs are not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_1212_monado_and_wivrn_count_as_vr_running_on_linux() {
+        for name in ["vrserver", "monado-service", "wivrn-server"] {
+            assert!(is_vr_runtime(name), "{name}");
+        }
+        for name in ["monado-cli", "wivrn-dashboard", "vrserver.exe", "steam"] {
+            assert!(!is_vr_runtime(name), "{name}");
+        }
     }
 
     // A game played through WiVRn was taken for a desktop one: VR counted as running only with
     // SteamVR's or Monado's process, and WiVRn has a server of its own.
     #[cfg(target_os = "linux")]
     #[tokio::test]
-    #[ignore = "Bug: the Linux agent takes only vrserver for VR running, not wivrn-server, see STEAMVR_PROCESS"]
     async fn upstream_1212_a_running_wivrn_server_counts_as_vr_running() {
         use crate::platform::tests::in_child;
         use std::os::unix::process::CommandExt;

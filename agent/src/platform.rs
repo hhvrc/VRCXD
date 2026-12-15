@@ -108,6 +108,11 @@ mod imp {
         out
     }
 
+    /// The executable name of every running process.
+    pub fn process_names() -> Vec<String> {
+        processes().into_iter().map(|p| p.name).collect()
+    }
+
     /// The process ids of every process with this executable name.
     pub fn processes_named(name: &str) -> Vec<u32> {
         processes().into_iter().filter(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.pid).collect()
@@ -405,12 +410,19 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub const GAME_URL_PIPE: &str = "";
-
     /// The id of every process: `/proc`'s numbered folders.
     pub fn process_ids() -> Vec<u32> {
         let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
         dir.filter_map(Result::ok).filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()
+    }
+
+    /// The name of every running process (`/proc/<pid>/comm`, which the kernel cuts at 15 bytes).
+    pub fn process_names() -> Vec<String> {
+        process_ids()
+            .into_iter()
+            .filter_map(|pid| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok())
+            .map(|comm| comm.trim().to_owned())
+            .collect()
     }
 
     /// The process ids of every process with this name (`/proc/<pid>/comm`; Proton's VRChat shows
@@ -461,10 +473,10 @@ mod imp {
         None
     }
 
-    pub fn detach(_command: &mut Command) {}
-
-    pub async fn pipe_request(_name: &str, _request: &[u8]) -> io::Result<u8> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "the game's URL pipe is Windows only"))
+    /// A process group of its own, so a Ctrl+C that stops the agent in a terminal does not also
+    /// stop what it started.
+    pub fn detach(command: &mut Command) {
+        std::os::unix::process::CommandExt::process_group(command, 0);
     }
 
     pub fn open_url(url: &str) -> io::Result<()> {
@@ -483,9 +495,16 @@ mod imp {
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Pictures")))
     }
 
+    /// Steam's folder, as the original's `AppApiElectron` finds it: the first of the native, the
+    /// Flatpak and the `~/.steam/steam` folder that has a library list, as a folder Steam is not in
+    /// may exist beside the one it is in (Debian keeps it in `~/.steam/debian-installation`, which
+    /// `~/.steam/steam` links to). With a list in none, the first folder there is.
     pub fn steam_install_dir() -> Option<PathBuf> {
         let home = PathBuf::from(std::env::var_os("HOME")?);
-        [home.join(".local/share/Steam"), home.join(".steam/steam")].into_iter().find(|p| p.is_dir())
+        let folders = [".local/share/Steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam", ".steam/steam"]
+            .map(|folder| home.join(folder));
+        let listed = folders.iter().find(|p| p.join("config/libraryfolders.vdf").is_file());
+        listed.or_else(|| folders.iter().find(|p| p.is_dir())).cloned()
     }
 
     /// Opens the folder (file managers differ in selecting an item, so the folder is opened).
@@ -521,6 +540,8 @@ mod imp {
     }
 
     /// A `systemd --user` unit started at login, and a `.desktop` handler for `vrcx://` links.
+    /// `KillMode=process` leaves what the agent started running when the unit stops: a Steam that
+    /// was closed until the agent launched VRChat is the agent's child, and would end with it.
     pub fn install() -> io::Result<Vec<String>> {
         let exe = current_exe()?;
         let unit = unit_path();
@@ -528,7 +549,7 @@ mod imp {
         std::fs::write(
             &unit,
             format!(
-                "[Unit]\nDescription=VRCXD agent: ships VRChat's logs to the VRCXD server\n\n[Service]\nExecStart=\"{}\" run\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n",
+                "[Unit]\nDescription=VRCXD agent: ships VRChat's logs to the VRCXD server\n\n[Service]\nExecStart=\"{}\" run\nRestart=on-failure\nRestartSec=10\nKillMode=process\n\n[Install]\nWantedBy=default.target\n",
                 exe.display()
             ),
         )?;
@@ -672,6 +693,10 @@ pub(crate) mod tests {
 
         let entry = std::fs::read_to_string(data.join("applications/vrcxd-agent.desktop")).unwrap();
         assert!(entry.contains("MimeType=x-scheme-handler/vrcx;\n"));
+        // Stopping the agent leaves the Steam and the game it started running.
+        let config = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap());
+        let unit = std::fs::read_to_string(config.join("systemd/user/vrcxd-agent.service")).unwrap();
+        assert!(unit.contains("\nKillMode=process\n"), "{unit}");
     }
 
     // On Linux the running game was not seen, so nothing that follows it happened: Proton's process

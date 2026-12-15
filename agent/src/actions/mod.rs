@@ -57,9 +57,10 @@ impl<E: std::fmt::Display> From<Result<Answer, E>> for Answer {
 
 /// The action families this agent does on this OS.
 pub fn capabilities() -> Vec<Capability> {
-    let mut caps = vec![Capability::Launch, Capability::Screenshots, Capability::Settings];
+    let mut caps = vec![Capability::Launch, Capability::Screenshots, Capability::Settings, Capability::OpenInstance];
+    // The VRCX pipe is one the agent serves to programs on the PC, which only Windows has.
     if cfg!(windows) {
-        caps.extend([Capability::OpenInstance, Capability::Ipc]);
+        caps.push(Capability::Ipc);
     }
     caps.extend(folders::CAPABILITIES);
     caps.extend(vrchat_files::CAPABILITIES);
@@ -172,7 +173,6 @@ mod tests {
     // "Open in Game" hands an instance to the running VRChat; on Linux too, into its Proton prefix.
     #[cfg(not(windows))]
     #[test]
-    #[ignore = "Bug: the Linux agent cannot open an instance in the running game, see capabilities and pipe_request"]
     fn upstream_1837_the_linux_agent_offers_to_open_an_instance_in_the_game() {
         assert!(super::capabilities().contains(&super::Capability::OpenInstance));
     }

@@ -73,7 +73,8 @@ enum Command {
         /// Extra arguments VRChat is started with, e.g. "--fps=144".
         #[arg(long, allow_hyphen_values = true)]
         launch_arguments: Option<String>,
-        /// The VRChat folder or its launch.exe, when it is not found on its own.
+        /// The VRChat folder or its launch.exe, when it is not found on its own (Windows; on Linux
+        /// Steam starts VRChat).
         #[arg(long)]
         vrchat_path: Option<String>,
         /// The web client's address, when it is not the server address.

@@ -14,6 +14,7 @@ says what the agent is doing, opens the logs folder and quits the agent.
   copy to the clipboard). A relaunch after a crash starts the game with the arguments the crashed
   game was started with, read from that game's process and kept on this PC, so it comes back in
   the same VRChat profile (`--profile`) and mode. A launch.exe on a network share is not started.
+  On Linux it starts and hands over through Steam and Proton (below).
 - Tells the server what the running or last VRChat was started with, for the web client's launch
   options to show, and that a game started with `--no-vr` runs in desktop mode.
 - Runs the original VRCX's named pipe for other programs (the Photon logger, external notifiers,
@@ -50,7 +51,22 @@ log folder defaults to Steam's Proton prefix for VRChat, and VRChat's registry i
 `[Software\\VRChat\\VRChat]` section of that prefix's `user.reg` (written only while VRChat is
 closed, as wineserver writes the file back while it runs). The app launcher starts `.desktop` files
 and executables from its folder, and Steam games from `.desktop` or `.url` shortcuts. The VRCX
-named pipe and the game's URL pipe live inside Wine, so those two stay Windows only.
+named pipe is for programs that run inside Wine, so it stays Windows only.
+
+As the original does on Linux:
+
+- Steam's folder is the first of `~/.local/share/Steam`, the Flatpak Steam's
+  (`~/.var/app/com.valvesoftware.Steam/.local/share/Steam`) and `~/.steam/steam` that has a
+  `config/libraryfolders.vdf`.
+- VRChat is started with `steam -applaunch 438100`, or with the `steam.sh` in Steam's folder when
+  `steam` is not on the agent's `PATH`. The VRChat folder setting (`--vrchat-path`) is not used.
+- An instance is handed to the running game by VRChat's `launch.exe`, run with `nsenter` inside the
+  game's user and mount namespaces (it needs `nsenter` and `bash`). A failure inside that container
+  is only in the journal (`journalctl --user -u vrcxd-agent`): the web client is told the instance was handed over.
+- SteamVR counts as running while `vrserver`, `monado-service` or a `wivrn-server` runs.
+
+The unit uses `KillMode=process`, so stopping the agent leaves what it started running; run
+`vrcxd-agent install` again to update a unit an older version wrote.
 
 `VRCXD_LOG=debug` makes the logs more detailed.
 
