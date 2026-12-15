@@ -5,6 +5,10 @@ syntax = "proto3";
 // (never renumber, never reuse a number); the hellos carry a protocol version so either side
 // can tell what the other speaks. Game-log batches and server events are the first two kinds
 // of traffic, not the only ones. Request/response-shaped calls stay REST.
+//
+// Compatibility is by capability, not by version number: a side that does not know a field or a
+// case ignores it. So a field number is never changed and never reused (a deleted field's number
+// and name are reserved), and CI checks it with `buf breaking` (WIRE rules, buf.yaml here).
 package vrcx.live;
 
 option csharp_namespace = "VRCX.Common.Live";

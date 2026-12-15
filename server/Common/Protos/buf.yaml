@@ -1,0 +1,7 @@
+# Only `buf breaking` reads this (client.yml); buf generate takes the directory as it is.
+# WIRE is the strictest category that still lets a field be renamed: numbers and types of
+# existing fields may not change, and a deleted field's number and name must be reserved.
+version: v2
+breaking:
+  use:
+    - WIRE

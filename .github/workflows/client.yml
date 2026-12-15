@@ -35,6 +35,9 @@ jobs:
         working-directory: client
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # buf breaking reads the proto as the base left it.
+          fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: client/package.json
@@ -46,6 +49,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check (buf generate, svelte-check)
         run: pnpm run check
+      - name: Proto stays wire compatible (buf breaking)
+        # Numbers are never renumbered or reused: against the pull request's base, or for a push
+        # the commit before it (HEAD~1 when the branch is new or was force-pushed).
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$BASE_REF" ]; then base="origin/$BASE_REF"
+          elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base="$BEFORE"
+          else base="HEAD~1"; fi
+          pnpm exec buf breaking ../server/Common/Protos --against "../.git#ref=$base,subdir=server/Common/Protos"
       - name: Lint (oxlint, correctness rules only)
         run: pnpm run lint
       - name: Unit tests (vitest)
