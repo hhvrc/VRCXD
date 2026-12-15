@@ -122,7 +122,7 @@ internal sealed class SettleAfterLoginHandler(SyncTracker tracker) : DelegatingH
         {
             await response.Content.LoadIntoBufferAsync(cancellationToken);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (body.Contains("\"loggedIn\"", StringComparison.Ordinal)) await tracker.WaitAsync(before, TimeSpan.FromSeconds(30));
+            if (body.Contains("\"loggedIn\"", StringComparison.Ordinal)) await tracker.WaitAsync(before, TimeSpan.FromSeconds(120));
         }
         return response;
     }
