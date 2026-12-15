@@ -83,6 +83,26 @@ public sealed class FavoriteTests
         await Assert.That(await client.GetFromJsonAsync<bool>($"/1/accounts/{Account}/favorites/status?targetId={world}")).IsFalse();
     }
 
+    // Local avatar favorites have no cap of VRChat's 50 per group: the 60th is stored like the first.
+    [Test, Regressions.Pr(845)]
+    public async Task Pr_845_a_local_avatar_group_holds_more_than_vrchats_group_limit()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
+
+        for (var i = 0; i < 60; i++)
+        {
+            var added = await client.PostAsJsonAsync($"/1/accounts/{Account}/favorites/local", new { type = "avatar", targetId = $"avtr_many{i:D2}", group = "Many" });
+            await Assert.That(added.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        }
+
+        var picker = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/picker?type=avatar&targetId=avtr_many59");
+        var local = picker.GetProperty("local").EnumerateArray().Single(g => g.GetProperty("name").GetString() == "Many");
+        await Assert.That(local.GetProperty("count").GetInt32()).IsEqualTo(60);
+        await Assert.That(local.GetProperty("contains").GetBoolean()).IsTrue();
+        await Assert.That(await client.GetFromJsonAsync<bool>($"/1/accounts/{Account}/favorites/status?targetId=avtr_many59")).IsTrue();
+    }
+
     [Test]
     public async Task Local_groups_need_no_vrchat_and_can_be_emptied()
     {

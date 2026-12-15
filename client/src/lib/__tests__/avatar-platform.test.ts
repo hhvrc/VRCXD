@@ -22,12 +22,20 @@ describe('avatar platform package', () => {
 		expect(platformPackage([{ platform: 'standalonewindows', performanceRating: 'Good', variant: 'security' }], 'standalonewindows')?.performanceRating).toBe('Good');
 	});
 
-	test('a later None rating does not replace a real one', () => {
+	test('upstream #1051 a later None rating does not replace a real one', () => {
 		const packages = [
 			{ platform: 'standalonewindows', performanceRating: 'Good', variant: 'standard' },
 			{ platform: 'standalonewindows', performanceRating: 'None', variant: 'standard' }
 		];
 		expect(platformPackage(packages, 'standalonewindows')?.performanceRating).toBe('Good');
+	});
+
+	// Newer avatars have the rating on only one of the standard and security packages, either of the two.
+	test('upstream #1051 the rating shows whichever of standard and security carries it', () => {
+		const none = { platform: 'standalonewindows', performanceRating: 'None' };
+		const good = { platform: 'standalonewindows', performanceRating: 'Good' };
+		expect(platformPackage([{ ...none, variant: 'standard' }, { ...good, variant: 'security' }], 'standalonewindows')?.performanceRating).toBe('Good');
+		expect(platformPackage([{ ...good, variant: 'standard' }, { ...none, variant: 'security' }], 'standalonewindows')?.performanceRating).toBe('Good');
 	});
 
 	test('a later real rating replaces an earlier one', () => {

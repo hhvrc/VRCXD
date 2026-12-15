@@ -57,6 +57,20 @@ describe('notification settings writes', () => {
 	});
 });
 
+// Users pressed Reset in the notification filters and nothing changed. Reset empties the one channel's
+// column, which the server reads as the original's defaults, and leaves the other channels alone.
+describe('upstream #1038 #1042 resetting a notification filter column', () => {
+	test('upstream #1038 #1042 reset saves the channel back to its defaults and keeps the others', async () => {
+		stored.view = { stored: true, settings: { ...settings, channels: { desktop: { Invite: 'Always' }, overlay: { Invite: 'Never' } } }, doNotDisturb: false };
+		await notySettings.load();
+		notySettings.resetChannel('desktop');
+		await settled();
+
+		expect(notySettings.settings.channels.desktop).toEqual({});
+		expect(puts).toEqual([{ ...settings, channels: { desktop: {}, overlay: { Invite: 'Never' } } }]);
+	});
+});
+
 describe('alarm volume slider', () => {
 	// The slider moving is shown and heard at once but not saved; letting it go saves once.
 	test('hearing a volume while dragging shows it and sets what sounds, without a save', async () => {

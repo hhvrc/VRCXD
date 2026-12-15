@@ -211,6 +211,22 @@ public sealed class GroupDialogTests
         await Assert.That(app.Vrchat.CountOf("DELETE", $"groups/{Group}/posts/gpos_1")).IsEqualTo(1);
     }
 
+    // The post dialog's "send notification" switch was never sent, so members were not told of a post. Off is sent as off too.
+    [Test, Regressions.Pr(895)]
+    public async Task Pr_895_a_group_post_says_to_vrchat_whether_to_notify_the_members()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Json("POST", $"groups/{Group}/posts", $$"""{"id":"gpos_2","groupId":"{{Group}}","title":"Quiet","text":"Body"}""");
+
+        var quiet = await app.Api.PostAsJsonAsync(app.AccountPath($"groups/{Group}/posts"), new { title = "Quiet", text = "Body", roleIds = Array.Empty<string>(), visibility = "public", sendNotification = false, imageId = (string?)null });
+        await Assert.That(quiet.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.Bodies[$"POST groups/{Group}/posts"]).Contains("\"sendNotification\":false");
+
+        var loud = await app.Api.PostAsJsonAsync(app.AccountPath($"groups/{Group}/posts"), new { title = "Loud", text = "Body", roleIds = Array.Empty<string>(), visibility = "public", sendNotification = true, imageId = (string?)null });
+        await Assert.That(loud.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.Bodies[$"POST groups/{Group}/posts"]).Contains("\"sendNotification\":true");
+    }
+
     [Test]
     public async Task Transfer_checks_the_target_then_sends_the_request()
     {

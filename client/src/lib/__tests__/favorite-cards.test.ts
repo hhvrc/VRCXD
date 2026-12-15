@@ -101,6 +101,20 @@ describe('favorite search', () => {
 	});
 });
 
+// Searching avatar favorites froze the page when an avatar was in several groups, as it was
+// listed once for each.
+describe('upstream #1067 searching avatar favorites lists an avatar once', () => {
+	test('an avatar favorited in two groups and kept locally is one result', () => {
+		const avatar = (id: string, name: string, groupName: string) => fav(id, name, { type: 'avatar', groupName });
+		const lists = {
+			localFavorites: [local('avtr_1', 'Fox Avatar'), { ...local('avtr_1', 'Fox Avatar'), groupName: 'Other' }],
+			favorites: [avatar('avtr_1', 'Fox Avatar', 'avatars1'), avatar('avtr_1', 'Fox Avatar', 'avatars2'), avatar('avtr_2', 'Fox Kit', 'avatars1')],
+			friends: []
+		};
+		expect(searchCards('fox', 'name', 'avatar', lists, byName).map((c) => c.id)).toEqual(['avtr_1', 'avtr_2']);
+	});
+});
+
 describe('the group that opens', () => {
 	test('the first VRChat group with anything in it, else the first', () => {
 		expect(defaultSelection('world', [slot('worlds1', 0), slot('worlds2', 3)], [], 0)).toEqual({ kind: 'remote', key: 'worlds2' });

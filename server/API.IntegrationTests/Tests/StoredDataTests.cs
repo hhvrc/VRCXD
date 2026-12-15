@@ -279,7 +279,7 @@ public sealed class StoredDataTests
     }
 
     // There was no record of how long each avatar had been worn.
-    [Test, Regressions.Pr(1086)]
+    [Test, Regressions.Pr(1086), Regressions.Issue(1021)]
     public async Task Pr_1086_the_time_an_avatar_is_worn_adds_up_across_swaps()
     {
         await using var app = await VrcxScenario.StartAsync();

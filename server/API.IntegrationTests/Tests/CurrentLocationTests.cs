@@ -52,6 +52,26 @@ public sealed class CurrentLocationTests
         await Assert.That(await AnswersAsync(app)).IsEquivalentTo(new string?[] { First, First, First });
     }
 
+    // VRChat asked clients to stop polling the current user and to rely on the user-location event,
+    // which now also fires while traveling and going offline. The events are taken, the place is
+    // the destination once it arrives, and none of it reads auth/user.
+    [Test, Regressions.Issue(954)]
+    public async Task Issue_954_user_location_events_while_traveling_and_offline_move_the_place_without_reading_the_current_user()
+    {
+        await using var app = await StartAsync();
+        await app.Pipeline.UserLocationAsync(First);
+        var reads = app.Vrchat.CountOf("GET", "auth/user");
+        await Assert.That(await AnswersAsync(app)).IsEquivalentTo(new string?[] { First, First, First });
+
+        await app.Pipeline.UserLocationAsync("traveling", travelingTo: Second);
+
+        await app.Pipeline.UserLocationAsync(Second);
+        await Assert.That(await AnswersAsync(app)).IsEquivalentTo(new string?[] { Second, Second, Second });
+
+        await app.Pipeline.UserLocationAsync("offline");
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user")).IsEqualTo(reads);
+    }
+
     [Test]
     public async Task While_the_game_runs_all_three_follow_its_log_ahead_of_an_older_vrchat_location()
     {

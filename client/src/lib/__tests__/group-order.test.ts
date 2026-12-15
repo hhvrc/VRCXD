@@ -11,7 +11,7 @@ import {
 	visibilitySections
 } from '#lib/groups/group-order.js';
 
-describe('the in-game group order', () => {
+describe('upstream #1079 the in-game group order', () => {
 	it('reads the registry value, ending NUL and all', () => {
 		expect(parseGroupOrder('["grp_a","grp_b"]\0')).toEqual(['grp_a', 'grp_b']);
 		expect(parseGroupOrder('nope')).toEqual([]);

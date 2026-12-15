@@ -152,7 +152,7 @@ describe('the Player List', () => {
 	});
 
 	// Who was age verified could only be found by opening each profile.
-	test('upstream #1453 marks the age verified players, and only them', () => {
+	test('upstream #1453 #1157 marks the age verified players, and only them', () => {
 		const body = html(PlayerList, {});
 		const rows = [...body.matchAll(/<tr [^]*?<\/tr>/g)].map((match) => match[0]);
 		const row = (name: string) => rows.find((r) => r.includes(`>${name}<`)) ?? '';

@@ -66,7 +66,7 @@ test('the avatar pop-up shows the stored avatar before VRChat answers, then the 
 	await expect(details.getByText(`${name} Live`, { exact: true }).first()).toBeVisible();
 });
 
-test('the user pop-up shows the user before its slower parts have answered', async ({ page }) => {
+test('upstream #1108 the user pop-up shows the user before its slower parts have answered', async ({ page }) => {
 	// VRChat's friend status and the stored memo used to be waited for before anything showed.
 	const relationship = await hold(page, `/accounts/${ACCOUNT_ID}/users/${friends.alice.id}/relationship`);
 	const memo = await hold(page, `/users/${friends.alice.id}/memo`);

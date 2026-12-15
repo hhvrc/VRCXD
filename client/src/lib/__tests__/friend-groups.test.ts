@@ -44,6 +44,25 @@ describe('Friends Locations', () => {
 		expect(blocks[0].members.map((f) => f.userId)).toEqual(['c', 'd', 'e']);
 	});
 
+	// Users wanted the side panel's friends grouped by the instance they share, the biggest group first.
+	test('upstream #1069 #1087 only friends who share a real instance are grouped, the crowded instance first', () => {
+		const online = [
+			friend('a', { location: 'wrld_1:1' }),
+			friend('b', { location: 'wrld_2:2' }),
+			friend('c', { location: 'wrld_1:1' }),
+			friend('d', { location: 'wrld_2:2' }),
+			friend('e', { location: 'wrld_2:2' }),
+			friend('f', { location: 'offline' }),
+			friend('g', { location: 'offline' }),
+			friend('h', { location: 'traveling' }),
+			friend('i', { location: 'traveling' }),
+			friend('j', {}),
+			friend('k', {})
+		];
+		const blocks = sameInstanceGroups(online, (f) => f.location ?? '');
+		expect(blocks.map((b) => [b.instanceId, b.members.length])).toEqual([['wrld_2:2', 3], ['wrld_1:1', 2]]);
+	});
+
 	test('search matches name, status or world and lists each friend once', () => {
 		const alice = friend('alice', { displayName: 'Alice', statusDescription: 'Chilling' });
 		const bob = friend('bob', { displayName: 'Bob', location: 'wrld_cozy:1' });

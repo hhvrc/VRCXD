@@ -27,6 +27,25 @@ public sealed class CurrentUserRefreshTests
         await Assert.That(Count(app, "GET auth/user") - Count(app, "GET auth/user/friends")).IsGreaterThan(userCalls);
     }
 
+    // The friend list refresh asked VRChat for the current user again right after it had been read.
+    // A refresh of a stale friend list takes the current user once, not twice.
+    [Test, Regressions.Pr(899)]
+    public async Task Pr_899_refreshing_a_stale_friend_list_reads_the_current_user_once()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_pal", "Pal");
+        await app.LoginAsync();
+        await using (var db = app.CreateDbContext())
+            await db.Accounts.Where(a => a.UserId == app.AccountId).ExecuteUpdateAsync(a => a.SetProperty(x => x.LastFriendSyncAt, DateTimeOffset.UtcNow.AddHours(-2)));
+        var before = app.Vrchat.CountOf("GET", "auth/user");
+        var friendCalls = app.Vrchat.CountOf("GET", "auth/user/friends");
+
+        await app.Jobs.FriendSyncAsync();
+
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user/friends")).IsGreaterThan(friendCalls);
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user") - before).IsLessThanOrEqualTo(1);
+    }
+
     [Test, Regressions.Pr(881)]
     public async Task Pr_881_a_friend_list_over_an_hour_old_is_fetched_again()
     {

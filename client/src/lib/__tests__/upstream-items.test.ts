@@ -15,7 +15,7 @@ const { openInGame } = await import('#lib/instances/instance-launch.svelte.js');
 const { formatDifference, replaceBioSymbols } = await import('#lib/helpers/format.js');
 const { LogTable } = await import('#lib/activity/log-table.svelte.js');
 
-describe('upstream #1178 small icons load the image at their size', () => {
+describe('upstream #1178 #1179 small icons load the image at their size', () => {
 	test('a VRChat file url becomes the image endpoint at the asked size', () => {
 		expect(vrchatImageAt('https://api.vrchat.cloud/api/1/file/file_0e8c4e32-7444-44ea-ade4-313c010d4bae/3/file')).toBe(
 			'https://api.vrchat.cloud/api/1/image/file_0e8c4e32-7444-44ea-ade4-313c010d4bae/3/128'

@@ -487,64 +487,43 @@
 #814 pr Update Spanish localization
 #815 pr Update ru_RU localization
 #816 issue [Bug] Wrong Country Flag Used On Language
-#818 issue [Feature Request] Network proxy setting
 #819 pr Update Spanish localization
 #822 issue [Feature Request] Add an option to disable the colourblind friendly status indicators.
-#823 issue [Bug] Urgent need for network proxy function through port
 #824 issue [Feature Request] Put 2 different launch buttons instead of "Start as Desktop" checkbox
-#828 pr Defensively swap install-vrcx.sh to use curl
 #829 pr Update flags to support Bahasa Melayu language (#816)
 #830 issue [Bug] WebSocket error
 #831 pr Automatically resize images to fit limits
-#833 pr Fixed bulk unfriend checkboxes remain checked on the friends at the same position after turned page
 #834 pr Allow user to review bulk unfriend list before processing
-#835 pr auto reinstall of vc redist when CefSharp dies in an expected way
 #836 pr Add image resizing to LegacyImageUpload
-#839 pr Add try-catch to desktop notification
-#840 pr Upgrade nuget packages
 #842 issue [Bug] Screenshot Metadata Drag and drop not working as intended
 #843 pr Fix ScreenshotMetadata drag drop
-#845 pr Add unlimited local avatar favs
 #851 pr Update Spanish localization
 #854 pr Update JP Translation
-#856 pr Bugfixes and reactors for install-vrcx.sh
 #860 pr Update ru_RU localization
-#861 pr Warning for unhandled exceptions for faulty CPUs
-#862 pr Add error message for invalid proxy server
 #864 pr feat: kill install process after exiting game
 #865 pr update jp translation
 #866 issue [Bug] Search function doesn't work with banned users
 #867 pr Update Dark Vanilla Theme
-#868 pr fix: sometimes install.exe is suspended
 #869 pr [Theme-Dark Vanilla] Removed Blur
 #870 pr Update zh_cn translation
 #871 pr New Crowdin updates
-#872 issue [Feature Request] i need ask a question
-#874 issue Provide a Github-sanctioned way to (indicate where to) report vulnerabilities
 #875 issue VRCX API Update Prep
 #876 pr VRCX API Update Changes
-#879 pr Repo cleanup
 #882 pr [feat] Make user list sorting match the website's sorting
-#884 issue [Feature Request]I want data can be synchronized during device replacement
 #885 issue [Feature Request] Group Management Logging Information
 #887 pr Update zh_cn translation
 #888 pr Enable compression for http requests
-#891 pr Fix build scripts
 #892 pr Make VRCX update rate uniform
-#895 pr Fix notification for group posts
 #897 issue [Bug] No proxy settings applied when downloading the VRCX update package
 #898 pr Use user set proxy for downloading updates
-#899 pr Further reduce calls of API.getCurrentUser
 #901 pr Fix a small error in Japanese translation
 #903 pr Fix group dialog not showing when user is traveling
-#906 pr Add database merging feature
 #907 pr Add tools to make localization development easier
 #908 pr Use Avatar thumbnail for previous Avatar in feed.
 #909 issue [Bug] Post-Login UI Rendering Issue
 #913 pr rework sort, clean up old sort settings, and refactor badly named friend groups
 #914 pr improve search matching significantly for special characters and characters that look similar to latin characters
 #915 pr add validation command to localization tools and validate translation files
-#916 pr add option to hide unfriends from friend log
 #920 issue [Bug] Discord Rich Presence shows Group Instances as public when they should be hidden & private
 #921 pr Update zh_cn translation
 #923 issue can no longer login
@@ -553,7 +532,6 @@
 #926 issue [Bug] Overlay Notification doesn't appear unless XSOverlay Notification is enabled?
 #929 pr Update ru_RU localization
 #930 pr Update Spanish localization
-#932 issue [Feature Request] Holding shift bypass confirmation prompt
 #934 issue [Feature Request] Allow the "Auto Status Change" feature to be used in the opposite way (Company/Alone), or to customize what it does.
 #937 issue [Feature Request] Add a "Last Seen" sort method for the Side Panel's sort order.
 #939 issue [Bug] Searching Friends Function not work
@@ -562,19 +540,11 @@
 #947 issue [Feature Request] Sort group order of own groups / Alphabatize feature
 #948 pr fix search not working for zh languages
 #952 pr Fix parsing of User ID in VRChat open beta.
-#953 pr Fix Application Quit detection
-#954 issue [Feature Request] [VRChat Team Request] Reduce User Request Rate
 #956 issue [Bug] player list couldn't loaded any data
-#958 pr Remove libglesv2 WINEDLLOVERRIDES
-#959 pr Request High Performance GPU
 #960 issue [Feature Request] Request for the addition of a token-based login feature.
-#961 issue [Feature Request] Focus app if trying to reopen VRCX
-#962 issue [Bug] database upgrade failed, check console for details
 #964 pr Update JP Translation
-#966 issue [Bug] [Niche] URI links only open when VRCX is closed
 #971 issue [Bug] Blurry text on every version past Stable v2024.10.11 (nightly included)
 #972 pr Highlight the differences of the updated bio text in Feed
-#974 issue Wierd visual glitch?
 #975 issue [Bug] Friend log is spammed with name changes from friends switching between VRC account and non-vrc account
 #976 pr Update Spanish localization
 #977 pr Fixed window will never show up again if the window is closed when minimized
@@ -593,108 +563,37 @@
 #1007 pr Fix character input prompt on login button click
 #1008 pr Update ru_RU localization
 #1009 pr [i18n] localized ja
-#1010 pr Improve login page user experience
 #1011 pr style: alignment issue of el-table header
-#1012 pr fix: some align problem
-#1013 pr i18n: proofread zh-cn
 #1014 issue [Feature Request] Extend Auto Status Change functionality
 #1015 issue [Feature Request] Add friend filter to Game Log
 #1016 pr Update install-vrcx.sh
 #1018 pr i18n: add Chinese and Japanese language support for message box
 #1019 pr Additional fav world avatar/world export data
-#1021 issue [Feature Request] Spent Time in avatar (name)
 #1022 pr i18n: add zh-cn and ja-jp translations for API error messages
 #1023 pr feat: add vip friend filter for gamelog page (#1015)
 #1026 pr fix(style): correct Arrow direction in Material UI theme (#788)
-#1028 pr Add error popup for sqlite error messages
 #1029 issue [Bug] Bio Links do not show when connection to icons.duckduckgo.com fails
 #1030 issue [Feature Request] Separate functionality by individual VRChat favorites groups instead of just VRCX favorites
 #1031 pr Fallback for bio link icons
 #1032 pr i18n: Update zh-cn translation
-#1033 issue [UI] Enhancement
-#1034 pr UI: Enhancement (#1033)
-#1035 pr Age gated instances display
 #1036 issue [Feature Request] Different save location for prints and stickeres
-#1038 issue [Bug] Notification Filter Reset Button Does Not Work
 #1040 issue [Bug] Auto login doesn't work anymore (?)
 #1041 pr Custom save locations for prints & stickers (#1036)
-#1042 pr Fix filter reset + split them (#1038)
-#1045 pr Refactored FilePicker
-#1047 pr fix: issues caused by PR(#1034). (#1033)
 #1048 pr Refresh the avatar dialog when impostor is deleted
-#1050 pr i18n: Update zh-cn translation
-#1051 issue [Bug] Avatar performance rating displays as "None" on newer avatars
 #1052 issue [Feature Request] Group Log export button
-#1054 pr refactor: separate SimpleSwitch component using Vue SFC (#1033)
-#1055 pr i18n: Proofread Simplified Chinese translation
 #1057 pr Add a regenerate impostor button
-#1059 pr Update ZH-TW
-#1060 issue [Feature Request] Improve biography change highlighting
-#1061 pr [JP] Fix Wording Mismatch
-#1062 pr fix: Changelog Dialog Styling to Prevent Overflow
-#1063 pr Update ru_RU localization and reabme
-#1064 pr Update fr localization, add localization for table filters and Improve biography change highlighting
-#1067 pr Fix freeze caused by duplicate entries when searching avatar favs
 #1068 pr Add queue for print downloads and automatic cropping for saved prints
-#1069 issue [Feature Request] Location sorting on the side panel should be sorted by number of friends in the instance
-#1070 pr Spanish localization update and README.es
-#1071 pr Czech language for VRCX
-#1073 pr Correction of VRChat Credit terminology
-#1077 pr fix: Bad path combining causing custom resources not to load
-#1078 pr UI improvements on various pages
-#1079 issue [Feature Request] Groups ordering and secondary UI idea (with visuals)
-#1080 pr fix: remove unnecessary v-once directives from dynamic components
-#1081 pr Move libraryPath variable out of foreach
-#1083 pr refactor: simplify unnecessary mixin components
-#1084 pr Refactor moderation tab using Vue SFC
-#1085 pr Get True Home Path from possible symbolic link (Important for Atomic Distros like Fedora Silverblue or Bazzite)
-#1087 pr feat: Friends Sidebar Group By Instance (#1069)
 #1088 pr feat: groupLogsModerationTable data export (#1052)
-#1091 issue [Feature Request] platform icons on avatars menu
-#1092 pr i18n: Update zh-CN translation and readme
 #1094 pr feat: groups sidebar collapsible
-#1106 pr Optimize Favorite Tab Loading Performance
-#1108 pr Optimize userDialog rendering performance
-#1109 pr Update Traditional Chinese
-#1111 pr Update Traditional Chinese
-#1112 issue [Bug] Fail fast exception after latest VRCX update
-#1115 pr Update Japanese Translation
-#1119 pr Display All Friends When Grouped by Instance
-#1121 pr Update ru_RU localization
-#1122 pr UI/UX and Performance Improvement
-#1125 pr Japanese localization en.json file Update and Typo fix
-#1127 issue [Bug] I can't start vrcx after the update
-#1133 issue [Bug] node-api-dotnet searches for dotnet lib folder in wrong directory
-#1134 pr fix: Make userDialog group icon background transparent
 #1139 issue [Bug] VRCX incorrectly shows verified users as 18+
 #1141 pr feat: Instance Activity Chart
 #1144 pr improve: instance activity chart
-#1146 pr Update Japanese translation
 #1147 pr Merge multiple joining of the same player into a single series in the instance activity details chart
-#1148 pr Spanish localization update
 #1150 pr improve: Instance Activity Chart
-#1151 pr i18n: Update Simplified Chinese Translation
-#1152 pr improve: UI
-#1156 issue [Bug] Button Click Takes Over 5 Seconds to Respond with Large Favorite List
-#1157 issue [Feature Request] Include an age-verified icon in player list / friend list
-#1162 pr Split component, improve UI, fix and refactor
-#1168 pr refactor: resolve lag issues when opening the world dialog in the favorites worlds tab (#1156)
-#1173 pr refactor: Friends List Tab
 #1174 issue [Feature Request] Add Webhook Notification for Friend Status Updates
 #1176 issue [Bug] Enabling edit mode doesn't show check boxes next to Local Favorites
-#1177 pr refactor: favorites tab
-#1179 pr ui: Change the request user icon resolution (#1178)
-#1181 pr chore: Enable the right-click context menu within DevTools for debug mode
-#1184 pr Update ru_RU localization
-#1187 pr refactor: import dialogs
-#1188 issue [Feature Request] Toggle for display of age gated instances (in group sidebar and word pages)
 #1189 issue [Bug] Bars in Charts sometimes end far later than they should
-#1190 pr chore: Dialog files moving
 #1191 pr refactor: launch dialog and new instance dialog
-#1194 pr Add & Fix Ja localization
-#1195 pr feat: Limit bio display height(#1158), Toggle for display of age gate…
-#1197 pr Fix ja localization
-#1200 pr refactor: dialogs
 #1247 issue [Feature Request] Group management & instance sorting.
 #1278 issue [Bug] not tracking friends list
 #1290 issue [Bug] Minor UI typo with favorites
