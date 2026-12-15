@@ -600,7 +600,7 @@
 			<div class="flex min-h-0 flex-col items-center" role="region" aria-label="Screenshot" ondragover={(e) => e.preventDefault()} ondragenter={(e) => e.preventDefault()} ondrop={onDrop}>
 				<div class="relative flex min-h-0 w-full flex-1 items-center justify-center">
 					{#if shown}
-						<button type="button" class="contents" onclick={() => imageViewer.show(shown?.url, shown?.file.name)}>
+						<button type="button" class="contents" aria-label={shown.name} onclick={() => imageViewer.show(shown?.url, shown?.file.name)}>
 							<img class="max-h-full max-w-full cursor-pointer object-contain" src={shown.url} alt={shown.name} />
 						</button>
 						<Button variant="ghost" size="icon" aria-label={m.view_player_list_photon_previous()} class="absolute top-1/2 left-2 -translate-y-1/2 rounded-full bg-background/50 opacity-0 transition-opacity hover:opacity-100" onclick={() => step(-1)}><ChevronLeft /></Button>

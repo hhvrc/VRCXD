@@ -16,6 +16,7 @@
 	import { onItemChanged } from '#lib/api/live.svelte.js';
 	import { noteInstance } from '#lib/instances/instance-launch.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
+	import { showsMutualFriends } from '#lib/people/mutual-friends.js';
 	import { forgetPlayerModerations, playerModerations } from '#lib/people/player-moderations.js';
 	import { recentActions } from '#lib/api/recent-actions.svelte.js';
 	import Clock from '@lucide/svelte/icons/clock';
@@ -288,13 +289,15 @@
 		if (id === userId) together = totals;
 	}
 
+	const mutualsShown = $derived(showsMutualFriends(userId, vrchatAuth.ownerUserId, sidebarData.me));
+
 	// The original asks for the shared friend and group counts of anyone but yourself, unless your
 	// account hides its shared connections.
 	async function loadMutualCounts(id: string) {
 		const ownerUserId = vrchatAuth.ownerUserId;
 		if (!ownerUserId || id === ownerUserId) return;
 		if (!sidebarData.me) await sidebarData.loadMe();
-		if (sidebarData.me?.hasSharedConnectionsOptOut) return;
+		if (!showsMutualFriends(id, ownerUserId, sidebarData.me)) return;
 		const counts = await api.get<{ friends: number; groups: number }>(`${accountPath(ownerUserId)}/users/${encodeURIComponent(id)}/mutual-counts`).catch(() => undefined);
 		if (id === userId) mutualCounts = counts;
 	}
@@ -725,7 +728,7 @@
 				<div class={TAB_LIST_WRAP}>
 					<TabsPrimitive.List class={TAB_LIST}>
 						<TabsPrimitive.Trigger value="info" class={TAB_TRIGGER}>{m.dialog_user_info_header()}</TabsPrimitive.Trigger>
-						{#if !isSelf}
+						{#if mutualsShown}
 							<TabsPrimitive.Trigger value="mutuals" class={TAB_TRIGGER}>{m.dialog_user_tags_mutual_friends()}</TabsPrimitive.Trigger>
 						{/if}
 						<TabsPrimitive.Trigger value="groups" class={TAB_TRIGGER}>{m.dialog_user_groups_header()}</TabsPrimitive.Trigger>

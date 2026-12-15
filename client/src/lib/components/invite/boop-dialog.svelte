@@ -58,6 +58,7 @@
 					<button
 						type="button"
 						class={['flex aspect-square cursor-pointer items-center justify-center rounded-md border p-0.5 transition-colors', image.fileId === emoji ? 'border-primary' : 'border-transparent hover:bg-accent']}
+						aria-label={image.name || m.dialog_gallery_icons_emoji()}
 						aria-pressed={image.fileId === emoji}
 						onclick={() => (emoji = image.fileId!)}
 					>

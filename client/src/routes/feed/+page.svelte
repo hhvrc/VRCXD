@@ -362,6 +362,8 @@
 											<button
 												type="button"
 												class="inline-flex h-6 cursor-pointer items-center justify-center text-xs text-muted-foreground hover:text-foreground"
+												aria-label={m.common_actions_view_details()}
+												aria-expanded={isExpanded}
 												onclick={(e) => {
 													e.stopPropagation();
 													toggleExpanded(key);

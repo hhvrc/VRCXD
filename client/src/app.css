@@ -606,3 +606,19 @@ i.x-status-icon.red {
     mask-image: url(/images/masks/phone.svg) !important;
 }
 
+/* What can be clicked shows the pointer, as the original's controls do (its cursor-pointer
+   classes, which replaced the Force pointer on hover setting of upstream issue 1585). In the base
+   layer, so a control's own cursor class still wins. */
+@layer base {
+    button:not(:disabled),
+    [role='button']:not([aria-disabled='true']),
+    [role='menuitem']:not([data-disabled]),
+    [role='menuitemcheckbox']:not([data-disabled]),
+    [role='menuitemradio']:not([data-disabled]),
+    [role='option']:not([data-disabled]),
+    [role='tab']:not(:disabled),
+    summary,
+    input[type='submit']:not(:disabled) {
+        cursor: pointer;
+    }
+}

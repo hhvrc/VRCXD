@@ -91,7 +91,7 @@
 		<Tooltip.Root>
 			<Tooltip.Trigger><span>{r.fileId}</span></Tooltip.Trigger>
 			<Tooltip.Content side="right">
-				<button type="button" class="cursor-pointer" onclick={() => imageViewer.show(imageSrc(r.imageUrl))}>
+				<button type="button" class="cursor-pointer" aria-label={m.dialog_group_post_edit_image()} onclick={() => imageViewer.show(imageSrc(r.imageUrl))}>
 					<img src={imageSrc(r.imageUrl)} alt="" class="h-125" loading="lazy" />
 				</button>
 			</Tooltip.Content>

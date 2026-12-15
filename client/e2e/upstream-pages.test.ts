@@ -120,13 +120,11 @@ test('upstream #1761 refreshing the activity tab keeps its charts, and an empty 
 });
 
 // The period chosen on the activity tab was forgotten.
-// Bug: the period is state of the tab's component, so it is back at 30 days in the next pop-up
-// (components/details/user-activity-tab.svelte).
-test.skip('upstream #1761 the activity period chosen is kept for the session', async ({ page }) => {
+test('upstream #1761 the activity period chosen is kept for the session', async ({ page }) => {
 	await activity(page);
 	await page.goto('/friend-list');
 	let popup = await openActivity(page);
-	const period = () => popup.getByRole('button').filter({ hasText: /days|all/i }).first();
+	const period = () => popup.getByRole('combobox').filter({ hasText: /days|all/i });
 	await period().click();
 	await page.getByRole('option', { name: /90/ }).click();
 	await expect(period()).toContainText('90');
@@ -322,14 +320,14 @@ test('upstream #1746 moving quickly over tooltips leaves none behind', async ({ 
 	await expect(tooltips).toHaveCount(0);
 });
 
-// Clickable things kept the arrow cursor, with no way to ask for the pointer.
-// Bug: missing from the port: Settings > Interface has no "Force pointer on hover" switch.
-test.skip('upstream #1585 Force pointer on hover gives buttons the pointer cursor', async ({ page }) => {
+// Clickable things kept the arrow cursor. The original answered with a switch, then dropped it and
+// gave its controls the pointer outright.
+test('upstream #1585 buttons and tabs show the pointer cursor', async ({ page }) => {
 	await page.goto('/settings');
-	await page.getByRole('tab', { name: 'Interface' }).click();
-	await page.getByRole('main').locator('label').filter({ hasText: /pointer on hover/i }).getByRole('switch').click();
-	const button = page.getByRole('main').getByRole('button').first();
-	expect(await button.evaluate((el) => getComputedStyle(el).cursor)).toBe('pointer');
+	const tab = page.getByRole('tab', { name: 'Interface' });
+	await expect(tab).toHaveCSS('cursor', 'pointer');
+	await tab.click();
+	await expect(page.getByRole('main').getByRole('switch').first()).toHaveCSS('cursor', 'pointer');
 });
 
 /** A PC whose game log has these users join the lobby, a minute apart, in this order. */

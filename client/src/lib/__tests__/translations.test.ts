@@ -61,7 +61,7 @@ const component = (path: string) => readFileSync(fileURLToPath(new URL(`../../${
 // The original moved these out of its components into the language files; the client still writes
 // them in English whatever the language.
 describe('upstream #1892 #1915 #1706 no English written into a component', () => {
-	test.skip('Bug: the favorites export pickers, the avatar performance levels and the avatar-changed toast are English in every language', () => {
+	test('the favorites export pickers, the avatar performance levels and the avatar-changed toast are messages', () => {
 		const transfer = component('lib/components/favorites/favorites-transfer.svelte');
 		expect(transfer).not.toContain("'All Favorites'");
 		expect(transfer).not.toContain("'Select Group'");

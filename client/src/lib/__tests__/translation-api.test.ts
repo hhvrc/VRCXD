@@ -55,7 +55,7 @@ describe('upstream #1522 translateChat', () => {
 		expect(await translateChat('Hello', 'fr', config)).toBe('Bonjour');
 		const [url, init] = fetchMock.mock.calls[0];
 		expect(url).toBe(config.endpoint);
-		expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
+		expect(init.headers).toEqual({ 'Content-Type': 'application/json', 'HTTP-Referer': 'https://vrcx.app', 'X-Title': 'VRCX' });
 		expect(JSON.parse(init.body as string)).toEqual({
 			model: 'm',
 			messages: [
@@ -82,12 +82,40 @@ describe('upstream #1522 translateChat', () => {
 
 // Gateways tell which app sent a request by HTTP-Referer, not Referer.
 describe('upstream #1622 #1623 the translation request names its app', () => {
-	test.skip('Bug: the chat translation request sends no HTTP-Referer or X-Title, see settings/translation-api.ts', async () => {
+	test('by HTTP-Referer and X-Title', async () => {
 		const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer(200, { choices: [{ message: { content: 'x' } }] }));
 		vi.stubGlobal('fetch', fetchMock);
 		await translateChat('Hello', 'fr', { endpoint: 'https://host/v1/chat/completions', model: 'm', prompt: '', key: 'sk' });
 		const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
-		expect(headers['HTTP-Referer']).toBeTruthy();
-		expect(headers['X-Title']).toBeTruthy();
+		expect(headers['HTTP-Referer']).toBe('https://vrcx.app');
+		expect(headers['X-Title']).toBe('VRCX');
+	});
+
+	// A browser asks first whether the endpoint takes a header, unlike the original's native request.
+	test('leaves them out for an endpoint whose preflight refuses them, and remembers it', async () => {
+		const config = { endpoint: 'https://refuses.example/v1/chat/completions', model: 'm', prompt: '', key: 'sk' };
+		const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+			if ('X-Title' in (init.headers as Record<string, string>)) throw new TypeError('Failed to fetch');
+			return answer(200, { choices: [{ message: { content: 'x' } }] });
+		});
+		vi.stubGlobal('fetch', fetchMock);
+		expect(await translateChat('Hello', 'fr', config)).toBe('x');
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(fetchMock.mock.calls[1][1].headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer sk' });
+		await translateChat('Hello', 'fr', config);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
+	test('keeps sending them to an endpoint that was only unreachable', async () => {
+		const config = { endpoint: 'https://down.example/v1/chat/completions', model: 'm', prompt: '', key: '' };
+		const down = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> => {
+			throw new TypeError('Failed to fetch');
+		});
+		vi.stubGlobal('fetch', down);
+		await expect(translateChat('Hello', 'fr', config)).rejects.toThrow('Failed to fetch');
+		const up = vi.fn(async (_url: string, _init: RequestInit) => answer(200, { choices: [] }));
+		vi.stubGlobal('fetch', up);
+		await translateChat('Hello', 'fr', config);
+		expect((up.mock.calls[0][1].headers as Record<string, string>)['X-Title']).toBe('VRCX');
 	});
 });

@@ -74,9 +74,7 @@ test('upstream #1338 the day clicked in the calendar is the one highlighted', as
 });
 
 // The days of the calendar sat under the wrong weekdays where the week starts on Monday.
-// Bug: missing from the port: the calendar is Sunday first whatever Week Starts On says, which the
-// original's GroupCalendarMonth follows (components/tools/calendar-dialog.svelte).
-test.skip('upstream #1349 the calendar starts its week on the day Week Starts On says', async ({ page }) => {
+test('upstream #1349 the calendar starts its week on the day Week Starts On says', async ({ page }) => {
 	await page.addInitScript(() => localStorage.setItem('VRCX_weekStartsOn', '1'));
 	const dialog = await calendar(page);
 	await expect(dialog.locator('.grid-cols-7 > div').first()).toHaveText(/^Mo/);

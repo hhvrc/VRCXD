@@ -15,6 +15,7 @@
 	import { imageSrc, worldHref } from '#lib/api/links.js';
 	import { activityNormalizeConfig, buildDailySummary, buildSessionsFromEvents, buildSessionsFromGamelog, computeActivityView, computeOverlapView, overlapNormalizeConfig, type PresenceRow, type Session, type VisitRow } from '#lib/activity/activity-engine.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
+	import { activityPeriod } from '#lib/activity/activity-period.svelte.js';
 	import { HEATMAP_GREEN, HEATMAP_PURPLE, HOUR_LABELS, heatmapOption, isDarkMode } from '#lib/activity/charts.js';
 	import { mountChart } from '#lib/activity/echarts-mount.js';
 	import { timeToText } from '#lib/helpers/format.js';
@@ -47,7 +48,7 @@
 	const EXCLUDE_START_KEY = 'VRCX_overlapExcludeStart';
 	const EXCLUDE_END_KEY = 'VRCX_overlapExcludeEnd';
 
-	let period = $state('30');
+	const period = $derived(activityPeriod.days);
 	let loading = $state(false);
 	let error = $state('');
 	let loadedFor = $state('');
@@ -246,7 +247,7 @@
 		</div>
 		<div class="flex items-center gap-2">
 			<span class="text-sm text-muted-foreground">{m.dialog_user_activity_period()}</span>
-			<Select.Root type="single" bind:value={period} disabled={loading}>
+			<Select.Root type="single" bind:value={activityPeriod.days} disabled={loading}>
 				<Select.Trigger size="sm" class="w-40">{PERIODS.find((p) => p.value === period)?.label}</Select.Trigger>
 				<Select.Content>
 					{#each PERIODS as option (option.value)}

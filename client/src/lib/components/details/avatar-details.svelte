@@ -336,7 +336,7 @@
 							title={m.dialog_avatar_actions_select()}
 							aria-label={m.dialog_avatar_actions_select()}
 							disabled={isCurrent || actions.busy}
-							onclick={() => actions.act(() => api.post(`${base}/select`), 'Avatar changed')}><Check /></Button
+							onclick={() => actions.act(() => api.post(`${base}/select`), m.message_avatar_selected())}><Check /></Button
 						>
 					</div>
 					{#if actions.error}
@@ -375,7 +375,7 @@
 					{#if avatar.description && avatar.name !== avatar.description}
 						<div class={CARD}>
 							<div class="{SECTION} border-b border-muted-foreground/20 pb-2">{m.dialog_world_info_description()}</div>
-							<div class="flex items-start"><span class="flex-1 py-2 wrap-break-word whitespace-pre-wrap">{avatar.description}</span></div>
+							<div class="flex items-start"><span class="min-w-0 flex-1 py-2 wrap-anywhere whitespace-pre-wrap">{avatar.description}</span></div>
 						</div>
 					{/if}
 					<AvatarGallery path={base} filesPath={`${accountPath(owner)}/gallery/files`} {isOwner} />

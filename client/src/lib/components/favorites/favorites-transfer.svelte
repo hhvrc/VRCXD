@@ -49,8 +49,62 @@
 	} = $props();
 
 	const NOUN = { friend: 'Friend', world: 'World', avatar: 'Avatar' } as const;
-	const PLURAL = { friend: 'Friends', world: 'Worlds', avatar: 'Avatars' } as const;
-	const ID_NAME = { friend: 'user', world: 'world', avatar: 'avatar' } as const;
+	// The original's dialog.<type>_import and dialog.<type>_export strings.
+	const TEXT = {
+		friend: {
+			importHeader: m.dialog_friend_import_header,
+			description: m.dialog_friend_import_description,
+			processList: m.dialog_friend_import_process_list,
+			progress: m.dialog_friend_import_process_progress,
+			cancel: m.dialog_friend_import_cancel,
+			remoteGroup: m.dialog_friend_import_select_group_placeholder,
+			// The original's friend dialog borrows the world one's.
+			localGroup: m.dialog_world_import_select_local_group_placeholder,
+			import: m.dialog_friend_import_import,
+			importProgress: m.dialog_friend_import_import_progress,
+			clearTable: m.dialog_friend_import_clear_table,
+			errors: m.dialog_friend_import_errors,
+			clearErrors: m.dialog_friend_import_clear_errors,
+			exportHeader: m.dialog_friend_export_header,
+			allFavorites: m.dialog_friend_export_all_favorites,
+			exportGroup: m.dialog_friend_export_select_group
+		},
+		world: {
+			importHeader: m.dialog_world_import_header,
+			description: m.dialog_world_import_description,
+			processList: m.dialog_world_import_process_list,
+			progress: m.dialog_world_import_process_progress,
+			cancel: m.dialog_world_import_cancel,
+			remoteGroup: m.dialog_world_import_select_vrchat_group_placeholder,
+			localGroup: m.dialog_world_import_select_local_group_placeholder,
+			import: m.dialog_world_import_import,
+			importProgress: m.dialog_world_import_import_progress,
+			clearTable: m.dialog_world_import_clear_table,
+			errors: m.dialog_world_import_errors,
+			clearErrors: m.dialog_world_import_clear_errors,
+			exportHeader: m.dialog_world_export_header,
+			allFavorites: m.dialog_world_export_all_favorites,
+			exportGroup: m.dialog_world_export_select_group
+		},
+		avatar: {
+			importHeader: m.dialog_avatar_import_header,
+			description: m.dialog_avatar_import_description,
+			processList: m.dialog_avatar_import_process_list,
+			progress: m.dialog_avatar_import_process_progress,
+			cancel: m.dialog_avatar_import_cancel,
+			remoteGroup: m.dialog_avatar_import_select_group_placeholder,
+			localGroup: m.dialog_avatar_import_select_group_placeholder,
+			import: m.dialog_avatar_import_import,
+			importProgress: m.dialog_avatar_import_import_progress,
+			clearTable: m.dialog_avatar_import_clear_table,
+			errors: m.dialog_avatar_import_errors,
+			clearErrors: m.dialog_avatar_import_clear_errors,
+			exportHeader: m.dialog_avatar_export_header,
+			allFavorites: m.dialog_avatar_export_all_favorites,
+			exportGroup: m.dialog_avatar_export_select_group
+		}
+	} as const;
+	const text = $derived(TEXT[type]);
 	const PATTERN = { friend: 'usr', world: 'wrld', avatar: 'avtr' } as const;
 	const ALL = '__all__';
 	const NONE = '__none__';
@@ -216,17 +270,17 @@
 
 <Dialog.Root bind:open={importOpen}>
 	<Dialog.Content class="bg-background sm:max-w-xl">
-		<Dialog.Header><Dialog.Title>{NOUN[type]} Favorites Import</Dialog.Title></Dialog.Header>
+		<Dialog.Header><Dialog.Title>{text.importHeader()}</Dialog.Title></Dialog.Header>
 		<div class="flex items-center justify-between">
-			<div class="text-xs">Enter a list of {ID_NAME[type]} IDs</div>
+			<div class="text-xs">{text.description()}</div>
 			<div class="flex items-center">
 				{#if progress}
-					<div class="flex items-center">Progress: {progress} / {progressTotal}<Spinner class="mx-2 inline-block" /></div>
+					<div class="flex items-center">{text.progress()} {progress} / {progressTotal}<Spinner class="mx-2 inline-block" /></div>
 				{/if}
 				{#if processing}
-					<Button size="sm" variant="secondary" onclick={() => (processing = false)}>{m.dialog_group_transfer_cancel()}</Button>
+					<Button size="sm" variant="secondary" onclick={() => (processing = false)}>{text.cancel()}</Button>
 				{:else}
-					<Button size="sm" disabled={!importText} onclick={processList}>{m.dialog_world_import_process_list()}</Button>
+					<Button size="sm" disabled={!importText} onclick={processList}>{text.processList()}</Button>
 				{/if}
 			</div>
 		</div>
@@ -235,7 +289,7 @@
 			<div>
 				<div class="flex items-center gap-2">
 					<Select.Root type="single" value={remoteGroup} onValueChange={(v) => { remoteGroup = v; localGroup = ''; }}>
-						<Select.Trigger size="sm">{remoteSlot ? `${remoteSlot.displayName} (${remoteSlot.count}/${remoteSlot.capacity})` : 'Select Group'}</Select.Trigger>
+						<Select.Trigger size="sm">{remoteSlot ? `${remoteSlot.displayName} (${remoteSlot.count}/${remoteSlot.capacity})` : text.remoteGroup()}</Select.Trigger>
 						<Select.Content>
 							{#each slots as slot (slot.name)}
 								<Select.Item value={slot.name} disabled={slot.count >= slot.capacity}>{slot.displayName} ({slot.count}/{slot.capacity})</Select.Item>
@@ -243,7 +297,7 @@
 						</Select.Content>
 					</Select.Root>
 					<Select.Root type="single" value={localGroup} onValueChange={(v) => { localGroup = v; remoteGroup = ''; }}>
-						<Select.Trigger size="sm">{localGroup ? `${localGroup} (${localGroups.find((g) => g.name === localGroup)?.count ?? 0})` : 'Select Group'}</Select.Trigger>
+						<Select.Trigger size="sm">{localGroup ? `${localGroup} (${localGroups.find((g) => g.name === localGroup)?.count ?? 0})` : text.localGroup()}</Select.Trigger>
 						<Select.Content>
 							{#each localGroups as group (group.name)}
 								<Select.Item value={group.name}>{group.name} ({group.count})</Select.Item>
@@ -254,17 +308,17 @@
 				{#if remoteSlot}<span class="ml-1.5 text-sm">{rows.length} / {remoteSlot.capacity - remoteSlot.count}</span>{/if}
 			</div>
 			<div>
-				<Button size="sm" variant="secondary" class="mr-2" onclick={() => (rows = [])}>{m.dialog_world_import_clear_table()}</Button>
-				<Button size="sm" disabled={rows.length === 0 || (!remoteGroup && !localGroup) || importing} onclick={runImport}>Import {PLURAL[type]}</Button>
+				<Button size="sm" variant="secondary" class="mr-2" onclick={() => (rows = [])}>{text.clearTable()}</Button>
+				<Button size="sm" disabled={rows.length === 0 || (!remoteGroup && !localGroup) || importing} onclick={runImport}>{text.import()}</Button>
 			</div>
 		</div>
 		{#if importProgress}
-			<span class="m-2 flex items-center"><Spinner class="mx-2 inline-block" />Import Progress: {importProgress}/{importProgressTotal}</span>
+			<span class="m-2 flex items-center"><Spinner class="mx-2 inline-block" />{text.importProgress()} {importProgress}/{importProgressTotal}</span>
 		{/if}
 		{#if errors}
 			<div>
-				<Button size="sm" variant="secondary" onclick={() => (errors = '')}>{m.dialog_note_export_clear_errors()}</Button>
-				<h2 class="my-1.5 font-bold">{m.dialog_note_export_errors()}</h2>
+				<Button size="sm" variant="secondary" onclick={() => (errors = '')}>{text.clearErrors()}</Button>
+				<h2 class="my-1.5 font-bold">{text.errors()}</h2>
 				<pre class="max-h-40 overflow-auto text-xs whitespace-pre-wrap">{errors}</pre>
 			</div>
 		{/if}
@@ -282,7 +336,7 @@
 					{#each rows as row (row.id)}
 						<Table.Row>
 							<Table.Cell>
-								{#if row.thumbnailImageUrl}<button type="button" class="cursor-pointer" aria-label="View image" onclick={() => imageViewer.show(row.thumbnailImageUrl)}><img src={imageSrc(row.thumbnailImageUrl)} alt="" loading="lazy" class="h-7.5 w-10 rounded object-cover" /></button>{/if}
+								{#if row.thumbnailImageUrl}<button type="button" class="cursor-pointer" aria-label={m.dialog_group_post_edit_image()} onclick={() => imageViewer.show(row.thumbnailImageUrl)}><img src={imageSrc(row.thumbnailImageUrl)} alt="" loading="lazy" class="h-7.5 w-10 rounded object-cover" /></button>{/if}
 							</Table.Cell>
 							<Table.Cell><button type="button" class="max-w-50 cursor-pointer truncate" title={row.name} onclick={() => viewRow(row)}>{row.name}</button></Table.Cell>
 							{#if type !== 'friend'}
@@ -309,7 +363,7 @@
 
 <Dialog.Root bind:open={exportOpen}>
 	<Dialog.Content class="bg-background sm:max-w-xl">
-		<Dialog.Header><Dialog.Title>{NOUN[type]} Favorites Export</Dialog.Title></Dialog.Header>
+		<Dialog.Header><Dialog.Title>{text.exportHeader()}</Dialog.Title></Dialog.Header>
 		{#if type !== 'friend'}
 			<div class="mb-2 flex flex-col gap-2">
 				{#each OPTIONS as option (option.value)}
@@ -325,14 +379,14 @@
 		{/if}
 		<div class={type === 'friend' ? 'flex flex-col gap-4' : 'flex items-center gap-2'}>
 			<Select.Root type="single" value={exportRemote} onValueChange={(v) => { exportRemote = v; exportLocal = NONE; }}>
-				<Select.Trigger size="sm">{exportRemote === ALL ? 'All Favorites' : (() => { const s = slots.find((x) => x.name === exportRemote); return s ? `${s.displayName} (${s.count}/${s.capacity})` : exportRemote; })()}</Select.Trigger>
+				<Select.Trigger size="sm">{exportRemote === ALL ? text.allFavorites() : (() => { const s = slots.find((x) => x.name === exportRemote); return s ? `${s.displayName} (${s.count}/${s.capacity})` : exportRemote; })()}</Select.Trigger>
 				<Select.Content>
-					<Select.Item value={ALL}>{m.dialog_world_export_all_favorites()}</Select.Item>
+					<Select.Item value={ALL}>{text.allFavorites()}</Select.Item>
 					{#each slots as slot (slot.name)}<Select.Item value={slot.name}>{slot.displayName} ({slot.count}/{slot.capacity})</Select.Item>{/each}
 				</Select.Content>
 			</Select.Root>
 			<Select.Root type="single" value={exportLocal} onValueChange={(v) => { exportLocal = v; exportRemote = ALL; }}>
-				<Select.Trigger size="sm">{exportLocal === NONE ? 'Select Group' : `${exportLocal} (${localGroups.find((g) => g.name === exportLocal)?.count ?? 0})`}</Select.Trigger>
+				<Select.Trigger size="sm">{exportLocal === NONE ? text.exportGroup() : `${exportLocal} (${localGroups.find((g) => g.name === exportLocal)?.count ?? 0})`}</Select.Trigger>
 				<Select.Content>
 					<Select.Item value={NONE}>{m.dialog_gallery_select_none()}</Select.Item>
 					{#each localGroups as group (group.name)}<Select.Item value={group.name}>{group.name} ({group.count})</Select.Item>{/each}

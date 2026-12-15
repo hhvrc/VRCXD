@@ -70,7 +70,7 @@ describe('page refetch filters', () => {
 		const visit = (source: string) => ev({ case: 'visit', value: { $typeName: 'vrcx.live.InstanceVisitChanged', userId: 'usr_bob', displayName: '', instanceLocation: 'wrld_a:1', worldId: '', joined: true, source, accountId: '' } });
 		expect(gameLogEventMatters(visit('game_log'), 'usr_me')).toBe(true);
 		expect(gameLogEventMatters(visit('pipeline'), 'usr_me')).toBe(false);
-		const batch = (accountId: string) => ev({ case: 'gameLog', value: { $typeName: 'vrcx.live.GameLogStored', accountId, instanceLocation: '', kinds: [] } });
+		const batch = (accountId: string) => ev({ case: 'gameLog', value: { $typeName: 'vrcx.live.GameLogStored', accountId, instanceLocation: '', kinds: [], notifyingExternalIds: [] } });
 		expect(gameLogEventMatters(batch('usr_me'), 'usr_me')).toBe(true);
 		expect(gameLogEventMatters(batch('usr_other'), 'usr_me')).toBe(false);
 	});

@@ -51,28 +51,40 @@ describe('upstream #1339 #1342 the days of the group calendar', () => {
 
 // The days sat under the wrong weekdays on a PC whose week starts on Monday.
 describe('upstream #1349 the days of the group calendar under their weekday', () => {
-	test.each(['en-GB', 'en-US'])('each column holds its heading’s weekday, whatever starts the week (%s)', (lang) => {
-		vi.stubEnv('LANG', lang);
-		// June 2025 starts on a Sunday and ends on a Monday.
-		vi.setSystemTime(new Date(2025, 5, 15, 12));
-		const body = draw();
-		const headings = [...body.matchAll(/<div class="text-sm text-muted-foreground">(\w\w)<\/div>/g)].map(([, day]) => day);
-		expect(headings).toEqual(['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']);
-		const grid = days(body);
-		for (let i = 0; i < grid.length; i++) if (!grid[i].greyed) expect(new Date(2025, 5, grid[i].day).getDay(), `June ${grid[i].day}`).toBe(i % 7);
-		expect(grid.filter((d) => !d.greyed)).toHaveLength(30);
+	test.each([
+		[1, ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']],
+		[0, ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']],
+		[6, ['Sa', 'Su', 'Mo', 'Tu', 'We', 'Th', 'Fr']]
+	] as const)('each column holds its heading’s weekday, with Week Starts On %s', (weekStartsOn, expected) => {
+		const before = appearance.weekStartsOn.value;
+		appearance.weekStartsOn.value = weekStartsOn;
+		try {
+			// June 2025 starts on a Sunday and ends on a Monday.
+			vi.setSystemTime(new Date(2025, 5, 15, 12));
+			const body = draw();
+			const headings = [...body.matchAll(/<div class="text-sm text-muted-foreground">(\w\w)<\/div>/g)].map(([, day]) => day);
+			expect(headings).toEqual(expected);
+			const grid = days(body);
+			for (let i = 0; i < grid.length; i++) if (!grid[i].greyed) expect(new Date(2025, 5, grid[i].day).getDay(), `June ${grid[i].day}`).toBe((weekStartsOn + i) % 7);
+			expect(grid.filter((d) => !d.greyed)).toHaveLength(30);
+		} finally {
+			appearance.weekStartsOn.value = before;
+		}
 	});
 });
 
 // The Tools page and the group calendar were English in every language.
 describe('upstream #1375 the group calendar in another language', () => {
-	test.skip('Bug: the view switch and the empty list are English in every language, see components/tools/calendar-dialog.svelte', () => {
+	test('the view switch and the empty list are in that language', () => {
 		const language = appearance.appLanguage.value;
 		appearance.appLanguage.value = 'ja';
 		try {
 			const body = draw();
 			expect(body).toContain(m.dialog_group_calendar_header());
+			expect(body).toContain(m.dialog_group_calendar_list_view());
 			expect(body).not.toContain('List View');
+			expect(body).toContain('月');
+			expect(body).not.toMatch(/>(Su|Mo|Tu)</);
 		} finally {
 			appearance.appLanguage.value = language;
 		}

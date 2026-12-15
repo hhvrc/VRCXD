@@ -105,9 +105,7 @@ test('upstream #1661 the instance that was opened comes first, listed by VRChat 
 
 // A description with a long line that has nowhere to break widened the world's pop-up until its
 // menu was out of reach.
-// Bug: the description's span is a flex item, so wrap-break-word does not lower its minimum width:
-// the line runs out of the pop-up and is cut off (components/details/world-details.svelte).
-test.skip("upstream #1791 a long unbroken world description wraps inside the world's pop-up", async ({ page }) => {
+test("upstream #1791 a long unbroken world description wraps inside the world's pop-up", async ({ page }) => {
 	const long = `${'＝'.repeat(200)}https˸⁄⁄${'a'.repeat(400)}`;
 	await worldSays(page, { description: long });
 	await page.goto('/friend-list');

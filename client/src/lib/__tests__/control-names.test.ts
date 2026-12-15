@@ -46,7 +46,7 @@ describe('upstream #1785 #1815 icon-only controls have a name', () => {
 		expect(toggles.filter((toggle) => !named(toggle.opening))).toEqual([]);
 	});
 
-	test.skip('Bug: plain buttons holding only an icon or a picture have no name (feed row expander, notification sender, boop emojis and others)', () => {
+	test('every plain button holding only an icon or a picture is named', () => {
 		const unnamed = files.flatMap((file) =>
 			openings(file.source, 'button')
 				.filter(({ opening, end }) => {

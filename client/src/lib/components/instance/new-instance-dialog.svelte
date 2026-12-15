@@ -24,7 +24,14 @@
 
 	// The original's NewInstanceDialog and useNewInstanceBuilder.
 	const ACCESS = [['public', 'Public'], ['group', 'Group'], ['friends+', 'Friends+'], ['friends', 'Friends'], ['invite+', 'Invite+'], ['invite', 'Invite']];
-	const PERFORMANCE = ['None', 'Poor', 'Medium', 'Good'];
+	// Stored and sent under these values; shown in the original's words for them.
+	const PERFORMANCE = [
+		['None', m.dialog_avatar_tags_performanceRating_None],
+		['Poor', m.dialog_avatar_tags_performanceRating_Poor],
+		['Medium', m.dialog_avatar_tags_performanceRating_Medium],
+		['Good', m.dialog_avatar_tags_performanceRating_Good]
+	] as const;
+	const performanceLabel = (level: string) => PERFORMANCE.find(([value]) => value === level)?.[1]() ?? level;
 	const LABEL = 'text-sm leading-snug font-medium';
 
 	type OptionGroup = { id: string; name: string; iconUrl?: string | null; privacy?: string | null; permissions: string[]; canCreateInstance: boolean };
@@ -288,9 +295,9 @@
 					<div class={FORM_FIELD}>
 						<span class={LABEL}>{m.dialog_new_instance_minimum_avatar_performance()}</span>
 						<Select.Root type="single" value={saved.minimumAvatarPerformance || 'None'} onValueChange={(v) => { saved.minimumAvatarPerformance = v; changed(); }}>
-							<Select.Trigger size="sm" class="w-full"><span>{saved.minimumAvatarPerformance || 'None'}</span></Select.Trigger>
+							<Select.Trigger size="sm" class="w-full"><span>{performanceLabel(saved.minimumAvatarPerformance || 'None')}</span></Select.Trigger>
 							<Select.Content>
-								{#each PERFORMANCE as level (level)}<Select.Item value={level}>{level}</Select.Item>{/each}
+								{#each PERFORMANCE as [value, label] (value)}<Select.Item {value}>{label()}</Select.Item>{/each}
 							</Select.Content>
 						</Select.Root>
 					</div>

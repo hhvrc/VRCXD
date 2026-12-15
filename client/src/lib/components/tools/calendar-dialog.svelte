@@ -12,6 +12,9 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
 	import { formatDateFilter, localDayKey, padZero, replaceBioSymbols } from '#lib/helpers/format.js';
+	import { monthGrid } from '#lib/helpers/month-grid.js';
+	import { weekdayLabels } from '#lib/activity/social.js';
+	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import type { CalendarEvent, CalendarGroup, CalendarResponse } from '#lib/nav/tools.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import CalendarEventCard from './calendar-event-card.svelte';
@@ -137,12 +140,11 @@
 		return eventsByGroup.filter((group) => group.groupName.toLowerCase().includes(query) || group.events.some((e) => e.title?.toLowerCase().includes(query) || e.description?.toLowerCase().includes(query)));
 	});
 
-	const monthDays = $derived.by(() => {
-		const first = new Date(selectedDay.getFullYear(), selectedDay.getMonth(), 1);
-		const start = new Date(first);
-		start.setDate(1 - first.getDay());
-		return Array.from({ length: 42 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
-	});
+	const monthDays = $derived(monthGrid(selectedDay, appearance.weekStartsOn.value));
+	// Month and weekday names follow the app's language, not the browser's. English keeps its two letters.
+	const language = $derived(appearance.appLanguage.value);
+	const weekdays = $derived(weekdayLabels(appearance.weekStartsOn.value, language).map((day) => (language === 'en' ? day.slice(0, 2) : day)));
+	const monthTitle = $derived(selectedDay.toLocaleDateString(language, { month: 'long', year: 'numeric' }));
 
 	const shiftMonth = (by: number) => selectDay(new Date(selectedDay.getFullYear(), selectedDay.getMonth() + by, 1));
 
@@ -156,7 +158,7 @@
 		}
 	}
 
-	const weekday = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: '2-digit', day: '2-digit', weekday: 'short' });
+	const weekday = (iso: string) => new Date(iso).toLocaleDateString(language, { month: '2-digit', day: '2-digit', weekday: 'short' });
 </script>
 
 <Dialog.Root bind:open>
@@ -166,7 +168,7 @@
 			<div class="flex items-center gap-2 text-sm">
 				<span>{m.dialog_group_calendar_featured_events()}</span>
 				<Switch checked={showFeatured} onCheckedChange={toggleFeatured} class="mr-2" />
-				<Button size="sm" variant="outline" onclick={() => (viewMode = viewMode === 'timeline' ? 'grid' : 'timeline')}>{viewMode === 'timeline' ? 'List View' : 'Calendar View'}</Button>
+				<Button size="sm" variant="outline" onclick={() => (viewMode = viewMode === 'timeline' ? 'grid' : 'timeline')}>{viewMode === 'timeline' ? m.dialog_group_calendar_list_view() : m.dialog_group_calendar_calendar_view()}</Button>
 			</div>
 		</Dialog.Header>
 		{#if message}<p class="text-xs text-muted-foreground">{message}</p>{/if}
@@ -192,11 +194,11 @@
 				<div class="w-96 flex-none {isLoading ? 'opacity-60' : ''}">
 					<div class="mb-3 flex items-center justify-between">
 						<Button size="icon-sm" variant="outline" aria-label="Previous month" onclick={() => shiftMonth(-1)}><ChevronLeft class="size-4" /></Button>
-						<div class="text-base">{selectedDay.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</div>
+						<div class="text-base">{monthTitle}</div>
 						<Button size="icon-sm" variant="outline" aria-label="Next month" onclick={() => shiftMonth(1)}><ChevronRight class="size-4" /></Button>
 					</div>
 					<div class="grid grid-cols-7 gap-1 text-center">
-						{#each ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] as day (day)}
+						{#each weekdays as day, i (i)}
 							<div class="text-sm text-muted-foreground">{day}</div>
 						{/each}
 						{#each monthDays as day (day.getTime())}
@@ -220,7 +222,7 @@
 			<div class="flex min-h-0 flex-1 flex-col gap-3">
 				<div class="flex items-center gap-2">
 					<Button size="icon-sm" variant="outline" aria-label="Previous month" onclick={() => shiftMonth(-1)}><ChevronLeft class="size-4" /></Button>
-					<span class="text-sm">{selectedDay.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
+					<span class="text-sm">{monthTitle}</span>
 					<Button size="icon-sm" variant="outline" aria-label="Next month" onclick={() => shiftMonth(1)}><ChevronRight class="size-4" /></Button>
 					<Input bind:value={search} placeholder={m.dialog_group_calendar_search_placeholder()} class="ml-auto h-8 w-64" />
 				</div>
@@ -242,7 +244,7 @@
 							</div>
 						{/each}
 					{:else}
-						<p class="py-10 text-center text-sm text-muted-foreground">{search ? 'No matching events found' : 'No events this month'}</p>
+						<p class="py-10 text-center text-sm text-muted-foreground">{search ? m.dialog_group_calendar_search_no_matching() : m.dialog_group_calendar_search_no_this_month()}</p>
 					{/if}
 				</div>
 			</div>

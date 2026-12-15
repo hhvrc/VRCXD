@@ -310,8 +310,7 @@ describe('upstream #1419 a group’s instances keep their order', () => {
 		return [...body.matchAll(/Room (?:One|Two)/g)].map(([name]) => name).filter((name, i, all) => all.indexOf(name) === i);
 	};
 
-	// Bug: the dialog draws VRChat's order as it comes; the original sorts by friends, players and id (components/group/group-info-tab.svelte).
-	test.skip('the same instances listed in another order are drawn in the same order', () => {
+	test('the same instances listed in another order are drawn in the same order', () => {
 		const [one, two] = [room('one', 'Room One'), room('two', 'Room Two')];
 		expect(order([one, two])).toHaveLength(2);
 		expect(order([two, one])).toEqual(order([one, two]));

@@ -97,7 +97,7 @@
 				{#if image.url}
 					{@const url = image.url}
 					<div class="mt-2.5 box-border inline-block cursor-default">
-						<button type="button" class="mr-5 h-[200px] w-[200px] cursor-pointer overflow-hidden rounded-[20px]" onclick={() => select(url, image.id)}>
+						<button type="button" class="mr-5 h-[200px] w-[200px] cursor-pointer overflow-hidden rounded-[20px]" aria-label={m.dialog_gallery_select_header()} onclick={() => select(url, image.id)}>
 							<img src={imageSrc(url)} alt="" class="h-full w-full rounded-[15px] object-cover" loading="lazy" />
 						</button>
 					</div>

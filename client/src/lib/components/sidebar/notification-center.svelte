@@ -198,7 +198,7 @@
 		<HoverCard.Trigger>
 			{#snippet child({ props })}
 				<div {...props} class="mb-1.5 flex items-center gap-2.5 rounded-md bg-muted/50 px-3 py-2">
-					<button type="button" class="size-8 shrink-0 cursor-pointer" onclick={() => openSender(n)}>{@render avatar(n, 'size-8')}</button>
+					<button type="button" class="size-8 shrink-0 cursor-pointer" aria-label={senderName(n) || notificationLabel(n.type)} onclick={() => openSender(n)}>{@render avatar(n, 'size-8')}</button>
 					<div class="min-w-0 flex-1">
 						<div class="flex w-full min-w-0 items-center gap-2 text-sm font-medium">
 							<button type="button" class="cursor-pointer truncate" onclick={() => openSender(n)}>{senderName(n)}</button>

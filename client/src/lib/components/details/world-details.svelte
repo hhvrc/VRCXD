@@ -530,7 +530,7 @@
 					{#if world.description && world.name !== world.description}
 						<div class={CARD}>
 							<div class="flex justify-between border-b border-border pb-2"><div class={SECTION}>{m.dialog_world_info_description()}</div></div>
-							<div class="flex items-start"><span class="flex-1 py-2 wrap-break-word whitespace-pre-wrap">{world.description}</span></div>
+							<div class="flex items-start"><span class="min-w-0 flex-1 py-2 wrap-anywhere whitespace-pre-wrap">{world.description}</span></div>
 						</div>
 					{/if}
 					<MemoCard path={`/1/worlds/${encodeURIComponent(worldId)}/memo`} />

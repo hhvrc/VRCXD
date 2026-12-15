@@ -162,9 +162,7 @@ test('upstream #1538 removing a friend says plainly that they were unfriended', 
 
 // An account that had switched mutual friends off still had them asked for on every profile, and
 // got VRChat's 403 as an error each time. The original hides the Mutual Friends tab then.
-// Bug: the pop-up still shows the tab, and opening it asks for the mutual friends
-// (components/details/user-details.svelte checks the opt-out for the counts only).
-test.skip("upstream #1481 an account that opted out of mutual friends does not ask for a user's", async ({ page }) => {
+test("upstream #1481 an account that opted out of mutual friends does not ask for a user's", async ({ page }) => {
 	await patched(page, me, (body) => (body.hasSharedConnectionsOptOut = true));
 	const asked: string[] = [];
 	page.on('request', (request) => {

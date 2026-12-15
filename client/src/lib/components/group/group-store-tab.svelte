@@ -46,7 +46,7 @@
 	</div>
 	<StoreListings {listings} {loading} imageOf={listingImageUrl} price={commaNumber}>
 		{#snippet image(src)}
-			<button type="button" class="size-full" onclick={() => imageViewer.show(src)}>
+			<button type="button" class="size-full" aria-label={m.dialog_group_post_edit_image()} onclick={() => imageViewer.show(src)}>
 				<img class="size-full cursor-pointer rounded-lg object-cover" src={imageSrc(src)} alt="" loading="lazy" />
 			</button>
 		{/snippet}
