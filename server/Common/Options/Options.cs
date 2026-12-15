@@ -9,6 +9,19 @@ public sealed class DatabaseOptions
     public bool Debug { get; init; }
 }
 
+/// <summary>
+/// VRCX:SingleInstance - the guard that keeps a second server process off the same database (see
+/// SingleInstanceGuard). The server is one process by design; it is only off for the test harness.
+/// </summary>
+public sealed class SingleInstanceOptions
+{
+    public bool Enabled { get; init; } = true;
+    /// <summary>How long a start waits for the previous process to let go, as a rolling update overlaps one.</summary>
+    public TimeSpan Wait { get; init; } = TimeSpan.FromSeconds(30);
+    /// <summary>How often the held connection is checked; a dead one stops the host.</summary>
+    public TimeSpan Check { get; init; } = TimeSpan.FromSeconds(10);
+}
+
 /// <summary>VRCX:Redis - current presence and other short-lived state. Everything durable stays in Postgres.</summary>
 public sealed class RedisOptions
 {

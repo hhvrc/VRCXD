@@ -18,6 +18,15 @@ Everything server-side is **one process** (`API`): the HTTP API, the pipeline we
 listener per account, and the Hangfire recurring jobs that pull from VRChat. There is no
 separate cron/worker host.
 
+One process is by design, not a limit to lift later: two would each open the pipeline sockets
+and pace VRChat requests on their own, doubling what VRChat sees. A single-instance guard enforces
+it. At start, before the migrations and before any VRChat call, the process takes a Postgres
+advisory lock on a connection of its own, held until it stops (advisory locks are per database,
+so it is one lock per database). If another process holds it, the start logs an error, waits up to
+30 seconds (a rolling update overlaps old and new for a moment), then fails and exits non-zero. If
+the held connection dies later, the host stops and exits non-zero, so a supervisor restarts it.
+Do not run two replicas, and do not set `scale: 2`.
+
 ```
 server/
   Vrchat/               typed VRChat REST + pipeline-websocket client (no persistence)
@@ -45,6 +54,7 @@ The `VRCX:*` configuration schema, as environment variables:
 |---------------------------|----------|-----------------|--------------------------------------------------------------|
 | `VRCX__DB__CONN`          | x        |                 | Npgsql connection string                                     |
 | `VRCX__DB__SKIPMIGRATION` |          | `false`         | Integration tests migrate up front and set this              |
+| `VRCX__SINGLEINSTANCE__ENABLED` |   | `true`          | The single-instance guard (above). The test harness turns it off, as each test has its database; `WAIT` (`00:00:30`) and `CHECK` (`00:00:10`) are how long a start waits and how often the held connection is checked |
 | `VRCX__REDIS__CONN`       | x        |                 | Current presence, live game client state, pending presence changes, Hangfire jobs |
 | `VRCX__IMAGES__DIR`       |          | `image-cache`   | Where VRChat's images are kept on disk. Safe to delete: they are fetched again |
 | `VRCX__KEYS__DIR`         |          | `keys`          | Keys that encrypt the stored VRChat session cookies. Keep out of database backups; losing them means logging in again |

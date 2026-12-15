@@ -57,8 +57,22 @@ is where its code lives.
   publish nothing, so pages go stale.
 - The topic's snapshot builder is the code that serves the REST GET and the MCP read. Do not
   write a second query for one of them.
-- `API.IntegrationTests/Tests/ArchitectureTests.cs` is the ratchet: it fails when a controller or
-  MCP tool takes one of those three. Its allow-list of older violations is empty and stays empty.
+- Three kinds of code, and the line between them: **Feature** (`Common/Features/X`) is what a
+  controller, MCP tool or topic asks for: queries, actions, the writer, the topic. **Ingest**
+  (`Common/Services/{Ingestion,Live,Sync}`) is what the outside world pushes in (pipeline, game
+  log, sync, Photon, IPC); no controller calls it, and it writes through feature writers and
+  `VrchatStore`. **Infrastructure** (`Sessions`, the rate limiter, caches, the bus) has no domain
+  rules. `GameLogIngestor`, `AccountSyncService`, `PipelineIngestor` and Photon are ingest and
+  need not move.
+- `API.IntegrationTests/Tests/ArchitectureTests.cs` is the ratchet, with two rules. First, a
+  controller or MCP tool may not take `VrcxContext`, `VrchatApiClient` or `IAccountSessionManager`;
+  its allow-list is empty and stays empty. Second, it may not take any type from
+  `VRCX.Common.Services.*` (ingest and infrastructure) or an `IDbContextFactory<>`: it takes
+  `Features/*` classes, and a service it needs is wrapped in a small feature method
+  (`UserPresenceQueries` over `IPresenceCache` is the example). The second rule's list,
+  `NotYetAllowed`, holds today's violations. It only shrinks: the test fails when an entry stops
+  violating, and a new line is never the fix. `InfrastructureAllowed` names the `Services` types
+  that are plain infrastructure and exempt; it is empty.
 - Friends is the moved feature to copy: `Common/Features/Friends/` (`FriendQueries`,
   `FriendActions` for what goes to VRChat, `FriendWriter`, `FriendsTopic`) and
   `API/Controller/Friends/FriendsController.cs`. GameLog, Memos, Feed, Notifications,

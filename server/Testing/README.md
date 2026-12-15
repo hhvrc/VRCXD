@@ -5,7 +5,7 @@ and Redis) against a fake VRChat. Every test gets its own world:
 
 | Piece | What it is |
 | --- | --- |
-| `SharedContainers` | One `postgres:18` and one `redis:8-alpine` container per test run (Testcontainers, so Docker must be running). Each scenario gets a fresh database cloned from a migrated template (`CREATE DATABASE ... TEMPLATE vrcx_template`, a few ms) and its own Redis logical database. |
+| `SharedContainers` | One `postgres:18` and one `redis:8-alpine` container per test run (Testcontainers, so Docker must be running). Each scenario gets a fresh database cloned from a migrated template (`CREATE DATABASE ... TEMPLATE vrcx_template`, a few ms; four identical copies of the template, so four clones can run at once, as Postgres refuses two copies of one template at the same moment) and its own Redis logical database. |
 | `VrcxScenario` | The entry point. Starts the API host (`WebApplicationFactory<Program>`, in memory or on a real Kestrel port) wired to all the fakes below. Background hosted services are off; their work runs on demand through `app.Jobs`. |
 | `FakeVrchatApi` (`app.Vrchat`) | A stateful VRChat: users, friends, worlds, avatars, groups, instances, notifications, favorites, moderations, notes. Modelled GETs answer from that state; writes that the server's flows rely on (favorites, moderations, notification hide/accept, profile edits) change it; other writes answer `200 {}`. Unknown GETs are 404 with VRChat's error envelope. Records every request. A URI outside `/api/1/` throws, so nothing leaves the machine. |
 | `FakeImageFetcher` (`app.Vrchat.Images`) | The image cache's downloader. Every image is a 1x1 PNG. |

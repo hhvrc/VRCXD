@@ -32,6 +32,18 @@ public sealed record ScenarioOptions
 
     /// <summary>Give the server a database with no schema, as on its first start, instead of a migrated one.</summary>
     public bool EmptyDatabase { get; init; }
+
+    /// <summary>
+    /// Run the single-instance guard (off by default: each scenario has a database of its own).
+    /// For tests of the guard, with <see cref="VrcxScenario.StartAnotherServerAsync"/>.
+    /// </summary>
+    public bool SingleInstanceGuard { get; init; }
+
+    /// <summary>How long a server that finds the database held waits before it gives up. Short, so a test of the refusal is quick.</summary>
+    public TimeSpan SingleInstanceWait { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How often the guard's connection is checked.</summary>
+    public TimeSpan SingleInstanceCheck { get; init; } = TimeSpan.FromMilliseconds(200);
 }
 
 /// <summary>
@@ -104,7 +116,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     private async Task StartHostAsync()
     {
         _host = await ScenarioHost.StartAsync(new ScenarioHostSettings(
-            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks, _options.EmptyDatabase));
+            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks, _options.EmptyDatabase, _options.SingleInstanceGuard, _options.SingleInstanceWait, _options.SingleInstanceCheck));
         _pipelineService = null;
         _api = null;
         // The notification router hears events from the moment it exists; its loop is a hosted
@@ -318,6 +330,16 @@ public sealed class VrcxScenario : IAsyncDisposable
         await Host.DisposeAsync();
         await StartHostAsync();
     }
+
+    /// <summary>
+    /// Starts a second server on this scenario's database, Redis and fake VRChat while the first is
+    /// still running, as a second container would. With <see cref="ScenarioOptions.SingleInstanceGuard"/>
+    /// the start fails once the wait is over. Dispose the result to stop it.
+    /// </summary>
+    public async Task<IAsyncDisposable> StartAnotherServerAsync() =>
+        await ScenarioHost.StartAsync(new ScenarioHostSettings(
+            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, null, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks,
+            Migrate: false, _options.SingleInstanceGuard, _options.SingleInstanceWait, _options.SingleInstanceCheck));
 
     private async Task CloseSocketsAsync()
     {

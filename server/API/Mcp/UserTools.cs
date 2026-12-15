@@ -45,7 +45,7 @@ public sealed record McpUserHistory(
     McpResolvedUser? ResolvedUser = null, McpDisambiguation? NeedsDisambiguation = null);
 
 [McpServerToolType]
-public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resolver, IPresenceCache presence, FriendQueries friends, UserQueries users, LocationQueries locations)
+public sealed class UserTools(McpAccountResolver accounts, McpUserResolver resolver, UserPresenceQueries presence, FriendQueries friends, UserQueries users, LocationQueries locations)
 {
     private static readonly string[] HistoryKinds = ["displayName", "trust", "status", "bio", "avatar", "presence", "visit"];
 

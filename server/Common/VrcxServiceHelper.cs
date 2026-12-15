@@ -334,7 +334,9 @@ public static class VrcxServiceHelper
         services.AddScoped<VRCX.Common.Features.GameLog.GameLogQueries>();
         services.AddScoped<VRCX.Common.Features.GameLog.GameLogActions>();
         services.AddScoped<VRCX.Common.Features.GameLog.PreviousInstanceQueries>();
+        services.AddSingleton<VRCX.Common.Services.SingleInstanceGuard>();
         services.AddScoped<VRCX.Common.Features.Users.UserQueries>();
+        services.AddScoped<VRCX.Common.Features.Users.UserPresenceQueries>();
         services.AddScoped<VRCX.Common.Features.Content.ContentQueries>();
         services.AddScoped<VRCX.Common.Features.Groups.GroupQueries>();
         services.AddScoped<VRCX.Common.Features.Search.SearchStore>();

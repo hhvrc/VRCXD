@@ -29,6 +29,7 @@ builder.RegisterMetricsOptions();
 builder.RegisterProfilingOptions();
 builder.RegisterWebhookOptions();
 var mcpOptions = builder.RegisterMcpOptions();
+builder.RegisterSingleInstanceOptions();
 
 builder.Services
     .AddVrcxDB(databaseOptions)
@@ -56,6 +57,12 @@ builder.Services.AddHostedService<NotificationRouterService>();
 if (mcpOptions.Enabled) builder.Services.AddVrcxMcp();
 
 var app = builder.Build();
+
+// Before anything touches the database or VRChat (the migrations, the resumed sessions): a second
+// process on this database stops here. The guard lives in the container, which releases it when
+// the host stops.
+var guard = app.Services.GetRequiredService<SingleInstanceGuard>();
+await guard.AcquireAsync(CancellationToken.None);
 
 // Optional path prefix the API is served under (e.g. "/api" when reverse-proxied on a shared host).
 var apiPathBase = builder.Configuration.GetValue<string>("VRCX:Api:PathBase");
@@ -105,6 +112,9 @@ foreach (var cronJob in CronJobCollector.GetAllCronJobs())
 }
 
 await app.RunAsync();
+
+// Non-zero when the host stopped because the single-instance lock was lost, so a supervisor restarts it.
+return guard.Lost ? 1 : 0;
 
 // Expose Program class for integration tests
 public partial class Program;

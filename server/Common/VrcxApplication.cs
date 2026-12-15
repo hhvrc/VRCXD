@@ -5,20 +5,28 @@ namespace VRCX.Common;
 public static class VrcxApplication
 {
     /// <summary>
+    /// Set by the integration test harness around building a host: the host's whole configuration
+    /// (VRCX:DB:Conn ...). It is an AsyncLocal, not process-wide environment variables, so hosts
+    /// build side by side without a lock and each reads its own. Null in production.
+    /// </summary>
+    public static readonly AsyncLocal<IReadOnlyDictionary<string, string?>?> TestConfiguration = new();
+
+    /// <summary>
     /// The builder every host (API, Cron) starts from: slim Kestrel, the layered appsettings
     /// files (base, Container, Environment, Custom), environment variables (VRCX__DB__CONN ...),
-    /// user secrets and Serilog from configuration. Under integration tests only the
-    /// environment is read, so the test factory fully controls the configuration.
+    /// user secrets and Serilog from configuration. Under integration tests (<see cref="TestConfiguration"/>
+    /// is set) only the environment and that dictionary are read, so the harness fully controls the configuration.
     /// </summary>
     public static WebApplicationBuilder CreateDefaultBuilder<TProgram>(string[] args) where TProgram : class
     {
         var builder = WebApplication.CreateSlimBuilder(args);
 
         builder.Configuration.Sources.Clear();
-        if (Environment.GetEnvironmentVariable("ASPNETCORE_UNDER_INTEGRATION_TEST") == "1")
+        if (TestConfiguration.Value is { } test)
         {
             builder.Configuration
-                .AddEnvironmentVariables();
+                .AddEnvironmentVariables()
+                .AddInMemoryCollection(test);
         }
         else
         {

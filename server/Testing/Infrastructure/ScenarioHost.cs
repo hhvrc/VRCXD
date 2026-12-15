@@ -28,7 +28,10 @@ internal sealed record ScenarioHostSettings(
     bool EnableMcp,
     SqlCommandCounter Sql,
     FakeWebhookReceiver Webhooks,
-    bool Migrate);
+    bool Migrate,
+    bool SingleInstanceGuard,
+    TimeSpan SingleInstanceWait,
+    TimeSpan SingleInstanceCheck);
 
 /// <summary>
 /// The real API (its Program) on a TestServer, or on Kestrel for the browser tests. VRChat is the
@@ -38,9 +41,10 @@ internal sealed record ScenarioHostSettings(
 /// </summary>
 internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicationFactory<Program>
 {
-    // The API reads its configuration from environment variables under integration tests (see
-    // VrcxApplication), and those are process-wide: hosts are built one at a time.
-    private static readonly SemaphoreSlim BuildLock = new(1, 1);
+    // Not for correctness (each host reads its own configuration): building a host costs seconds of
+    // CPU, and a burst of dozens at the start of a run starves the tests already running into their
+    // own timeouts (Redis' five seconds, a sync's thirty).
+    private static readonly SemaphoreSlim Builds = new(Math.Max(2, Environment.ProcessorCount / 4));
 
     private static string? FindApiDirectory()
     {
@@ -55,20 +59,24 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
     public static async Task<ScenarioHost> StartAsync(ScenarioHostSettings settings)
     {
         var host = new ScenarioHost(settings);
-        await BuildLock.WaitAsync();
+        await Builds.WaitAsync();
         try
         {
-            Environment.SetEnvironmentVariable("ASPNETCORE_UNDER_INTEGRATION_TEST", "1");
-            Environment.SetEnvironmentVariable("VRCX__DB__CONN", settings.DatabaseConnection);
-            Environment.SetEnvironmentVariable("VRCX__DB__SKIPMIGRATION", settings.Migrate ? "false" : "true");
-            Environment.SetEnvironmentVariable("VRCX__DB__DEBUG", "false");
-            Environment.SetEnvironmentVariable("VRCX__REDIS__CONN", settings.RedisConnection);
-            Environment.SetEnvironmentVariable("VRCX__AUTH__TOKEN", settings.ApiToken);
-            Environment.SetEnvironmentVariable("VRCX__IMAGES__DIR", settings.ImageDirectory);
-            Environment.SetEnvironmentVariable("VRCX__KEYS__DIR", Path.Combine(settings.ImageDirectory, "keys"));
-            Environment.SetEnvironmentVariable("VRCX__LEGACYIMPORT__DIR", Path.Combine(settings.ImageDirectory, "legacy-import"));
-            // Set or cleared every time: the variable is process-wide and the previous host may have set it.
-            Environment.SetEnvironmentVariable("VRCX__MCP__ENABLED", settings.EnableMcp ? "true" : null);
+            VRCX.Common.VrcxApplication.TestConfiguration.Value = new Dictionary<string, string?>
+            {
+                ["VRCX:DB:Conn"] = settings.DatabaseConnection,
+                ["VRCX:DB:SkipMigration"] = settings.Migrate ? "false" : "true",
+                ["VRCX:DB:Debug"] = "false",
+                ["VRCX:Redis:Conn"] = settings.RedisConnection,
+                ["VRCX:Auth:Token"] = settings.ApiToken,
+                ["VRCX:Images:Dir"] = settings.ImageDirectory,
+                ["VRCX:Keys:Dir"] = Path.Combine(settings.ImageDirectory, "keys"),
+                ["VRCX:LegacyImport:Dir"] = Path.Combine(settings.ImageDirectory, "legacy-import"),
+                ["VRCX:SingleInstance:Enabled"] = settings.SingleInstanceGuard ? "true" : "false",
+                ["VRCX:SingleInstance:Wait"] = settings.SingleInstanceWait.ToString("c"),
+                ["VRCX:SingleInstance:Check"] = settings.SingleInstanceCheck.ToString("c"),
+                ["VRCX:Mcp:Enabled"] = settings.EnableMcp ? "true" : "false",
+            };
             // A test project gets its content root from the attribute Mvc.Testing generates into
             // it; a plain app using the harness (Testing.E2EHost) has none, so point it at API/.
             const string contentRootVariable = "ASPNETCORE_TEST_CONTENTROOT_VRCX_API";
@@ -91,7 +99,8 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
         }
         finally
         {
-            BuildLock.Release();
+            Builds.Release();
+            VRCX.Common.VrcxApplication.TestConfiguration.Value = null;
         }
         return host;
     }

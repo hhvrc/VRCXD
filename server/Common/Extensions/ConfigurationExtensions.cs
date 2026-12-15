@@ -19,6 +19,8 @@ public static class ConfigurationExtensions
         return builder.Add(options);
     }
 
+    public static SingleInstanceOptions RegisterSingleInstanceOptions(this WebApplicationBuilder builder) => builder.Add(builder.Read<SingleInstanceOptions>("SingleInstance"));
+
     public static RedisOptions RegisterRedisOptions(this WebApplicationBuilder builder)
     {
         var options = builder.Configuration.GetRequiredSection("VRCX:Redis").Get<RedisOptions>();

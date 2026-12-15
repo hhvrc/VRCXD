@@ -22,7 +22,7 @@ namespace VRCX.API.Controller.Users;
 [ApiVersion("1")]
 [Route("/{version:apiVersion}/users")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class UsersController(UserQueries users, UserSearch search, ContentRefresh fetch, IPresenceCache presence) : VrcxControllerBase
+public sealed class UsersController(UserQueries users, UserSearch search, ContentRefresh fetch, UserPresenceQueries presence) : VrcxControllerBase
 {
     /// <summary>
     /// A user as last seen. With refresh=true, GET users/{id} is fetched from VRChat first (through the given account's session, or any live one),
