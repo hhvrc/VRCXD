@@ -1,7 +1,6 @@
 <script lang="ts">
 	import LoadFallback from '#lib/components/details/load-fallback.svelte';
 	import { openItem } from '#lib/helpers/open-item.svelte.js';
-	import { toastError } from '#lib/helpers/feedback.js';
 	import { SMALL_DIALOG } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
@@ -14,16 +13,13 @@
 	import NameplateEffect from '#lib/components/cosmetics/nameplate-effect.svelte';
 	import ProfileEffect from '#lib/components/cosmetics/profile-effect.svelte';
 	import { onItemChanged } from '#lib/api/live.svelte.js';
-	import { noteInstance } from '#lib/instances/instance-launch.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { showsMutualFriends } from '#lib/people/mutual-friends.js';
-	import { forgetPlayerModerations, playerModerations } from '#lib/people/player-moderations.js';
 	import { recentActions } from '#lib/api/recent-actions.svelte.js';
 	import Clock from '@lucide/svelte/icons/clock';
 	import PreviousInstancesDialog from '#lib/components/instance/previous-instances-dialog.svelte';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
 	import ActionDialogs from '#lib/components/dialogs/action-dialogs.svelte';
-	import { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
 	import AvatarInfo from '#lib/components/details/avatar-info.svelte';
 	import Info from '@lucide/svelte/icons/info';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
@@ -56,6 +52,7 @@
 	import UserFavoriteWorldsTab from '#lib/components/details/user/user-favorite-worlds-tab.svelte';
 	import UserHistoryTab from '#lib/components/details/user/user-history-tab.svelte';
 	import UserJsonTab from '#lib/components/details/user/user-json-tab.svelte';
+	import { UserDetails } from '#lib/people/user-details.svelte.js';
 	import { UserTabs } from '#lib/components/details/user/user-tabs.svelte.js';
 	import ModerateGroupDialog from '#lib/components/dialogs/moderate-group-dialog.svelte';
 	import Settings from '@lucide/svelte/icons/settings';
@@ -69,31 +66,22 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
-	import { whenCurrent } from '#lib/api/stored-then-live.js';
-	import { requestInvite, sendBoop, sendInvite as postInvite } from '#lib/people/invites-api.js';
-	import { acceptFriendRequest, cancelFriendRequest, declineFriendRequest, sendFriendRequest, unfriend } from '#lib/people/friends-api.js';
 	import { imageSrc, groupHref, vrchatUrl } from '#lib/api/links.js';
 	import { formatDateFilter, replaceBioSymbols } from '#lib/helpers/format.js';
 	import { statusClass, statusLabel as statusText } from '#lib/people/user-status.js';
-	import type { Friend, Instance, Memo, PlayerModeration, User, UserBadge, UserHistory } from '#lib/api/types.js';
-	import type { Together } from './user/user-info-tab.svelte';
-	import { lookupAvatar, openAvatarFromImage, type AvatarLookup } from '#lib/content/avatar-lookup.js';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
-	import { toast } from 'svelte-sonner';
 	import { credits, refreshCredits } from '#lib/content/credits.svelte.js';
-	import { parseLocation } from '#lib/instances/location.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import InviteMessageDialog from '#lib/components/invite/invite-message-dialog.svelte';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { DEFAULT_PROFILE_THEME, profileTheme, type PublicProfile } from '#lib/settings/profile-theme.js';
 	import { editProfile } from '#lib/content/edit-profile.svelte.js';
-	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
+	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { announceUserDialog, customTag } from '#lib/people/custom-tags.svelte.js';
 	import { tagStyle } from '#lib/people/custom-tags.js';
 	import { agentCan } from '#lib/agent/desktop.svelte.js';
-	import { AVATAR_HIDE, AVATAR_SHOW, readLocalModerations, setLocalModeration } from '#lib/agent/agent.js';
+	import { AVATAR_HIDE, AVATAR_SHOW } from '#lib/agent/agent.js';
 
 	// The original's user dialog (UserDialog.vue and its tabs), class for class: a summary column
 	// with the image on top, and underlined tabs beside it. Used by the pop-up and by /user.
@@ -102,27 +90,10 @@
 	// The original's getUserStatusText: anything else reads as Offline.
 	const PADDED_TAB = `${TAB_CONTENT} pt-2`;
 
-	let user = $state<User | undefined>();
-	let history = $state<UserHistory | undefined>();
-	let memo = $state('');
-	let draftMemo = $state('');
-	let friend = $state<Friend | undefined>();
-	let moderations = $state<PlayerModeration[]>([]);
-	// VRChat's own show/hide avatar list on the PC (LocalPlayerModerations): 4 hidden, 5 shown, 0 neither.
-	let localAvatar = $state(0);
-	let instance = $state<Instance | undefined>();
-	let worldThumbnail = $state<string | undefined>();
-	let loadError = $state('');
-	let saving = $state('');
-	let refreshing = $state(false);
 	let activeTab = $state('info');
+	let refreshing = $state(false);
 	let bannerError = $state(false);
 	let iconError = $state(false);
-	let editingMemo = $state(false);
-	let relationship = $state<{ isFriend: boolean; incomingRequest: boolean; outgoingRequest: boolean; note: string } | undefined>();
-	let ownLocation = $state('');
-	let draftNote = $state('');
-	const actions = new DetailActions(async () => {});
 	let boopOpen = $state(false);
 	let reporting = $state<ReportTarget | undefined>();
 	let invitingToGroup = $state<string | undefined>();
@@ -131,43 +102,32 @@
 	let requestMessageOpen = $state(false);
 	let previousOpen = $state(false);
 
-	let mutualCounts = $state<{ friends: number; groups: number } | undefined>();
-	// The original's getUserStats and friend log history: the game log's stays with this user, when
-	// it last saw them, and the Friend and Unfriend dates.
-	let together = $state<Together | undefined>();
-	let friendNumbers = $state(new Map<string, number>());
+	// The load, the commands and a status per part are the module's; this renders them. Opening a user
+	// loads its groups tab, as the original's showUserDialog does.
+	const details = new UserDetails(
+		() => vrchatAuth.ownerUserId,
+		() => tabs.loadTab('groups')
+	);
+	const actions = details.actions;
 	// The list, favorite worlds and bio state the tabs share. It outlives the shown user.
-	const tabs = new UserTabs({ userId: () => userId, activeTab: () => activeTab, friendNumbers: () => friendNumbers, actions });
+	const tabs = new UserTabs({ userId: () => userId, activeTab: () => activeTab, friendNumbers: () => details.friendNumbers, actions });
+	const user = $derived(details.user);
+	const history = $derived(details.history);
+	const friend = $derived(details.friend);
+	const relationship = $derived(details.relationship);
 	const isSelf = $derived(userId === vrchatAuth.ownerUserId);
+	const isFriend = $derived(details.isFriend);
+	const note = $derived(details.note);
+	const memo = $derived(details.memo);
+	const canInvite = $derived(details.canInvite);
+	const mutualCounts = $derived(details.mutualCounts);
+	const iconAvatar = $derived(details.iconAvatar);
+	const localAvatar = $derived(details.localAvatar);
 	// The original shows the public profile's badges: the live one once loaded, the stored copy until then.
 	const badges = $derived(profileBadges(userDialog.profileOf(userId)?.badges, user?.badges));
 
-	async function showAvatarAuthor() {
-		const image = user?.currentAvatarImageUrl || user?.currentAvatarThumbnailImageUrl;
-		if (!image) return;
-		try {
-			const warning = await openAvatarFromImage(image, userId);
-			if (warning) toast.warning(warning);
-		} catch (err) {
-			toastError(err);
-		}
-	}
 	const bannerUrl = $derived(user?.profilePicOverride || user?.currentAvatarImageUrl || user?.currentAvatarThumbnailImageUrl);
 	const iconUrl = $derived(user?.iconUrl || user?.userIcon || user?.profilePicOverride || user?.currentAvatarThumbnailImageUrl || user?.currentAvatarImageUrl);
-	// Avatar Info: someone else's profile icon stands in for their avatar when it is an avatar's image.
-	const profileIcon = $derived(isSelf ? undefined : user?.iconUrl);
-	let iconAvatar = $state<{ url: string; lookup: AvatarLookup } | undefined>();
-	$effect(() => {
-		const url = profileIcon;
-		iconAvatar = undefined;
-		if (!url) return;
-		lookupAvatar(url, userId).then(
-			(lookup) => {
-				if (url === profileIcon) iconAvatar = { url, lookup };
-			},
-			() => {}
-		);
-	});
 	const avatarUrl = $derived(avatarInfoImage(isSelf, user?.currentAvatarImageUrl, iconAvatar?.url, !!iconAvatar?.lookup.ownerId));
 	const platform = $derived(user?.platform || user?.lastPlatform);
 	// The original's $customTag: what a program on the PC pipe tagged this user with.
@@ -182,10 +142,6 @@
 	// The original's $isModerator: a developer type, or the admin_moderator tag.
 	const isModerator = $derived(!!user && ((!!user.developerType && user.developerType !== 'none') || user.tags.includes('admin_moderator')));
 	const dotClass = $derived(!user ? '' : user.state === 'offline' ? '' : user.state === 'active' ? (user.status === 'active' ? 'active' : `active-${statusClass(user.status)}`) : statusClass(user.status));
-	const hasModeration = (type: string) => moderations.some((item) => item.type === type);
-	const isFriend = $derived(relationship?.isFriend ?? !!friend);
-	const note = $derived(relationship?.note ?? '');
-	const canInvite = $derived(!!ownLocation && parseLocation(ownLocation).isRealInstance);
 	// Turning one on is destructive and not offered against moderators, as in the original.
 	const MODERATIONS = [
 		{ type: 'block', on: m.dialog_user_actions_moderation_block, off: m.dialog_user_actions_moderation_unblock },
@@ -193,252 +149,64 @@
 		{ type: 'muteChat', on: m.dialog_user_actions_moderation_disable_chatbox, off: m.dialog_user_actions_moderation_enable_chatbox },
 		{ type: 'interactOff', on: m.dialog_user_actions_moderation_disable_avatar_interaction, off: m.dialog_user_actions_moderation_enable_avatar_interaction }
 	];
-	// The original's setPlayerModeration: Hide and Show Avatar toggle, through the PC's agent.
-	async function setLocalAvatar(type: number) {
-		const id = userId;
-		const next = localAvatar === type ? 0 : type;
-		try {
-			await setLocalModeration(id, next);
-			if (id === userId) localAvatar = next;
-		} catch {
-			toast.error(m.message_avatar_change_moderation_failed());
-		}
-	}
 
-	async function loadLocalAvatar(id: string) {
-		if (!agentCan('local_moderations')) return;
-		const list = await readLocalModerations().catch(() => null);
-		if (id === userId) localAvatar = list?.[id] ?? 0;
-	}
-
-	function moderate(type: string, label: string, on: boolean) {
-		actions.confirming = { command: label, get title() { return m.dialog_user_note_memo_confirm(); }, destructive: !on, run: () => actions.act(() => setModeration(type, !on), m.message_user_moderated()) };
-	}
-
-	async function load(id: string, refresh = false) {
-		const ownerUserId = vrchatAuth.ownerUserId;
-		if (!ownerUserId || !id) return;
-		loadError = '';
-		// Another user was opened while this one loaded.
-		const isCurrent = () => id === userId;
-		const userRead = api.get<User>(`/1/users/${encodeURIComponent(id)}`, { refresh, account: ownerUserId });
-		// The relationship carries the note, which a refresh of the user stores first; an open reads
-		// what is stored and asks for both at once.
-		const relationshipRead = (refresh ? Promise.allSettled([userRead]) : Promise.resolve())
-			.then(() => api.get<NonNullable<typeof relationship>>(`${accountPath(ownerUserId)}/users/${encodeURIComponent(id)}/relationship`))
-			.catch(() => undefined);
-		// Every other part goes out at once and fills in when it answers; the user shows as soon as it is in.
-		const parts = [
-			whenCurrent(api.get<UserHistory>(`/1/users/${encodeURIComponent(id)}/history`).catch(() => undefined), isCurrent, (h) => (history = h)),
-			// The shared friend list and moderations, not a copy per profile opened.
-			whenCurrent(sidebarData.ensureFriends(), isCurrent, (friends) => {
-				friend = friends.find((f) => f.userId === id);
-				friendNumbers = new Map(friends.map((f) => [f.userId, f.friendNumber]));
-			}),
-			whenCurrent(playerModerations(refresh ? 0 : undefined), isCurrent, (mods) => (moderations = mods.filter((item) => item.targetUserId === id))).catch((err) => {
-				if (isCurrent()) actions.error = ApiError.from(err).message;
-			}),
-			whenCurrent(relationshipRead, isCurrent, (next) => (relationship = next)),
-			whenCurrent(api.get<User>(`/1/users/${encodeURIComponent(ownerUserId)}`, { account: ownerUserId }).catch(() => undefined), isCurrent, (own) => (ownLocation = own?.location ?? '')),
-			whenCurrent(
-				api
-					.get<Memo>(`/1/users/${encodeURIComponent(id)}/memo`)
-					.then((item) => item.memo)
-					.catch(() => ''),
-				isCurrent,
-				(next) => (memo = next)
-			)
-		];
-		try {
-			const u = await userRead;
-			if (isCurrent()) {
-				user = u;
-				userDialog.setLabel(id, u.displayName);
-				loadInstance(id, u);
-				loadMutualCounts(id);
-				loadTogether(id);
-				loadProfile(id);
-				tabs.loadTab('groups');
-			}
-		} catch (err) {
-			if (isCurrent()) {
-				const error = ApiError.from(err);
-				loadError = error.type === 'User.NotFound' ? 'The server has never seen this user. Refresh to fetch them from VRChat.' : error.message;
-				user = undefined;
-			}
-		}
-		await Promise.all(parts);
-	}
-
-	// The original's updateUserDialogProfile: the profile theme and background, live from VRChat.
-	async function loadProfile(id: string) {
-		const ownerUserId = vrchatAuth.ownerUserId;
-		if (!ownerUserId) return;
-		const profile = await api.get<PublicProfile | null>(`${accountPath(ownerUserId)}/users/${encodeURIComponent(id)}/public-profile`).catch(() => null);
-		userDialog.setProfile(id, profile ?? {});
-	}
+	// A read that failed is said, not shown as nothing there. The user's own failure is the load error.
+	const failedParts = $derived.by((): [string, string][] => {
+		const notes: Record<string, (error: string) => string> = {
+			history: (error) => m.dialog_user_history_failed({ error }),
+			friends: (error) => m.dialog_user_friends_failed({ error }),
+			moderations: (error) => m.dialog_user_moderations_failed({ error }),
+			relationship: (error) => m.dialog_user_relationship_failed({ error }),
+			self: (error) => m.dialog_user_self_failed({ error }),
+			memo: (error) => m.dialog_user_memo_failed({ error }),
+			profile: (error) => m.dialog_user_profile_failed({ error }),
+			together: (error) => m.dialog_user_together_failed({ error }),
+			mutuals: (error) => m.dialog_user_mutuals_failed({ error }),
+			instance: (error) => m.dialog_user_instance_failed({ error }),
+			world: (error) => m.dialog_user_world_failed({ error }),
+			iconAvatar: (error) => m.dialog_user_icon_avatar_failed({ error }),
+			local: (error) => m.dialog_user_local_failed({ error })
+		};
+		return Object.entries(notes)
+			.filter(([part]) => details.parts[part as keyof typeof details.parts] === 'failed')
+			.map(([part, note]) => [part, note(details.errors[part as keyof typeof details.errors] ?? '')]);
+	});
 
 	// VRChat Profile Themes: the user's icon, button and subtext colours, made readable on this theme.
 	const theme = $derived(appearance.displayVRCProfileThemes.value ? profileTheme(userDialog.profileOf(userId), appearance.isDarkMode) : DEFAULT_PROFILE_THEME);
 	const iconStyle = $derived(`color: ${theme.iconColor === DEFAULT_PROFILE_THEME.iconColor ? 'var(--foreground)' : theme.iconColor}`);
-
-	// A reload keeps showing what it had until the answer is in; openUser clears it for another user.
-	async function loadTogether(id: string) {
-		const ownerUserId = vrchatAuth.ownerUserId;
-		if (!ownerUserId || id === ownerUserId) return;
-		const totals = await api.get<NonNullable<typeof together>>(`${accountPath(ownerUserId)}/users/${encodeURIComponent(id)}/together`).catch(() => undefined);
-		if (id === userId) together = totals;
-	}
-
 	const mutualsShown = $derived(showsMutualFriends(userId, vrchatAuth.ownerUserId, sidebarData.me));
-
-	// The original asks for the shared friend and group counts of anyone but yourself, unless your
-	// account hides its shared connections.
-	async function loadMutualCounts(id: string) {
-		const ownerUserId = vrchatAuth.ownerUserId;
-		if (!ownerUserId || id === ownerUserId) return;
-		if (!sidebarData.me) await sidebarData.loadMe();
-		if (!showsMutualFriends(id, ownerUserId, sidebarData.me)) return;
-		const counts = await api.get<{ friends: number; groups: number }>(`${accountPath(ownerUserId)}/users/${encodeURIComponent(id)}/mutual-counts`).catch(() => undefined);
-		if (id === userId) mutualCounts = counts;
-	}
-
-	// The original's toggleBadgeVisibility and toggleBadgeShowcased: hiding a badge takes it out of the
-	// showcase and showcasing one shows it.
-	async function updateBadge(badge: UserBadge, change: { hidden?: boolean; showcased?: boolean }) {
-		let hidden = change.hidden ?? !!badge.hidden;
-		let showcased = change.showcased ?? badge.showcased;
-		if (change.hidden) showcased = false;
-		if (change.showcased) hidden = false;
-		try {
-			const updated = await api.put<UserBadge>(ownPath(`/badges/${encodeURIComponent(badge.badgeId)}`), { hidden, showcased });
-			const apply = (list: UserBadge[]) => list.map((b) => (b.badgeId === badge.badgeId ? { ...b, hidden: updated.hidden, showcased: updated.showcased } : b));
-			if (user?.badges) user.badges = apply(user.badges);
-			const profile = userDialog.profileOf(userId);
-			if (profile?.badges) userDialog.setProfile(userId, { ...profile, badges: apply(profile.badges) });
-			toast.success(m.message_badge_updated());
-		} catch (err) {
-			toastError(err);
-		}
-	}
-
-	async function loadInstance(id: string, u: User) {
-		const location = u.location;
-		if (u.state !== 'online' || !location || !parseLocation(location).isRealInstance) {
-			instance = undefined;
-			worldThumbnail = undefined;
-			return;
-		}
-		const [i, w] = await Promise.all([
-			api.get<Instance>(`/1/instances/${encodeURIComponent(location)}`).then(noteInstance, () => undefined),
-			api.get<{ thumbnailImageUrl?: string }>(`/1/worlds/${encodeURIComponent(location.split(':')[0])}`).catch(() => undefined)
-		]);
-		if (id !== userId) return;
-		instance = i;
-		worldThumbnail = w?.thumbnailImageUrl;
-	}
 
 	async function refresh() {
 		refreshing = true;
-		actions.error = '';
 		try {
-			await load(userId, true);
+			await details.refresh();
 		} finally {
 			refreshing = false;
 		}
 	}
 
-	openItem(() => vrchatAuth.ownerUserId, () => userId, openUser);
-
-	function openUser(id: string) {
-		user = undefined;
-		history = undefined;
-		friend = undefined;
-		moderations = [];
-		localAvatar = 0;
-		loadLocalAvatar(id);
-		instance = undefined;
-		worldThumbnail = undefined;
-		together = undefined;
-		mutualCounts = undefined;
-		relationship = undefined;
-		memo = '';
-		actions.reset();
-		activeTab = 'info';
-		tabs.reset();
-		bannerError = false;
-		iconError = false;
-		load(id);
-		announceUserDialog(vrchatAuth.ownerUserId, id);
-	}
-
-	function editNoteAndMemo() {
-		draftNote = note;
-		draftMemo = memo;
-		editingMemo = true;
-	}
-
-	async function saveNoteAndMemo() {
-		saving = 'memo';
-		actions.error = '';
-		try {
-			if (draftMemo !== memo) {
-				if (draftMemo.trim()) await api.put(`/1/users/${encodeURIComponent(userId)}/memo`, { memo: draftMemo });
-				else await api.delete(`/1/users/${encodeURIComponent(userId)}/memo`);
-				memo = draftMemo;
-			}
-			if (draftNote !== note) {
-				await api.put(ownPath(`/user-notes/${encodeURIComponent(userId)}`), { note: draftNote });
-				// The original's handleNoteChange shows the saved note through replaceBioSymbols, as the server stores it.
-				if (relationship) relationship.note = replaceBioSymbols(draftNote);
-			}
-			editingMemo = false;
-		} catch (err) {
-			actions.error = ApiError.from(err).message;
-		} finally {
-			saving = '';
+	openItem(
+		() => vrchatAuth.ownerUserId,
+		() => userId,
+		(id) => {
+			activeTab = 'info';
+			tabs.reset();
+			bannerError = false;
+			iconError = false;
+			details.open(id);
 		}
-	}
-
-	const userPath = $derived(ownPath());
-	const encodedId = $derived(encodeURIComponent(userId));
-
-	async function setModeration(type: string, on: boolean) {
-		const path = `${userPath}/moderations/${encodedId}/${type}`;
-		if (on) await api.post(path);
-		else await api.delete(path);
-		forgetPlayerModerations();
-		const mods = await playerModerations();
-		moderations = mods.filter((item) => item.targetUserId === userId);
-	}
-
-	async function sendInvite(messageSlot?: number, photo?: Blob | null) {
-		const world = await api.get<Instance>(`/1/instances/${encodeURIComponent(ownLocation)}`).catch(() => undefined);
-		await postInvite(userId, ownLocation, world?.worldName ?? '', { messageSlot, photo });
-	}
-
-	async function sendRequestInvite(requestSlot: number, photo: Blob | null) {
-		await requestInvite(userId, { requestSlot, photo });
-	}
-
-	async function friendAction(action: 'send' | 'cancel' | 'unfriend' | 'accept' | 'decline') {
-		if (action === 'send') await sendFriendRequest(userId);
-		else if (action === 'cancel') await cancelFriendRequest(userId);
-		else if (action === 'accept') await acceptFriendRequest(userId);
-		else if (action === 'decline') await declineFriendRequest(userId);
-		else await unfriend(userId);
-		await load(userId, true);
-	}
+	);
 
 	// The original's onTabActivated: the own Info tab reads the balance once.
 	$effect(() => {
 		if (isSelf && activeTab === 'info' && !credits.has(userId)) untrack(() => refreshCredits(userId));
 	});
-	$effect(() => onItemChanged('user', () => userId, () => load(userId)));
+	$effect(() => onItemChanged('user', () => userId, () => details.load(userId)));
 	// The original's updateUserDialogProfile after a profile save.
 	$effect(() =>
 		editProfile.onSaved(() => {
-			if (isSelf) load(userId, true);
+			if (isSelf) details.load(userId, true);
 		})
 	);
 </script>
@@ -448,7 +216,7 @@
 {:else if !userId}
 	<p class="p-1.5 text-sm text-muted-foreground">No user selected: open one from the friend list, player list or search.</p>
 {:else if !user}
-	<LoadFallback error={loadError} id={userId} {refreshing} label={refreshing ? 'Fetching…' : m.common_actions_refresh()} onrefresh={refresh} />
+	<LoadFallback error={details.loadError} id={userId} {refreshing} label={refreshing ? 'Fetching…' : m.common_actions_refresh()} onrefresh={refresh} />
 {:else}
 	<div class="flex min-h-0 min-w-0 flex-1 flex-row" data-slot="user-details" style="--profile-subtext: {theme.subtextColor}; --profile-icon: {theme.iconColor}">
 		<div class="w-77 flex-none overflow-y-auto">
@@ -461,11 +229,11 @@
 						<div class="absolute inset-0 bg-muted"></div>
 					{/if}
 					<div class="absolute right-2.5 bottom-0 z-30 flex translate-y-1/2 gap-1.5 pt-10">
-						{#if hasModeration('block')}<span title="Blocked"><XCircle class="h-6 w-6 text-red-400" /></span>{/if}
-						{#if hasModeration('mute')}<span title="Muted"><VolumeX class="h-6 w-6 text-red-400" /></span>{/if}
-						{#if hasModeration('muteChat')}<span title="Chatbox disabled"><MessageCircle class="h-6 w-6 text-red-400" /></span>{/if}
-						{#if hasModeration('hideAvatar') || localAvatar === AVATAR_HIDE}<span title="Avatar hidden"><UserIcon class="h-6 w-6 text-red-400" /></span>{/if}
-						{#if hasModeration('interactOff')}<span title="Avatar interaction disabled"><Hand class="h-6 w-6 text-red-400" /></span>{/if}
+						{#if details.hasModeration('block')}<span title="Blocked"><XCircle class="h-6 w-6 text-red-400" /></span>{/if}
+						{#if details.hasModeration('mute')}<span title="Muted"><VolumeX class="h-6 w-6 text-red-400" /></span>{/if}
+						{#if details.hasModeration('muteChat')}<span title="Chatbox disabled"><MessageCircle class="h-6 w-6 text-red-400" /></span>{/if}
+						{#if details.avatarHidden}<span title="Avatar hidden"><UserIcon class="h-6 w-6 text-red-400" /></span>{/if}
+						{#if details.hasModeration('interactOff')}<span title="Avatar interaction disabled"><Hand class="h-6 w-6 text-red-400" /></span>{/if}
 					</div>
 					<div class="absolute bottom-0 left-3 z-20 size-24 translate-y-1/2">
 						<div class="size-full overflow-hidden rounded-full" style="filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.95)) drop-shadow(0 0 4px rgb(0 0 0 / 0.75)) drop-shadow(0 2px 8px rgb(0 0 0 / 0.55));">
@@ -535,22 +303,22 @@
 								{:else}
 									<DropdownMenu.Separator />
 									{#if isFriend}
-										<DropdownMenu.Item onSelect={() => actions.act(() => requestInvite(userId), m.message_user_request_invite_sent())}><Send class="size-4" /> {m.dialog_user_actions_request_invite()}{#if recentActions.isRecent(userId, 'Request Invite')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.requestInviteNow()}><Send class="size-4" /> {m.dialog_user_actions_request_invite()}{#if recentActions.isRecent(userId, 'Request Invite')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
 										<DropdownMenu.Item onSelect={() => (requestMessageOpen = true)}><Send class="size-4" /> {m.dialog_user_actions_request_invite_with_message()}{#if recentActions.isRecent(userId, 'Request Invite Message', 'Request Invite Photo')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
 										{#if canInvite}
-											<DropdownMenu.Item onSelect={() => actions.act(() => sendInvite(), m.message_invite_sent())}><MessageSquare class="size-4" /> {m.dialog_user_actions_invite()}{#if recentActions.isRecent(userId, 'Invite')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
+											<DropdownMenu.Item onSelect={() => details.invite()}><MessageSquare class="size-4" /> {m.dialog_user_actions_invite()}{#if recentActions.isRecent(userId, 'Invite')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
 											<DropdownMenu.Item onSelect={() => (inviteMessageOpen = true)}><MessageSquare class="size-4" /> {m.dialog_user_actions_invite_with_message()}{#if recentActions.isRecent(userId, 'Invite Message', 'Invite Photo')}<DropdownMenu.Shortcut><Clock class="size-3.5 text-muted-foreground" /></DropdownMenu.Shortcut>{/if}</DropdownMenu.Item>
 										{/if}
 										<DropdownMenu.Item disabled={!sidebarData.me?.isBoopingEnabled} onSelect={() => (boopOpen = true)}><Hand class="size-4" /> {m.dialog_user_actions_send_boop()}</DropdownMenu.Item>
 									{:else if relationship?.incomingRequest}
-										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_user_actions_accept_friend_request(), () => friendAction('accept'))}><Check class="size-4" /> {m.dialog_user_actions_accept_friend_request()}</DropdownMenu.Item>
-										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_user_actions_decline_friend_request(), () => friendAction('decline'))}><XCircle class="size-4" /> {m.dialog_user_actions_decline_friend_request()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.confirmFriendAction(m.dialog_user_actions_accept_friend_request(), 'accept')}><Check class="size-4" /> {m.dialog_user_actions_accept_friend_request()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.confirmFriendAction(m.dialog_user_actions_decline_friend_request(), 'decline')}><XCircle class="size-4" /> {m.dialog_user_actions_decline_friend_request()}</DropdownMenu.Item>
 									{:else if relationship?.outgoingRequest}
-										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_user_actions_cancel_friend_request(), () => friendAction('cancel'))}><XCircle class="size-4" /> {m.dialog_user_actions_cancel_friend_request()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.confirmFriendAction(m.dialog_user_actions_cancel_friend_request(), 'cancel')}><XCircle class="size-4" /> {m.dialog_user_actions_cancel_friend_request()}</DropdownMenu.Item>
 									{:else}
-										<DropdownMenu.Item onSelect={() => actions.confirm(m.dialog_user_actions_send_friend_request(), () => friendAction('send'))}><UserPlus class="size-4" /> {m.dialog_user_actions_send_friend_request()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.confirmFriendAction(m.dialog_user_actions_send_friend_request(), 'send')}><UserPlus class="size-4" /> {m.dialog_user_actions_send_friend_request()}</DropdownMenu.Item>
 									{/if}
-									<DropdownMenu.Item onSelect={editNoteAndMemo}><Pencil class="size-4" /> {m.dialog_user_actions_edit_note_memo()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.editNoteAndMemo()}><Pencil class="size-4" /> {m.dialog_user_actions_edit_note_memo()}</DropdownMenu.Item>
 									<DropdownMenu.Separator />
 									<DropdownMenu.Sub>
 										<DropdownMenu.SubTrigger><Shield class="size-4" /> {m.nav_tooltip_moderation()}</DropdownMenu.SubTrigger>
@@ -558,13 +326,13 @@
 											<DropdownMenu.Item disabled={isModerator} onSelect={() => (reporting = { type: 'user', contentId: userId, contentName: user?.displayName })}><Flag class="size-4" /> {m.dialog_user_actions_report_user()}</DropdownMenu.Item>
 											<DropdownMenu.Separator />
 											{#each MODERATIONS as moderation (moderation.type)}
-												{@const on = hasModeration(moderation.type)}
+												{@const on = details.hasModeration(moderation.type)}
 												{@const label = (on ? moderation.off : moderation.on)()}
-												<DropdownMenu.Item disabled={!on && isModerator} onSelect={() => moderate(moderation.type, label, on)}>{label}</DropdownMenu.Item>
+												<DropdownMenu.Item disabled={!on && isModerator} onSelect={() => details.moderate(moderation.type, label, on)}>{label}</DropdownMenu.Item>
 											{/each}
 											{#if agentCan('local_moderations')}
-												<DropdownMenu.Item onSelect={() => setLocalAvatar(AVATAR_SHOW)}><UserIcon class="size-4" />{#if localAvatar === AVATAR_SHOW}<Check class="size-4" />{/if} {m.dialog_user_actions_moderation_show_avatar()}</DropdownMenu.Item>
-												<DropdownMenu.Item onSelect={() => setLocalAvatar(AVATAR_HIDE)}><UserIcon class="size-4" />{#if localAvatar === AVATAR_HIDE}<Check class="size-4" />{/if} {m.dialog_user_actions_moderation_hide_avatar()}</DropdownMenu.Item>
+												<DropdownMenu.Item onSelect={() => details.setLocalAvatar(AVATAR_SHOW)}><UserIcon class="size-4" />{#if localAvatar === AVATAR_SHOW}<Check class="size-4" />{/if} {m.dialog_user_actions_moderation_show_avatar()}</DropdownMenu.Item>
+												<DropdownMenu.Item onSelect={() => details.setLocalAvatar(AVATAR_HIDE)}><UserIcon class="size-4" />{#if localAvatar === AVATAR_HIDE}<Check class="size-4" />{/if} {m.dialog_user_actions_moderation_hide_avatar()}</DropdownMenu.Item>
 											{/if}
 										</DropdownMenu.SubContent>
 									</DropdownMenu.Sub>
@@ -574,12 +342,12 @@
 									<DropdownMenu.Separator />
 									{#if user.currentAvatarThumbnailImageUrl}
 										<!-- The original's Show Avatar Author (upstream issues 15 and 109): the avatar, or failing that its author. -->
-										<DropdownMenu.Item onSelect={showAvatarAuthor}><UserIcon class="size-4" /> {m.dialog_user_actions_show_avatar_author()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.showAvatarAuthor()}><UserIcon class="size-4" /> {m.dialog_user_actions_show_avatar_author()}</DropdownMenu.Item>
 									{/if}
 									<DropdownMenu.Item onSelect={() => (previousOpen = true)}><History class="size-4" /> {m.dialog_user_actions_show_previous_instances()}</DropdownMenu.Item>
 									{#if isFriend}
 										<DropdownMenu.Separator />
-										<DropdownMenu.Item variant="destructive" onSelect={() => (actions.confirming = { command: m.dialog_user_actions_unfriend(), get title() { return m.dialog_user_note_memo_confirm(); }, destructive: true, run: () => actions.act(() => friendAction('unfriend'), m.dialog_user_actions_unfriend_success_msg()) })}><UserMinus class="size-4" /> {m.dialog_user_actions_unfriend()}</DropdownMenu.Item>
+										<DropdownMenu.Item variant="destructive" onSelect={() => details.confirmUnfriend()}><UserMinus class="size-4" /> {m.dialog_user_actions_unfriend()}</DropdownMenu.Item>
 									{/if}
 								{/if}
 							</DropdownMenu.Content>
@@ -658,11 +426,11 @@
 											{/if}
 											{#if isSelf}
 												<label class="mt-1.5 inline-flex items-center gap-2">
-													<Checkbox checked={!!badge.hidden} onCheckedChange={(hidden) => updateBadge(badge, { hidden })} />
+													<Checkbox checked={!!badge.hidden} onCheckedChange={(hidden) => details.updateBadge(badge, { hidden })} />
 													<span>{m.dialog_user_badges_hidden()}</span>
 												</label>
 												<label class="mt-1 inline-flex items-center gap-2">
-													<Checkbox checked={badge.showcased} onCheckedChange={(showcased) => updateBadge(badge, { showcased })} />
+													<Checkbox checked={badge.showcased} onCheckedChange={(showcased) => details.updateBadge(badge, { showcased })} />
 													<span>{m.dialog_user_badges_showcased()}</span>
 												</label>
 											{/if}
@@ -675,6 +443,9 @@
 					{#if actions.error}
 						<p class="text-xs text-destructive">{actions.error}</p>
 					{/if}
+					{#each failedParts as [part, text] (part)}
+						<p class="text-xs text-destructive">{text}</p>
+					{/each}
 				</div>
 			</div>
 
@@ -742,7 +513,7 @@
 				</div>
 
 				<TabsPrimitive.Content value="info" class={PADDED_TAB}>
-					<UserInfoTab {user} {userId} {isSelf} {instance} {worldThumbnail} {note} {memo} {friend} {together} {actions} {iconStyle} {tabs} oneditnote={editNoteAndMemo} />
+					<UserInfoTab {user} {userId} {isSelf} instance={details.instance} worldThumbnail={details.worldThumbnail} {note} {memo} {friend} together={details.together} {actions} {iconStyle} {tabs} oneditnote={() => details.editNoteAndMemo()} />
 				</TabsPrimitive.Content>
 
 				{#each ['mutuals', 'groups', 'worlds', 'avatars'] as tab (tab)}
@@ -760,13 +531,13 @@
 				</TabsPrimitive.Content>
 
 				<TabsPrimitive.Content value="json" class={PADDED_TAB}>
-					<UserJsonTab {user} {userId} {isSelf} onrefresh={() => load(userId)} />
+					<UserJsonTab {user} {userId} {isSelf} onrefresh={() => details.load(userId)} />
 				</TabsPrimitive.Content>
 			</TabsPrimitive.Root>
 		</div>
 	</div>
 
-	<Dialog.Root bind:open={editingMemo}>
+	<Dialog.Root bind:open={details.editingMemo}>
 		<Dialog.Content class={SMALL_DIALOG} showCloseButton={false}>
 			<Dialog.Header><Dialog.Title>{m.dialog_user_note_memo_header()}</Dialog.Title></Dialog.Header>
 			<!-- Each field follows its User Dialog setting, but with both hidden the dialog shows both. -->
@@ -776,25 +547,25 @@
 				<textarea
 					rows="6"
 					maxlength="256"
-					bind:value={draftNote}
+					bind:value={details.draftNote}
 					placeholder={m.dialog_user_info_note_placeholder()}
 					class="w-full resize-none rounded-md border border-input bg-transparent p-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
 				></textarea>
-				<span class="-mt-3 text-right text-xs text-muted-foreground">{draftNote.length}/256</span>
+				<span class="-mt-3 text-right text-xs text-muted-foreground">{details.draftNote.length}/256</span>
 			{/if}
 			{#if !appearance.hideUserMemos.value || bothHidden}
 				<span class="text-sm">{m.dialog_user_info_memo()}</span>
 				<textarea
 					rows="6"
-					bind:value={draftMemo}
+					bind:value={details.draftMemo}
 					placeholder={m.dialog_user_info_memo_placeholder()}
 					class="w-full resize-none rounded-md border border-input bg-transparent p-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring"
 				></textarea>
 			{/if}
 			{#if actions.error}<p class="text-xs text-destructive">{actions.error}</p>{/if}
 			<Dialog.Footer>
-				<Button variant="secondary" class="mr-2" onclick={() => (editingMemo = false)}>{m.dialog_user_note_memo_cancel()}</Button>
-				<Button disabled={saving === 'memo'} onclick={saveNoteAndMemo}>{m.dialog_user_note_memo_confirm()}</Button>
+				<Button variant="secondary" class="mr-2" onclick={() => (details.editingMemo = false)}>{m.dialog_user_note_memo_cancel()}</Button>
+				<Button disabled={details.saving === 'memo'} onclick={() => details.saveNoteAndMemo()}>{m.dialog_user_note_memo_confirm()}</Button>
 			</Dialog.Footer>
 		</Dialog.Content>
 	</Dialog.Root>
@@ -802,11 +573,11 @@
 	<PreviousInstancesDialog bind:open={previousOpen} kind="user" id={userId} name={user?.displayName} />
 	<ActionDialogs bind:confirming={actions.confirming} bind:prompting={actions.prompting} busy={actions.busy} />
 
-	<InviteMessageDialog bind:open={inviteMessageOpen} type="message" send={(slot, photo) => sendInvite(slot, photo)} />
-	<InviteMessageDialog bind:open={requestMessageOpen} type="request" send={sendRequestInvite} />
+	<InviteMessageDialog bind:open={inviteMessageOpen} type="message" send={(slot, photo) => details.sendInvite(slot, photo)} />
+	<InviteMessageDialog bind:open={requestMessageOpen} type="request" send={(slot, photo) => details.sendRequestInvite(slot, photo)} />
 	<ModerationReportDialog bind:target={reporting} />
 	<InviteGroupDialog bind:userId={invitingToGroup} userName={user?.displayName} />
 	<ModerateGroupDialog bind:userId={moderatingInGroup} userName={user?.displayName} />
-	<BoopDialog bind:open={boopOpen} name={user.displayName} onsend={(emoji) => actions.act(() => sendBoop(userId, emoji), m.message_boop_sent())} />
+	<BoopDialog bind:open={boopOpen} name={user.displayName} onsend={(emoji) => details.boop(emoji)} />
 
 {/if}
