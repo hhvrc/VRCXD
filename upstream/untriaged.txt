@@ -200,7 +200,6 @@
 #571 issue [Feature Request] Blacklist certain lobbies
 #576 issue [Bug] Groups
 #579 issue [Feature Request] Friend Locations
-#594 issue [Feature Request] Log Vote kicks
 #600 issue [Feature Request] Would like to be able to log merge events
 #602 issue [Bug] Avatar Image
 #609 issue [Feature Request] See friends location in group instance

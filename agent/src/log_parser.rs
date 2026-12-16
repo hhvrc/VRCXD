@@ -1095,4 +1095,23 @@ mod tests {
         assert_eq!(one(&line("OnPlayerJoined")), Some(Entry::PlayerJoined(bee())));
         assert_eq!(one(&line("OnPlayerLeft")), Some(Entry::PlayerLeft(bee())));
     }
+
+    // Vote kicks could not be seen in the log: the vote starting, it passing against a name in any
+    // script, and being kicked by one yourself are each a game log event with VRChat's own words.
+    #[test]
+    fn upstream_594_each_step_of_a_vote_kick_is_a_game_log_event() {
+        let at = "2024.08.29 02:04:47 Log        - ";
+        let name = "\u{05d1}\u{05d5}\u{05e8}\u{05e7}\u{05e1} 849d";
+        let started = format!("A vote kick has been initiated against {name}, do you agree?");
+        let passed = format!("Vote to kick {name} succeeded");
+
+        assert_eq!(event(&format!("{at} [ModerationManager] {started}")), started);
+        assert_eq!(event(&format!("{at} [ModerationManager] {passed}")), passed);
+        assert_eq!(
+            event(&format!(
+                "{at} [Behaviour] Received executive message: You have been kicked from the instance by majority vote"
+            )),
+            "You have been kicked from the instance by majority vote"
+        );
+    }
 }
