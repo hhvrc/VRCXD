@@ -27,6 +27,7 @@
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import type { MutualGraphFetchStatus, MutualGraphSnapshot, MutualRefreshResult } from '#lib/api/types.js';
 	import { isDarkMode } from '#lib/activity/charts.js';
+	import { LayoutClient } from '#lib/activity/layout-client.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
@@ -92,10 +93,7 @@
 	let hoveredNode: string | null = null;
 	let hoveredNeighbors = new Set<string>();
 	let lastMutualMap: MutualMap | null = null;
-	let layoutWorker: Worker | null = null;
-	let layoutRequestId = 0;
-	const layoutResolvers = new Map<number, { resolve: (p: Record<string, { x: number; y: number }>) => void; reject: (e: Error) => void }>();
-	let layoutQueue: Promise<unknown> = Promise.resolve();
+	const layoutClient = new LayoutClient(() => new Worker(new URL('../../lib/activity/graph-layout.worker.ts', import.meta.url), { type: 'module' }));
 	let pendingLayoutUpdate: ReturnType<typeof setTimeout> | null = null;
 	let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -118,46 +116,16 @@
 		return snapshot?.names[id] || id;
 	}
 
-	// ---- layout worker ---------------------------------------------------------------------
-	function getLayoutWorker(): Worker {
-		if (!layoutWorker) {
-			layoutWorker = new Worker(new URL('../../lib/activity/graph-layout.worker.ts', import.meta.url), { type: 'module' });
-			layoutWorker.addEventListener('message', (event: MessageEvent) => {
-				const { requestId, positions, error } = event.data;
-				const resolver = layoutResolvers.get(requestId);
-				if (!resolver) return;
-				layoutResolvers.delete(requestId);
-				if (error) resolver.reject(new Error(error));
-				else resolver.resolve(positions);
-			});
-			layoutWorker.addEventListener('error', (err) => {
-				for (const [id, resolver] of layoutResolvers) {
-					resolver.reject(new Error(err.message));
-					layoutResolvers.delete(id);
-				}
-			});
-		}
-		return layoutWorker;
-	}
-
+	// ---- layout ----------------------------------------------------------------------------
 	async function runLayout(graph: Graph, { reinitialize = false } = {}) {
 		const spacing = clamp(layoutSpacing, LAYOUT_SPACING_MIN, LAYOUT_SPACING_MAX);
 		const deltaSpacing = spacing - lastLayoutSpacing;
 		lastLayoutSpacing = spacing;
 		const { nodes, edges } = serializeGraph(graph);
-		const worker = getLayoutWorker();
-		const id = ++layoutRequestId;
-		const task = layoutQueue.then(async () => {
-			const positions = await new Promise<Record<string, { x: number; y: number }>>((resolve, reject) => {
-				layoutResolvers.set(id, { resolve, reject });
-				worker.postMessage({ requestId: id, nodes, edges, settings: { layoutIterations, layoutSpacing: spacing, deltaSpacing, reinitialize } });
-			});
-			for (const [nodeId, pos] of Object.entries(positions)) {
-				if (graph.hasNode(nodeId)) graph.mergeNodeAttributes(nodeId, { x: pos.x, y: pos.y });
-			}
-		});
-		layoutQueue = task.catch(() => {});
-		return task;
+		const positions = await layoutClient.run({ nodes, edges, settings: { layoutIterations, layoutSpacing: spacing, deltaSpacing, reinitialize } });
+		for (const [nodeId, pos] of Object.entries(positions)) {
+			if (graph.hasNode(nodeId)) graph.mergeNodeAttributes(nodeId, { x: pos.x, y: pos.y });
+		}
 	}
 
 	function scheduleLayoutUpdate(shouldRunLayout: boolean) {
@@ -540,14 +508,7 @@
 			sigmaInstance?.kill();
 			sigmaInstance = null;
 			currentGraph = null;
-			if (layoutWorker) {
-				for (const [id, resolver] of layoutResolvers) {
-					resolver.reject(new Error('Component unmounted'));
-					layoutResolvers.delete(id);
-				}
-				layoutWorker.terminate();
-				layoutWorker = null;
-			}
+			layoutClient.dispose();
 		};
 	});
 
