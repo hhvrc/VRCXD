@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using VRCX.Common.Features.LegacyImport;
 using VRCX.Testing;
@@ -131,6 +132,118 @@ public sealed class LegacyCompareTests
         await Assert.That(markdown).Contains("status_description file `a` server `b`");
         await Assert.That(markdown).Contains(Alice);
         await Assert.That(markdown).Contains("do not commit");
+    }
+
+    private static LegacyImportOptions Import(VrcxScenario app, string path, Action<Dictionary<string, OverwriteChoice>>? overwrite = null, params string[] skip)
+    {
+        var choices = new Dictionary<string, OverwriteChoice>();
+        overwrite?.Invoke(choices);
+        return new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Overwrite = choices, SkipTables = skip.ToHashSet() };
+    }
+
+    private static async Task<List<(string Description, string? Previous)>> StatusRowsAsync(VrcxScenario app)
+    {
+        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT status_description, previous_status_description FROM user_status_changes ORDER BY id", connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<(string, string?)>();
+        while (await reader.ReadAsync()) rows.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+        return rows;
+    }
+
+    private static async Task<(VrcxScenario App, Fixture Fixture)> OneDifferingStatusAsync()
+    {
+        var app = await VrcxScenario.StartAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        // The same change, noted differently by the two apps in two columns.
+        fixture.Run($"INSERT INTO {prefix}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{Iso(t0.AddHours(1))}', '{Alice}', 'Alice', 'busy', 'from the file', 'active', 'file before')");
+        await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description) VALUES ('{Alice}', '{Iso(t0.AddHours(1))}', 'busy', 'on the server', 'active', 'server before')");
+        return (app, fixture);
+    }
+
+    [Test]
+    public async Task An_overwrite_changes_only_the_chosen_columns_and_reports_the_old_values()
+    {
+        var (app, fixture) = await OneDifferingStatusAsync();
+        await using var _ = app;
+        using var __ = fixture;
+
+        var report = await LegacyImporter.RunAsync(Import(app, fixture.Path, c => c["user_status_changes"] = new OverwriteChoice(["status_description"], "user_status_changes")));
+
+        // One row, as before: the overwritten one counts as present, so the file's version is not added next to it.
+        await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("from the file", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        var changed = report.Overwritten.Single();
+        await Assert.That(changed.Column).IsEqualTo("status_description");
+        await Assert.That(changed.Old).IsEqualTo("on the server");
+        await Assert.That(changed.New).IsEqualTo("from the file");
+        await Assert.That(report.Tables.Single(t => t.Target == "user_status_changes").Updated).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Without_a_choice_nothing_on_the_server_is_overwritten()
+    {
+        var (app, fixture) = await OneDifferingStatusAsync();
+        await using var _ = app;
+        using var __ = fixture;
+
+        var report = await LegacyImporter.RunAsync(Import(app, fixture.Path));
+
+        // Add what is missing: the server's row stays as it was, and the file's differing version is added beside it.
+        var rows = await StatusRowsAsync(app);
+        await Assert.That(rows.Select(r => r.Description)).IsEquivalentTo(["on the server", "from the file"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        await Assert.That(report.Overwritten.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("wrong", new[] { "status_description" }, "needs its name typed")]
+    [Arguments("user_status_changes", new string[0], "needs the columns")]
+    [Arguments("user_status_changes", new[] { "changed_at" }, "cannot be overwritten")]
+    [Arguments("user_status_changes", new[] { "id; DROP TABLE users" }, "cannot be overwritten")]
+    public async Task An_overwrite_that_is_not_confirmed_or_not_valid_is_refused_before_anything_changes(string confirm, string[] columns, string why)
+    {
+        var (app, fixture) = await OneDifferingStatusAsync();
+        await using var _ = app;
+        using var __ = fixture;
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await LegacyImporter.RunAsync(Import(app, fixture.Path, c => c["user_status_changes"] = new OverwriteChoice(columns, confirm))));
+
+        await Assert.That(refused!.Message).Contains(why);
+        await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("on the server", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_table_that_takes_no_choice_yet_is_refused_not_ignored()
+    {
+        var (app, fixture) = await OneDifferingStatusAsync();
+        await using var _ = app;
+        using var __ = fixture;
+
+        var skip = await Assert.ThrowsAsync<InvalidOperationException>(async () => await LegacyImporter.RunAsync(Import(app, fixture.Path, null, "friendships")));
+        var overwrite = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await LegacyImporter.RunAsync(Import(app, fixture.Path, c => c["notifications"] = new OverwriteChoice(["message"], "notifications"))));
+
+        await Assert.That(skip!.Message).Contains("cannot be skipped yet");
+        await Assert.That(overwrite!.Message).Contains("cannot be overwritten yet");
+    }
+
+    [Test]
+    public async Task A_skipped_table_is_left_alone_while_the_others_are_imported()
+    {
+        var (app, fixture) = await OneDifferingStatusAsync();
+        await using var _ = app;
+        using var __ = fixture;
+        fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_bio (created_at, user_id, display_name, bio, previous_bio, bio_links, previous_bio_links) VALUES ('{Iso(Second(app.Time.GetUtcNow().AddDays(-3)).AddHours(1))}', '{Alice}', 'Alice', 'hello', '', '[]', '[]')");
+
+        await LegacyImporter.RunAsync(Import(app, fixture.Path, null, "user_status_changes"));
+
+        await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("on the server", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.Set<VRCX.Common.VrcxDb.UserBioChange>().CountAsync()).IsEqualTo(1);
     }
 
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>

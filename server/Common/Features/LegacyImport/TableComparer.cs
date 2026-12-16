@@ -3,11 +3,11 @@ using Npgsql;
 namespace VRCX.Common.Features.LegacyImport;
 
 /// <summary>A field both sides hold. Compared as text, or as milliseconds within <paramref name="ToleranceMs"/>. One the server refills from VRChat (a name) is marked, since an overwrite of it can be undone by the next sync.</summary>
-public sealed record CompareColumn(string Name, double? ToleranceMs = null, bool FilledFromVrchat = false);
+public sealed record CompareColumn(string Name, double? ToleranceMs = null, bool FilledFromVrchat = false, bool Overwritable = true);
 
 /// <summary>
-/// How one table is compared. Both selects give <c>user_id, grp, at, note, v0 .. vN</c> (text except
-/// <c>at</c>): <c>grp</c> is what must be equal for two rows to be the same event (the kind, and for a
+/// How one table is compared. Both selects give <c>user_id, grp, at, note, key, v0 .. vN</c> (text except
+/// <c>at</c>; <c>key</c> is the server row's id, null on the file side): <c>grp</c> is what must be equal for two rows to be the same event (the kind, and for a
 /// location its tag), <c>note</c> marks a server row that is only ever a partner, never a finding.
 /// The file select reads the staging table; the server select reads the real one.
 /// </summary>
@@ -24,13 +24,16 @@ public static class TableComparer
     /// <summary>A row still being written is not missing: the window ends this long before the newest row of the older side.</summary>
     public static readonly TimeSpan Margin = TimeSpan.FromMinutes(10);
 
-    private sealed record Row(string UserId, string Group, DateTimeOffset At, string? Note, string?[] Values);
+    private sealed record Row(string UserId, string Group, DateTimeOffset At, string? Note, string? Key, string?[] Values);
 
-    public static async Task<TableComparison> CompareAsync(PgTarget pg, CompareSpec spec, TimeSpan window, DateTimeOffset? from, DateTimeOffset? to, int samples, CancellationToken ct)
+    /// <summary>A pair that differs, handed to whoever asked to act on it: the server row, and the file's and the server's value of each column that differs.</summary>
+    public sealed record DifferingPair(string ServerKey, string UserId, DateTimeOffset At, IReadOnlyList<(string Column, string? File, string? Server)> Columns);
+
+    public static async Task<TableComparison> CompareAsync(PgTarget pg, CompareSpec spec, TimeSpan window, DateTimeOffset? from, DateTimeOffset? to, int samples, CancellationToken ct, Action<DifferingPair>? onDiffering = null)
     {
         var result = new TableComparison(spec.Source, spec.Target);
         var names = string.Join(", ", Enumerable.Range(0, spec.Columns.Length).Select(i => $"v{i}"));
-        var shape = $"AS t(user_id, grp, at, note, {names})";
+        var shape = $"AS t(user_id, grp, at, note, key, {names})";
         var (fileMin, fileMax, fileCount) = await BoundsAsync(pg, $"({spec.FileSelect}) {shape}", ct);
         var (serverMin, serverMax, serverCount) = await BoundsAsync(pg, $"({spec.ServerSelect}) {shape}", ct);
         result.FileRows = fileCount;
@@ -54,7 +57,7 @@ public static class TableComparer
         }
 
         var sql = $"""
-            SELECT side, user_id, grp, at, note, {names} FROM (
+            SELECT side, user_id, grp, at, note, key, {names} FROM (
                 SELECT 0 AS side, * FROM ({spec.FileSelect}) {shape}
                 UNION ALL
                 SELECT 1 AS side, * FROM ({spec.ServerSelect}) {shape}) x
@@ -72,8 +75,8 @@ public static class TableComparer
         while (await reader.ReadAsync(ct))
         {
             var side = reader.GetInt32(0);
-            var row = new Row(reader.GetString(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3), reader.IsDBNull(4) ? null : reader.GetString(4),
-                Enumerable.Range(0, spec.Columns.Length).Select(i => reader.IsDBNull(5 + i) ? null : reader.GetString(5 + i)).ToArray());
+            var row = new Row(reader.GetString(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),
+                Enumerable.Range(0, spec.Columns.Length).Select(i => reader.IsDBNull(6 + i) ? null : reader.GetString(6 + i)).ToArray());
             if (row.At < result.WindowFrom || row.At > result.WindowTo)
             {
                 if (side == 0) result.FileOutsideWindow++;
@@ -82,13 +85,13 @@ public static class TableComparer
             }
             if (row.UserId != userId || row.Group != group)
             {
-                Flush(spec, result, file, server, window, offsets, samples);
+                Flush(spec, result, file, server, window, offsets, samples, onDiffering);
                 userId = row.UserId;
                 group = row.Group;
             }
             (side == 0 ? file : server).Add(row);
         }
-        Flush(spec, result, file, server, window, offsets, samples);
+        Flush(spec, result, file, server, window, offsets, samples, onDiffering);
         if (offsets.Count > 0)
         {
             offsets.Sort();
@@ -104,7 +107,7 @@ public static class TableComparer
         return rows[0];
     }
 
-    private static void Flush(CompareSpec spec, TableComparison result, List<Row> file, List<Row> server, TimeSpan window, List<int> offsets, int samples)
+    private static void Flush(CompareSpec spec, TableComparison result, List<Row> file, List<Row> server, TimeSpan window, List<int> offsets, int samples, Action<DifferingPair>? onDiffering)
     {
         int i = 0, j = 0;
         while (i < file.Count && j < server.Count)
@@ -112,7 +115,7 @@ public static class TableComparer
             var delta = server[j].At - file[i].At;
             if (delta.Duration() <= window)
             {
-                Pair(spec, result, file[i], server[j], offsets, samples);
+                Pair(spec, result, file[i], server[j], offsets, samples, onDiffering);
                 i++;
                 j++;
             }
@@ -125,10 +128,11 @@ public static class TableComparer
         server.Clear();
     }
 
-    private static void Pair(CompareSpec spec, TableComparison result, Row f, Row s, List<int> offsets, int samples)
+    private static void Pair(CompareSpec spec, TableComparison result, Row f, Row s, List<int> offsets, int samples, Action<DifferingPair>? onDiffering)
     {
         offsets.Add((int)(s.At - f.At).TotalMilliseconds);
         var differing = new List<string>();
+        var values = new List<(string, string?, string?)>();
         for (var c = 0; c < spec.Columns.Length; c++)
         {
             // A field one side does not hold is not a difference: the original and the server keep
@@ -140,6 +144,7 @@ public static class TableComparer
                 : a == b;
             if (same) continue;
             differing.Add(column.Name);
+            values.Add((column.Name, a, b));
             result.Columns[column.Name] = result.Columns.GetValueOrDefault(column.Name) + 1;
         }
         if (differing.Count == 0)
@@ -148,6 +153,7 @@ public static class TableComparer
             return;
         }
         result.Differs++;
+        if (s.Key is { } key) onDiffering?.Invoke(new DifferingPair(key, f.UserId, f.At, values));
         if (result.SampleDiffers.Count < samples) result.SampleDiffers.Add(Sample(spec, f, s, differing));
     }
 

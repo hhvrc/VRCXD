@@ -8,10 +8,10 @@ public sealed partial class LegacyImporter
 {
     private async Task FeedsAsync(LegacyAccount account)
     {
-        await PresenceAsync(account);
-        await StatusAsync(account);
-        await BioAsync(account);
-        await AvatarFeedAsync(account);
+        if (!_options.SkipTables.Contains("presence_events")) await PresenceAsync(account);
+        if (!_options.SkipTables.Contains("user_status_changes")) await StatusAsync(account);
+        if (!_options.SkipTables.Contains("user_bio_changes")) await BioAsync(account);
+        if (!_options.SkipTables.Contains("user_avatar_changes")) await AvatarFeedAsync(account);
     }
 
     /// <summary>
@@ -36,6 +36,7 @@ public sealed partial class LegacyImporter
             r[5] = r[5] is string tag ? _refs.Instance(tag, at, r[9] as string, r[10] as string) : null;
         }), async pg =>
         {
+            await OverwriteAsync(pg, "presence_events", counts);
             var months = await pg.QueryAsync("SELECT DISTINCT date_trunc('month', at, 'UTC') FROM stage_presence", rd => rd.GetFieldValue<DateTimeOffset>(0), _ct);
             foreach (var month in months) await PresencePartitionService.EnsureMonthAsync(pg.Db, month, _ct);
             counts.Inserted += await pg.ExecuteAsync("""
@@ -132,6 +133,7 @@ public sealed partial class LegacyImporter
         var report = _report.Table(account.Table("feed_status"), "user_status_changes");
         await BulkAsync(report, "stage_status", StatusColumns, StatusRows(report, account), async pg =>
             {
+                await OverwriteAsync(pg, "user_status_changes", report);
                 report.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description, display_name)
                     SELECT DISTINCT ON (s.user_id, s.at) s.user_id, s.at, s.status, s.status_description, s.previous_status, s.previous_status_description, s.display_name
@@ -157,6 +159,7 @@ public sealed partial class LegacyImporter
         var report = _report.Table(account.Table("feed_bio"), "user_bio_changes");
         await BulkAsync(report, "stage_bio", BioColumns, BioRows(report, account), async pg =>
             {
+                await OverwriteAsync(pg, "user_bio_changes", report);
                 report.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO user_bio_changes (user_id, changed_at, bio, bio_links, previous_bio, previous_bio_links, display_name)
                     SELECT DISTINCT ON (s.user_id, s.at) s.user_id, s.at, s.bio, s.bio_links, s.previous_bio, s.previous_bio_links, s.display_name
@@ -185,6 +188,7 @@ public sealed partial class LegacyImporter
         var report = _report.Table(account.Table("feed_avatar"), "user_avatar_changes");
         await BulkAsync(report, "stage_avatar", AvatarColumns, AvatarRows(report, account), async pg =>
             {
+                await OverwriteAsync(pg, "user_avatar_changes", report);
                 report.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO user_avatar_changes (user_id, changed_at, image_url, thumbnail_image_url, previous_image_url, previous_thumbnail_image_url,
                                                      avatar_name, avatar_owner_id, avatar_id, display_name)

@@ -44,9 +44,23 @@ public sealed record LegacyImportOptions
     public DateTimeOffset? CompareTo { get; init; }
     /// <summary>How many example rows the report keeps per table and class.</summary>
     public int CompareSamples { get; init; } = 200;
+    /// <summary>
+    /// Target tables to leave alone whatever the file holds (today the friend feed tables only: presence_events,
+    /// user_status_changes, user_bio_changes, user_avatar_changes).
+    /// </summary>
+    public IReadOnlySet<string> SkipTables { get; init; } = new HashSet<string>();
+    /// <summary>
+    /// Per target table, columns to overwrite where the file and this server both hold a value and they differ. Off
+    /// unless named; each choice must carry the table's own name as <see cref="OverwriteChoice.Confirm"/>, or the
+    /// run is refused before it reads anything. The server's old values are returned in the report.
+    /// </summary>
+    public IReadOnlyDictionary<string, OverwriteChoice> Overwrite { get; init; } = new Dictionary<string, OverwriteChoice>();
     /// <summary>Told as each step starts, so a page can show how far the import is.</summary>
     public IProgress<LegacyImportProgress>? Progress { get; init; }
 }
+
+/// <summary>Which columns of a table to overwrite, and the table's name typed again as the owner's confirmation.</summary>
+public sealed record OverwriteChoice(IReadOnlyList<string> Columns, string Confirm);
 
 /// <summary>The step that is starting (from 1) of how many, and what it imports.</summary>
 public sealed record LegacyImportProgress(int Step, int Steps, string Name);
@@ -116,6 +130,7 @@ public sealed partial class LegacyImporter
 
     private async Task ImportAsync()
     {
+        ValidateChoices();
         _accounts = _src.Accounts();
         if (_options.Compare)
         {

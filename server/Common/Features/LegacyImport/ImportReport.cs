@@ -27,12 +27,17 @@ public sealed class TableReport(string source, string target)
     }
 }
 
+/// <summary>One value an overwrite changed on the server.</summary>
+public sealed record OverwrittenValue(string Table, string RowId, string UserId, DateTimeOffset At, string Column, string? Old, string New);
+
 public sealed class ImportReport
 {
     public bool DryRun { get; init; }
     /// <summary>The run only compared the file with the server and wrote nothing.</summary>
     public bool Compare { get; init; }
     public List<TableComparison> Comparisons { get; } = [];
+    /// <summary>Every value an overwrite replaced, with what it was: the way back.</summary>
+    public List<OverwrittenValue> Overwritten { get; } = [];
     public List<TableReport> Tables { get; } = [];
     public List<string> Notes { get; } = [];
     public TimeSpan Elapsed { get; set; }
@@ -68,6 +73,7 @@ public sealed class ImportReport
             foreach (var column in c.Columns.OrderByDescending(x => x.Value)) sb.AppendLine($"    {column.Key} differs in {column.Value}");
             foreach (var note in c.Notes) sb.AppendLine("    " + note);
         }
+        if (Overwritten.Count > 0) sb.AppendLine($"overwrote {Overwritten.Count} values (the old ones are in the report)");
         foreach (var note in Notes) sb.AppendLine("note: " + note);
         sb.AppendLine($"took {Elapsed.TotalSeconds:0.0}s");
         return sb.ToString();
