@@ -170,9 +170,31 @@ This section is an inventory, checked against the code on 2026-12-16. It is a pl
 no case is removed by it. The owner must approve every new topic named here before it is built
 (`AGENTS.md`, Architecture rules).
 
+### Status after the consumer moves
+
+The plan below is done for steps 1 to 6, and the tables after this section show the state
+before it (kept as the record of what was decided). What changed:
+
+- There are six topics: `feed` joined the five. Its snapshot is the newest 500 rows with a
+  `favorite` flag on each; filtered views (search, date, VIP) stay live through that flag.
+  The feed page and widget read it, and `live.presence`, `live.present`, `live.events`,
+  `live.version` and `feedEventMatters` are gone.
+- Topics carry small extra state besides their rows (`AccountRowsTopic` keeps it and a flag set
+  says which part changed): `current_instance.pc_game` (the PC session's location, so the
+  sidebar's Same Instance does not guess from the game log), `game_log.current_video_play`
+  (Now Playing), `friends.initial_user_ids` (a first list is not a new friend, so the Friend
+  Log dot stays dark) and `notifications.received_ids` (rows VRChat sent, not rows the server
+  wrote while it refreshed, which is what lights the Notifications dot).
+- The sidebar's game instance and player set, the nav dots and Now Playing read those topics
+  and no longer call `GET /game/instance`, `GET game-log` or patch from `visit` events.
+- Still open: step 5 (Friend List page), step 7 (filtering cases out of the socket), step 8
+  (`me`, `desktop`). `GET /me` answers from `CurrentUserCache` (60 s) and falls back to one
+  `GET auth/user`, so a `me` topic is allowed only if built from the cache or stored data and
+  never from a VRChat call.
+
 ### The state today
 
-There are five topics, not three. The server lists them in `ServerHello.topics`.
+There are five topics, not three (before `feed`). The server lists them in `ServerHello.topics`.
 
 | Topic | Scope | Snapshot | Delta | Snapshot is the same query as |
 | --- | --- | --- | --- | --- |
