@@ -151,8 +151,9 @@ public sealed class FeedTopicTests
         await Assert.That((await feed.QueryAsync(app.AccountId!, new FeedQuery { Keys = [] }, CancellationToken.None)).Count).IsEqualTo(0);
     }
 
-    [Test]
-    public async Task A_presence_move_online_and_offline_and_a_status_bio_and_avatar_change_are_upserts_numbered_without_gaps()
+    // The feed did not update on its own, or minutes late. Every change is pushed to the open page as it is stored.
+    [Test, Regressions.Issue(402), Regressions.Issue(548), Regressions.Issue(718)]
+    public async Task Issue_402_a_presence_move_online_and_offline_and_a_status_bio_and_avatar_change_are_upserts_numbered_without_gaps()
     {
         await using var app = await VrcxScenario.StartAsync();
         var club = app.Vrchat.World("wrld_feed_topic_club", "Club");

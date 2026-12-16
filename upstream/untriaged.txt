@@ -165,7 +165,6 @@
 #392 issue Adding in Synced User Notes
 #394 issue Instance API region change for US West
 #398 issue World slot display bug
-#402 issue [Bug] Feed is not automatically updated in time
 #403 issue VRCX Discord Rich Presence stuck after closing game
 #405 issue New version scrubbed settings
 #407 issue In the Friends List tab, the unfriend button is off screen
@@ -195,7 +194,6 @@
 #518 issue [Feature Request] Add Recently used display names to a friend
 #520 issue Cant Change Image
 #527 issue [Feature Request] Search box for Group member lists
-#548 issue Feed does not seem to be getting new data all the time
 #555 issue [Feature Request] Batch Operation for Favorites
 #557 issue [Feature Request] LogWatcher.cs: "[Behaviour] OnDisconnected:" and "Restart VRChat on Timeout"
 #565 issue [Feature Request] Ability to see all photos that contain a specific player
@@ -220,7 +218,6 @@
 #677 pr Update UI to match VRChats Cache Expiry range
 #681 issue [Bug] not changing avatar when cloning or trying to change from avatar list
 #708 issue [Feature Request] It is recommended to add specific friend following function
-#718 issue [Bug] Very slow, delayed updates on the Feed tab
 #719 issue [Feature Request] Add notification when app is trying to re-log in
 #724 issue Login not possible with too many accounts saved
 #728 issue [Bug] Screenshot Metadata Loading Issue
