@@ -453,6 +453,47 @@ public sealed class LegacyCompareTests
         await Assert.That(named.Matched).IsEqualTo(1);
     }
 
+    [Test]
+    public async Task Video_plays_resource_loads_and_log_lines_are_compared_one_to_one_by_time_and_what_they_name()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        string At(int minutes) => Iso(t0.AddMinutes(minutes));
+        void Video(int minutes, string url, string name) =>
+            fixture.Run($"INSERT INTO gamelog_video_play (created_at, video_url, video_name, video_id, location, display_name, user_id) VALUES ('{At(minutes)}', '{url}', '{name}', NULL, '{Here}', 'Alice', '{Alice}')");
+        async Task ServerVideo(int minutes, string url, string name) =>
+            await Server(app, $"INSERT INTO video_plays (at, user_id, display_name, video_url, video_name) VALUES ('{At(minutes)}', '{Alice}', 'Alice', '{url}', '{name}')");
+        // One both saw alike, one both saw but named differently, one only each side has, and a late one on both.
+        Video(61, "https://example.invalid/a", "Song"); await ServerVideo(61, "https://example.invalid/a", "Song");
+        Video(62, "https://example.invalid/b", "Tune"); await ServerVideo(62, "https://example.invalid/b", "Tune (live)");
+        Video(63, "https://example.invalid/c", "Only here");
+        await ServerVideo(64, "https://example.invalid/d", "Only there");
+        Video(700, "https://example.invalid/z", "Late"); await ServerVideo(700, "https://example.invalid/z", "Late");
+        // Log lines: the same event, and one the server did not store; a resource load that matches.
+        fixture.Run($"INSERT INTO gamelog_event (created_at, data) VALUES ('{At(61)}', 'line one')");
+        fixture.Run($"INSERT INTO gamelog_event (created_at, data) VALUES ('{At(62)}', 'line two')");
+        fixture.Run($"INSERT INTO gamelog_event (created_at, data) VALUES ('{At(700)}', 'late line')");
+        await Server(app, $"INSERT INTO game_log_events (at, kind, data) VALUES ('{At(61)}', 'Event', 'line one'), ('{At(700)}', 'Event', 'late line')");
+        fixture.Run($"INSERT INTO gamelog_resource_load (created_at, resource_url, resource_type, location) VALUES ('{At(61)}', 'https://example.invalid/i.png', 'ImageLoad', '{Here}')");
+        fixture.Run($"INSERT INTO gamelog_resource_load (created_at, resource_url, resource_type, location) VALUES ('{At(700)}', 'https://example.invalid/j.png', 'ImageLoad', '{Here}')");
+        await Server(app, $"INSERT INTO resource_loads (at, url, kind) VALUES ('{At(61)}', 'https://example.invalid/i.png', 'image'), ('{At(700)}', 'https://example.invalid/j.png', 'image')");
+
+        var report = await CompareAsync(app, fixture.Path);
+
+        var video = report.Comparisons.Single(c => c.Target == "video_plays");
+        await Assert.That((video.Matched, video.Differs, video.OnlyInFile, video.OnlyOnServer)).IsEqualTo((1L, 1L, 1L, 1L));
+        await Assert.That(video.Columns.Keys).IsEquivalentTo(["video_name"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        await Assert.That(video.Choosable).IsFalse();
+        var events = report.Comparisons.Single(c => c.Target == "game_log_events");
+        await Assert.That((events.Matched, events.OnlyInFile, events.OnlyOnServer)).IsEqualTo((1L, 1L, 0L));
+        var resources = report.Comparisons.Single(c => c.Target == "resource_loads");
+        await Assert.That((resources.Matched, resources.Differs)).IsEqualTo((1L, 0L));
+    }
+
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>
         LegacyImporter.RunAsync(new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Compare = true });
 
@@ -508,6 +549,11 @@ public sealed class LegacyCompareTests
             foreach (var user in users) Run($"INSERT INTO configs (`key`, `value`) VALUES ('config:{user}', '1')");
             Run("CREATE TABLE gamelog_location (id INTEGER PRIMARY KEY, created_at TEXT, location TEXT, world_id TEXT, world_name TEXT, time INTEGER, group_name TEXT)");
             Run("CREATE TABLE gamelog_join_leave (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, display_name TEXT, location TEXT, user_id TEXT, time INTEGER)");
+            Run("CREATE TABLE gamelog_video_play (id INTEGER PRIMARY KEY, created_at TEXT, video_url TEXT, video_name TEXT, video_id TEXT, location TEXT, display_name TEXT, user_id TEXT)");
+            Run("CREATE TABLE gamelog_portal_spawn (id INTEGER PRIMARY KEY, created_at TEXT, display_name TEXT, location TEXT, user_id TEXT, instance_id TEXT, world_name TEXT)");
+            Run("CREATE TABLE gamelog_resource_load (id INTEGER PRIMARY KEY, created_at TEXT, resource_url TEXT, resource_type TEXT, location TEXT)");
+            Run("CREATE TABLE gamelog_event (id INTEGER PRIMARY KEY, created_at TEXT, data TEXT)");
+            Run("CREATE TABLE gamelog_external (id INTEGER PRIMARY KEY, created_at TEXT, message TEXT, display_name TEXT, user_id TEXT, location TEXT)");
             foreach (var prefix in Prefixes)
             foreach (var ddl in new[]
                      {

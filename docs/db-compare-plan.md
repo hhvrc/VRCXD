@@ -35,8 +35,12 @@ review lists them with no controls, `choosable: false`):
   within the import's own two seconds, with the leave time within two seconds; and the players the
   log names only by display name against `unidentified_visits`.
 
-Still to do: tables 5 to 7 (video plays and the other parsers' rows, notifications, memos, notes,
-favorites, caches and moderations), choices for tables 3 and 4, `duration` and `bio_links`
+- Table 5, the parsers' rows: video plays, portal spawns, resource loads and the event and external
+  lines, each one to one with its table by time (two seconds) and what it names (the video, the
+  portal's owner, the url, the line's text). The import's row builders for them are shared too.
+
+Still to do: tables 6 and 7 (notifications, memos, notes, favorites, caches and moderations),
+choices for tables 3 to 5, `duration` and `bio_links`
 overwrites, and the first real run on the owner's files.
 
 ## What exists

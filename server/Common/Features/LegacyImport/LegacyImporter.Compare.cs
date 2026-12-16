@@ -83,6 +83,42 @@ public sealed partial class LegacyImporter
         "SELECT display_name, instance_location, joined_at, NULL::text, id::text, (extract(epoch FROM left_at) * 1000)::bigint::text FROM unidentified_visits",
         [new("left_at", 2000, Overwritable: false)], PairWindow: TimeSpan.FromSeconds(2), Choosable: false);
 
+    // The rest of the game log, one table to one. They have no user to group by (the player is a column), so the
+    // thing that makes two rows the same event is the video, the portal's owner, the url or the line's text.
+    private static readonly TimeSpan SameSecond = TimeSpan.FromSeconds(2);
+
+    private static readonly CompareSpec VideoSpec = new("gamelog_video_play", "video_plays",
+        """
+        SELECT '', video_url, at, NULL::text, NULL::text, nullif(location, ''), user_id, nullif(video_name, ''), nullif(video_id, ''), nullif(display_name, '')
+        FROM (SELECT DISTINCT ON (at, video_url) * FROM stage_video ORDER BY at, video_url) f
+        """,
+        "SELECT '', video_url, at, NULL::text, id::text, nullif(instance_location, ''), user_id, nullif(video_name, ''), nullif(video_id, ''), nullif(display_name, '') FROM video_plays",
+        [new("location"), new("user_id"), new("video_name"), new("video_id"), new("display_name", FilledFromVrchat: true)], PairWindow: SameSecond, Choosable: false);
+
+    private static readonly CompareSpec PortalSpec = new("gamelog_portal_spawn", "portal_spawns",
+        """
+        SELECT '', coalesce(display_name, ''), at, NULL::text, NULL::text, nullif(location, ''), user_id, nullif(target, ''), nullif(target_world_name, '')
+        FROM (SELECT DISTINCT ON (at, display_name) * FROM stage_portal ORDER BY at, display_name) f
+        """,
+        "SELECT '', coalesce(display_name, ''), at, NULL::text, id::text, nullif(instance_location, ''), user_id, nullif(target_instance_location, ''), nullif(target_world_name, '') FROM portal_spawns",
+        [new("location"), new("user_id"), new("target_instance_location"), new("target_world_name", FilledFromVrchat: true)], PairWindow: SameSecond, Choosable: false);
+
+    private static readonly CompareSpec ResourceSpec = new("gamelog_resource_load", "resource_loads",
+        """
+        SELECT '', url, at, NULL::text, NULL::text, nullif(location, ''), kind
+        FROM (SELECT DISTINCT ON (at, url) * FROM stage_resource ORDER BY at, url) f
+        """,
+        "SELECT '', url, at, NULL::text, id::text, nullif(instance_location, ''), kind FROM resource_loads",
+        [new("location"), new("kind")], PairWindow: SameSecond, Choosable: false);
+
+    private static readonly CompareSpec EventSpec = new("gamelog_event + gamelog_external", "game_log_events",
+        """
+        SELECT '', kind || chr(31) || data, at, NULL::text, NULL::text, nullif(location, ''), user_id, nullif(display_name, '')
+        FROM (SELECT DISTINCT ON (at, kind, data) * FROM stage_events ORDER BY at, kind, data) f
+        """,
+        "SELECT '', kind || chr(31) || data, at, NULL::text, id::text, nullif(instance_location, ''), user_id, nullif(display_name, '') FROM game_log_events",
+        [new("location"), new("user_id"), new("display_name", FilledFromVrchat: true)], PairWindow: SameSecond, Choosable: false);
+
     private static readonly StageColumn[] FriendLogColumns =
     [
         Text("owner_user_id"), Text("user_id"), Time("at"), Text("type"), Text("display_name"), Text("previous_display_name"),
@@ -169,6 +205,15 @@ public sealed partial class LegacyImporter
         var (players, unidentified) = PlayerRows(joinReport, joinLeave);
         await CompareOneAsync(VisitColumns, StayRows(locationReport).Concat(players), ("stage_visits", VisitSpec));
         await CompareOneAsync(UnidentifiedColumns, unidentified, ("stage_unidentified_visits", UnidentifiedSpec));
+        var video = _report.Table("gamelog_video_play", "(compared)");
+        await CompareOneAsync(VideoColumns, Rows(VideoRows(video), PrepareVideo), ("stage_video", VideoSpec));
+        var portal = _report.Table("gamelog_portal_spawn", "(compared)");
+        await CompareOneAsync(PortalColumns, Rows(PortalRows(portal), PreparePortal), ("stage_portal", PortalSpec));
+        var resource = _report.Table("gamelog_resource_load", "(compared)");
+        await CompareOneAsync(ResourceColumns, Rows(ResourceRows(resource), PrepareResource), ("stage_resource", ResourceSpec));
+        var events = _report.Table("gamelog_event", "(compared)");
+        var external = _report.Table("gamelog_external", "(compared)");
+        await CompareOneAsync(EventColumns, Rows(EventRows(events).Concat(ExternalRows(external)), PrepareEvent), ("stage_events", EventSpec));
     }
 
     private IEnumerable<object?[]> ForEachAccount(string suffix, Func<TableReport, LegacyAccount, IEnumerable<object?[]>> rows) =>

@@ -312,157 +312,170 @@ public sealed partial class LegacyImporter
             _report.Notes.Add("an account's stays were matched to ones this server recorded by account, instance and join time within 2 seconds");
     }
 
+    private static readonly StageColumn[] VideoColumns = [Time("at"), Text("location"), Text("video_url"), Text("video_name"), Text("video_id"), Text("display_name"), Text("user_id")];
+    private static readonly StageColumn[] PortalColumns = [Time("at"), Text("location"), Text("user_id"), Text("display_name"), Text("target"), Text("target_world_name")];
+    private static readonly StageColumn[] ResourceColumns = [Time("at"), Text("location"), Text("url"), Text("kind")];
+    private static readonly StageColumn[] EventColumns = [Time("at"), Text("location"), Text("kind"), Text("data"), Text("user_id"), Text("display_name")];
+
+    // The rows of each table as the import writes them, and what it does to a row before it is staged
+    // (the instance and user it points at). The check builds the same rows with the same two steps.
+
+    private IEnumerable<object?[]> VideoRows(TableReport video)
+    {
+        foreach (var r in _src.Rows("gamelog_video_play", "created_at", "video_url", "video_name", "video_id", "location", "display_name", "user_id"))
+        {
+            video.Read++;
+            if (r.Time(0) is not { } at || r.String(1) is not { } url)
+            {
+                video.Skip("no created_at or video_url");
+                continue;
+            }
+            var name = r.String(5);
+            var userId = r.String(6) ?? ResolveName(name);
+            yield return [at, r.String(4), url, r.String(2), r.String(3), name, userId];
+        }
+    }
+
+    private void PrepareVideo(object?[] r)
+    {
+        var at = (DateTimeOffset)r[0]!;
+        r[1] = _refs.Instance(r[1] as string, at);
+        if (r[6] is string u) _refs.User(u, r[5] as string, at);
+    }
+
+    private IEnumerable<object?[]> PortalRows(TableReport portal)
+    {
+        foreach (var r in _src.Rows("gamelog_portal_spawn", "created_at", "display_name", "location", "user_id", "instance_id", "world_name"))
+        {
+            portal.Read++;
+            if (r.Time(0) is not { } at)
+            {
+                portal.Skip("no created_at");
+                continue;
+            }
+            yield return [at, r.String(2), r.String(3) ?? ResolveName(r.String(1)), r.String(1), r.String(4), r.String(5)];
+        }
+    }
+
+    private void PreparePortal(object?[] r)
+    {
+        var at = (DateTimeOffset)r[0]!;
+        r[1] = _refs.Instance(r[1] as string, at);
+        if (r[2] is string u) _refs.User(u, r[3] as string, at);
+    }
+
+    private IEnumerable<object?[]> ResourceRows(TableReport resource)
+    {
+        foreach (var r in _src.Rows("gamelog_resource_load", "created_at", "resource_url", "resource_type", "location"))
+        {
+            resource.Read++;
+            if (r.Time(0) is not { } at || r.String(1) is not { } url)
+            {
+                resource.Skip("no created_at or resource_url");
+                continue;
+            }
+            var kind = r.String(2) switch
+            {
+                "ImageLoad" => "image",
+                "StringLoad" => "string",
+                var other => other?.ToLowerInvariant() ?? "string",
+            };
+            yield return [at, r.String(3), url, kind];
+        }
+    }
+
+    private void PrepareResource(object?[] r) => r[1] = _refs.Instance(r[1] as string, (DateTimeOffset)r[0]!);
+
+    private IEnumerable<object?[]> EventRows(TableReport events)
+    {
+        foreach (var r in _src.Rows("gamelog_event", "created_at", "data"))
+        {
+            events.Read++;
+            if (r.Time(0) is not { } at || r.Raw(1) is not { } data)
+            {
+                events.Skip("no created_at or data");
+                continue;
+            }
+            // The original stored no location with these; the stay the PC was in says where, as this server records it.
+            yield return [at, StayAt(at)?.Instance, "Event", data, null, null];
+        }
+    }
+
+    private IEnumerable<object?[]> ExternalRows(TableReport external)
+    {
+        foreach (var r in _src.Rows("gamelog_external", "created_at", "message", "display_name", "user_id", "location"))
+        {
+            external.Read++;
+            if (r.Time(0) is not { } at || r.Raw(1) is not { } message)
+            {
+                external.Skip("no created_at or message");
+                continue;
+            }
+            yield return [at, r.String(4), "External", message, r.String(3), r.String(2)];
+        }
+    }
+
+    private void PrepareEvent(object?[] r)
+    {
+        var at = (DateTimeOffset)r[0]!;
+        r[1] = _refs.Instance(r[1] as string, at);
+        if (r[4] is string u) _refs.User(u, r[5] as string, at);
+    }
+
     /// <summary>Video plays, portal spawns, Udon resource loads and the free-form event/external lines.</summary>
     private async Task GameLogRowsAsync()
     {
-        // gamelog_video_play -> video_plays
         var video = _report.Table("gamelog_video_play", "video_plays");
-        IEnumerable<object?[]> VideoRows()
+        await BulkAsync(video, "stage_video", VideoColumns, Rows(VideoRows(video), PrepareVideo), async pg =>
         {
-            foreach (var r in _src.Rows("gamelog_video_play", "created_at", "video_url", "video_name", "video_id", "location", "display_name", "user_id"))
-            {
-                video.Read++;
-                if (r.Time(0) is not { } at || r.String(1) is not { } url)
-                {
-                    video.Skip("no created_at or video_url");
-                    continue;
-                }
-                var name = r.String(5);
-                var userId = r.String(6) ?? ResolveName(name);
-                yield return [at, r.String(4), url, r.String(2), r.String(3), name, userId];
-            }
-        }
-        await BulkAsync(video, "stage_video", [Time("at"), Text("location"), Text("video_url"), Text("video_name"), Text("video_id"), Text("display_name"), Text("user_id")],
-            Rows(VideoRows(), r =>
-            {
-                var at = (DateTimeOffset)r[0]!;
-                r[1] = _refs.Instance(r[1] as string, at);
-                if (r[6] is string u) _refs.User(u, r[5] as string, at);
-            }), async pg =>
-            {
-                video.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO video_plays (at, instance_location, user_id, display_name, video_url, video_name, video_id)
-                    SELECT DISTINCT ON (s.at, s.video_url) s.at, s.location, s.user_id, s.display_name, s.video_url, s.video_name, s.video_id
-                    FROM stage_video s
-                    ON CONFLICT (at, video_url) DO NOTHING
-                    """, _ct);
-            });
+            video.Inserted += await pg.ExecuteAsync("""
+                INSERT INTO video_plays (at, instance_location, user_id, display_name, video_url, video_name, video_id)
+                SELECT DISTINCT ON (s.at, s.video_url) s.at, s.location, s.user_id, s.display_name, s.video_url, s.video_name, s.video_id
+                FROM stage_video s
+                ON CONFLICT (at, video_url) DO NOTHING
+                """, _ct);
+        });
 
-        // gamelog_portal_spawn -> portal_spawns
         var portal = _report.Table("gamelog_portal_spawn", "portal_spawns");
-        IEnumerable<object?[]> PortalRows()
+        await BulkAsync(portal, "stage_portal", PortalColumns, Rows(PortalRows(portal), PreparePortal), async pg =>
         {
-            foreach (var r in _src.Rows("gamelog_portal_spawn", "created_at", "display_name", "location", "user_id", "instance_id", "world_name"))
-            {
-                portal.Read++;
-                if (r.Time(0) is not { } at)
-                {
-                    portal.Skip("no created_at");
-                    continue;
-                }
-                yield return [at, r.String(2), r.String(3) ?? ResolveName(r.String(1)), r.String(1), r.String(4), r.String(5)];
-            }
-        }
-        await BulkAsync(portal, "stage_portal", [Time("at"), Text("location"), Text("user_id"), Text("display_name"), Text("target"), Text("target_world_name")],
-            Rows(PortalRows(), r =>
-            {
-                var at = (DateTimeOffset)r[0]!;
-                r[1] = _refs.Instance(r[1] as string, at);
-                if (r[2] is string u) _refs.User(u, r[3] as string, at);
-            }), async pg =>
-            {
-                portal.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO portal_spawns (at, instance_location, user_id, display_name, target_instance_location, target_world_name)
-                    SELECT DISTINCT ON (s.at, s.display_name) s.at, s.location, s.user_id, s.display_name, s.target, s.target_world_name
-                    FROM stage_portal s
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM portal_spawns t
-                        WHERE t.at BETWEEN s.at - interval '2 seconds' AND s.at + interval '2 seconds'
-                          AND t.instance_location IS NOT DISTINCT FROM s.location
-                          AND (t.display_name IS NULL OR t.display_name IS NOT DISTINCT FROM s.display_name))
-                    """, _ct);
-            });
+            portal.Inserted += await pg.ExecuteAsync("""
+                INSERT INTO portal_spawns (at, instance_location, user_id, display_name, target_instance_location, target_world_name)
+                SELECT DISTINCT ON (s.at, s.display_name) s.at, s.location, s.user_id, s.display_name, s.target, s.target_world_name
+                FROM stage_portal s
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM portal_spawns t
+                    WHERE t.at BETWEEN s.at - interval '2 seconds' AND s.at + interval '2 seconds'
+                      AND t.instance_location IS NOT DISTINCT FROM s.location
+                      AND (t.display_name IS NULL OR t.display_name IS NOT DISTINCT FROM s.display_name))
+                """, _ct);
+        });
 
-        // gamelog_resource_load -> resource_loads
         var resource = _report.Table("gamelog_resource_load", "resource_loads");
-        IEnumerable<object?[]> ResourceRows()
+        await BulkAsync(resource, "stage_resource", ResourceColumns, Rows(ResourceRows(resource), PrepareResource), async pg =>
         {
-            foreach (var r in _src.Rows("gamelog_resource_load", "created_at", "resource_url", "resource_type", "location"))
-            {
-                resource.Read++;
-                if (r.Time(0) is not { } at || r.String(1) is not { } url)
-                {
-                    resource.Skip("no created_at or resource_url");
-                    continue;
-                }
-                var kind = r.String(2) switch
-                {
-                    "ImageLoad" => "image",
-                    "StringLoad" => "string",
-                    var other => other?.ToLowerInvariant() ?? "string",
-                };
-                yield return [at, r.String(3), url, kind];
-            }
-        }
-        await BulkAsync(resource, "stage_resource", [Time("at"), Text("location"), Text("url"), Text("kind")],
-            Rows(ResourceRows(), r => r[1] = _refs.Instance(r[1] as string, (DateTimeOffset)r[0]!)), async pg =>
-            {
-                resource.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO resource_loads (at, instance_location, url, kind)
-                    SELECT DISTINCT ON (s.at, s.url) s.at, s.location, s.url, s.kind FROM stage_resource s
-                    ON CONFLICT (at, url) DO NOTHING
-                    """, _ct);
-            });
+            resource.Inserted += await pg.ExecuteAsync("""
+                INSERT INTO resource_loads (at, instance_location, url, kind)
+                SELECT DISTINCT ON (s.at, s.url) s.at, s.location, s.url, s.kind FROM stage_resource s
+                ON CONFLICT (at, url) DO NOTHING
+                """, _ct);
+        });
 
         // gamelog_event and gamelog_external -> game_log_events (Kind Event / External)
         var events = _report.Table("gamelog_event", "game_log_events (kind Event)");
-        IEnumerable<object?[]> EventRows()
-        {
-            foreach (var r in _src.Rows("gamelog_event", "created_at", "data"))
-            {
-                events.Read++;
-                if (r.Time(0) is not { } at || r.Raw(1) is not { } data)
-                {
-                    events.Skip("no created_at or data");
-                    continue;
-                }
-                // The original stored no location with these; the stay the PC was in says where, as this server records it.
-                yield return [at, StayAt(at)?.Instance, "Event", data, null, null];
-            }
-        }
-        await GameLogEventsAsync(events, EventRows());
-
+        await GameLogEventsAsync(events, EventRows(events));
         var external = _report.Table("gamelog_external", "game_log_events (kind External)");
-        IEnumerable<object?[]> ExternalRows()
-        {
-            foreach (var r in _src.Rows("gamelog_external", "created_at", "message", "display_name", "user_id", "location"))
-            {
-                external.Read++;
-                if (r.Time(0) is not { } at || r.Raw(1) is not { } message)
-                {
-                    external.Skip("no created_at or message");
-                    continue;
-                }
-                yield return [at, r.String(4), "External", message, r.String(3), r.String(2)];
-            }
-        }
-        await GameLogEventsAsync(external, ExternalRows());
+        await GameLogEventsAsync(external, ExternalRows(external));
     }
 
     private Task GameLogEventsAsync(TableReport report, IEnumerable<object?[]> rows) =>
-        BulkAsync(report, "stage_events", [Time("at"), Text("location"), Text("kind"), Text("data"), Text("user_id"), Text("display_name")],
-            Rows(rows, r =>
-            {
-                var at = (DateTimeOffset)r[0]!;
-                r[1] = _refs.Instance(r[1] as string, at);
-                if (r[4] is string u) _refs.User(u, r[5] as string, at);
-            }), async pg =>
-            {
-                report.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO game_log_events (at, instance_location, kind, data, user_id, display_name)
-                    SELECT DISTINCT ON (s.at, s.kind, s.data) s.at, s.location, s.kind, s.data, s.user_id, s.display_name
-                    FROM stage_events s
-                    WHERE NOT EXISTS (SELECT 1 FROM game_log_events t WHERE t.at = s.at AND t.kind = s.kind AND t.data = s.data)
-                    """, _ct);
-            });
+        BulkAsync(report, "stage_events", EventColumns, Rows(rows, PrepareEvent), async pg =>
+        {
+            report.Inserted += await pg.ExecuteAsync("""
+                INSERT INTO game_log_events (at, instance_location, kind, data, user_id, display_name)
+                SELECT DISTINCT ON (s.at, s.kind, s.data) s.at, s.location, s.kind, s.data, s.user_id, s.display_name
+                FROM stage_events s
+                WHERE NOT EXISTS (SELECT 1 FROM game_log_events t WHERE t.at = s.at AND t.kind = s.kind AND t.data = s.data)
+                """, _ct);
+        });
 }
