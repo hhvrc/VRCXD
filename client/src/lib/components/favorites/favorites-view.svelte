@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { sleep } from '#lib/helpers/time.js';
 	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
@@ -63,6 +62,7 @@
 		type Selection,
 		type Slot
 	} from '#lib/people/favorite-cards.js';
+	import { findMissing, PacedRun } from '#lib/people/paced-checks.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -253,26 +253,16 @@
 	// The original's local Refresh: each local favorite fetched from VRChat again, one a second, until
 	// done or cancelled; the server stores what it gets.
 	let refreshingLocal = $state(false);
-	let refreshToken: { cancelled: boolean; wake?: () => void } | null = null;
+	let refreshToken: PacedRun | null = null;
 
 	async function refreshLocal() {
 		if (refreshingLocal) return;
 		refreshingLocal = true;
-		const token: { cancelled: boolean; wake?: () => void } = { cancelled: false };
+		const token = new PacedRun();
 		refreshToken = token;
 		try {
-			for (const id of [...new Set(localFavorites.map((f) => f.targetId))]) {
-				if (token.cancelled) break;
-				await api.post(`${base}/local/refresh?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(id)}`, {}).catch(() => {});
-				if (token.cancelled) break;
-				await new Promise<void>((resolve) => {
-					const timer = setTimeout(resolve, 1000);
-					token.wake = () => {
-						clearTimeout(timer);
-						resolve();
-					};
-				});
-			}
+			const ids = [...new Set(localFavorites.map((f) => f.targetId))];
+			await token.each(ids, (id) => api.post(`${base}/local/refresh?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(id)}`, {}).catch(() => {}), 1000);
 		} finally {
 			if (refreshToken === token) refreshToken = null;
 			refreshingLocal = false;
@@ -282,8 +272,7 @@
 
 	function cancelLocalRefresh() {
 		if (!refreshToken) return;
-		refreshToken.cancelled = true;
-		refreshToken.wake?.();
+		refreshToken.cancel();
 		refreshingLocal = false;
 	}
 
@@ -295,15 +284,14 @@
 			run: async () => {
 				confirming = undefined;
 				const ids = localFavorites.filter((f) => f.groupName === group).map((f) => f.targetId);
-				const invalid: string[] = [];
 				checking = { current: 0, total: ids.length };
+				let invalid: string[];
 				try {
-					for (const [i, id] of ids.entries()) {
-						checking = { current: i + 1, total: ids.length };
-						const found = await api.get<{ exists: boolean }>(accountPath(account, `/avatars/${encodeURIComponent(id)}/exists`)).catch(() => ({ exists: false }));
-						if (!found.exists) invalid.push(id);
-						else await sleep(500);
-					}
+					invalid = await findMissing(
+						ids,
+						async (id) => (await api.get<{ exists: boolean }>(accountPath(account, `/avatars/${encodeURIComponent(id)}/exists`)).catch(() => ({ exists: false }))).exists,
+						(current, total) => (checking = { current, total })
+					);
 				} finally {
 					checking = null;
 				}
