@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -140,9 +141,10 @@
 {/snippet}
 
 {#snippet entryIcon(icon: string, notified: boolean)}
-	<i class={['relative', icon]} aria-hidden="true">
+	<span class="relative inline-flex">
+		<Icon name={icon} />
 		{#if notified}<span class="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-red-500"></span>{/if}
-	</i>
+	</span>
 {/snippet}
 
 {#snippet navEntry(def: NavDefinition)}
@@ -153,7 +155,7 @@
 					{#if def.action === 'direct-access'}
 						<!-- The original's Direct Access entry, always last, with its shortcut hint. -->
 						<Sidebar.MenuButton {...menuProps} tooltipContent={def.label} onclick={() => directAccess.paste()}>
-							<i class={def.icon} aria-hidden="true"></i>
+							<Icon name={def.icon} />
 							<span>{def.label}</span>
 							{#if keyboardShortcuts.enabled}
 								<span class="ml-auto inline-flex items-center gap-1 group-data-[collapsible=icon]:hidden">
@@ -294,7 +296,7 @@
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
 							<Sidebar.MenuButton {...props} tooltipContent="Help & Support">
-								<i class="ri-question-line" aria-hidden="true"></i>
+								<Icon name="ri-question-line" />
 								<span>{m.nav_tooltip_help_support()}</span>
 							</Sidebar.MenuButton>
 						{/snippet}
@@ -325,7 +327,7 @@
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
 							<Sidebar.MenuButton {...props} isActive={page.url.pathname === '/settings'} tooltipContent={settingsItem.label}>
-								<i class={settingsItem.icon} aria-hidden="true"></i>
+								<Icon name={settingsItem.icon} />
 								<span>{settingsItem.label}</span>
 							</Sidebar.MenuButton>
 						{/snippet}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { INSTANCE_CATEGORY_ICONS } from '#lib/instances/instance-create.js';
@@ -25,7 +26,7 @@
 		<Tooltip.Trigger>
 			{#snippet child({ props })}
 				<span {...props} class="flex shrink-0 items-center text-muted-foreground">
-					<i class={['text-base leading-none', category?.icon ?? 'ri-apps-2-line']}></i>
+					<Icon name={category?.icon ?? 'ri-apps-2-line'} class="text-base leading-none" />
 				</span>
 			{/snippet}
 		</Tooltip.Trigger>

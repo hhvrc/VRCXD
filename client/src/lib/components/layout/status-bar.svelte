@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { onMount, tick, untrack } from 'svelte';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
@@ -275,7 +276,7 @@
 
 				{#if visibility.nowPlaying && nowPlaying}
 					<div class="{SEGMENT} max-w-[400px] min-w-0">
-						{#if isYouTubeNowPlaying}<i class="ri-youtube-fill shrink-0 text-[12px] text-[#FF0000]"></i>{:else}<i class="ri-play-fill shrink-0 text-3xs"></i>{/if}
+						{#if isYouTubeNowPlaying}<Icon name="ri-youtube-fill" class="shrink-0 text-[12px] text-[#FF0000]" />{:else}<Icon name="ri-play-fill" class="shrink-0 text-3xs" />{/if}
 						<Tooltip.Root>
 							<Tooltip.Trigger>
 								{#snippet child({ props })}

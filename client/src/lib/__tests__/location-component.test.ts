@@ -177,14 +177,14 @@ describe('instance category icon', () => {
 	test("the category's icon, in the location and in the world pill", () => {
 		instanceCatalog.categories = [{ id: 'icat_music', name: 'Music', iconUrl: 'vrchat://category_music_shows' }];
 		instanceTags.set('wrld_12345:67890', { categoryId: 'icat_music', vibeIds: [] });
-		expect(location({ location: 'wrld_12345:67890' })).toContain('ri-music-2-line');
-		expect(pill({ location: 'wrld_12345:67890' })).toContain('ri-music-2-line');
+		expect(location({ location: 'wrld_12345:67890' })).toContain('data-icon="ri-music-2-line"');
+		expect(pill({ location: 'wrld_12345:67890' })).toContain('data-icon="ri-music-2-line"');
 	});
 
 	test('the fallback icon for an unknown category or vibes alone', () => {
 		instanceTags.set('wrld_12345:67890', { categoryId: 'icat_unknown', vibeIds: [] });
-		expect(location({ location: 'wrld_12345:67890' })).toContain('ri-apps-2-line');
+		expect(location({ location: 'wrld_12345:67890' })).toContain('data-icon="ri-apps-2-line"');
 		instanceTags.set('wrld_12345:67890', { categoryId: '', vibeIds: ['ivib_chill'] });
-		expect(location({ location: 'wrld_12345:67890' })).toContain('ri-apps-2-line');
+		expect(location({ location: 'wrld_12345:67890' })).toContain('data-icon="ri-apps-2-line"');
 	});
 });

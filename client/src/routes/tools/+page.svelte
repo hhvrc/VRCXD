@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { onMount } from 'svelte';
@@ -172,7 +173,7 @@
 		{#each toolCategories as category (category.key)}
 			<div class="mb-6">
 				<button type="button" class="mb-3 flex w-full cursor-pointer items-center rounded-lg p-2 px-3 text-left transition-all duration-200 ease-in-out" onclick={() => toggleCategory(category.key)}>
-					<i class="ri-arrow-down-s-line mr-2 text-sm transition-transform duration-300 {collapsed[category.key] ? '-rotate-90' : ''}" aria-hidden="true"></i>
+					<Icon name="ri-arrow-down-s-line" class="mr-2 text-sm transition-transform duration-300 {collapsed[category.key] ? '-rotate-90' : ''}" />
 					<span class="ml-1.5 text-base font-semibold">{category.label}</span>
 				</button>
 				{#if !collapsed[category.key]}
@@ -186,7 +187,7 @@
 								onclick={() => trigger(tool)}
 								onkeydown={(e) => e.key === 'Enter' && trigger(tool)}
 							>
-								<i class="{tool.icon} inline-flex items-center justify-center text-2xl" aria-hidden="true"></i>
+								<Icon name={tool.icon} class="inline-flex items-center justify-center text-2xl" />
 								<div class="min-w-0 flex-1">
 									<div class="flex items-start gap-2">
 										<div class="flex-1 text-sm font-medium">{tool.title}</div>
@@ -203,9 +204,9 @@
 												}}
 											>
 												<span class="relative inline-flex size-4">
-													<i class="ri-side-bar-line inline-flex size-4 items-center justify-center text-base" aria-hidden="true"></i>
+													<Icon name="ri-side-bar-line" class="inline-flex size-4 items-center justify-center text-base" />
 													<span class="absolute -top-1 -right-1 grid size-2.5 place-items-center rounded-full bg-background shadow-sm">
-														<i class="{pinned ? 'ri-subtract-line' : 'ri-add-line'} inline-flex size-2 items-center justify-center text-3xs" aria-hidden="true"></i>
+														<Icon name={pinned ? 'ri-subtract-line' : 'ri-add-line'} class="inline-flex size-2 items-center justify-center text-3xs" />
 													</span>
 												</span>
 											</Button>

@@ -162,7 +162,7 @@ describe('explore instance card', () => {
 		expect(shown).toContain('Stage One');
 		expect(shown).toContain('+18');
 		expect(shown).toContain('Chill');
-		expect(body).toContain('ri-music-2-line');
+		expect(body).toContain('data-icon="ri-music-2-line"');
 		expect(body).toContain('flags shrink-0 jp');
 		expect(body).toContain('title="Alice"');
 		expect(get).not.toHaveBeenCalled();

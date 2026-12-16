@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -262,7 +263,7 @@
 		{:else}
 			<span class="size-4 shrink-0"></span>
 		{/if}
-		{#if icon}<i class={['text-base', icon]}></i>{/if}
+		{#if icon}<Icon name={icon} class="text-base" />{/if}
 		<span class="flex-1 truncate text-sm">{label}</span>
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger>
@@ -324,7 +325,7 @@
 						<button type="button" class="group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted/50" onclick={() => show(item.key)}>
 							<span class="size-4 shrink-0"></span>
 							<span class="size-4 shrink-0"></span>
-							{#if item.icon}<i class={['text-base', item.icon]}></i>{/if}
+							{#if item.icon}<Icon name={item.icon} class="text-base" />{/if}
 							<span class="flex-1 truncate">{item.label}</span>
 							<Minus class="ml-auto size-3.5 shrink-0 opacity-0 group-hover:opacity-100" />
 						</button>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { FORM_FIELD } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
@@ -275,7 +276,7 @@
 								<Select.Item value="none">{m.dialog_new_instance_none()}</Select.Item>
 								{#each instanceCatalog.categories as category (category.id)}
 									<Select.Item value={category.id} label={category.name}>
-										{#if category.iconUrl && INSTANCE_CATEGORY_ICONS[category.iconUrl]}<i class={INSTANCE_CATEGORY_ICONS[category.iconUrl]}></i>{/if}
+										{#if category.iconUrl && INSTANCE_CATEGORY_ICONS[category.iconUrl]}<Icon name={INSTANCE_CATEGORY_ICONS[category.iconUrl]} />{/if}
 										{category.name}
 									</Select.Item>
 								{/each}

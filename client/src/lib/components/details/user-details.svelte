@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import LoadFallback from '#lib/components/details/load-fallback.svelte';
 	import { openItem } from '#lib/helpers/open-item.svelte.js';
 	import { SMALL_DIALOG } from '#lib/styles.js';
@@ -390,7 +391,7 @@
 						{#if user.discordId}
 							<a href={`discord://-/users/${encodeURIComponent(user.discordId)}`} title={m.dialog_user_tags_open_in_discord()}>
 								<Badge variant="outline" class="h-5 cursor-pointer border-[#7289da]! px-1.5 text-2xs leading-none text-[#7289da]">
-									<i class="ri-discord-line inline-flex h-2.5 w-2.5 items-center justify-center text-3xs leading-none before:block before:leading-none"></i> {m.dialog_user_tags_discord()}
+									<Icon name="ri-discord-line" class="inline-flex h-2.5 w-2.5 items-center justify-center text-3xs leading-none before:block before:leading-none" /> {m.dialog_user_tags_discord()}
 								</Badge>
 							</a>
 						{/if}

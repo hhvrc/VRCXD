@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import InstanceActions from '#lib/components/instance/instance-actions.svelte';
@@ -53,7 +54,7 @@
 		<div class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
 			{#if card.category}
 				<Tooltip.Root delayDuration={300}>
-					<Tooltip.Trigger>{#snippet child({ props })}<i {...props} class={cn('shrink-0 text-sm leading-none', card.category?.icon)}></i>{/snippet}</Tooltip.Trigger>
+					<Tooltip.Trigger>{#snippet child({ props })}<span {...props} class="inline-flex shrink-0 text-sm leading-none"><Icon name={card.category?.icon ?? ''} /></span>{/snippet}</Tooltip.Trigger>
 					<Tooltip.Content side="top">{card.category.name}</Tooltip.Content>
 				</Tooltip.Root>
 			{/if}
