@@ -180,8 +180,30 @@ public sealed partial class LegacyImporter
             [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false),
     ];
 
+    // A notification is the same one when its id is: VRChat gives them out. Time does not enter, so any gap pairs.
+    // The columns a v1 row cannot know (a v1 has no title) are left out; seen and hidden are the importer's own guesses.
+    private static readonly CompareSpec NotificationSpec = new("notifications + notifications_v2", "notifications",
+        """
+        SELECT owner_user_id, id, created_at, NULL::text, NULL::text, type, sender_user_id, nullif(message, '')
+        FROM (SELECT DISTINCT ON (owner_user_id, id) * FROM stage_compare_notifications ORDER BY owner_user_id, id) f
+        """,
+        "SELECT owner_user_id, id, created_at, NULL::text, id, type, sender_user_id, nullif(message, '') FROM notifications",
+        [new("type"), new("sender_user_id"), new("message")], PairWindow: Always, Choosable: false);
+
+    // A property, not a field: static fields of a partial class initialise in no set order across its files.
+    private static StageColumn[] NotificationCompareColumns => [Text("owner_user_id"), .. NotificationColumns];
+
+    private IEnumerable<object?[]> NotificationRows() =>
+        _accounts.SelectMany(a =>
+        {
+            var v1 = _report.Table(a.Table("notifications"), "(compared)");
+            var v2 = _report.Table(a.Table("notifications_v2"), "(compared)");
+            return NotificationV1Rows(a, v1).Concat(NotificationV2Rows(a, v2)).Select(r => (object?[])[a.UserId, .. r]);
+        });
+
     private async Task CompareAsync()
     {
+        await CompareOneAsync(NotificationCompareColumns, NotificationRows(), ("stage_compare_notifications", NotificationSpec));
         foreach (var spec in FriendLogSpecs)
             await CompareOneAsync(FriendLogColumns, FriendLogRows(), ("stage_friend_log", spec));
         await CompareGameLogAsync();

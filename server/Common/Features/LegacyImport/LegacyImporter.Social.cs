@@ -265,14 +265,51 @@ public sealed partial class LegacyImporter
     /// as seen, being history. v2's data and responses keep their place; its separate details go
     /// to v2_details. A notification this server already has keeps its own copy.
     /// </summary>
+    private static readonly StageColumn[] NotificationColumns =
+    [
+        Text("id"), Long("version"), Text("type"), Text("sender_user_id"), Text("sender_username"), Text("receiver_user_id"), Text("title"), Text("message"),
+        Text("image_url"), Text("link"), Text("link_text"), Json("details"), Json("responses"), Json("v2_details"), Bool("seen"), Bool("hidden"),
+        Time("created_at"), Time("updated_at"), Time("expires_at"),
+    ];
+
+    private IEnumerable<object?[]> NotificationV1Rows(LegacyAccount account, TableReport v1)
+    {
+        foreach (var r in _src.Rows(account.Table("notifications"), "id", "created_at", "type", "sender_user_id", "sender_username", "receiver_user_id", "message",
+                     "world_id", "world_name", "image_url", "invite_message", "request_message", "response_message", "expired"))
+        {
+            v1.Read++;
+            if (r.String(0) is not { } id || r.Time(1) is not { } at || r.String(2) is not { } type)
+            {
+                v1.Skip("no id, created_at or type");
+                continue;
+            }
+            var details = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string?>
+            {
+                ["worldId"] = r.Raw(7), ["worldName"] = r.Raw(8), ["imageUrl"] = r.Raw(9),
+                ["inviteMessage"] = r.Raw(10), ["requestMessage"] = r.Raw(11), ["responseMessage"] = r.Raw(12),
+            }.Where(kv => !string.IsNullOrEmpty(kv.Value)).ToDictionary());
+            yield return [id, 1L, type, r.String(3), r.Raw(4), r.String(5), null, r.Raw(6), r.String(9), null, null, details, null, null, true, r.Bool(13), at, null, null];
+        }
+    }
+
+    private IEnumerable<object?[]> NotificationV2Rows(LegacyAccount account, TableReport v2)
+    {
+        foreach (var r in _src.Rows(account.Table("notifications_v2"), "id", "created_at", "updated_at", "expires_at", "type", "link", "link_text", "message", "title",
+                     "image_url", "seen", "sender_user_id", "sender_username", "data", "responses", "details"))
+        {
+            v2.Read++;
+            if (r.String(0) is not { } id || r.Time(1) is not { } at || r.String(4) is not { } type)
+            {
+                v2.Skip("no id, created_at or type");
+                continue;
+            }
+            yield return [id, 2L, type, r.String(11), r.Raw(12), null, r.Raw(8), r.Raw(7), r.String(9), r.String(5), r.String(6),
+                JsonText(r.Raw(13)), JsonText(r.Raw(14)), JsonText(r.Raw(15)), r.Bool(10), false, at, r.Time(2), r.Time(3)];
+        }
+    }
+
     private async Task NotificationsAsync(LegacyAccount account)
     {
-        StageColumn[] columns =
-        [
-            Text("id"), Long("version"), Text("type"), Text("sender_user_id"), Text("sender_username"), Text("receiver_user_id"), Text("title"), Text("message"),
-            Text("image_url"), Text("link"), Text("link_text"), Json("details"), Json("responses"), Json("v2_details"), Bool("seen"), Bool("hidden"),
-            Time("created_at"), Time("updated_at"), Time("expires_at"),
-        ];
         const string insert = """
             INSERT INTO notifications (id, owner_user_id, version, type, sender_user_id, sender_username, receiver_user_id, title, message, image_url, link, link_text,
                                        details, responses, v2_details, seen, hidden, log_hidden, created_at, updated_at, expires_at, fetched_at)
@@ -283,44 +320,10 @@ public sealed partial class LegacyImporter
             """;
 
         var v1 = _report.Table(account.Table("notifications"), "notifications (version 1)");
-        IEnumerable<object?[]> V1Rows()
-        {
-            foreach (var r in _src.Rows(account.Table("notifications"), "id", "created_at", "type", "sender_user_id", "sender_username", "receiver_user_id", "message",
-                         "world_id", "world_name", "image_url", "invite_message", "request_message", "response_message", "expired"))
-            {
-                v1.Read++;
-                if (r.String(0) is not { } id || r.Time(1) is not { } at || r.String(2) is not { } type)
-                {
-                    v1.Skip("no id, created_at or type");
-                    continue;
-                }
-                var details = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string?>
-                {
-                    ["worldId"] = r.Raw(7), ["worldName"] = r.Raw(8), ["imageUrl"] = r.Raw(9),
-                    ["inviteMessage"] = r.Raw(10), ["requestMessage"] = r.Raw(11), ["responseMessage"] = r.Raw(12),
-                }.Where(kv => !string.IsNullOrEmpty(kv.Value)).ToDictionary());
-                yield return [id, 1L, type, r.String(3), r.Raw(4), r.String(5), null, r.Raw(6), r.String(9), null, null, details, null, null, true, r.Bool(13), at, null, null];
-            }
-        }
-        await BulkAsync(v1, "stage_notifications", columns, Rows(V1Rows(), NoteSender), async pg => v1.Inserted += await pg.ExecuteAsync(insert, _ct, Owner(account)));
+        await BulkAsync(v1, "stage_notifications", NotificationColumns, Rows(NotificationV1Rows(account, v1), NoteSender), async pg => v1.Inserted += await pg.ExecuteAsync(insert, _ct, Owner(account)));
 
         var v2 = _report.Table(account.Table("notifications_v2"), "notifications (version 2)");
-        IEnumerable<object?[]> V2Rows()
-        {
-            foreach (var r in _src.Rows(account.Table("notifications_v2"), "id", "created_at", "updated_at", "expires_at", "type", "link", "link_text", "message", "title",
-                         "image_url", "seen", "sender_user_id", "sender_username", "data", "responses", "details"))
-            {
-                v2.Read++;
-                if (r.String(0) is not { } id || r.Time(1) is not { } at || r.String(4) is not { } type)
-                {
-                    v2.Skip("no id, created_at or type");
-                    continue;
-                }
-                yield return [id, 2L, type, r.String(11), r.Raw(12), null, r.Raw(8), r.Raw(7), r.String(9), r.String(5), r.String(6),
-                    JsonText(r.Raw(13)), JsonText(r.Raw(14)), JsonText(r.Raw(15)), r.Bool(10), false, at, r.Time(2), r.Time(3)];
-            }
-        }
-        await BulkAsync(v2, "stage_notifications", columns, Rows(V2Rows(), NoteSender), async pg => v2.Inserted += await pg.ExecuteAsync(insert, _ct, Owner(account)));
+        await BulkAsync(v2, "stage_notifications", NotificationColumns, Rows(NotificationV2Rows(account, v2), NoteSender), async pg => v2.Inserted += await pg.ExecuteAsync(insert, _ct, Owner(account)));
     }
 
     private void NoteSender(object?[] row)

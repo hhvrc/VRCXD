@@ -39,7 +39,9 @@ review lists them with no controls, `choosable: false`):
   lines, each one to one with its table by time (two seconds) and what it names (the video, the
   portal's owner, the url, the line's text). The import's row builders for them are shared too.
 
-Still to do: tables 6 and 7 (notifications, memos, notes, favorites, caches and moderations),
+- Table 6, notifications: v1 and v2 paired by id whatever the gap in time, comparing type, sender and message.
+
+Still to do: table 7 (memos, notes, favorites, caches and moderations),
 choices for tables 3 to 5, `duration` and `bio_links`
 overwrites, and the first real run on the owner's files.
 

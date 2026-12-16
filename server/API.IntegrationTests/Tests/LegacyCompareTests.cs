@@ -494,6 +494,35 @@ public sealed class LegacyCompareTests
         await Assert.That((resources.Matched, resources.Differs)).IsEqualTo((1L, 0L));
     }
 
+    [Test]
+    public async Task Notifications_are_compared_by_their_id_whatever_the_gap_in_time()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        string At(int minutes) => Iso(t0.AddMinutes(minutes));
+        void V1(string id, int minutes, string type, string message) =>
+            fixture.Run($"INSERT INTO {prefix}_notifications (id, created_at, type, sender_user_id, message, expired) VALUES ('{id}', '{At(minutes)}', '{type}', '{Alice}', '{message}', 0)");
+        async Task Stored(string id, int minutes, string type, string message) =>
+            await Server(app, $"INSERT INTO notifications (id, owner_user_id, version, type, sender_user_id, message, seen, hidden, log_hidden, created_at, fetched_at) VALUES ('{id}', '{Me}', 1, '{type}', '{Alice}', '{message}', true, false, false, '{At(minutes)}', '{At(minutes)}')");
+        V1("not_same", 61, "invite", "hello"); await Stored("not_same", 61, "invite", "hello");
+        V1("not_late", 62, "invite", "hi"); await Stored("not_late", 90, "invite", "hi");
+        V1("not_text", 63, "invite", "one"); await Stored("not_text", 63, "invite", "two");
+        V1("not_only_file", 64, "invite", "x");
+        await Stored("not_only_server", 65, "invite", "y");
+        V1("not_end", 700, "invite", "z"); await Stored("not_end", 700, "invite", "z");
+
+        var report = await CompareAsync(app, fixture.Path);
+
+        var notes = report.Comparisons.Single(c => c.Target == "notifications");
+        await Assert.That((notes.Matched, notes.Differs, notes.OnlyInFile, notes.OnlyOnServer)).IsEqualTo((2L, 1L, 1L, 1L));
+        await Assert.That(notes.Columns.Keys).IsEquivalentTo(["message"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+    }
+
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>
         LegacyImporter.RunAsync(new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Compare = true });
 
@@ -562,6 +591,8 @@ public sealed class LegacyCompareTests
                          "_feed_bio (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, bio TEXT, previous_bio TEXT, bio_links TEXT, previous_bio_links TEXT)",
                          "_feed_avatar (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, owner_id TEXT, avatar_name TEXT, current_avatar_image_url TEXT, current_avatar_thumbnail_image_url TEXT, previous_current_avatar_image_url TEXT, previous_current_avatar_thumbnail_image_url TEXT)",
                          "_friend_log_history (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, user_id TEXT, display_name TEXT, previous_display_name TEXT, trust_level TEXT, previous_trust_level TEXT, friend_number INTEGER)",
+                         "_notifications (id TEXT PRIMARY KEY, created_at TEXT, type TEXT, sender_user_id TEXT, sender_username TEXT, receiver_user_id TEXT, message TEXT, world_id TEXT, world_name TEXT, image_url TEXT, invite_message TEXT, request_message TEXT, response_message TEXT, expired INTEGER)",
+                         "_notifications_v2 (id TEXT PRIMARY KEY, created_at TEXT, updated_at TEXT, expires_at TEXT, type TEXT, link TEXT, link_text TEXT, message TEXT, title TEXT, image_url TEXT, seen INTEGER, sender_user_id TEXT, sender_username TEXT, data TEXT, responses TEXT, details TEXT)",
                          "_feed_online_offline (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, type TEXT, location TEXT, world_name TEXT, time INTEGER, group_name TEXT)",
                      })
                 Run("CREATE TABLE " + prefix + ddl);
