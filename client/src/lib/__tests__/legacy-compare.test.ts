@@ -26,6 +26,7 @@ const status: TableComparison = {
 };
 const presence: TableComparison = { ...status, source: 'feed_gps + feed_online_offline', target: 'presence_events', columns: {}, differs: 0 };
 const comparison: Comparison = { generatedAt: '2026-12-16T00:00:00Z', comparisons: [status, presence], notes: [] };
+const friendships: TableComparison = { ...status, target: 'friendships (started_at)', choosable: false };
 
 function loaded(result: Comparison | null = comparison) {
 	const calls: string[] = [];
@@ -49,6 +50,13 @@ describe('the review of the file against the server', () => {
 		expect(Object.values(review.choices).map((c) => c.mode)).toEqual(['add', 'add']);
 		expect(review.body).toBeUndefined();
 		expect(review.unconfirmed).toEqual([]);
+	});
+
+	test('a table the import takes no choice for yet is shown but has none', async () => {
+		const { review } = loaded({ ...comparison, comparisons: [status, friendships] });
+		await review.load();
+
+		expect(Object.keys(review.choices)).toEqual(['user_status_changes']);
 	});
 
 	test('a skipped table is named in the body', async () => {

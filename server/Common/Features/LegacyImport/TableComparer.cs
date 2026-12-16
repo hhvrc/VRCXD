@@ -11,7 +11,7 @@ public sealed record CompareColumn(string Name, double? ToleranceMs = null, bool
 /// location its tag), <c>note</c> marks a server row that is only ever a partner, never a finding.
 /// The file select reads the staging table; the server select reads the real one.
 /// </summary>
-public sealed record CompareSpec(string Source, string Target, string FileSelect, string ServerSelect, CompareColumn[] Columns, string? IgnoreUnpairedServerNote = null);
+public sealed record CompareSpec(string Source, string Target, string FileSelect, string ServerSelect, CompareColumn[] Columns, string? IgnoreUnpairedServerNote = null, TimeSpan? PairWindow = null, bool Choosable = true);
 
 /// <summary>
 /// Pairs the rows of the file with the rows of the server in one pass over both, sorted by user, kind
@@ -31,7 +31,7 @@ public static class TableComparer
 
     public static async Task<TableComparison> CompareAsync(PgTarget pg, CompareSpec spec, TimeSpan window, DateTimeOffset? from, DateTimeOffset? to, int samples, CancellationToken ct, Action<DifferingPair>? onDiffering = null, ServerUptime? uptime = null)
     {
-        var result = new TableComparison(spec.Source, spec.Target) { Compared = [.. spec.Columns] };
+        var result = new TableComparison(spec.Source, spec.Target) { Compared = [.. spec.Columns], Choosable = spec.Choosable };
         var names = string.Join(", ", Enumerable.Range(0, spec.Columns.Length).Select(i => $"v{i}"));
         var shape = $"AS t(user_id, grp, at, note, key, {names})";
         var (fileMin, fileMax, fileCount) = await BoundsAsync(pg, $"({spec.FileSelect}) {shape}", ct);
@@ -85,13 +85,13 @@ public static class TableComparer
             }
             if (row.UserId != userId || row.Group != group)
             {
-                Flush(spec, result, file, server, window, offsets, samples, onDiffering, uptime ?? ServerUptime.None);
+                Flush(spec, result, file, server, spec.PairWindow ?? window, offsets, samples, onDiffering, uptime ?? ServerUptime.None);
                 userId = row.UserId;
                 group = row.Group;
             }
             (side == 0 ? file : server).Add(row);
         }
-        Flush(spec, result, file, server, window, offsets, samples, onDiffering, uptime ?? ServerUptime.None);
+        Flush(spec, result, file, server, spec.PairWindow ?? window, offsets, samples, onDiffering, uptime ?? ServerUptime.None);
         if (offsets.Count > 0)
         {
             offsets.Sort();

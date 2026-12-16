@@ -355,6 +355,56 @@ public sealed class LegacyCompareTests
         await Assert.That(ComparisonReport.ToMarkdown(new ImportReport { Comparisons = { status } })).Contains("1 fell while the server was not running, 2 while it was");
     }
 
+    [Test]
+    public async Task The_friend_log_is_compared_by_transition_and_by_exact_time_not_by_a_window()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        app.Vrchat.Friend(Alice, "Alice");
+        app.Vrchat.Friend(Bob, "Bob");
+        await app.LoginAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            db.Users.Add(new VRCX.Common.VrcxDb.User { Id = Carol, DisplayName = "Carol" });
+            await db.SaveChangesAsync();
+        }
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        string Log(int minutes, string type, string user, string? name = null, string? previousName = null, string? trust = null, string? previousTrust = null, int? number = null) =>
+            $"INSERT INTO {prefix}_friend_log_history (created_at, type, user_id, display_name, previous_display_name, trust_level, previous_trust_level, friend_number) VALUES ('{Iso(t0.AddMinutes(minutes))}', '{type}', '{user}', {Sql(name)}, {Sql(previousName)}, {Sql(trust)}, {Sql(previousTrust)}, {(number is null ? "NULL" : number.ToString())})";
+        static string Sql(string? value) => value is null ? "NULL" : $"'{value}'";
+        // A rename both apps saw, noticed half an hour apart; one only the file saw.
+        fixture.Run(Log(150, "DisplayName", Alice, "Alice B", "Alice A"));
+        await Server(app, $"INSERT INTO user_display_name_changes (user_id, changed_at, previous_display_name, display_name) VALUES ('{Alice}', '{Iso(t0.AddMinutes(120))}', 'Alice A', 'Alice B')");
+        fixture.Run(Log(200, "DisplayName", Bob, "Bob B", "Bob A"));
+        // A friendship both saw begin at the same second, and one the server dates later.
+        fixture.Run(Log(70, "Friend", Alice, "Alice B", number: 3));
+        await Server(app, $"UPDATE friendships SET friend_number = 5, started_at = '{Iso(t0.AddMinutes(70))}' WHERE friend_user_id = '{Alice}'");
+        fixture.Run(Log(80, "Friend", Bob, "Bob B", number: 4));
+        await Server(app, $"UPDATE friendships SET friend_number = 4, started_at = '{Iso(t0.AddMinutes(95))}' WHERE friend_user_id = '{Bob}'");
+        // Window ends: both sides hold a late row of each kind.
+        fixture.Run(Log(500, "Friend", Carol, "Carol B", number: 6));
+        await Server(app, $"INSERT INTO friendships (owner_user_id, friend_user_id, friend_number, started_at, last_confirmed_at) VALUES ('{Me}', '{Carol}', 6, '{Iso(t0.AddMinutes(500))}', now())");
+        fixture.Run(Log(900, "DisplayName", Carol, "Carol B", "Carol A"));
+        await Server(app, $"INSERT INTO user_display_name_changes (user_id, changed_at, previous_display_name, display_name) VALUES ('{Carol}', '{Iso(t0.AddMinutes(901))}', 'Carol A', 'Carol B')");
+
+        var report = await CompareAsync(app, fixture.Path);
+
+        var names = report.Comparisons.Single(c => c.Target == "user_display_name_changes");
+        await Assert.That(names.Matched).IsEqualTo(1);
+        await Assert.That(names.OnlyInFile).IsEqualTo(1);
+        await Assert.That(names.SampleOnlyInFile.Single().UserId).IsEqualTo(Bob);
+        var started = report.Comparisons.Single(c => c.Target == "friendships (started_at)");
+        await Assert.That(started.Differs).IsEqualTo(1);
+        await Assert.That(started.Columns.Keys).IsEquivalentTo(["friend_number"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        // Bob's friendship starts 15 minutes apart: not the same moment, so it is one on each side.
+        await Assert.That(started.OnlyInFile).IsEqualTo(1);
+        await Assert.That(started.OnlyOnServer).IsEqualTo(1);
+        await Assert.That(started.Choosable).IsFalse();
+        await Assert.That(report.Comparisons.Single(c => c.Target == "user_status_changes").Choosable).IsTrue();
+    }
+
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>
         LegacyImporter.RunAsync(new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Compare = true });
 
@@ -415,6 +465,7 @@ public sealed class LegacyCompareTests
                          "_feed_status (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, status TEXT, status_description TEXT, previous_status TEXT, previous_status_description TEXT)",
                          "_feed_bio (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, bio TEXT, previous_bio TEXT, bio_links TEXT, previous_bio_links TEXT)",
                          "_feed_avatar (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, owner_id TEXT, avatar_name TEXT, current_avatar_image_url TEXT, current_avatar_thumbnail_image_url TEXT, previous_current_avatar_image_url TEXT, previous_current_avatar_thumbnail_image_url TEXT)",
+                         "_friend_log_history (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, user_id TEXT, display_name TEXT, previous_display_name TEXT, trust_level TEXT, previous_trust_level TEXT, friend_number INTEGER)",
                          "_feed_online_offline (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, type TEXT, location TEXT, world_name TEXT, time INTEGER, group_name TEXT)",
                      })
                 Run("CREATE TABLE " + prefix + ddl);

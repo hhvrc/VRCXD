@@ -36,6 +36,8 @@ export type TableComparison = {
 	onlyInFileBeforeRecords?: number;
 	onlyOnServer: number;
 	clockOffsetMs?: number | null;
+	/** Whether the import takes a choice for this table yet; the others are only shown. */
+	choosable?: boolean;
 	compared: ComparedColumn[];
 	columns: Record<string, number>;
 	sampleDiffers: ComparedRow[];
@@ -102,7 +104,7 @@ export class LegacyCompare {
 		try {
 			const comparison = await this.transport.comparison();
 			this.comparison = comparison;
-			this.choices = Object.fromEntries((comparison?.comparisons ?? []).map((c) => [c.target, { mode: 'add' as TableMode, columns: [], typed: '' }]));
+			this.choices = Object.fromEntries((comparison?.comparisons ?? []).filter((c) => c.choosable !== false).map((c) => [c.target, { mode: 'add' as TableMode, columns: [], typed: '' }]));
 		} catch (err) {
 			this.error = ApiError.from(err).message;
 		} finally {

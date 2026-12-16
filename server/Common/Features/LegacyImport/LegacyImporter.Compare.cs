@@ -52,8 +52,71 @@ public sealed partial class LegacyImporter
                 [new("image_url"), new("thumbnail_image_url"), new("previous_image_url"), new("previous_thumbnail_image_url"), new("avatar_name", FilledFromVrchat: true), new("avatar_owner_id"), new("display_name", FilledFromVrchat: true)])), 
     };
 
+    private static readonly StageColumn[] FriendLogColumns =
+    [
+        Text("owner_user_id"), Text("user_id"), Time("at"), Text("type"), Text("display_name"), Text("previous_display_name"),
+        Text("trust_level"), Text("previous_trust_level"), Long("friend_number"),
+    ];
+
+    /// <summary>Every account's friend_log_history as it is, with the misspelt cancel type fixed; the specs below pick the kinds.</summary>
+    private IEnumerable<object?[]> FriendLogRows() =>
+        _accounts.SelectMany(a => _src.Rows(a.Table("friend_log_history"), "created_at", "type", "user_id", "display_name", "previous_display_name", "trust_level", "previous_trust_level", "friend_number")
+            .Where(r => r.Time(0) is not null && r.String(2) is not null)
+            .Select(r => new object?[] { a.UserId, r.String(2), r.Time(0), r.String(1) == "CancelFriendRequst" ? "CancelFriendRequest" : r.String(1), r.String(3), r.String(4), r.String(5), r.String(6), r.Long(7) }));
+
+    // The friend log has no time key. A name or trust change is the same change when it makes the same transition,
+    // however far apart the two apps noticed it (the import's rule); a friendship starts and ends at a moment both
+    // read from VRChat's list, so only an exact time is the same one; a request is exact too.
+    private static readonly TimeSpan Always = TimeSpan.FromDays(36500);
+
+    private static readonly CompareSpec[] FriendLogSpecs =
+    [
+        new("friend_log_history (DisplayName)", "user_display_name_changes",
+            """
+            SELECT user_id, previous_display_name || chr(31) || display_name, at, NULL::text, NULL::text, display_name
+            FROM (SELECT DISTINCT ON (user_id, at, previous_display_name, display_name) * FROM stage_friend_log
+                  WHERE type = 'DisplayName' AND previous_display_name IS NOT NULL AND display_name IS NOT NULL AND previous_display_name <> display_name
+                  ORDER BY user_id, at, previous_display_name, display_name) f
+            """,
+            "SELECT user_id, previous_display_name || chr(31) || display_name, changed_at, NULL::text, id::text, display_name FROM user_display_name_changes",
+            [new("display_name")], PairWindow: Always, Choosable: false),
+        new("friend_log_history (TrustLevel)", "user_trust_changes",
+            """
+            SELECT user_id, previous_trust_level || chr(31) || trust_level, at, NULL::text, NULL::text, nullif(display_name, '')
+            FROM (SELECT DISTINCT ON (user_id, at, previous_trust_level, trust_level) * FROM stage_friend_log
+                  WHERE type = 'TrustLevel' AND previous_trust_level IS NOT NULL AND trust_level IS NOT NULL AND previous_trust_level <> trust_level
+                  ORDER BY user_id, at, previous_trust_level, trust_level) f
+            """,
+            "SELECT user_id, previous_trust_level || chr(31) || trust_level, changed_at, NULL::text, id::text, nullif(display_name, '') FROM user_trust_changes",
+            [new("display_name", FilledFromVrchat: true)], PairWindow: Always, Choosable: false),
+        new("friend_log_history (FriendRequest)", "friend_request_events",
+            """
+            SELECT user_id, owner_user_id || chr(31) || type, at, NULL::text, NULL::text, nullif(display_name, '')
+            FROM (SELECT DISTINCT ON (owner_user_id, user_id, type, at) * FROM stage_friend_log
+                  WHERE type IN ('FriendRequest', 'CancelFriendRequest') ORDER BY owner_user_id, user_id, type, at) f
+            """,
+            "SELECT target_user_id, owner_user_id || chr(31) || type, created_at, NULL::text, id::text, nullif(display_name, '') FROM friend_request_events",
+            [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false),
+        new("friend_log_history (Friend)", "friendships (started_at)",
+            """
+            SELECT user_id, owner_user_id, at, NULL::text, NULL::text, friend_number::text, nullif(display_name, '')
+            FROM (SELECT DISTINCT ON (owner_user_id, user_id, at) * FROM stage_friend_log WHERE type = 'Friend' ORDER BY owner_user_id, user_id, at) f
+            """,
+            "SELECT friend_user_id, owner_user_id, started_at, NULL::text, id::text, friend_number::text, nullif(display_name, '') FROM friendships",
+            [new("friend_number"), new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false),
+        new("friend_log_history (Unfriend)", "friendships (ended_at)",
+            """
+            SELECT user_id, owner_user_id, at, NULL::text, NULL::text, nullif(display_name, '')
+            FROM (SELECT DISTINCT ON (owner_user_id, user_id, at) * FROM stage_friend_log WHERE type = 'Unfriend' ORDER BY owner_user_id, user_id, at) f
+            """,
+            "SELECT friend_user_id, owner_user_id, ended_at, NULL::text, id::text, nullif(ended_display_name, '') FROM friendships WHERE ended_at IS NOT NULL",
+            [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false),
+    ];
+
     private async Task CompareAsync()
     {
+        foreach (var spec in FriendLogSpecs)
+            await CompareOneAsync(FriendLogColumns, FriendLogRows(), ("stage_friend_log", spec));
         var tables = _accounts.Select(a => (Gps: _report.Table(a.Table("feed_gps"), "presence_events (kind location)"), OnlineOffline: _report.Table(a.Table("feed_online_offline"), "presence_events (kind online / offline)"), Account: a)).ToList();
         var made = new PresenceCounts();
         await CompareOneAsync(PresenceColumns, tables.SelectMany(t => PresenceRows(t.Account, t.Gps, t.OnlineOffline, made)), FeedSpecs["presence_events"]);

@@ -63,6 +63,7 @@
 						<Table.Cell class="text-right">{table.onlyInFile.toLocaleString()}</Table.Cell>
 						<Table.Cell class="text-right">{table.onlyOnServer.toLocaleString()}</Table.Cell>
 						<Table.Cell>
+							{#if choice}
 							<RadioGroup.Root value={choice?.mode ?? 'add'} {disabled} onValueChange={(v) => review.setMode(table.target, v as TableMode)}>
 								{#each modes.filter((mode) => mode !== 'overwrite' || table.differs > 0) as mode (mode)}
 									<label class="flex items-center gap-2">
@@ -71,6 +72,7 @@
 									</label>
 								{/each}
 							</RadioGroup.Root>
+							{/if}
 						</Table.Cell>
 					</Table.Row>
 					{#if table.windowFrom && table.windowTo}
