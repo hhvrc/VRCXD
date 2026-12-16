@@ -33,7 +33,7 @@
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { withTimeout } from '#lib/helpers/time.js';
 	import { chosenImage, fitImage, fitPrint, isImageType } from '#lib/content/image-upload.js';
-	import { emojiUploadFields, localAsUtc, printTimestamp, type EmojiOptions, type UploadKind } from '#lib/content/gallery-upload.js';
+	import { emojiUploadFields, fileForm, localAsUtc, printForm, printTimestamp, type EmojiOptions, type UploadKind } from '#lib/content/gallery-upload.js';
 	import {
 		canDeleteImage,
 		inventoryTypeOptions,
@@ -216,14 +216,6 @@
 		refreshInventory();
 	});
 
-	function fileForm(blob: Blob, tag: string, extra: Record<string, string | number> = {}): FormData {
-		const form = new FormData();
-		form.append('file', blob, 'blob');
-		form.append('tag', tag);
-		for (const [key, value] of Object.entries(extra)) form.append(key, String(value));
-		return form;
-	}
-
 	async function uploadFile(tab: FileTab, blob: Blob, square: boolean, tag: string, extra: Record<string, string | number> = {}) {
 		const created = await api.upload<UserFile>(path('/gallery/files'), fileForm(await fitImage(blob, square), tag, extra));
 		files[tab] = [created, ...files[tab]];
@@ -238,11 +230,7 @@
 		try {
 			await runUpload(async () => {
 				if (kind === 'print') {
-					const form = new FormData();
-					form.append('image', await fitPrint(blob, printCropBorder), 'image');
-					form.append('note', printNote);
-					form.append('timestamp', printTimestamp(new Date()));
-					const created = await api.upload<Print>(path('/gallery/prints'), form);
+					const created = await api.upload<Print>(path('/gallery/prints'), printForm(await fitPrint(blob, printCropBorder), printNote, printTimestamp(new Date())));
 					prints = [created, ...prints];
 					return;
 				}

@@ -66,3 +66,21 @@ export function localAsUtc(date = new Date()): Date {
 
 /** A print's timestamp field: the local time to the second. */
 export const printTimestamp = (date: Date): string => localAsUtc(date).toISOString().slice(0, 19);
+
+/** The form VRChat's file upload takes: the picture, its tag, and the fields an emoji or icon adds. */
+export function fileForm(blob: Blob, tag: string, extra: Record<string, string | number> = {}): FormData {
+	const form = new FormData();
+	form.append('file', blob, 'blob');
+	form.append('tag', tag);
+	for (const [key, value] of Object.entries(extra)) form.append(key, String(value));
+	return form;
+}
+
+/** The form a print is uploaded with: the fitted picture, its note and the time it was taken. */
+export function printForm(image: Blob, note: string, timestamp: string): FormData {
+	const form = new FormData();
+	form.append('image', image, 'image');
+	form.append('note', note);
+	form.append('timestamp', timestamp);
+	return form;
+}

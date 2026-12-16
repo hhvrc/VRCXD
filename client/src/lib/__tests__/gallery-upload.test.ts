@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_EMOJI_OPTIONS, emojiOptionsFromFileName, emojiUploadFields, uploadAspectRatio, uploadSource } from '#lib/content/gallery-upload.js';
+import { DEFAULT_EMOJI_OPTIONS, emojiOptionsFromFileName, emojiUploadFields, fileForm, printForm, uploadAspectRatio, uploadSource } from '#lib/content/gallery-upload.js';
 
 // Upstream 71e5dce7's GalleryImageUploadDialog.
 describe('the emoji, sticker and print upload dialog', () => {
@@ -37,5 +37,25 @@ describe('the emoji, sticker and print upload dialog', () => {
 		expect(uploadAspectRatio('print')).toBeCloseTo(16 / 9);
 		expect(uploadAspectRatio('emoji')).toBe(1);
 		expect(uploadAspectRatio('sticker')).toBe(1);
+	});
+});
+
+describe('upload forms', () => {
+	it('a file form carries the picture as "file", the tag, and each extra field as text', () => {
+		const form = fileForm(new Blob(['x']), 'emoji', { frames: 4, maskTag: 'square' });
+
+		expect([...form.keys()]).toEqual(['file', 'tag', 'frames', 'maskTag']);
+		expect(form.get('tag')).toBe('emoji');
+		expect(form.get('frames')).toBe('4');
+		expect((form.get('file') as File).name).toBe('blob');
+	});
+
+	it('a print form carries the picture as "image", its note and its time', () => {
+		const form = printForm(new Blob(['x']), 'a note', '2026-12-16T10:00:00.000Z');
+
+		expect([...form.keys()]).toEqual(['image', 'note', 'timestamp']);
+		expect(form.get('note')).toBe('a note');
+		expect(form.get('timestamp')).toBe('2026-12-16T10:00:00.000Z');
+		expect((form.get('image') as File).name).toBe('image');
 	});
 });
