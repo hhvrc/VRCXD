@@ -511,6 +511,24 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             : null;
         if (durationAtPrevious < TimeSpan.Zero) durationAtPrevious = TimeSpan.Zero;
 
+        // As in the original's userEventCoordinator, returning to the same place resumes
+        // the stay without recording a move or counting time spent traveling.
+        if (current.Location == "traveling" && previousState == UserState.Online && state == UserState.Online
+            && previousLocation == newLocation && newLocation != "traveling")
+        {
+            db.Presence.Change(user.Id, current, current with
+            {
+                Location = newLocation,
+                LocationSince = now - (durationAtPrevious ?? TimeSpan.Zero),
+                LocationBeforeTraveling = null,
+                TravelingSince = null,
+                TravelingToLocation = null,
+                Platform = platform ?? current.Platform,
+                PresenceChangedAt = now,
+            });
+            return null;
+        }
+
         var parsed = VrchatLocation.Parse(newLocation);
         Instance? instance = parsed.IsRealInstance ? await EnsureInstanceAsync(db, parsed, now, ct) : null;
 

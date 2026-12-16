@@ -63,6 +63,35 @@ public sealed class RedisPresenceTests
     }
 
     [Test]
+    public async Task Returning_to_the_same_instance_resumes_one_stay_across_repeated_trips()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string id = "usr_return";
+        const string home = "wrld_home:1~region(eu)";
+        var start = app.Time.GetUtcNow().AddMinutes(-30);
+        await MoveAsync(app, id, PresenceKind.Online, home, start);
+        await MoveAsync(app, id, PresenceKind.Location, "traveling", start.AddMinutes(5));
+        await MoveAsync(app, id, PresenceKind.Online, home, start.AddMinutes(7));
+        await MoveAsync(app, id, PresenceKind.Location, "traveling", start.AddMinutes(8));
+        await MoveAsync(app, id, PresenceKind.Location, home, start.AddMinutes(11));
+
+        var cached = await app.Services.GetRequiredService<IPresenceCache>().GetAsync(id, CancellationToken.None);
+        await Assert.That(cached.Location).IsEqualTo(home);
+        await Assert.That(cached.CurrentInstanceLocation).IsEqualTo(home);
+        await Assert.That(cached.StateSince).IsEqualTo(start);
+        await Assert.That(cached.LocationSince).IsEqualTo(start.AddMinutes(5));
+        await Assert.That(cached.TravelingSince).IsNull();
+        await Assert.That(cached.LocationBeforeTraveling).IsNull();
+
+        await MoveAsync(app, id, PresenceKind.Location, "wrld_other:2~region(eu)", start.AddMinutes(15));
+        await using var db = app.CreateDbContext();
+        var events = await db.PresenceEvents.Where(e => e.UserId == id).OrderBy(e => e.At).ToListAsync();
+        await Assert.That(events.Count).IsEqualTo(2);
+        await Assert.That(events[1].PreviousLocation).IsEqualTo(home);
+        await Assert.That(events[1].DurationAtPrevious).IsEqualTo(TimeSpan.FromMinutes(10));
+    }
+
+    [Test]
     public async Task A_wiped_redis_is_rebuilt_from_the_log_and_a_move_in_progress_survives_reconciling()
     {
         await using var app = await VrcxScenario.StartAsync();

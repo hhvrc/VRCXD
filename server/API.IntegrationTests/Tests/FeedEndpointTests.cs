@@ -49,6 +49,42 @@ public sealed class FeedEndpointTests
         await Assert.That(HasBio(await app.GetJsonAsync(app.AccountPath("feed?types=Status")))).IsFalse();
     }
 
+    // The original's userEventCoordinator ignores a return to the previous location and
+    // restores $location_at with the travel time taken out of the stay.
+    [Test]
+    public async Task Returning_to_private_after_traveling_does_not_add_a_GPS_move()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_feed_travel", "Alice");
+        await app.LoginAsync();
+        await app.Pipeline.FriendOnlineAsync(alice, "private");
+        await app.Pipeline.FriendLocationAsync(alice, "traveling");
+        await app.Pipeline.FriendLocationAsync(alice, "private");
+
+        var feed = await app.GetJsonAsync(app.AccountPath("feed?types=GPS"));
+        await Assert.That(feed.EnumerateArray().Any(r => r.GetProperty("userId").GetString() == alice.Id)).IsFalse();
+    }
+
+    [Test]
+    public async Task Returning_to_private_after_traveling_excludes_the_trip_from_the_stay()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_feed_travel", "Alice");
+        await app.LoginAsync();
+        await app.Pipeline.FriendOnlineAsync(alice, "private");
+        app.Time.Advance(TimeSpan.FromMinutes(5));
+        await app.Pipeline.FriendLocationAsync(alice, "traveling");
+        app.Time.Advance(TimeSpan.FromMinutes(2));
+        await app.Pipeline.FriendLocationAsync(alice, "private");
+        app.Time.Advance(TimeSpan.FromMinutes(3));
+        const string club = "wrld_feed_club:1~region(eu)";
+        await app.Pipeline.FriendLocationAsync(alice, club);
+
+        var feed = await app.GetJsonAsync(app.AccountPath("feed?types=GPS"));
+        var move = feed.EnumerateArray().Single(r => r.GetProperty("location").GetString() == club);
+        await Assert.That(move.GetProperty("time").GetInt64()).IsBetween(480000L, 490000L);
+    }
+
     [Test]
     public async Task A_move_names_the_world_the_friend_came_from()
     {
