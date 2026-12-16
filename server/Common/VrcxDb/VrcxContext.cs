@@ -187,6 +187,8 @@ public class VrcxContext : DbContext
 
     public DbSet<GameLogClient> GameLogClients { get; set; }
 
+    public DbSet<ServerRun> ServerRuns { get; set; }
+
     public DbSet<MutualFriendLink> MutualFriendLinks { get; set; }
 
     public DbSet<MutualGraphMeta> MutualGraphMetas { get; set; }
@@ -1188,6 +1190,21 @@ public class VrcxContext : DbContext
 
             entity.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId)
                 .OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_game_log_clients_account_id");
+        });
+
+        modelBuilder.Entity<ServerRun>(entity =>
+        {
+            entity.ToTable("server_runs");
+            entity.HasKey(x => x.Id).HasName("server_runs_pkey");
+
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            entity.Property(x => x.StartedAt).HasColumnName("started_at");
+            entity.Property(x => x.LastHeartbeatAt).HasColumnName("last_heartbeat_at");
+            entity.Property(x => x.StoppedAt).HasColumnName("stopped_at");
+            entity.Property(x => x.Version).HasColumnName("version");
+            entity.Property(x => x.InstanceId).HasColumnName("instance_id");
+
+            entity.HasIndex(x => x.StartedAt).HasDatabaseName("ix_server_runs_started_at");
         });
 
         modelBuilder.Entity<PortalSpawn>(entity =>

@@ -97,6 +97,7 @@ notification sender) but have never fetched it. Stubs never produce history when
 | `favorites`, `favorite_groups`, `player_moderations`, `user_notes` | VRChat-side per-account lists, synced wholesale. |
 | `user_memos`, `world_memos`, `avatar_memos`, `avatar_tags`, `avatar_usages` | VRCXD's own local data. |
 | `video_plays`, `portal_spawns`, `sticker_spawns`, `resource_loads` | Game-log facts that are not presence. |
+| `server_runs` | One row per start of the server: `started_at`, a heartbeat every 30 s, `stopped_at` on a clean stop (null after a crash, then the last heartbeat is the end). The only record of when VRCXD was down; the import check reads it. Rows older than 400 days go at start. |
 | `account_webhooks` | One row per account that has a webhook: the address (encrypted with the keys in `VRCX__KEYS__DIR`), its masked form, format, switch, what it carries (session alerts, notifications), and the last delivery. |
 | `game_log_clients` | One row per log-shipping PC: which account plays there, which instance it is in, and how far its log was stored (what a reconnect resumes from). |
 

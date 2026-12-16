@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210210719_RegistryBackupsKeepNul";
+    public override string LastMigrationId => "20261216083904_ServerRuns";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1741,6 +1741,44 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("ck_saved_credentials_protection", "protection IN ('data_protection', 'primary_password')");
                     });
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.ServerRun", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint")
+                    .HasColumnName("id");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<string>("InstanceId")
+                    .HasColumnType("text")
+                    .HasColumnName("instance_id");
+
+                b.Property<DateTimeOffset>("LastHeartbeatAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("last_heartbeat_at");
+
+                b.Property<DateTimeOffset>("StartedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("started_at");
+
+                b.Property<DateTimeOffset?>("StoppedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("stopped_at");
+
+                b.Property<string>("Version")
+                    .HasColumnType("text")
+                    .HasColumnName("version");
+
+                b.HasKey("Id")
+                    .HasName("server_runs_pkey");
+
+                b.HasIndex("StartedAt")
+                    .HasDatabaseName("ix_server_runs_started_at");
+
+                b.ToTable("server_runs");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.ServerSetting", b =>

@@ -46,6 +46,7 @@ builder.Services.AddHangfireServer(options => options.WorkerCount = 2);
 builder.Services.AddHostedService<PipelineService>();
 builder.Services.AddHostedService<PendingPresenceService>();
 builder.Services.AddHostedService<PresencePartitionService>();
+builder.Services.AddHostedService<VRCX.Common.Features.ServerRuns.ServerRunRecorder>();
 builder.Services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options => options.Filters.Add<VrchatReadCache.ClearOnWriteFilter>());
 builder.Services.AddHostedService<StubRefreshService>();
 builder.Services.AddHostedService<ProfileRefreshService>();

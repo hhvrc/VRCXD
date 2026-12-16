@@ -184,6 +184,23 @@ public sealed class ResourceLoad
 }
 
 /// <summary>
+/// One start of the server process. The server writes it while it runs (start, a heartbeat, a clean stop), so a gap in
+/// the stored history can be told from a bug: nothing else records when VRCXD was down.
+/// </summary>
+public sealed class ServerRun
+{
+    public long Id { get; set; }
+    public DateTimeOffset StartedAt { get; set; }
+    /// <summary>Equal to <see cref="StartedAt"/> at the start; the run's end when it was never stopped cleanly.</summary>
+    public DateTimeOffset LastHeartbeatAt { get; set; }
+    /// <summary>Set on a clean shutdown; null while running, and after a crash.</summary>
+    public DateTimeOffset? StoppedAt { get; set; }
+    public string? Version { get; set; }
+    /// <summary>Host name and a random part, so two instances running together would show.</summary>
+    public string? InstanceId { get; set; }
+}
+
+/// <summary>
 /// One game-log-shipping client (one PC that runs VRChat): which account plays there, and how far its log has been ingested - what a reconnecting client resumes from.
 /// </summary>
 public sealed class GameLogClient
