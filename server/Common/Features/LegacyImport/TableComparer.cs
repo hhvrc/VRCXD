@@ -7,7 +7,7 @@ namespace VRCX.Common.Features.LegacyImport;
 /// <paramref name="Db"/> is the column's name in the real table when it differs, and <paramref name="Cast"/> the SQL that turns the compared
 /// text (<c>v</c>) back into the column's type for an overwrite (milliseconds to an interval, joined lines to an array); without one the text is written as it is.
 /// </summary>
-public sealed record CompareColumn(string Name, double? ToleranceMs = null, bool FilledFromVrchat = false, bool Overwritable = true, string? Db = null, string? Cast = null);
+public sealed record CompareColumn(string Name, double? ToleranceMs = null, bool FilledFromVrchat = false, bool Overwritable = true, [property: System.Text.Json.Serialization.JsonIgnore] string? Db = null, [property: System.Text.Json.Serialization.JsonIgnore] string? Cast = null);
 
 /// <summary>
 /// How one table is compared. Both selects give <c>user_id, grp, at, note, key, v0 .. vN</c> (text except
@@ -16,9 +16,10 @@ public sealed record CompareColumn(string Name, double? ToleranceMs = null, bool
 /// The file select reads the staging table; the server select reads the real one.
 /// <paramref name="Stage"/> is the staging table the import fills, <paramref name="Table"/> the real table an overwrite changes (the target's
 /// name without its note), and <paramref name="KeyExpr"/> what a server row's <c>key</c> is when it is not the table's bigint id
-/// (a SQL expression over <c>t</c>, equal to the key text).
+/// (a SQL expression over <c>t</c>, equal to the key text). A table that is state and not events (a memo, a favorite) has no
+/// window: <paramref name="Windowed"/> false compares every row, whatever its time.
 /// </summary>
-public sealed record CompareSpec(string Source, string Target, string FileSelect, string ServerSelect, CompareColumn[] Columns, string? IgnoreUnpairedServerNote = null, TimeSpan? PairWindow = null, bool Choosable = true, string? Stage = null, string? Table = null, string? KeyExpr = null);
+public sealed record CompareSpec(string Source, string Target, string FileSelect, string ServerSelect, CompareColumn[] Columns, string? IgnoreUnpairedServerNote = null, TimeSpan? PairWindow = null, bool Choosable = true, string? Stage = null, string? Table = null, string? KeyExpr = null, bool Windowed = true);
 
 /// <summary>
 /// Pairs the rows of the file with the rows of the server in one pass over both, sorted by user, kind
@@ -38,9 +39,9 @@ public static class TableComparer
 
     public static async Task<TableComparison> CompareAsync(PgTarget pg, CompareSpec spec, TimeSpan window, DateTimeOffset? from, DateTimeOffset? to, int samples, CancellationToken ct, Action<DifferingPair>? onDiffering = null, ServerUptime? uptime = null)
     {
-        var result = new TableComparison(spec.Source, spec.Target) { Compared = [.. spec.Columns], Choosable = spec.Choosable };
-        var names = string.Join(", ", Enumerable.Range(0, spec.Columns.Length).Select(i => $"v{i}"));
-        var shape = $"AS t(user_id, grp, at, note, key, {names})";
+        var result = new TableComparison(spec.Source, spec.Target) { Compared = [.. spec.Columns], Choosable = spec.Choosable, Windowless = !spec.Windowed };
+        var names = string.Concat(Enumerable.Range(0, spec.Columns.Length).Select(i => $", v{i}"));
+        var shape = $"AS t(user_id, grp, at, note, key{names})";
         var (fileMin, fileMax, fileCount) = await BoundsAsync(pg, $"({spec.FileSelect}) {shape}", ct);
         var (serverMin, serverMax, serverCount) = await BoundsAsync(pg, $"({spec.ServerSelect}) {shape}", ct);
         result.FileRows = fileCount;
@@ -53,9 +54,14 @@ public static class TableComparer
             return result;
         }
         // A file row stamped a moment before the server's first is the same event, so the window starts one match window early.
-        result.WindowFrom = from ?? serverMin - window;
-        result.WindowTo = to ?? (fileMax < serverMax ? fileMax : serverMax) - Margin;
-        if (result.WindowTo < result.WindowFrom)
+        var lo = DateTimeOffset.MinValue;
+        var hi = DateTimeOffset.MaxValue;
+        if (spec.Windowed)
+        {
+            result.WindowFrom = lo = from ?? serverMin - window ?? lo;
+            result.WindowTo = hi = to ?? (fileMax < serverMax ? fileMax : serverMax) - Margin ?? hi;
+        }
+        if (hi < lo)
         {
             result.Notes.Add("the window is empty: the two sides do not overlap in time");
             result.FileOutsideWindow = fileCount;
@@ -64,7 +70,7 @@ public static class TableComparer
         }
 
         var sql = $"""
-            SELECT side, user_id, grp, at, note, key, {names} FROM (
+            SELECT side, user_id, grp, at, note, key{names} FROM (
                 SELECT 0 AS side, * FROM ({spec.FileSelect}) {shape}
                 UNION ALL
                 SELECT 1 AS side, * FROM ({spec.ServerSelect}) {shape}) x
@@ -84,7 +90,7 @@ public static class TableComparer
             var side = reader.GetInt32(0);
             var row = new Row(reader.GetString(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),
                 Enumerable.Range(0, spec.Columns.Length).Select(i => reader.IsDBNull(6 + i) ? null : reader.GetString(6 + i)).ToArray());
-            if (row.At < result.WindowFrom || row.At > result.WindowTo)
+            if (row.At < lo || row.At > hi)
             {
                 if (side == 0) result.FileOutsideWindow++;
                 else result.ServerOutsideWindow++;

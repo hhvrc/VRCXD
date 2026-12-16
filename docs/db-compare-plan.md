@@ -41,9 +41,14 @@ review lists them with no controls, `choosable: false`):
 
 - Table 6, notifications: v1 and v2 paired by id whatever the gap in time, comparing type, sender and message.
 
-Still to do: table 7 (memos, notes, favorites, caches and moderations),
-choices for tables 3 to 5, `duration` and `bio_links`
-overwrites, and the first real run on the owner's files.
+- Table 7, state kept as it is: user, world and avatar memos, notes, moderations, local favorites with
+  their groups and prints, and the avatar and world caches. They are compared by id and not by time
+  (a spec with no window), and the caches only show differences, since every column is one VRChat refills.
+- Choices for every table above: skip, and overwrite of the compared columns. One guarded overwrite serves all;
+  a column names the cast that turns its compared text back into its type, so `duration`, `bio_links`
+  and a leave time are overwritable too.
+
+Still to do: the first real run on the owner's files.
 
 ## What exists
 

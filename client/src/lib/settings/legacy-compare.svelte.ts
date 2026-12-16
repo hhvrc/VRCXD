@@ -20,6 +20,7 @@ export type ComparedRow = {
 export type TableComparison = {
 	source: string;
 	target: string;
+	windowless?: boolean;
 	windowFrom?: string | null;
 	windowTo?: string | null;
 	folded: number;

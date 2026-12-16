@@ -1195,6 +1195,7 @@
 	"view_settings_advanced_legacy_import_compare_description": "Compares the friend feeds in the file (locations, status, bio and avatar changes) with what this server recorded, row by row. Nothing is written.",
 	"view_settings_advanced_legacy_import_review_header": "Compared with this server",
 	"view_settings_advanced_legacy_import_review_window": "Rows from {from} to {to} were compared. The two apps stamp the same moment {offset} s apart.",
+	"view_settings_advanced_legacy_import_review_windowless": "These are kept as they are, not as they happen, so every row was compared whatever its time.",
 	"view_settings_advanced_legacy_import_review_no_window": "These tables do not overlap in time, so nothing was compared.",
 	"view_settings_advanced_legacy_import_review_matched": "Same",
 	"view_settings_advanced_legacy_import_review_differ": "Differ",

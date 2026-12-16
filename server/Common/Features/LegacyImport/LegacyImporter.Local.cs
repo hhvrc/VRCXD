@@ -133,34 +133,47 @@ public sealed partial class LegacyImporter
         };
     }
 
+    private static readonly (string Table, string Target)[] CacheTables = [("cache_avatar", "avatars"), ("cache_world", "worlds")];
+
+    private static readonly StageColumn[] CacheColumns =
+    [
+        Text("id"), Time("added_at"), Text("author_id"), Text("author_name"), Time("created_at"), Text("description"), Text("image_url"),
+        Text("name"), Text("release_status"), Text("thumbnail_image_url"), Time("updated_at"), Long("version"),
+    ];
+
+    private List<object?[]> CacheRows(string table, TableReport report)
+    {
+        var rows = new List<object?[]>();
+        foreach (var r in _src.Rows(table, "id", "added_at", "author_id", "author_name", "created_at", "description", "image_url", "name", "release_status", "thumbnail_image_url", "updated_at", "version"))
+        {
+            report.Read++;
+            if (r.String(0) is not { } id)
+            {
+                report.Skip("no id");
+                continue;
+            }
+            var added = r.Time(1) ?? _now;
+            rows.Add([id, added, r.String(2), r.Raw(3), r.Time(4), r.Raw(5), r.String(6), r.Raw(7) ?? id, r.String(8), r.String(9), r.Time(10), r.Long(11)]);
+        }
+        return rows;
+    }
+
+    private void PrepareCache(object?[] r)
+    {
+        if (r[2] is string author) _refs.User(author, r[3] as string, (DateTimeOffset)r[1]!);
+    }
+
     /// <summary>
     /// cache_avatar and cache_world: avatars and worlds as VRChat returned them -> avatars / worlds,
     /// filling a row that is missing or only a stub. A row this server fetched itself is newer.
     /// </summary>
     private async Task CachedEntitiesAsync()
     {
-        foreach (var (table, target) in new[] { ("cache_avatar", "avatars"), ("cache_world", "worlds") })
+        foreach (var (table, target) in CacheTables)
         {
             var report = _report.Table(table, target);
-            var rows = new List<object?[]>();
-            foreach (var r in _src.Rows(table, "id", "added_at", "author_id", "author_name", "created_at", "description", "image_url", "name", "release_status", "thumbnail_image_url", "updated_at", "version"))
-            {
-                report.Read++;
-                if (r.String(0) is not { } id)
-                {
-                    report.Skip("no id");
-                    continue;
-                }
-                var added = r.Time(1) ?? _now;
-                rows.Add([id, added, r.String(2), r.Raw(3), r.Time(4), r.Raw(5), r.String(6), r.Raw(7) ?? id, r.String(8), r.String(9), r.Time(10), r.Long(11)]);
-            }
-
-            await BulkAsync(report, "stage_cache", [Text("id"), Time("added_at"), Text("author_id"), Text("author_name"), Time("created_at"), Text("description"), Text("image_url"),
-                    Text("name"), Text("release_status"), Text("thumbnail_image_url"), Time("updated_at"), Long("version")],
-                Rows(rows, r =>
-                {
-                    if (r[2] is string author) _refs.User(author, r[3] as string, (DateTimeOffset)r[1]!);
-                }), async pg =>
+            if (Skipped(target)) continue;
+            await BulkAsync(report, "stage_cache", CacheColumns, Rows(CacheRows(table, report), PrepareCache), async pg =>
                 {
                     report.Updated += await pg.ExecuteAsync($"""
                         UPDATE {target} t SET name = s.name, description = s.description, author_id = s.author_id, author_name = s.author_name,
@@ -178,49 +191,109 @@ public sealed partial class LegacyImporter
                         ON CONFLICT (id) DO NOTHING
                         """, _ct);
                 });
-
         }
+    }
+
+    private static readonly (string Table, string Key, string Target, string Kind)[] MemoTables =
+    [
+        ("memos", "user_id", "user_memos", "user"),
+        ("world_memos", "world_id", "world_memos", "world"),
+        ("avatar_memos", "avatar_id", "avatar_memos", "avatar"),
+    ];
+
+    private static readonly StageColumn[] MemoColumns = [Text("id"), Time("at"), Text("memo")];
+
+    private List<object?[]> MemoRows(string table, string key, TableReport report)
+    {
+        var rows = new List<object?[]>();
+        foreach (var r in _src.Rows(table, key, "edited_at", "memo"))
+        {
+            report.Read++;
+            if (r.String(0) is not { } id)
+            {
+                report.Skip("no id");
+                continue;
+            }
+            rows.Add([id, r.Time(1) ?? _now, r.Raw(2) ?? ""]);
+        }
+        return rows;
+    }
+
+    private void PrepareMemo(string kind, object?[] r)
+    {
+        var at = (DateTimeOffset)r[1]!;
+        if (kind == "user") _refs.User((string)r[0]!, null, at);
+        else if (kind == "world") _refs.World((string)r[0]!, null, at);
+        else _refs.Avatar((string)r[0]!, at);
+    }
+
+    private static readonly StageColumn[] FavoriteColumns = [Text("owner"), Text("type"), Text("group_name"), Text("target"), Time("at")];
+    private static readonly StageColumn[] FavoriteGroupColumns = [Text("owner"), Text("type"), Text("name"), Time("at")];
+    private static readonly StageColumn[] PrintColumns = [Text("owner"), Text("print_id"), Time("at")];
+
+    private static readonly (string Table, string Column, string Type)[] FavoriteTables =
+        [("favorite_friend", "user_id", "friend"), ("favorite_world", "world_id", "world"), ("favorite_avatar", "avatar_id", "avatar")];
+
+    /// <summary>The favorites of one type, once per account, and the group names they imply (added to <paramref name="groupNames"/>).</summary>
+    private List<object?[]> FavoriteRows(string table, string column, string type, TableReport report, List<object?[]> groupNames)
+    {
+        var rows = new List<object?[]>();
+        foreach (var r in _src.Rows(table, column, "group_name", "created_at"))
+        {
+            report.Read++;
+            if (r.String(0) is not { } target || r.Raw(1) is not { } group)
+            {
+                report.Skip("no target or group_name");
+                continue;
+            }
+            var at = r.Time(2) ?? _now;
+            foreach (var account in _accounts) rows.Add([account.UserId, type, group, target, at]);
+            groupNames.Add([type, group, at]);
+        }
+        return rows;
+    }
+
+    private List<object?[]> FavoriteGroupNames() =>
+        ConfigList("VRCX_localFavoriteFriendsGroups", []).Select(name => new object?[] { "friend", name, _now }).ToList();
+
+    private List<object?[]> FavoriteGroupRows(List<object?[]> groupNames) =>
+        groupNames.SelectMany(g => _accounts.Select(a => new object?[] { a.UserId, g[0], g[1], g[2] })).ToList();
+
+    private List<object?[]> PrintRows(TableReport report)
+    {
+        var rows = new List<object?[]>();
+        foreach (var r in _src.Rows("favorite_print", "print_id", "created_at"))
+        {
+            report.Read++;
+            if (r.String(0) is not { } printId)
+            {
+                report.Skip("no print_id");
+                continue;
+            }
+            foreach (var account in _accounts) rows.Add([account.UserId, printId, r.Time(1) ?? _now]);
+        }
+        return rows;
     }
 
     /// <summary>Memos, avatar tags, local favorites and print favorites.</summary>
     private async Task LocalDataAsync()
     {
         // memos / world_memos / avatar_memos -> user_memos / world_memos / avatar_memos. The newer edit wins.
-        foreach (var (table, key, target, targetKey, kind) in new[]
-                 {
-                     ("memos", "user_id", "user_memos", "user_id", "user"),
-                     ("world_memos", "world_id", "world_memos", "world_id", "world"),
-                     ("avatar_memos", "avatar_id", "avatar_memos", "avatar_id", "avatar"),
-                 })
+        foreach (var (table, key, target, kind) in MemoTables)
         {
             var report = _report.Table(table, target);
-            var rows = new List<object?[]>();
-            foreach (var r in _src.Rows(table, key, "edited_at", "memo"))
+            if (Skipped(target)) continue;
+            await BulkAsync(report, "stage_memos", MemoColumns, Rows(MemoRows(table, key, report), r => PrepareMemo(kind, r)), async pg =>
             {
-                report.Read++;
-                if (r.String(0) is not { } id)
-                {
-                    report.Skip("no id");
-                    continue;
-                }
-                rows.Add([id, r.Time(1) ?? _now, r.Raw(2) ?? ""]);
-            }
-            await BulkAsync(report, "stage_memos", [Text("id"), Time("at"), Text("memo")], Rows(rows, r =>
-            {
-                var at = (DateTimeOffset)r[1]!;
-                if (kind == "user") _refs.User((string)r[0]!, null, at);
-                else if (kind == "world") _refs.World((string)r[0]!, null, at);
-                else _refs.Avatar((string)r[0]!, at);
-            }), async pg =>
-            {
+                await OverwriteAsync(pg, target, report);
                 report.Inserted += await pg.ExecuteAsync($"""
-                    INSERT INTO {target} ({targetKey}, memo, updated_at)
+                    INSERT INTO {target} ({key}, memo, updated_at)
                     SELECT DISTINCT ON (s.id) s.id, s.memo, s.at FROM stage_memos s
-                    ON CONFLICT ({targetKey}) DO NOTHING
+                    ON CONFLICT ({key}) DO NOTHING
                     """, _ct);
                 report.Updated += await pg.ExecuteAsync($"""
                     UPDATE {target} t SET memo = s.memo, updated_at = s.at FROM stage_memos s
-                    WHERE t.{targetKey} = s.id AND t.updated_at < s.at
+                    WHERE t.{key} = s.id AND t.updated_at < s.at
                     """, _ct);
             });
         }
@@ -246,25 +319,13 @@ public sealed partial class LegacyImporter
         });
 
         // Local favorites belonged to the PC: every account there saw them, so every account gets them.
-        var groupNames = new List<object?[]>();
-        foreach (var name in ConfigList("VRCX_localFavoriteFriendsGroups", [])) groupNames.Add(["friend", name, _now]);
-        foreach (var (table, column, type) in new[] { ("favorite_friend", "user_id", "friend"), ("favorite_world", "world_id", "world"), ("favorite_avatar", "avatar_id", "avatar") })
+        var groupNames = FavoriteGroupNames();
+        foreach (var (table, column, type) in FavoriteTables)
         {
             var report = _report.Table(table, $"local_favorites (type {type}, once per account) + local_favorite_groups");
-            var rows = new List<object?[]>();
-            foreach (var r in _src.Rows(table, column, "group_name", "created_at"))
-            {
-                report.Read++;
-                if (r.String(0) is not { } target || r.Raw(1) is not { } group)
-                {
-                    report.Skip("no target or group_name");
-                    continue;
-                }
-                var at = r.Time(2) ?? _now;
-                foreach (var account in _accounts) rows.Add([account.UserId, type, group, target, at]);
-                groupNames.Add([type, group, at]);
-            }
-            await BulkAsync(report, "stage_favorites", [Text("owner"), Text("type"), Text("group_name"), Text("target"), Time("at")], rows, async pg =>
+            var rows = FavoriteRows(table, column, type, report, groupNames);
+            if (Skipped(FavoriteSpec)) continue;
+            await BulkAsync(report, "stage_favorites", FavoriteColumns, rows, async pg =>
             {
                 report.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO local_favorites (owner_user_id, type, group_name, target_id, created_at)
@@ -274,30 +335,21 @@ public sealed partial class LegacyImporter
             });
         }
         var groupsReport = _report.Table("favorite_* group names + config VRCX_localFavoriteFriendsGroups", "local_favorite_groups (once per account)");
-        var groupRows = groupNames.SelectMany(g => _accounts.Select(a => new object?[] { a.UserId, g[0], g[1], g[2] })).ToList();
         groupsReport.Read = groupNames.Count;
-        await BulkAsync(groupsReport, "stage_favorite_groups", [Text("owner"), Text("type"), Text("name"), Time("at")], groupRows, async pg =>
-        {
-            groupsReport.Inserted += await pg.ExecuteAsync("""
-                INSERT INTO local_favorite_groups (owner_user_id, type, name, created_at)
-                SELECT s.owner, s.type::favorite_type, s.name, min(s.at) FROM stage_favorite_groups s GROUP BY s.owner, s.type, s.name
-                ON CONFLICT (owner_user_id, type, name) DO NOTHING
-                """, _ct);
-        });
+        if (!Skipped(FavoriteGroupSpec))
+            await BulkAsync(groupsReport, "stage_favorite_groups", FavoriteGroupColumns, FavoriteGroupRows(groupNames), async pg =>
+            {
+                groupsReport.Inserted += await pg.ExecuteAsync("""
+                    INSERT INTO local_favorite_groups (owner_user_id, type, name, created_at)
+                    SELECT s.owner, s.type::favorite_type, s.name, min(s.at) FROM stage_favorite_groups s GROUP BY s.owner, s.type, s.name
+                    ON CONFLICT (owner_user_id, type, name) DO NOTHING
+                    """, _ct);
+            });
 
         var prints = _report.Table("favorite_print", "print_favorites (once per account)");
-        var printRows = new List<object?[]>();
-        foreach (var r in _src.Rows("favorite_print", "print_id", "created_at"))
-        {
-            prints.Read++;
-            if (r.String(0) is not { } printId)
-            {
-                prints.Skip("no print_id");
-                continue;
-            }
-            foreach (var account in _accounts) printRows.Add([account.UserId, printId, r.Time(1) ?? _now]);
-        }
-        await BulkAsync(prints, "stage_prints", [Text("owner"), Text("print_id"), Time("at")], printRows, async pg =>
+        var printRows = PrintRows(prints);
+        if (Skipped(PrintFavoriteSpec)) return;
+        await BulkAsync(prints, "stage_prints", PrintColumns, printRows, async pg =>
         {
             prints.Inserted += await pg.ExecuteAsync("""
                 INSERT INTO print_favorites (owner_user_id, print_id, created_at)

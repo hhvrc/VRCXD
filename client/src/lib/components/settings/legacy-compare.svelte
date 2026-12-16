@@ -65,7 +65,7 @@
 						<Table.Cell>
 							{#if choice}
 							<RadioGroup.Root value={choice?.mode ?? 'add'} {disabled} onValueChange={(v) => review.setMode(table.target, v as TableMode)}>
-								{#each modes.filter((mode) => mode !== 'overwrite' || table.differs > 0) as mode (mode)}
+								{#each modes.filter((mode) => mode !== 'overwrite' || (table.differs > 0 && review.overwritable(table).length > 0)) as mode (mode)}
 									<label class="flex items-center gap-2">
 										<RadioGroup.Item value={mode} aria-label={`${table.target}: ${modeLabel(mode)}`} />
 										<span>{modeLabel(mode)}</span>
@@ -88,7 +88,7 @@
 					{:else}
 						<Table.Row>
 							<Table.Cell colspan={6} class="text-muted-foreground">
-								{m.view_settings_advanced_legacy_import_review_no_window()}
+								{table.windowless ? m.view_settings_advanced_legacy_import_review_windowless() : m.view_settings_advanced_legacy_import_review_no_window()}
 								{#each table.notes as note (note)}<span class="block">{note}</span>{/each}
 							</Table.Cell>
 						</Table.Row>

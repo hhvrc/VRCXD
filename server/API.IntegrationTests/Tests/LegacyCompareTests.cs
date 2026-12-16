@@ -367,6 +367,93 @@ public sealed class LegacyCompareTests
         await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM friend_request_events")).IsEqualTo("0");
     }
 
+    [Test]
+    public async Task Memos_notes_moderations_favorites_and_caches_are_compared_by_what_they_are_about_not_by_time()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        string At(int minutes) => Iso(t0.AddMinutes(minutes));
+        // Memos: one both hold alike, one that differs, one only each side holds. Their times are years apart: no window.
+        fixture.Run($"INSERT INTO memos (user_id, edited_at, memo) VALUES ('{Alice}', '{At(5)}', 'same'), ('{Bob}', '{At(6)}', 'file version'), ('{Carol}', '{At(7)}', 'only file')");
+        await Server(app, $"INSERT INTO user_memos (user_id, memo, updated_at) VALUES ('{Alice}', 'same', '{Iso(t0.AddYears(-2))}'), ('{Bob}', 'server version', '{Iso(t0.AddYears(-2))}')");
+        // Notes and moderations.
+        fixture.Run($"INSERT INTO {prefix}_notes (user_id, display_name, note, created_at) VALUES ('{Alice}', 'Alice', 'a note', '{At(5)}')");
+        await Server(app, $"INSERT INTO user_notes (id, owner_user_id, target_user_id, note, created_at, fetched_at) VALUES ('not_1', '{Me}', '{Alice}', 'another note', now(), now())");
+        fixture.Run($"INSERT INTO {prefix}_moderation (user_id, updated_at, display_name, block, mute) VALUES ('{Bob}', '{At(5)}', 'Bob', 1, 0), ('{Carol}', '{At(5)}', 'Carol', 0, 1)");
+        await Server(app, $"INSERT INTO moderations_against (owner_user_id, user_id, display_name, block, mute, updated_at) VALUES ('{Me}', '{Bob}', 'Bob', false, false, now())");
+        // Favorites, groups and prints: one both hold, one only the file holds.
+        fixture.Run($"INSERT INTO favorite_friend (user_id, group_name, created_at) VALUES ('{Alice}', 'Close', '{At(5)}'), ('{Bob}', 'Close', '{At(5)}')");
+        fixture.Run($"INSERT INTO favorite_print (print_id, created_at) VALUES ('prnt_1', '{At(5)}')");
+        await Server(app, $"INSERT INTO local_favorites (owner_user_id, type, group_name, target_id, created_at) VALUES ('{Me}', 'friend', 'Close', '{Alice}', now())");
+        await Server(app, $"INSERT INTO local_favorite_groups (owner_user_id, type, name, created_at) VALUES ('{Me}', 'friend', 'Close', now())");
+        // A cached avatar both hold, named differently.
+        fixture.Run("INSERT INTO cache_avatar (id, added_at, author_id, author_name, name, release_status, description) VALUES ('avtr_1', '2026-01-01T00:00:00Z', 'usr_alice', 'Alice', 'File name', 'public', 'd')");
+        await Server(app, "INSERT INTO avatars (id, name, description, author_id, author_name, image_url, thumbnail_image_url, release_status, tags, version, featured, platforms, created_at, updated_at, is_stub, first_seen_at, fetched_at) VALUES ('avtr_1', 'Server name', 'd', 'usr_alice', 'Alice', '', '', 'public', ARRAY[]::text[], 1, false, ARRAY[]::text[], now(), now(), false, now(), now())");
+
+        var report = await CompareAsync(app, fixture.Path);
+
+        var memos = report.Comparisons.Single(c => c.Target == "user_memos");
+        await Assert.That((memos.Matched, memos.Differs, memos.OnlyInFile, memos.OnlyOnServer)).IsEqualTo((1L, 1L, 1L, 0L));
+        await Assert.That(memos.WindowFrom).IsNull();
+        await Assert.That(memos.Windowless).IsTrue();
+        var notes = report.Comparisons.Single(c => c.Target == "user_notes");
+        await Assert.That((notes.Differs, notes.Columns.Keys.Single())).IsEqualTo((1L, "note"));
+        var moderations = report.Comparisons.Single(c => c.Target == "moderations_against");
+        await Assert.That((moderations.Differs, moderations.OnlyInFile)).IsEqualTo((1L, 1L));
+        var favorites = report.Comparisons.Single(c => c.Target == "local_favorites");
+        await Assert.That((favorites.Matched, favorites.OnlyInFile)).IsEqualTo((1L, 1L));
+        await Assert.That(report.Comparisons.Single(c => c.Target == "local_favorite_groups").Matched).IsEqualTo(1L);
+        // The server holds none of these, which the check says rather than counting every file row as missing.
+        var prints = report.Comparisons.Single(c => c.Target == "print_favorites");
+        await Assert.That((prints.FileRows, prints.ServerRows)).IsEqualTo((1L, 0L));
+        await Assert.That(prints.Notes.Single()).Contains("no rows of this kind");
+        var avatars = report.Comparisons.Single(c => c.Target == "avatars");
+        await Assert.That((avatars.Differs, avatars.Columns.Keys.Single())).IsEqualTo((1L, "name"));
+    }
+
+    [Test]
+    public async Task A_memo_or_note_or_moderation_can_be_overwritten_and_the_caches_and_favorites_only_skipped()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        string At(int minutes) => Iso(t0.AddMinutes(minutes));
+        fixture.Run($"INSERT INTO memos (user_id, edited_at, memo) VALUES ('{Bob}', '{At(6)}', 'file version')");
+        await Server(app, $"INSERT INTO user_memos (user_id, memo, updated_at) VALUES ('{Bob}', 'server version', '{Iso(t0.AddYears(-2))}')");
+        fixture.Run($"INSERT INTO {prefix}_notes (user_id, display_name, note, created_at) VALUES ('{Alice}', 'Alice', 'a note', '{At(5)}')");
+        await Server(app, $"INSERT INTO user_notes (id, owner_user_id, target_user_id, note, created_at, fetched_at) VALUES ('not_1', '{Me}', '{Alice}', 'another note', now(), now())");
+        fixture.Run($"INSERT INTO {prefix}_moderation (user_id, updated_at, display_name, block, mute) VALUES ('{Bob}', '{At(5)}', 'Bob', 1, 0)");
+        await Server(app, $"INSERT INTO moderations_against (owner_user_id, user_id, display_name, block, mute, updated_at) VALUES ('{Me}', '{Bob}', 'Bob', false, false, now())");
+        fixture.Run($"INSERT INTO favorite_friend (user_id, group_name, created_at) VALUES ('{Alice}', 'Close', '{At(5)}')");
+        fixture.Run("INSERT INTO cache_avatar (id, added_at, author_id, author_name, name, release_status) VALUES ('avtr_9', '2026-01-01T00:00:00Z', 'usr_alice', 'Alice', 'Cached', 'public')");
+
+        await LegacyImporter.RunAsync(Import(app, fixture.Path, c =>
+        {
+            c["user_memos"] = new OverwriteChoice(["memo"], "user_memos");
+            c["user_notes"] = new OverwriteChoice(["note"], "user_notes");
+            c["moderations_against"] = new OverwriteChoice(["block"], "moderations_against");
+        }, "local_favorites", "avatars"));
+
+        await Assert.That(await TextAsync(app, $"SELECT memo FROM user_memos WHERE user_id = '{Bob}'")).IsEqualTo("file version");
+        await Assert.That(await TextAsync(app, "SELECT note FROM user_notes WHERE id = 'not_1'")).IsEqualTo("a note");
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM user_notes")).IsEqualTo("1");
+        await Assert.That(await TextAsync(app, $"SELECT block::text FROM moderations_against WHERE user_id = '{Bob}'")).IsEqualTo("true");
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM local_favorites")).IsEqualTo("0");
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM avatars WHERE id = 'avtr_9'")).IsEqualTo("0");
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await LegacyImporter.RunAsync(Import(app, fixture.Path, c => c["avatars"] = new OverwriteChoice(["name"], "avatars"))));
+        await Assert.That(refused!.Message).Contains("cannot be overwritten");
+    }
+
     // ---- through the endpoints, as the Settings page does ----------------------------------
 
     private static async Task<string> UploadAsync(VrcxScenario app, string path)
@@ -699,6 +786,15 @@ public sealed class LegacyCompareTests
             Run("CREATE TABLE gamelog_video_play (id INTEGER PRIMARY KEY, created_at TEXT, video_url TEXT, video_name TEXT, video_id TEXT, location TEXT, display_name TEXT, user_id TEXT)");
             Run("CREATE TABLE gamelog_portal_spawn (id INTEGER PRIMARY KEY, created_at TEXT, display_name TEXT, location TEXT, user_id TEXT, instance_id TEXT, world_name TEXT)");
             Run("CREATE TABLE gamelog_resource_load (id INTEGER PRIMARY KEY, created_at TEXT, resource_url TEXT, resource_type TEXT, location TEXT)");
+            Run("CREATE TABLE memos (user_id TEXT PRIMARY KEY, edited_at TEXT, memo TEXT)");
+            Run("CREATE TABLE world_memos (world_id TEXT PRIMARY KEY, edited_at TEXT, memo TEXT)");
+            Run("CREATE TABLE avatar_memos (avatar_id TEXT PRIMARY KEY, edited_at TEXT, memo TEXT)");
+            Run("CREATE TABLE favorite_friend (id INTEGER PRIMARY KEY, user_id TEXT, group_name TEXT, created_at TEXT)");
+            Run("CREATE TABLE favorite_world (id INTEGER PRIMARY KEY, world_id TEXT, group_name TEXT, created_at TEXT)");
+            Run("CREATE TABLE favorite_avatar (id INTEGER PRIMARY KEY, avatar_id TEXT, group_name TEXT, created_at TEXT)");
+            Run("CREATE TABLE favorite_print (id INTEGER PRIMARY KEY, print_id TEXT, created_at TEXT)");
+            Run("CREATE TABLE cache_avatar (id TEXT PRIMARY KEY, added_at TEXT, author_id TEXT, author_name TEXT, created_at TEXT, description TEXT, image_url TEXT, name TEXT, release_status TEXT, thumbnail_image_url TEXT, updated_at TEXT, version INTEGER)");
+            Run("CREATE TABLE cache_world (id TEXT PRIMARY KEY, added_at TEXT, author_id TEXT, author_name TEXT, created_at TEXT, description TEXT, image_url TEXT, name TEXT, release_status TEXT, thumbnail_image_url TEXT, updated_at TEXT, version INTEGER)");
             Run("CREATE TABLE gamelog_event (id INTEGER PRIMARY KEY, created_at TEXT, data TEXT)");
             Run("CREATE TABLE gamelog_external (id INTEGER PRIMARY KEY, created_at TEXT, message TEXT, display_name TEXT, user_id TEXT, location TEXT)");
             foreach (var prefix in Prefixes)
@@ -709,6 +805,8 @@ public sealed class LegacyCompareTests
                          "_feed_bio (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, bio TEXT, previous_bio TEXT, bio_links TEXT, previous_bio_links TEXT)",
                          "_feed_avatar (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, owner_id TEXT, avatar_name TEXT, current_avatar_image_url TEXT, current_avatar_thumbnail_image_url TEXT, previous_current_avatar_image_url TEXT, previous_current_avatar_thumbnail_image_url TEXT)",
                          "_friend_log_history (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, user_id TEXT, display_name TEXT, previous_display_name TEXT, trust_level TEXT, previous_trust_level TEXT, friend_number INTEGER)",
+                         "_moderation (user_id TEXT, updated_at TEXT, display_name TEXT, block INTEGER, mute INTEGER)",
+                         "_notes (user_id TEXT, display_name TEXT, note TEXT, created_at TEXT)",
                          "_notifications (id TEXT PRIMARY KEY, created_at TEXT, type TEXT, sender_user_id TEXT, sender_username TEXT, receiver_user_id TEXT, message TEXT, world_id TEXT, world_name TEXT, image_url TEXT, invite_message TEXT, request_message TEXT, response_message TEXT, expired INTEGER)",
                          "_notifications_v2 (id TEXT PRIMARY KEY, created_at TEXT, updated_at TEXT, expires_at TEXT, type TEXT, link TEXT, link_text TEXT, message TEXT, title TEXT, image_url TEXT, seen INTEGER, sender_user_id TEXT, sender_username TEXT, data TEXT, responses TEXT, details TEXT)",
                          "_feed_online_offline (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, type TEXT, location TEXT, world_name TEXT, time INTEGER, group_name TEXT)",

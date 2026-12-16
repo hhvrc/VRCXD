@@ -205,15 +205,74 @@ public sealed partial class LegacyImporter
             return NotificationV1Rows(a, v1).Concat(NotificationV2Rows(a, v2));
         });
 
+    // The tables that hold state, not events: a row is the same one when its id is, whenever it was written, so they have no window.
+    private static CompareSpec MemoSpec(string target, string key, string stage = "stage_memos") => new("memos", target,
+        $"SELECT '', id, at, NULL::text, NULL::text, memo FROM (SELECT DISTINCT ON (id) * FROM {stage} ORDER BY id, at DESC) f",
+        $"SELECT '', {key}, updated_at, NULL::text, {key}, memo FROM {target}",
+        [new("memo")], PairWindow: Always, Stage: stage, Table: target, KeyExpr: $"t.{key}", Windowed: false);
+
+    private static readonly CompareSpec UserMemoSpec = MemoSpec("user_memos", "user_id");
+    private static readonly CompareSpec WorldMemoSpec = MemoSpec("world_memos", "world_id");
+    private static readonly CompareSpec AvatarMemoSpec = MemoSpec("avatar_memos", "avatar_id");
+
+    private static readonly CompareSpec NoteSpec = new("notes", "user_notes",
+        """
+        SELECT owner_user_id, target, coalesce(created_at, 'epoch'), NULL::text, NULL::text, nullif(note, '')
+        FROM (SELECT DISTINCT ON (owner_user_id, target) * FROM stage_notes ORDER BY owner_user_id, target) f
+        """,
+        "SELECT owner_user_id, target_user_id, coalesce(created_at, 'epoch'), NULL::text, id, nullif(note, '') FROM user_notes",
+        [new("note")], PairWindow: Always, Stage: "stage_notes", Table: "user_notes", KeyExpr: "t.id", Windowed: false);
+
+    private static readonly CompareSpec ModerationSpec = new("moderation", "moderations_against",
+        """
+        SELECT owner_user_id, user_id, at, NULL::text, NULL::text, block::text, mute::text, nullif(display_name, '')
+        FROM (SELECT DISTINCT ON (owner_user_id, user_id) * FROM stage_moderation ORDER BY owner_user_id, user_id) f
+        """,
+        "SELECT owner_user_id, user_id, updated_at, NULL::text, owner_user_id || chr(31) || user_id, block::text, mute::text, nullif(display_name, '') FROM moderations_against",
+        [new("block", Cast: "u.v::boolean"), new("mute", Cast: "u.v::boolean"), new("display_name", FilledFromVrchat: true)],
+        PairWindow: Always, Stage: "stage_moderation", Table: "moderations_against", KeyExpr: "t.owner_user_id || chr(31) || t.user_id", Windowed: false);
+
+    // Which group a favorite is in is what can differ; a favorite in two groups is two rows on each side, paired in order.
+    private static readonly CompareSpec FavoriteSpec = new("favorite_friend + favorite_world + favorite_avatar", "local_favorites",
+        """
+        SELECT owner, type || chr(31) || target, at, NULL::text, NULL::text, group_name
+        FROM (SELECT DISTINCT ON (owner, type, group_name, target) * FROM stage_favorites ORDER BY owner, type, group_name, target) f
+        """,
+        "SELECT owner_user_id, type::text || chr(31) || target_id, created_at, NULL::text, NULL::text, group_name FROM local_favorites",
+        [new("group_name", Overwritable: false)], PairWindow: Always, Stage: "stage_favorites", Table: "local_favorites", Windowed: false);
+
+    private static readonly CompareSpec FavoriteGroupSpec = new("favorite_* group names", "local_favorite_groups",
+        """
+        SELECT owner, type || chr(31) || name, min(at), NULL::text, NULL::text FROM stage_favorite_groups GROUP BY owner, type, name
+        """,
+        "SELECT owner_user_id, type::text || chr(31) || name, created_at, NULL::text, NULL::text FROM local_favorite_groups",
+        [], PairWindow: Always, Stage: "stage_favorite_groups", Table: "local_favorite_groups", Windowed: false);
+
+    private static readonly CompareSpec PrintFavoriteSpec = new("favorite_print", "print_favorites",
+        "SELECT owner, print_id, min(at), NULL::text, NULL::text FROM stage_prints GROUP BY owner, print_id",
+        "SELECT owner_user_id, print_id, created_at, NULL::text, NULL::text FROM print_favorites",
+        [], PairWindow: Always, Stage: "stage_prints", Table: "print_favorites", Windowed: false);
+
+    // A cached avatar or world is VRChat's own answer, so every column is one the server refills; only a missing row or a stub is ever filled.
+    private static CompareSpec CacheSpec(string target) => new(target == "avatars" ? "cache_avatar" : "cache_world", target,
+        "SELECT '', id, added_at, NULL::text, NULL::text, name, author_id, release_status, nullif(description, '') FROM (SELECT DISTINCT ON (id) * FROM stage_cache ORDER BY id, added_at DESC) f",
+        $"SELECT '', id, coalesce(fetched_at, first_seen_at), NULL::text, id, name, author_id, release_status, nullif(description, '') FROM {target} WHERE NOT is_stub",
+        [new("name", FilledFromVrchat: true, Overwritable: false), new("author_id", FilledFromVrchat: true, Overwritable: false), new("release_status", FilledFromVrchat: true, Overwritable: false), new("description", FilledFromVrchat: true, Overwritable: false)],
+        PairWindow: Always, Stage: "stage_cache", Table: target, Windowed: false);
+
+    private static readonly CompareSpec AvatarCacheSpec = CacheSpec("avatars");
+    private static readonly CompareSpec WorldCacheSpec = CacheSpec("worlds");
+
     /// <summary>Every table that is not a friend feed, by the spec the check and the import's choices share.</summary>
     private static IEnumerable<CompareSpec> OtherSpecs() =>
-        [VisitSpec, UnidentifiedSpec, VideoSpec, PortalSpec, ResourceSpec, EventSpec, NotificationSpec, .. FriendLogSpecs];
+        [VisitSpec, UnidentifiedSpec, VideoSpec, PortalSpec, ResourceSpec, EventSpec, NotificationSpec, UserMemoSpec, WorldMemoSpec, AvatarMemoSpec, NoteSpec, ModerationSpec, FavoriteSpec, FavoriteGroupSpec, PrintFavoriteSpec, AvatarCacheSpec, WorldCacheSpec, .. FriendLogSpecs];
 
     private static Dictionary<string, CompareSpec> Specs => SpecTable.Value;
 
     private async Task CompareAsync()
     {
         await CompareOneAsync(NotificationColumns, NotificationRows(), NotificationSpec);
+        await CompareLocalAsync();
         foreach (var spec in FriendLogSpecs)
             await CompareOneAsync(FriendLogColumns, FriendLogRows(), spec);
         await CompareGameLogAsync();
@@ -223,6 +282,28 @@ public sealed partial class LegacyImporter
         await CompareOneAsync(StatusColumns, ForEachAccount("feed_status", StatusRows), Specs["user_status_changes"]);
         await CompareOneAsync(BioColumns, ForEachAccount("feed_bio", BioRows), Specs["user_bio_changes"]);
         await CompareOneAsync(AvatarColumns, ForEachAccount("feed_avatar", AvatarRows), Specs["user_avatar_changes"]);
+    }
+
+    /// <summary>Memos, notes, moderations, favorites and the caches: state the import adds to, compared by id and not by time.</summary>
+    private async Task CompareLocalAsync()
+    {
+        var memoSpecs = new Dictionary<string, CompareSpec> { ["user_memos"] = UserMemoSpec, ["world_memos"] = WorldMemoSpec, ["avatar_memos"] = AvatarMemoSpec };
+        foreach (var (table, key, target, kind) in MemoTables)
+        {
+            var report = _report.Table(table, "(compared)");
+            await CompareOneAsync(MemoColumns, Rows(MemoRows(table, key, report), r => PrepareMemo(kind, r)), memoSpecs[target]);
+        }
+        var notes = _report.Table("notes", "(compared)");
+        await CompareOneAsync(NoteColumns, Rows(_accounts.SelectMany(a => NoteRows(a, notes)), PrepareNote), NoteSpec);
+        var moderation = _report.Table("moderation", "(compared)");
+        await CompareOneAsync(ModerationColumns, Rows(_accounts.SelectMany(a => ModerationRows(a, moderation)), PrepareModeration), ModerationSpec);
+        var groupNames = FavoriteGroupNames();
+        var favoriteReport = _report.Table("favorites", "(compared)");
+        await CompareOneAsync(FavoriteColumns, FavoriteTables.SelectMany(t => FavoriteRows(t.Table, t.Column, t.Type, favoriteReport, groupNames)), FavoriteSpec);
+        await CompareOneAsync(FavoriteGroupColumns, FavoriteGroupRows(groupNames), FavoriteGroupSpec);
+        await CompareOneAsync(PrintColumns, PrintRows(_report.Table("favorite_print", "(compared)")), PrintFavoriteSpec);
+        foreach (var (table, target) in CacheTables)
+            await CompareOneAsync(CacheColumns, Rows(CacheRows(table, _report.Table(table, "(compared)")), PrepareCache), target == "avatars" ? AvatarCacheSpec : WorldCacheSpec);
     }
 
     /// <summary>The visits and unidentified visits as the import would write them, found without writing anything.</summary>

@@ -32259,6 +32259,10 @@
             "type": "boolean",
             "description": "The window both sides were compared in: the server\u0027s first row up to the older of the two newest rows, less a margin."
           },
+          "windowless": {
+            "type": "boolean",
+            "description": "The table is state, not events (a memo, a favorite): every row was compared, whatever its time, so there is no window."
+          },
           "windowFrom": {
             "type": [
               "null",

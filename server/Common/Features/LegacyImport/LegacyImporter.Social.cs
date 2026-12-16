@@ -361,58 +361,69 @@ public sealed partial class LegacyImporter
         if (row[3] is string sender) _refs.User(sender, row[4] as string, (DateTimeOffset)row[16]!);
     }
 
+    private static readonly StageColumn[] ModerationColumns = [Text("user_id"), Time("at"), Text("display_name"), Bool("block"), Bool("mute"), Text("owner_user_id")];
+    private static readonly StageColumn[] NoteColumns = [Text("id"), Text("target"), Text("note"), Time("created_at"), Text("display_name"), Text("owner_user_id")];
+
+    private IEnumerable<object?[]> ModerationRows(LegacyAccount account, TableReport moderation)
+    {
+        foreach (var r in _src.Rows(account.Table("moderation"), "user_id", "updated_at", "display_name", "block", "mute"))
+        {
+            moderation.Read++;
+            if (r.String(0) is not { } userId)
+            {
+                moderation.Skip("no user_id");
+                continue;
+            }
+            yield return [userId, r.Time(1) ?? _now, r.String(2), r.Bool(3), r.Bool(4), account.UserId];
+        }
+    }
+
+    private IEnumerable<object?[]> NoteRows(LegacyAccount account, TableReport notes)
+    {
+        foreach (var r in _src.Rows(account.Table("notes"), "user_id", "display_name", "note", "created_at"))
+        {
+            notes.Read++;
+            if (r.String(0) is not { } userId)
+            {
+                notes.Skip("no user_id");
+                continue;
+            }
+            yield return [$"legacy:{account.UserId}:{userId}", userId, r.Raw(2) ?? "", r.Time(3), r.String(1), account.UserId];
+        }
+    }
+
+    private void PrepareModeration(object?[] r) => _refs.User((string)r[0]!, r[2] as string, (DateTimeOffset)r[1]!);
+
+    private void PrepareNote(object?[] r) => _refs.User((string)r[1]!, r[4] as string, r[3] as DateTimeOffset? ?? _now);
+
     /// <summary>moderation, notes, avatar_history, the mutual graph and user_profile.</summary>
     private async Task AccountTablesAsync(LegacyAccount account)
     {
         // moderation: who blocked or muted the account (Photon), not the account's own moderations.
         var moderation = _report.Table(account.Table("moderation"), "moderations_against");
-        IEnumerable<object?[]> ModerationRows()
-        {
-            foreach (var r in _src.Rows(account.Table("moderation"), "user_id", "updated_at", "display_name", "block", "mute"))
+        if (!Skipped(ModerationSpec))
+            await BulkAsync(moderation, "stage_moderation", ModerationColumns, Rows(ModerationRows(account, moderation), PrepareModeration), async pg =>
             {
-                moderation.Read++;
-                if (r.String(0) is not { } userId)
-                {
-                    moderation.Skip("no user_id");
-                    continue;
-                }
-                yield return [userId, r.Time(1) ?? _now, r.String(2), r.Bool(3), r.Bool(4)];
-            }
-        }
-        await BulkAsync(moderation, "stage_moderation", [Text("user_id"), Time("at"), Text("display_name"), Bool("block"), Bool("mute")],
-            Rows(ModerationRows(), r => _refs.User((string)r[0]!, r[2] as string, (DateTimeOffset)r[1]!)), async pg =>
-            {
+                await OverwriteAsync(pg, ModerationSpec.Target, moderation);
                 moderation.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO moderations_against (owner_user_id, user_id, display_name, block, mute, updated_at)
-                    SELECT DISTINCT ON (s.user_id) @owner, s.user_id, s.display_name, s.block, s.mute, s.at FROM stage_moderation s
+                    SELECT DISTINCT ON (s.user_id) s.owner_user_id, s.user_id, s.display_name, s.block, s.mute, s.at FROM stage_moderation s
                     ON CONFLICT (owner_user_id, user_id) DO NOTHING
-                    """, _ct, Owner(account));
+                    """, _ct);
             });
 
         // notes: the original's copy of VRChat's user notes (no note id). The next notes sync replaces them with VRChat's own rows.
         var notes = _report.Table(account.Table("notes"), "user_notes");
-        IEnumerable<object?[]> NoteRows()
-        {
-            foreach (var r in _src.Rows(account.Table("notes"), "user_id", "display_name", "note", "created_at"))
+        if (!Skipped(NoteSpec))
+            await BulkAsync(notes, "stage_notes", NoteColumns, Rows(NoteRows(account, notes), PrepareNote), async pg =>
             {
-                notes.Read++;
-                if (r.String(0) is not { } userId)
-                {
-                    notes.Skip("no user_id");
-                    continue;
-                }
-                yield return [$"legacy:{account.UserId}:{userId}", userId, r.Raw(2) ?? "", r.Time(3), r.String(1)];
-            }
-        }
-        await BulkAsync(notes, "stage_notes", [Text("id"), Text("target"), Text("note"), Time("created_at"), Text("display_name")],
-            Rows(NoteRows(), r => _refs.User((string)r[1]!, r[4] as string, r[3] as DateTimeOffset? ?? _now)), async pg =>
-            {
+                await OverwriteAsync(pg, NoteSpec.Target, notes);
                 notes.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO user_notes (id, owner_user_id, target_user_id, note, created_at, fetched_at)
-                    SELECT DISTINCT ON (s.target) s.id, @owner, s.target, s.note, s.created_at, coalesce(s.created_at, now()) FROM stage_notes s
-                    WHERE NOT EXISTS (SELECT 1 FROM user_notes t WHERE t.owner_user_id = @owner AND t.target_user_id = s.target)
+                    SELECT DISTINCT ON (s.target) s.id, s.owner_user_id, s.target, s.note, s.created_at, coalesce(s.created_at, now()) FROM stage_notes s
+                    WHERE NOT EXISTS (SELECT 1 FROM user_notes t WHERE t.owner_user_id = s.owner_user_id AND t.target_user_id = s.target)
                     ON CONFLICT (id) DO NOTHING
-                    """, _ct, Owner(account));
+                    """, _ct);
             });
 
         // avatar_history: avatars the account wore, when last and for how long -> avatar_usages.

@@ -15,6 +15,8 @@ public sealed class TableComparison(string source, string target)
     /// <summary>The window both sides were compared in: the server's first row up to the older of the two newest rows, less a margin.</summary>
     /// <summary>Whether the import takes a choice (skip, overwrite) for this table yet. The check reads others too.</summary>
     public bool Choosable { get; set; }
+    /// <summary>The table is state, not events (a memo, a favorite): every row was compared, whatever its time, so there is no window.</summary>
+    public bool Windowless { get; set; }
     public DateTimeOffset? WindowFrom { get; set; }
     public DateTimeOffset? WindowTo { get; set; }
     /// <summary>File rows that were copies of one another (every account kept one) and were folded into one.</summary>
