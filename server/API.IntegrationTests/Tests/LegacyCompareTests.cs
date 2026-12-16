@@ -405,6 +405,54 @@ public sealed class LegacyCompareTests
         await Assert.That(report.Comparisons.Single(c => c.Target == "user_status_changes").Choosable).IsTrue();
     }
 
+    [Test]
+    public async Task The_game_log_is_compared_by_user_instance_and_join_time_and_the_leave_time_may_differ()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        var instance = VRCX.Vrchat.VrchatLocation.Parse(Here).InstanceLocation;
+        using var fixture = Fixture.Create(t0, Me);
+        void Join(int minutes, string type, string name, string? user) =>
+            fixture.Run($"INSERT INTO gamelog_join_leave (created_at, type, display_name, location, user_id, time) VALUES ('{Iso(t0.AddMinutes(minutes))}', '{type}', '{name}', '{Here}', {(user is null ? "NULL" : $"'{user}'")}, NULL)");
+        // The PC's stay, and the account's own join line that gives the stay its owner.
+        fixture.Run($"INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES ('{Iso(t0.AddMinutes(60))}', '{Here}', 'wrld_club', 'Club', 3600000, '')");
+        Join(60, "OnPlayerJoined", "Me", Me);
+        // Alice is there the same minutes on both sides; Bob left at 64 by the file and at 90 by the server;
+        // Carol only the server saw; Dave is named only by his display name.
+        Join(61, "OnPlayerJoined", "Alice", Alice); Join(66, "OnPlayerLeft", "Alice", Alice);
+        Join(62, "OnPlayerJoined", "Bob", Bob); Join(64, "OnPlayerLeft", "Bob", Bob);
+        Join(63, "OnPlayerJoined", "Dave", null); Join(65, "OnPlayerLeft", "Dave", null);
+        await using (var db = app.CreateDbContext())
+        {
+            db.Worlds.Add(new VRCX.Common.VrcxDb.World { Id = "wrld_club", Name = "Club", FirstSeenAt = t0, UpdatedAt = t0 });
+            db.Instances.Add(new VRCX.Common.VrcxDb.Instance { Location = instance, WorldId = "wrld_club", InstanceId = "777", InstanceName = "777", Type = VRCX.Common.VrcxDb.InstanceAccessType.Friends, FirstSeenAt = t0 });
+            VRCX.Common.VrcxDb.InstanceVisit Visit(string user, int joined, int left) => new() { UserId = user, InstanceLocation = instance, JoinedAt = t0.AddMinutes(joined), LeftAt = t0.AddMinutes(left), Source = VRCX.Common.VrcxDb.VisitSource.GameLog };
+            db.InstanceVisits.AddRange(Visit(Me, 60, 120), Visit(Alice, 61, 66), Visit(Bob, 62, 90), Visit(Carol, 63, 70));
+            db.UnidentifiedVisits.Add(new VRCX.Common.VrcxDb.UnidentifiedVisit { DisplayName = "Dave", InstanceLocation = instance, JoinedAt = t0.AddMinutes(63), LeftAt = t0.AddMinutes(65) });
+            // Both sides hold a late row, so the window reaches these.
+            db.InstanceVisits.Add(Visit(Alice, 700, 710));
+            db.UnidentifiedVisits.Add(new VRCX.Common.VrcxDb.UnidentifiedVisit { DisplayName = "Eve", InstanceLocation = instance, JoinedAt = t0.AddMinutes(800), LeftAt = t0.AddMinutes(801) });
+            await db.SaveChangesAsync();
+        }
+        Join(700, "OnPlayerJoined", "Alice", Alice); Join(710, "OnPlayerLeft", "Alice", Alice);
+        Join(800, "OnPlayerJoined", "Eve", null); Join(801, "OnPlayerLeft", "Eve", null);
+
+        var report = await CompareAsync(app, fixture.Path);
+
+        var visits = report.Comparisons.Single(c => c.Target == "stored_instance_visits (source game_log)");
+        await Assert.That(visits.Matched).IsEqualTo(2);
+        await Assert.That(visits.Differs).IsEqualTo(1);
+        await Assert.That(visits.Columns.Keys).IsEquivalentTo(["left_at"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        await Assert.That(visits.OnlyOnServer).IsEqualTo(1);
+        await Assert.That(visits.OnlyInFile).IsEqualTo(0);
+        await Assert.That(visits.Choosable).IsFalse();
+        var named = report.Comparisons.Single(c => c.Target == "unidentified_visits");
+        await Assert.That(named.Matched).IsEqualTo(1);
+    }
+
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>
         LegacyImporter.RunAsync(new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Compare = true });
 
@@ -458,6 +506,8 @@ public sealed class LegacyCompareTests
             Run("CREATE TABLE configs (`key` TEXT PRIMARY KEY, `value` TEXT)");
             Run($"INSERT INTO configs (`key`, `value`) VALUES ('config:lastuserloggedin', '{users[0]}')");
             foreach (var user in users) Run($"INSERT INTO configs (`key`, `value`) VALUES ('config:{user}', '1')");
+            Run("CREATE TABLE gamelog_location (id INTEGER PRIMARY KEY, created_at TEXT, location TEXT, world_id TEXT, world_name TEXT, time INTEGER, group_name TEXT)");
+            Run("CREATE TABLE gamelog_join_leave (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, display_name TEXT, location TEXT, user_id TEXT, time INTEGER)");
             foreach (var prefix in Prefixes)
             foreach (var ddl in new[]
                      {

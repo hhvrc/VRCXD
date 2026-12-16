@@ -59,8 +59,20 @@ public sealed partial class LegacyImporter
 
     private async Task GameLogAsync()
     {
-        // ---- gamelog_location: the PC's own stays ----
         var locationReport = _report.Table("gamelog_location", "stored_instance_visits (the account's stays, source game_log)");
+        var joinReport = _report.Table("gamelog_join_leave", "stored_instance_visits (other players, source game_log) + unidentified_visits");
+        var joinLeave = ReadGameLog(locationReport, joinReport);
+
+        AssignStayAccounts(joinLeave);
+        await StaysAsync(locationReport);
+        await PlayersAsync(joinReport, joinLeave);
+        await GameLogRowsAsync();
+    }
+
+    /// <summary>The PC's stays (into <c>_stays</c>) and the join and leave lines of the file, which the import and the check both start from.</summary>
+    private List<JoinLeave> ReadGameLog(TableReport locationReport, TableReport joinReport)
+    {
+        // ---- gamelog_location: the PC's own stays ----
         foreach (var r in _src.Rows("gamelog_location", "created_at", "location", "world_id", "world_name", "time", "group_name"))
         {
             locationReport.Read++;
@@ -81,7 +93,6 @@ public sealed partial class LegacyImporter
         // ---- gamelog_join_leave: who came and went ----
         var joinLeave = new List<JoinLeave>();
         var pool = new StringPool();
-        var joinReport = _report.Table("gamelog_join_leave", "stored_instance_visits (other players, source game_log) + unidentified_visits");
         foreach (var r in _src.Rows("gamelog_join_leave", "created_at", "type", "display_name", "location", "user_id", "time"))
         {
             joinReport.Read++;
@@ -100,11 +111,7 @@ public sealed partial class LegacyImporter
             var userId = r.String(4) ?? ResolveName(r.String(2));
             joinLeave.Add(new JoinLeave(at, type == "OnPlayerJoined", pool.Get(r.String(2)), location.IsRealInstance ? pool.Get(location.InstanceLocation) : null, pool.Get(userId), r.Long(5)));
         }
-
-        AssignStayAccounts(joinLeave);
-        await StaysAsync(locationReport);
-        await PlayersAsync(joinReport, joinLeave);
-        await GameLogRowsAsync();
+        return joinLeave;
     }
 
     /// <summary>
@@ -150,7 +157,9 @@ public sealed partial class LegacyImporter
             _report.Notes.Add($"game log stays: {byJoin} owned by the account whose own join line is in them, {byNearest} by the nearest such stay within a day, {byFallback} by the fallback account");
     }
 
-    private async Task StaysAsync(TableReport report)
+    private async Task StaysAsync(TableReport report) => await VisitsAsync(report, "stage_stays", StayRows(report), own: true);
+
+    private List<object?[]> StayRows(TableReport report)
     {
         var rows = new List<object?[]>();
         foreach (var stay in _stays)
@@ -167,15 +176,22 @@ public sealed partial class LegacyImporter
             }
             rows.Add([stay.Account, stay.Instance, stay.At, stay.End ?? stay.At, stay.WorldName, stay.GroupName, null]);
         }
-        await VisitsAsync(report, "stage_stays", rows, own: true);
+        return rows;
     }
 
     private async Task PlayersAsync(TableReport report, List<JoinLeave> joinLeave)
     {
+        var (visits, unidentified) = PlayerRows(report, joinLeave);
+        await VisitsAsync(report, "stage_players", visits, own: false);
+        await UnidentifiedAsync(unidentified);
+    }
+
+    /// <summary>The visits of other players, paired from their join and leave lines: those with a user id, and those named only by display name.</summary>
+    private (List<object?[]> Visits, List<object?[]> Unidentified) PlayerRows(TableReport report, List<JoinLeave> joinLeave)
+    {
         var accountIds = _accounts.Select(a => a.UserId).ToHashSet(StringComparer.Ordinal);
         var visits = new List<object?[]>();
         var unidentified = new List<object?[]>();
-        var unidentifiedReport = _report.Table("gamelog_join_leave (players named only by display name)", "unidentified_visits");
 
         void Emit(JoinLeave first, DateTimeOffset joined, DateTimeOffset left)
         {
@@ -237,8 +253,12 @@ public sealed partial class LegacyImporter
             if (open is not null) Emit(open, open.At, StayAt(open.At)?.Until ?? open.At);
         }
 
-        await VisitsAsync(report, "stage_players", visits, own: false);
+        return (visits, unidentified);
+    }
 
+    private async Task UnidentifiedAsync(List<object?[]> unidentified)
+    {
+        var unidentifiedReport = _report.Table("gamelog_join_leave (players named only by display name)", "unidentified_visits");
         unidentifiedReport.Read = unidentified.Count;
         await BulkAsync(unidentifiedReport, "stage_unidentified", [Text("display_name"), Text("instance_location"), Time("joined_at"), Time("left_at")],
             Rows(unidentified, r => _refs.Instance(r[1] as string, (DateTimeOffset)r[2]!)), async pg =>

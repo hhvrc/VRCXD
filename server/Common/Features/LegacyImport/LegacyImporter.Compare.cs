@@ -52,6 +52,37 @@ public sealed partial class LegacyImporter
                 [new("image_url"), new("thumbnail_image_url"), new("previous_image_url"), new("previous_thumbnail_image_url"), new("avatar_name", FilledFromVrchat: true), new("avatar_owner_id"), new("display_name", FilledFromVrchat: true)])), 
     };
 
+    private static readonly StageColumn[] VisitColumns =
+        [Text("user_id"), Text("instance_location"), Time("joined_at"), Time("left_at"), Text("world_name"), Text("group_name"), Text("display_name")];
+
+    private static readonly StageColumn[] UnidentifiedColumns = [Text("display_name"), Text("instance_location"), Time("joined_at"), Time("left_at")];
+
+    /// <summary>
+    /// The game log: the visits the import would write (the PC's own stays, and other players paired from
+    /// their join and leave lines), against the rows this server stored from the same log. A visit is the
+    /// same one when its user, instance and join time agree within the two seconds the import itself allows.
+    /// </summary>
+    private static readonly CompareSpec VisitSpec = new("gamelog_location + gamelog_join_leave", "stored_instance_visits (source game_log)",
+        """
+        SELECT user_id, instance_location, joined_at, NULL::text, NULL::text, (extract(epoch FROM left_at) * 1000)::bigint::text, nullif(world_name, ''), nullif(group_name, ''), nullif(display_name, '')
+        FROM (SELECT DISTINCT ON (user_id, instance_location, joined_at) * FROM stage_visits ORDER BY user_id, instance_location, joined_at) f
+        """,
+        """
+        SELECT user_id, instance_location, joined_at, NULL::text, id::text, (extract(epoch FROM left_at) * 1000)::bigint::text, nullif(world_name, ''), nullif(group_name, ''), nullif(display_name, '')
+        FROM stored_instance_visits WHERE source = 'game_log'
+        """,
+        [new("left_at", 2000, Overwritable: false), new("world_name", FilledFromVrchat: true), new("group_name", FilledFromVrchat: true), new("display_name", FilledFromVrchat: true)],
+        PairWindow: TimeSpan.FromSeconds(2), Choosable: false);
+
+    /// <summary>Players the log names only by display name; the name stands where the user id would.</summary>
+    private static readonly CompareSpec UnidentifiedSpec = new("gamelog_join_leave (named only)", "unidentified_visits",
+        """
+        SELECT display_name, instance_location, joined_at, NULL::text, NULL::text, (extract(epoch FROM left_at) * 1000)::bigint::text
+        FROM (SELECT DISTINCT ON (display_name, instance_location, joined_at) * FROM stage_unidentified_visits ORDER BY display_name, instance_location, joined_at) f
+        """,
+        "SELECT display_name, instance_location, joined_at, NULL::text, id::text, (extract(epoch FROM left_at) * 1000)::bigint::text FROM unidentified_visits",
+        [new("left_at", 2000, Overwritable: false)], PairWindow: TimeSpan.FromSeconds(2), Choosable: false);
+
     private static readonly StageColumn[] FriendLogColumns =
     [
         Text("owner_user_id"), Text("user_id"), Time("at"), Text("type"), Text("display_name"), Text("previous_display_name"),
@@ -117,12 +148,27 @@ public sealed partial class LegacyImporter
     {
         foreach (var spec in FriendLogSpecs)
             await CompareOneAsync(FriendLogColumns, FriendLogRows(), ("stage_friend_log", spec));
+        await CompareGameLogAsync();
         var tables = _accounts.Select(a => (Gps: _report.Table(a.Table("feed_gps"), "presence_events (kind location)"), OnlineOffline: _report.Table(a.Table("feed_online_offline"), "presence_events (kind online / offline)"), Account: a)).ToList();
         var made = new PresenceCounts();
         await CompareOneAsync(PresenceColumns, tables.SelectMany(t => PresenceRows(t.Account, t.Gps, t.OnlineOffline, made)), FeedSpecs["presence_events"]);
         await CompareOneAsync(StatusColumns, ForEachAccount("feed_status", StatusRows), FeedSpecs["user_status_changes"]);
         await CompareOneAsync(BioColumns, ForEachAccount("feed_bio", BioRows), FeedSpecs["user_bio_changes"]);
         await CompareOneAsync(AvatarColumns, ForEachAccount("feed_avatar", AvatarRows), FeedSpecs["user_avatar_changes"]);
+    }
+
+    /// <summary>The visits and unidentified visits as the import would write them, found without writing anything.</summary>
+    private async Task CompareGameLogAsync()
+    {
+        // A join line with a name and no id is matched to an id by the names the file knows, as the import does.
+        CollectNames();
+        var locationReport = _report.Table("gamelog_location", "(compared)");
+        var joinReport = _report.Table("gamelog_join_leave", "(compared)");
+        var joinLeave = ReadGameLog(locationReport, joinReport);
+        AssignStayAccounts(joinLeave);
+        var (players, unidentified) = PlayerRows(joinReport, joinLeave);
+        await CompareOneAsync(VisitColumns, StayRows(locationReport).Concat(players), ("stage_visits", VisitSpec));
+        await CompareOneAsync(UnidentifiedColumns, unidentified, ("stage_unidentified_visits", UnidentifiedSpec));
     }
 
     private IEnumerable<object?[]> ForEachAccount(string suffix, Func<TableReport, LegacyAccount, IEnumerable<object?[]>> rows) =>

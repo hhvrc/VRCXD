@@ -23,8 +23,21 @@ Built, for the four friend feed tables (`presence_events`, `user_status_changes`
   console tool's `--compare`, `--skip-table`, `--overwrite-table NAME:COLS`. The import refuses an
   unconfirmed overwrite before it starts and returns every replaced value with its old one.
 
-Still to do: tables 3 to 7 (the importer's other tables take no choice yet and are refused if
-named), `duration` and `bio_links` overwrites, and the first real run on the owner's files.
+Also compared, but shown only (the import takes no choice for them, and refuses one if named; the
+review lists them with no controls, `choosable: false`):
+
+- Table 3, the friend log: name and trust changes (paired by the transition, however far apart the
+  two apps noticed it), friend requests and friendship starts and ends (the same only at the same
+  second), friend numbers when they differ.
+- Table 4, the game log: the visits the import would write (the PC's own stays and other players
+  paired from their join and leave lines, by `ReadGameLog`, `StayRows` and `PlayerRows`, shared with
+  the import) against `stored_instance_visits` of source `game_log`, by user, instance and join time
+  within the import's own two seconds, with the leave time within two seconds; and the players the
+  log names only by display name against `unidentified_visits`.
+
+Still to do: tables 5 to 7 (video plays and the other parsers' rows, notifications, memos, notes,
+favorites, caches and moderations), choices for tables 3 and 4, `duration` and `bio_links`
+overwrites, and the first real run on the owner's files.
 
 ## What exists
 
