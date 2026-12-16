@@ -15,31 +15,53 @@ public static class ComparisonReport
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.Never };
 
     public static string ToJson(ImportReport report) =>
-        JsonSerializer.Serialize(new { generatedAt = DateTimeOffset.UtcNow, comparisons = report.Comparisons, notes = report.Notes }, JsonOptions);
+        JsonSerializer.Serialize(new { generatedAt = DateTimeOffset.UtcNow, comparisons = report.Comparisons, liveComparisons = report.LiveComparisons, notes = report.Notes }, JsonOptions);
 
     public static string ToMarkdown(ImportReport report)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# VRCX database against VRCXD");
         sb.AppendLine();
-        sb.AppendLine(CultureInfo.InvariantCulture, $"Made {DateTimeOffset.UtcNow:u}. Rows are paired one to one by user, kind and time. This file holds real names and ids: do not commit or post it.");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Made {DateTimeOffset.UtcNow:u}. Rows are paired one to one by user, kind and time. Unpaired bio changes can also match by identical content. This file holds real names and ids: do not commit or post it.");
+        sb.AppendLine();
+        foreach (var note in report.Notes) sb.AppendLine("- " + note);
+        if (report.LiveComparisons.Count > 0) Tables(sb, "Estimated live overlap", report.LiveComparisons);
+        Tables(sb, "Import history", report.Comparisons);
+        return sb.ToString();
+    }
+
+    private static void Tables(StringBuilder sb, string title, List<TableComparison> comparisons)
+    {
+        sb.AppendLine();
+        sb.AppendLine("## " + title);
         sb.AppendLine();
         sb.AppendLine("| Table | In file | On server | Matched | Differ | Only in file | Only on server | Outside window | Clock offset |");
         sb.AppendLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
-        foreach (var c in report.Comparisons)
+        foreach (var c in comparisons)
         {
             var offset = c.ClockOffsetMs is { } ms ? $"{ms / 1000:0.0} s" : "";
             sb.AppendLine(CultureInfo.InvariantCulture, $"| `{c.Target}` | {c.FileRows} | {c.ServerRows} | {c.Matched} | {c.Differs} | {c.OnlyInFile} | {c.OnlyOnServer} | {c.FileOutsideWindow} + {c.ServerOutsideWindow} | {offset} |");
         }
-        foreach (var c in report.Comparisons)
+        foreach (var c in comparisons)
         {
             sb.AppendLine();
-            sb.AppendLine(CultureInfo.InvariantCulture, $"## {c.Source} and `{c.Target}`");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"### {c.Source} and `{c.Target}`");
             sb.AppendLine();
             if (c.WindowFrom is { } from && c.WindowTo is { } to) sb.AppendLine(CultureInfo.InvariantCulture, $"Window {from:u} to {to:u}. {c.Folded} copies folded.");
             if (c.OnlyInFile > 0)
                 sb.AppendLine(CultureInfo.InvariantCulture, $"\nOf the {c.OnlyInFile} rows only in the file, {c.OnlyInFileWhileDown} fell while the server was not running, {c.OnlyInFileWhileUp} while it was (look at these), and {c.OnlyInFileBeforeRecords} before it recorded when it ran.");
             foreach (var note in c.Notes) sb.AppendLine("- " + note);
+            if (c.MatchedByContent > 0)
+                sb.AppendLine(CultureInfo.InvariantCulture, $"{c.MatchedByContent} bio changes matched by content outside the time tolerance. These pairs are excluded from the clock offset.");
+            if (c.PresenceByKind.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("| Presence | Matched | Differ | Only in file | Only on server |");
+                sb.AppendLine("| --- | ---: | ---: | ---: | ---: |");
+                foreach (var (kind, counts) in c.PresenceByKind)
+                    sb.AppendLine(CultureInfo.InvariantCulture, $"| {kind} | {counts.Matched} | {counts.Differs} | {counts.OnlyInFile} | {counts.OnlyOnServer} |");
+                sb.AppendLine();
+            }
             if (c.Columns.Count > 0)
             {
                 sb.AppendLine();
@@ -49,14 +71,13 @@ public static class ComparisonReport
             Samples(sb, "Only in the file", c.SampleOnlyInFile, c.OnlyInFile);
             Samples(sb, "Only on the server", c.SampleOnlyOnServer, c.OnlyOnServer);
         }
-        return sb.ToString();
     }
 
     private static void Samples(StringBuilder sb, string title, List<ComparedRow> rows, long total)
     {
         if (rows.Count == 0) return;
         sb.AppendLine();
-        sb.AppendLine(CultureInfo.InvariantCulture, $"### {title} ({rows.Count} of {total})");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"#### {title} ({rows.Count} of {total})");
         sb.AppendLine();
         foreach (var row in rows)
         {

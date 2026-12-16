@@ -269,19 +269,37 @@ public sealed partial class LegacyImporter
 
     private static Dictionary<string, CompareSpec> Specs => SpecTable.Value;
 
+    private ServerUptime _uptime = ServerUptime.None;
+
+    private IEnumerable<DateTimeOffset> FeedObservations()
+    {
+        foreach (var account in _accounts)
+        foreach (var suffix in new[] { "feed_gps", "feed_online_offline", "feed_status", "feed_bio", "feed_avatar" })
+        foreach (var row in _src.Rows(account.Table(suffix), "created_at"))
+        {
+            _ct.ThrowIfCancellationRequested();
+            if (row.Time(0) is { } at) yield return at;
+        }
+    }
+
     private async Task CompareAsync()
     {
+        _uptime = await ServerUptime.ReadAsync(_pg!, _ct);
         await CompareOneAsync(NotificationColumns, NotificationRows(), NotificationSpec);
         await CompareLocalAsync();
         foreach (var spec in FriendLogSpecs)
             await CompareOneAsync(FriendLogColumns, FriendLogRows(), spec);
         await CompareGameLogAsync();
+        var live = LiveComparisonWindow.Create(_uptime, FeedObservations(), _options);
+        _report.Notes.Add(live is null
+            ? "Live comparison unavailable. There was no usable overlap between recorded server runs and VRCX feed activity after the end margin."
+            : $"Live comparisons estimate VRCX activity within {_options.MatchWindow.TotalSeconds} seconds of any friend feed observation during recorded server uptime. Quiet periods are excluded. Presence follows the server feed rules.");
         var tables = _accounts.Select(a => (Gps: _report.Table(a.Table("feed_gps"), "presence_events (kind location)"), OnlineOffline: _report.Table(a.Table("feed_online_offline"), "presence_events (kind online / offline)"), Account: a)).ToList();
         var made = new PresenceCounts();
-        await CompareOneAsync(PresenceColumns, tables.SelectMany(t => PresenceRows(t.Account, t.Gps, t.OnlineOffline, made)), Specs["presence_events"]);
-        await CompareOneAsync(StatusColumns, ForEachAccount("feed_status", StatusRows), Specs["user_status_changes"]);
-        await CompareOneAsync(BioColumns, ForEachAccount("feed_bio", BioRows), Specs["user_bio_changes"]);
-        await CompareOneAsync(AvatarColumns, ForEachAccount("feed_avatar", AvatarRows), Specs["user_avatar_changes"]);
+        await CompareOneAsync(PresenceColumns, tables.SelectMany(t => PresenceRows(t.Account, t.Gps, t.OnlineOffline, made)), Specs["presence_events"], live);
+        await CompareOneAsync(StatusColumns, ForEachAccount("feed_status", StatusRows), Specs["user_status_changes"], live);
+        await CompareOneAsync(BioColumns, ForEachAccount("feed_bio", BioRows), Specs["user_bio_changes"], live);
+        await CompareOneAsync(AvatarColumns, ForEachAccount("feed_avatar", AvatarRows), Specs["user_avatar_changes"], live);
     }
 
     /// <summary>Memos, notes, moderations, favorites and the caches: state the import adds to, compared by id and not by time.</summary>
@@ -332,17 +350,44 @@ public sealed partial class LegacyImporter
     private IEnumerable<object?[]> ForEachAccount(string suffix, Func<TableReport, LegacyAccount, IEnumerable<object?[]>> rows) =>
         _accounts.SelectMany(a => rows(_report.Table(a.Table(suffix), "(compared)"), a));
 
+    private static CompareSpec LiveSpec(CompareSpec spec, LiveComparisonWindow live)
+    {
+        // Keep the raw rows for import review. For live parity, apply FeedService's transition
+        // rules, including an active transition that actually took someone out of the game.
+        if (spec.Target == "presence_events")
+            spec = spec with
+            {
+                IgnoreUnpairedServerNote = null,
+                ServerSelect = spec.ServerSelect + """
+                     AND previous_state IS NOT NULL AND (
+                        (kind = 'location' AND previous_state = 'online' AND previous_location NOT IN ('', 'offline', 'traveling'))
+                        OR (kind IN ('offline', 'active') AND previous_state = 'online')
+                        OR (kind = 'online' AND previous_state <> 'online'))
+                    """,
+            };
+        // Narrow the second sort in Postgres before it reads years of unrelated history.
+        string Within(string select) => FormattableString.Invariant(
+            $"SELECT * FROM ({select}) AS events(uid, grp, observed) WHERE observed BETWEEN TIMESTAMPTZ '{live.From:O}' AND TIMESTAMPTZ '{live.To:O}'");
+        return spec with { FileSelect = Within(spec.FileSelect), ServerSelect = Within(spec.ServerSelect), Choosable = false };
+    }
+
     /// <summary>Stages the rows of every account into one table, compares, and rolls back: the check never commits.</summary>
-    private async Task CompareOneAsync(StageColumn[] columns, IEnumerable<object?[]> rows, CompareSpec spec)
+    private async Task CompareOneAsync(StageColumn[] columns, IEnumerable<object?[]> rows, CompareSpec spec, LiveComparisonWindow? live = null)
     {
         var pg = _pg!;
         await pg.BeginAsync(_ct);
         try
         {
             var staged = await pg.StageAsync(spec.Stage!, columns, rows, _ct);
-            var result = await TableComparer.CompareAsync(pg, spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct, uptime: await ServerUptime.ReadAsync(pg, _ct));
+            var result = await TableComparer.CompareAsync(pg, spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct, uptime: _uptime);
             result.Folded = Math.Max(0, staged - result.FileRows);
             _report.Comparisons.Add(result);
+            if (live is not null)
+            {
+                var filtered = LiveSpec(spec, live);
+                _report.LiveComparisons.Add(await TableComparer.CompareAsync(pg, filtered, _options.MatchWindow,
+                    live.From, live.To, _options.CompareSamples, _ct, uptime: _uptime, live: live));
+            }
         }
         finally
         {

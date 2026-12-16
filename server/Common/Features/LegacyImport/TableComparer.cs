@@ -27,7 +27,7 @@ public sealed record CompareSpec(string Source, string Target, string FileSelect
 /// window apart, otherwise the earlier is alone. Nothing is held but one group at a time, so a feed of
 /// millions of rows costs no more memory than its busiest friend.
 /// </summary>
-public static class TableComparer
+public static partial class TableComparer
 {
     /// <summary>A row still being written is not missing: the window ends this long before the newest row of the older side.</summary>
     public static readonly TimeSpan Margin = TimeSpan.FromMinutes(10);
@@ -37,7 +37,7 @@ public static class TableComparer
     /// <summary>A pair that differs, handed to whoever asked to act on it: the server row, and the file's and the server's value of each column that differs.</summary>
     public sealed record DifferingPair(string ServerKey, string UserId, DateTimeOffset At, IReadOnlyList<(string Column, string? File, string? Server)> Columns);
 
-    public static async Task<TableComparison> CompareAsync(PgTarget pg, CompareSpec spec, TimeSpan window, DateTimeOffset? from, DateTimeOffset? to, int samples, CancellationToken ct, Action<DifferingPair>? onDiffering = null, ServerUptime? uptime = null)
+    public static async Task<TableComparison> CompareAsync(PgTarget pg, CompareSpec spec, TimeSpan window, DateTimeOffset? from, DateTimeOffset? to, int samples, CancellationToken ct, Action<DifferingPair>? onDiffering = null, ServerUptime? uptime = null, LiveComparisonWindow? live = null)
     {
         var result = new TableComparison(spec.Source, spec.Target) { Compared = [.. spec.Columns], Choosable = spec.Choosable, Windowless = !spec.Windowed };
         var names = string.Concat(Enumerable.Range(0, spec.Columns.Length).Select(i => $", v{i}"));
@@ -46,7 +46,7 @@ public static class TableComparer
         var (serverMin, serverMax, serverCount) = await BoundsAsync(pg, $"({spec.ServerSelect}) {shape}", ct);
         result.FileRows = fileCount;
         result.ServerRows = serverCount;
-        if (fileCount == 0 || serverCount == 0)
+        if (live is null && (fileCount == 0 || serverCount == 0))
         {
             result.Notes.Add(serverCount == 0 ? "this server has no rows of this kind, so there is nothing to compare with" : "the file has no rows of this kind");
             result.FileOutsideWindow = fileCount;
@@ -76,6 +76,7 @@ public static class TableComparer
                 SELECT 1 AS side, * FROM ({spec.ServerSelect}) {shape}) x
             ORDER BY user_id, grp, at, side
             """;
+        var sampling = new Sampling(samples);
         var offsets = new List<int>();
         var file = new List<Row>();
         var server = new List<Row>();
@@ -90,7 +91,7 @@ public static class TableComparer
             var side = reader.GetInt32(0);
             var row = new Row(reader.GetString(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),
                 Enumerable.Range(0, spec.Columns.Length).Select(i => reader.IsDBNull(6 + i) ? null : reader.GetString(6 + i)).ToArray());
-            if (row.At < lo || row.At > hi)
+            if (row.At < lo || row.At > hi || (live is not null && !live.Contains(row.At)))
             {
                 if (side == 0) result.FileOutsideWindow++;
                 else result.ServerOutsideWindow++;
@@ -98,13 +99,14 @@ public static class TableComparer
             }
             if (row.UserId != userId || row.Group != group)
             {
-                Flush(spec, result, file, server, spec.PairWindow ?? window, offsets, samples, onDiffering, uptime ?? ServerUptime.None);
+                Flush(spec, result, file, server, spec.PairWindow ?? window, offsets, sampling, onDiffering, uptime ?? ServerUptime.None);
                 userId = row.UserId;
                 group = row.Group;
             }
             (side == 0 ? file : server).Add(row);
         }
-        Flush(spec, result, file, server, spec.PairWindow ?? window, offsets, samples, onDiffering, uptime ?? ServerUptime.None);
+        Flush(spec, result, file, server, spec.PairWindow ?? window, offsets, sampling, onDiffering, uptime ?? ServerUptime.None);
+        sampling.Finish(result);
         if (offsets.Count > 0)
         {
             offsets.Sort();
@@ -120,28 +122,36 @@ public static class TableComparer
         return rows[0];
     }
 
-    private static void Flush(CompareSpec spec, TableComparison result, List<Row> file, List<Row> server, TimeSpan window, List<int> offsets, int samples, Action<DifferingPair>? onDiffering, ServerUptime uptime)
+    private static void Flush(CompareSpec spec, TableComparison result, List<Row> file, List<Row> server, TimeSpan window, List<int> offsets, Sampling sampling, Action<DifferingPair>? onDiffering, ServerUptime uptime)
     {
+        var bios = spec.Target == "user_bio_changes" && onDiffering is null ? new DelayedBios() : null;
+        void Unpaired(Row row, bool onServer)
+        {
+            if (bios is null) Alone(spec, result, row, onServer, sampling, uptime);
+            else bios.Add(row, onServer);
+        }
+
         int i = 0, j = 0;
         while (i < file.Count && j < server.Count)
         {
             var delta = server[j].At - file[i].At;
             if (delta.Duration() <= window)
             {
-                Pair(spec, result, file[i], server[j], offsets, samples, onDiffering);
+                Pair(spec, result, file[i], server[j], offsets, sampling, onDiffering);
                 i++;
                 j++;
             }
-            else if (delta < TimeSpan.Zero) Alone(spec, result, server[j++], true, samples, uptime);
-            else Alone(spec, result, file[i++], false, samples, uptime);
+            else if (delta < TimeSpan.Zero) Unpaired(server[j++], true);
+            else Unpaired(file[i++], false);
         }
-        while (i < file.Count) Alone(spec, result, file[i++], false, samples, uptime);
-        while (j < server.Count) Alone(spec, result, server[j++], true, samples, uptime);
+        while (i < file.Count) Unpaired(file[i++], false);
+        while (j < server.Count) Unpaired(server[j++], true);
+        bios?.Finish(result, (row, onServer) => Alone(spec, result, row, onServer, sampling, uptime));
         file.Clear();
         server.Clear();
     }
 
-    private static void Pair(CompareSpec spec, TableComparison result, Row f, Row s, List<int> offsets, int samples, Action<DifferingPair>? onDiffering)
+    private static void Pair(CompareSpec spec, TableComparison result, Row f, Row s, List<int> offsets, Sampling sampling, Action<DifferingPair>? onDiffering)
     {
         offsets.Add((int)(s.At - f.At).TotalMilliseconds);
         var differing = new List<string>();
@@ -160,24 +170,28 @@ public static class TableComparer
             values.Add((column.Name, a, b));
             result.Columns[column.Name] = result.Columns.GetValueOrDefault(column.Name) + 1;
         }
+        var kind = PresenceKindCounts(result, f);
         if (differing.Count == 0)
         {
             result.Matched++;
+            if (kind is not null) kind.Matched++;
             return;
         }
         result.Differs++;
+        if (kind is not null) kind.Differs++;
         if (s.Key is { } key) onDiffering?.Invoke(new DifferingPair(key, f.UserId, f.At, values));
-        if (result.SampleDiffers.Count < samples) result.SampleDiffers.Add(Sample(spec, f, s, differing));
+        sampling.Differs.Keep(spec, f, s, differing);
     }
 
-    private static void Alone(CompareSpec spec, TableComparison result, Row row, bool onServer, int samples, ServerUptime uptime)
+    private static void Alone(CompareSpec spec, TableComparison result, Row row, bool onServer, Sampling sampling, ServerUptime uptime)
     {
         if (onServer)
         {
             // A partner row (an "active" that closes an original "offline") that found no partner is not a finding.
             if (spec.IgnoreUnpairedServerNote is { } note && row.Note == note) return;
             result.OnlyOnServer++;
-            if (result.SampleOnlyOnServer.Count < samples) result.SampleOnlyOnServer.Add(Sample(spec, null, row, []));
+            if (PresenceKindCounts(result, row) is { } kind) kind.OnlyOnServer++;
+            sampling.Server.Keep(spec, null, row);
         }
         else
         {
@@ -186,14 +200,76 @@ public static class TableComparer
             if (was == Uptime.Down) result.OnlyInFileWhileDown++;
             else if (was == Uptime.Up) result.OnlyInFileWhileUp++;
             else result.OnlyInFileBeforeRecords++;
-            if (result.SampleOnlyInFile.Count < samples) result.SampleOnlyInFile.Add(Sample(spec, row, null, []) with { ServerWas = was });
+            if (PresenceKindCounts(result, row) is { } kind) kind.OnlyInFile++;
+            sampling.File.Keep(spec, row, null, was: was);
         }
     }
 
-    private static ComparedRow Sample(CompareSpec spec, Row? file, Row? server, List<string> differing)
+    private static PresenceComparisonCounts? PresenceKindCounts(TableComparison result, Row row)
     {
-        Dictionary<string, string?> Values(Row? row) => row is null ? [] : spec.Columns.Select((c, i) => (c.Name, row.Values[i])).ToDictionary(x => x.Name, x => x.Item2);
-        var any = (file ?? server)!;
-        return new ComparedRow(any.UserId, any.At, any.Group, Values(file), Values(server), differing);
+        if (result.Target != "presence_events") return null;
+        var kind = row.Group.StartsWith("location:", StringComparison.Ordinal) ? "location" : row.Group;
+        if (!result.PresenceByKind.TryGetValue(kind, out var counts))
+            result.PresenceByKind[kind] = counts = new PresenceComparisonCounts();
+        return counts;
+    }
+
+    private sealed class Sampling(int limit)
+    {
+        public Reservoir Differs { get; } = new(limit);
+        public Reservoir File { get; } = new(limit);
+        public Reservoir Server { get; } = new(limit);
+
+        public void Finish(TableComparison result)
+        {
+            Differs.CopyTo(result.SampleDiffers);
+            File.CopyTo(result.SampleOnlyInFile);
+            Server.CopyTo(result.SampleOnlyOnServer);
+        }
+    }
+
+    // Rows arrive in user order. Keep a random row for each sampled user so one busy friend
+    // cannot crowd out everyone else. A second reservoir across all dates fills any spare slots.
+    private sealed class Reservoir(int limit)
+    {
+        private readonly Random _random = new(42);
+        private readonly List<ComparedRow> _users = [];
+        private readonly List<ComparedRow> _rows = [];
+        private string? _user;
+        private long _usersSeen, _rowsSeen, _forUser, _userSlot;
+
+        public void Keep(CompareSpec spec, Row? file, Row? server, List<string>? differing = null, Uptime? was = null)
+        {
+            if (limit <= 0) return;
+            var any = (file ?? server)!;
+            if (any.UserId != _user)
+            {
+                _user = any.UserId;
+                _userSlot = Slot(++_usersSeen);
+                _forUser = 0;
+            }
+            var replaceUser = _userSlot < limit && _random.NextInt64(++_forUser) == 0;
+            var rowSlot = Slot(++_rowsSeen);
+            if (!replaceUser && rowSlot >= limit) return;
+
+            Dictionary<string, string?> Values(Row? row) => row is null ? [] : spec.Columns.Select((c, i) => (c.Name, row.Values[i])).ToDictionary(x => x.Name, x => x.Item2);
+            var sample = new ComparedRow(any.UserId, any.At, any.Group, Values(file), Values(server), differing ?? [], was);
+            if (replaceUser) Put(_users, (int)_userSlot, sample);
+            if (rowSlot < limit) Put(_rows, (int)rowSlot, sample);
+        }
+
+        private long Slot(long seen) => seen <= limit ? seen - 1 : _random.NextInt64(seen);
+
+        private static void Put(List<ComparedRow> rows, int slot, ComparedRow sample)
+        {
+            if (slot == rows.Count) rows.Add(sample);
+            else rows[slot] = sample;
+        }
+
+        public void CopyTo(List<ComparedRow> target)
+        {
+            if (_rowsSeen <= limit) target.AddRange(_rows);
+            else target.AddRange(_users.Union<ComparedRow>(_rows, ReferenceEqualityComparer.Instance).Take(limit));
+        }
     }
 }

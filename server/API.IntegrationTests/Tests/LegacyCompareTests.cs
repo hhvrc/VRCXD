@@ -45,6 +45,8 @@ public sealed class LegacyCompareTests
 
         var report = await CompareAsync(app, fixture.Path);
 
+        await Assert.That(report.LiveComparisons.Count).IsEqualTo(0);
+        await Assert.That(report.Notes.Any(n => n.Contains("Live comparison unavailable"))).IsTrue();
         var presence = report.Comparisons.Single(c => c.Target == "presence_events");
         await Assert.That(presence.Matched).IsEqualTo(1);
         await Assert.That(presence.Differs).IsEqualTo(1);
@@ -85,6 +87,46 @@ public sealed class LegacyCompareTests
         await Assert.That(status.Columns.Keys).IsEquivalentTo(["status_description"], TUnit.Assertions.Enums.CollectionOrdering.Any);
         await Assert.That(status.OnlyInFile).IsEqualTo(0);
         await Assert.That(status.OnlyOnServer).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Bio_changes_seen_days_apart_match_once_by_user_and_complete_transition_after_time_pairing()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-7));
+        using var fixture = Fixture.Create(t0, Me);
+        void FileBio(int hour, string user, string bio) =>
+            fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_bio (created_at, user_id, display_name, bio, previous_bio, bio_links, previous_bio_links) VALUES ('{Iso(t0.AddHours(hour))}', '{user}', 'Friend', '{bio}', 'before', '[]', '[]')");
+        Task ServerBio(int hour, string user, string bio, string previous = "before", string links = "", int seconds = 0) =>
+            Server(app, $"INSERT INTO user_bio_changes (user_id, changed_at, bio, previous_bio, bio_links, previous_bio_links) VALUES ('{user}', '{Iso(t0.AddHours(hour).AddSeconds(seconds))}', '{bio}', '{previous}', ARRAY[]::text[], ARRAY[{links}]::text[])");
+
+        await ServerBio(0, Alice, "earlier");
+        FileBio(1, Alice, "later");
+        FileBio(2, Alice, "later");
+        FileBio(3, Alice, "earlier");
+        FileBio(4, Bob, "other");
+        FileBio(5, Alice, "links");
+        FileBio(6, Alice, "previous");
+        await ServerBio(71, Carol, "other");
+        await ServerBio(72, Alice, "later");
+        await ServerBio(73, Alice, "links", links: "'https://example.invalid'");
+        await ServerBio(74, Alice, "previous", previous: "different");
+        // The matching content cannot take this row away from its timestamp partner.
+        FileBio(75, Alice, "changed");
+        await ServerBio(75, Alice, "later", seconds: 2);
+        FileBio(96, Alice, "end");
+        await ServerBio(96, Alice, "end");
+
+        var bio = (await CompareAsync(app, fixture.Path)).Comparisons.Single(c => c.Target == "user_bio_changes");
+
+        await Assert.That(bio.Matched).IsEqualTo(2);
+        await Assert.That(bio.MatchedByContent).IsEqualTo(2);
+        await Assert.That(ComparisonReport.ToMarkdown(new ImportReport { Comparisons = { bio } })).Contains("2 bio changes matched by content");
+        await Assert.That(bio.ClockOffsetMs).IsEqualTo(2000);
+        await Assert.That(bio.Differs).IsEqualTo(1);
+        await Assert.That(bio.OnlyInFile).IsEqualTo(4);
+        await Assert.That(bio.OnlyOnServer).IsEqualTo(3);
     }
 
     [Test]
@@ -550,8 +592,26 @@ public sealed class LegacyCompareTests
         await Server(app, $"INSERT INTO server_runs (started_at, last_heartbeat_at, stopped_at) VALUES ('{Iso(t0.AddMinutes(90))}', '{Iso(t0.AddHours(3))}', '{Iso(t0.AddHours(3))}'), ('{Iso(t0.AddHours(5))}', '{Iso(t0.AddHours(11))}', '{Iso(t0.AddHours(11))}')");
         foreach (var (minutes, description) in new[] { (75, "before records"), (120, "up"), (240, "down"), (360, "up again") }) fixture.Run(File(minutes, Bob, description));
 
-        var status = (await CompareAsync(app, fixture.Path)).Comparisons.Single(c => c.Target == "user_status_changes");
+        // A quiet hour, a server outage and a change near a VRCX observation.
+        foreach (var minutes in new[] { 150, 240, 361 })
+            await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, previous_status) VALUES ('{Carol}', '{Iso(t0.AddMinutes(minutes))}', 'busy', 'active')");
+        // Only the transition out of the game belongs in the feed.
+        foreach (var (kind, previous) in new[] { ("online", "online"), ("offline", "active"), ("active", "online") })
+            await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(360))}', '{kind}', 'offline', '{previous}')");
 
+        var report = await CompareAsync(app, fixture.Path);
+        var live = report.LiveComparisons.Single(c => c.Target == "user_status_changes");
+        await Assert.That(live.OnlyInFile).IsEqualTo(2);
+        await Assert.That(live.OnlyInFileWhileUp).IsEqualTo(2);
+        await Assert.That(live.SampleOnlyOnServer.Single().At).IsEqualTo(t0.AddMinutes(361));
+        var presence = report.LiveComparisons.Single(c => c.Target == "presence_events");
+        await Assert.That(presence.OnlyOnServer).IsEqualTo(1);
+        await Assert.That(presence.PresenceByKind["offline"].OnlyOnServer).IsEqualTo(1);
+        await Assert.That(ComparisonReport.ToMarkdown(report)).Contains("| offline | 0 | 0 | 0 | 1 |");
+        using var json = JsonDocument.Parse(ComparisonReport.ToJson(report));
+        await Assert.That(json.RootElement.GetProperty("liveComparisons").GetArrayLength()).IsEqualTo(4);
+
+        var status = report.Comparisons.Single(c => c.Target == "user_status_changes");
         await Assert.That(status.OnlyInFile).IsEqualTo(4);
         await Assert.That(status.OnlyInFileBeforeRecords).IsEqualTo(1);
         await Assert.That(status.OnlyInFileWhileUp).IsEqualTo(2);

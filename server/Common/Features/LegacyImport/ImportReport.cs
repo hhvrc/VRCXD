@@ -36,6 +36,7 @@ public sealed class ImportReport
     /// <summary>The run only compared the file with the server and wrote nothing.</summary>
     public bool Compare { get; init; }
     public List<TableComparison> Comparisons { get; } = [];
+    public List<TableComparison> LiveComparisons { get; } = [];
     /// <summary>Every value an overwrite replaced, with what it was: the way back.</summary>
     public List<OverwrittenValue> Overwritten { get; } = [];
     public List<TableReport> Tables { get; } = [];
@@ -64,12 +65,16 @@ public sealed class ImportReport
                 sb.Append(", skipped ").Append(string.Join("; ", t.Skipped.OrderByDescending(s => s.Value).Select(s => $"{s.Value} {s.Key}")));
             sb.AppendLine();
         }
-        foreach (var c in Comparisons)
+        foreach (var c in Comparisons.Concat(LiveComparisons))
         {
+            if (LiveComparisons.Contains(c)) sb.Append("Live estimate: ");
             sb.Append($"{c.Source} vs {c.Target}: {c.Matched} matched, {c.Differs} differ, {c.OnlyInFile} only in the file, {c.OnlyOnServer} only on the server");
             if (c.WindowFrom is { } from && c.WindowTo is { } to) sb.Append($" (window {from:u} to {to:u})");
             if (c.ClockOffsetMs is { } offset) sb.Append($", clock offset {offset / 1000:0.0}s");
             sb.AppendLine();
+            if (c.MatchedByContent > 0) sb.AppendLine($"    {c.MatchedByContent} matched by bio content outside the time tolerance");
+            foreach (var (kind, counts) in c.PresenceByKind)
+                sb.AppendLine($"    {kind}: {counts.Matched} matched, {counts.Differs} differ, {counts.OnlyInFile} only in the file, {counts.OnlyOnServer} only on the server");
             foreach (var column in c.Columns.OrderByDescending(x => x.Value)) sb.AppendLine($"    {column.Key} differs in {column.Value}");
             foreach (var note in c.Notes) sb.AppendLine("    " + note);
         }

@@ -3,6 +3,15 @@ namespace VRCX.Common.Features.LegacyImport;
 /// <summary>One row the check found, in one of its classes. Values are the fields the table compares, as text.</summary>
 public sealed record ComparedRow(string UserId, DateTimeOffset At, string Group, Dictionary<string, string?> File, Dictionary<string, string?> Server, List<string> Differing, Uptime? ServerWas = null);
 
+/// <summary>Presence pairs and gaps for one kind, counting an active partner as offline as in the original's feed.</summary>
+public sealed class PresenceComparisonCounts
+{
+    public long Matched { get; set; }
+    public long Differs { get; set; }
+    public long OnlyInFile { get; set; }
+    public long OnlyOnServer { get; set; }
+}
+
 /// <summary>
 /// What the check found for one pair of tables: the file's rows and the server's, paired one to one
 /// (the same user, the same kind of event, at most the match window apart). The window it looked in
@@ -28,6 +37,9 @@ public sealed class TableComparison(string source, string target)
     public long ServerOutsideWindow { get; set; }
     /// <summary>Paired, and every field both sides hold is the same.</summary>
     public long Matched { get; set; }
+    /// <summary>Of the matches, bio changes paired by identical content outside the time window.</summary>
+    public long MatchedByContent { get; set; }
+    public Dictionary<string, PresenceComparisonCounts> PresenceByKind { get; } = [];
     /// <summary>Paired, and at least one field differs (<see cref="Columns"/> says which and how often).</summary>
     public long Differs { get; set; }
     public long OnlyInFile { get; set; }

@@ -21,9 +21,11 @@ public sealed class ServerUptime(IReadOnlyList<(DateTimeOffset Start, DateTimeOf
 {
     public static readonly ServerUptime None = new([]);
 
+    internal DateTimeOffset? FirstStart { get; } = runs.Count == 0 ? null : runs.Min(r => r.Start);
+
     public Uptime At(DateTimeOffset at)
     {
-        if (runs.Count == 0 || at < runs.Min(r => r.Start)) return Uptime.Unknown;
+        if (FirstStart is null || at < FirstStart) return Uptime.Unknown;
         return runs.Any(r => at >= r.Start && at <= r.End) ? Uptime.Up : Uptime.Down;
     }
 

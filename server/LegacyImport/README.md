@@ -41,7 +41,7 @@ dotnet run --project LegacyImport -- --connection "Host=...;Database=vrcx;Userna
 | Option | Meaning |
 | --- | --- |
 | `--sqlite PATH` | The file. Defaults to `%APPDATA%\VRCX\VRCX.sqlite3`. |
-| `--compare` | Compare the file's friend feeds (presence, status, bio, avatar) with what this server holds and print, per table, how many rows match, differ in a field, or are only on one side, the window compared and the clock offset between the two apps. Writes nothing; needs Postgres. Rows are paired one to one by user, kind and time within `--match-window-seconds`. The window runs from the server's first row to ten minutes before the older of the two newest rows. |
+| `--compare` | Compare the file's friend feeds (presence, status, bio, avatar) with what this server holds and print, per table, how many rows match, differ in a field, or are only on one side, the window compared and the clock offset between the two apps. Writes nothing; needs Postgres. Rows are paired one to one by user, kind and time within `--match-window-seconds`. Remaining bio changes can match by identical before and after text and links. These pairs do not contribute to the clock offset or change overwrite behavior. The window runs from the server's first row to ten minutes before the older of the two newest rows. |
 | `--report-dir DIR` | With `--compare`, also write `compare.json` (every number and kept sample) and `compare.md` (summary and samples) there. They hold real names and ids; use `import-reports/` at the repository root, which git ignores. |
 | `--skip-table NAME` | Leave a table alone whatever the file holds. Only the friend feed tables take a choice for now: `presence_events`, `user_status_changes`, `user_bio_changes`, `user_avatar_changes`. Any other name is refused. |
 | `--overwrite-table NAME:COLS` | Replace this server's value with the file's in the named comma-separated columns, where both hold a value and they differ (for example `user_status_changes:status_description`). Off unless given, never for every column, and the old values are printed so they can be put back; back the database up first. Columns the server refills from VRChat (names) will be changed back by the next sync. Not for `duration` or `bio_links`. |
@@ -50,6 +50,15 @@ dotnet run --project LegacyImport -- --connection "Host=...;Database=vrcx;Userna
 | `--connection CONN` | Npgsql connection string. `VRCX__DB__CONN` works as well. |
 | `--game-log-account ID` | Owner of game log stays that the log cannot attribute. Defaults to the account with most stays. |
 | `--match-window-seconds N` | How close a feed row and one this server recorded must be to count as the same event. Defaults to 120. |
+
+The JSON and Markdown downloads include a separate live comparison (`liveComparisons`) for
+presence, status, bio and avatar changes. VRCX has no run log. The estimate covers recorded
+server uptime within the match tolerance of any VRCX friend feed observation across the
+accounts in the file. Quiet periods are excluded, and the last ten minutes of observations
+are left to settle. Without usable overlap the live list is empty and the report explains why.
+The live presence counts follow the feed's transition rules. The history comparison keeps
+the raw rows for import review. Both show counts by presence kind. Samples prioritize distinct users
+and draw from the full time range, filling spare slots with additional events.
 
 How the tool treats the source file and the database:
 

@@ -26810,6 +26810,12 @@
               "$ref": "#/components/schemas/TableComparison"
             }
           },
+          "liveComparisons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableComparison"
+            }
+          },
           "overwritten": {
             "type": "array",
             "items": {
@@ -30183,6 +30189,44 @@
           }
         }
       },
+      "PresenceComparisonCounts": {
+        "type": "object",
+        "properties": {
+          "matched": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "differs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "onlyInFile": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "onlyOnServer": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          }
+        },
+        "description": "Presence pairs and gaps for one kind, counting an active partner as offline as in the original\u0027s feed."
+      },
       "PresenceKind": {
         "enum": [
           "online",
@@ -32327,6 +32371,21 @@
             ],
             "description": "Paired, and every field both sides hold is the same.",
             "format": "int64"
+          },
+          "matchedByContent": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Of the matches, bio changes paired by identical content outside the time window.",
+            "format": "int64"
+          },
+          "presenceByKind": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PresenceComparisonCounts"
+            }
           },
           "differs": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
