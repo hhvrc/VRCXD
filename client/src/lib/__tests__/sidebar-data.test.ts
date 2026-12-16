@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
+import { NO_INSTANCE } from '../live/topics/current-instance.js';
 import { FriendshipChangedSchema, InstanceVisitChangedSchema, PresenceChangedSchema, ServerEventSchema, UserChangedSchema, type ServerEvent } from '../gen/vrcx_live_pb.js';
 
 const get = vi.hoisted(() => vi.fn());
@@ -42,6 +43,36 @@ vi.mock('#lib/live/topics/friends.svelte.js', () => ({
 	}
 }));
 
+// The current instance topic, handed in the same way.
+const instanceTopic = vi.hoisted(() => ({
+	listeners: [] as Listener[],
+	accounts: [] as string[],
+	released: [] as string[],
+	send(value: unknown, status = 'live') {
+		for (const listener of this.listeners) listener(value, status);
+	}
+}));
+vi.mock('#lib/live/topics/current-instance.svelte.js', () => ({
+	currentInstanceTopic: (account: string) => {
+		instanceTopic.accounts.push(account);
+		const mine: Listener[] = [];
+		return {
+			value: undefined,
+			status: 'connecting',
+			listen(listener: Listener) {
+				mine.push(listener);
+				instanceTopic.listeners.push(listener);
+				listener(undefined, 'connecting');
+				return () => {};
+			},
+			release() {
+				instanceTopic.released.push(account);
+				instanceTopic.listeners = instanceTopic.listeners.filter((l) => !mine.includes(l));
+			}
+		};
+	}
+}));
+
 const { sidebarData, FRIENDS_TOPIC_WAIT_MS } = await import('../people/sidebar-data.svelte.js');
 
 const bob = { userId: 'usr_bob', displayName: 'Bob', state: 'offline', location: 'offline', platform: 'standalonewindows', friendNumber: 2 };
@@ -54,7 +85,6 @@ function serve() {
 		if (path.endsWith('/favorites')) return { groups: [{ name: 'group_0', displayName: 'Best' }], favorites: [{ groupName: 'group_0', targetId: 'usr_bob' }] };
 		if (path.endsWith('/favorites/local') || path.endsWith('/favorites/local/groups')) return [];
 		if (path.endsWith('/me')) return { id: 'usr_me', displayName: 'Me', currentLocation: 'wrld_a:1' };
-		if (path.endsWith('/game/instance')) return { location: 'wrld_a:1', playerIds: ['usr_alice'], joinedAt: null };
 		if (path.endsWith('/group-instances')) return [];
 		throw new Error(`unexpected ${path}`);
 	});
@@ -174,25 +204,62 @@ describe('shared sidebar state without a topic yet', () => {
 		expect(asked('/me')).toBe(1);
 	});
 
-	test("your own visit reads you and the game again; a friend's visit elsewhere does not", async () => {
+	test("your own visit reads you again, and nothing reads the game: a friend's visit elsewhere reads nothing", async () => {
 		sidebarData.apply(ev({ case: 'visit', value: create(InstanceVisitChangedSchema, { userId: 'usr_bob', instanceLocation: 'wrld_z:9', joined: true, source: 'pipeline' }) }));
 		await vi.advanceTimersByTimeAsync(20_000);
 		expect(get).not.toHaveBeenCalled();
 		sidebarData.apply(ev({ case: 'visit', value: create(InstanceVisitChangedSchema, { userId: me(), instanceLocation: 'wrld_a:1', joined: true, source: 'game_log' }) }));
 		await vi.advanceTimersByTimeAsync(20_000);
 		expect(asked('/me')).toBe(1);
-		expect(asked('/game/instance')).toBe(1);
+		expect(asked('/game/instance')).toBe(0);
 	});
+});
 
-	test("someone joining the game's instance by its log is added to its players as it is", async () => {
-		sidebarData.apply(ev({ case: 'visit', value: create(InstanceVisitChangedSchema, { userId: 'usr_bob', instanceLocation: 'wrld_a:1', joined: true, source: 'game_log' }) }));
+describe('the game instance from the current instance topic', () => {
+	const stay = (pcGame: boolean, ...ids: string[]) => ({ ...NO_INSTANCE, location: 'wrld_a:1', pcGame, players: ids.map((userId) => ({ userId })) });
+
+	test("a PC game's stay is the game's instance with its players besides the account, and nothing is read over REST", async () => {
+		expect(sidebarData.gameInstance.location).toBeNull();
+		instanceTopic.send(stay(true, me(), 'usr_alice', 'usr_bob'));
+		expect(sidebarData.gameInstance.location).toBe('wrld_a:1');
 		expect([...sidebarData.gameInstance.playerIds]).toEqual(['usr_alice', 'usr_bob']);
-		sidebarData.apply(ev({ case: 'visit', value: create(InstanceVisitChangedSchema, { userId: 'usr_alice', instanceLocation: 'wrld_a:1', joined: false, source: 'game_log' }) }));
-		expect([...sidebarData.gameInstance.playerIds]).toEqual(['usr_bob']);
+		// A friend VRChat hides the location of counts as being there.
+		expect(sidebarData.sameInstanceLocation({ userId: 'usr_bob', location: 'private' })).toBe('wrld_a:1');
+		expect(sidebarData.sameInstanceLocation({ userId: 'usr_carol', location: 'private' })).toBe('private');
 		await vi.advanceTimersByTimeAsync(20_000);
-		expect(get).not.toHaveBeenCalled();
+		expect(asked('/game/instance')).toBe(0);
 	});
 
+	test("deltas move players in and out as the topic says; a visit event moves none by itself", async () => {
+		instanceTopic.send(stay(true, me(), 'usr_alice'));
+		sidebarData.apply(ev({ case: 'visit', value: create(InstanceVisitChangedSchema, { userId: 'usr_bob', instanceLocation: 'wrld_a:1', joined: true, source: 'game_log' }) }));
+		expect([...sidebarData.gameInstance.playerIds]).toEqual(['usr_alice']);
+		instanceTopic.send(stay(true, me(), 'usr_alice', 'usr_bob'));
+		expect([...sidebarData.gameInstance.playerIds]).toEqual(['usr_alice', 'usr_bob']);
+		instanceTopic.send(stay(true, me(), 'usr_bob'));
+		expect([...sidebarData.gameInstance.playerIds]).toEqual(['usr_bob']);
+	});
+
+	test("VRChat's own location is no game instance, and the PC game ending clears it", () => {
+		instanceTopic.send(stay(false, me()));
+		expect(sidebarData.gameInstance).toEqual({ location: null, playerIds: new Set() });
+		instanceTopic.send(stay(true, me(), 'usr_alice'));
+		expect(sidebarData.gameInstance.location).toBe('wrld_a:1');
+		instanceTopic.send(stay(false, me()));
+		expect(sidebarData.gameInstance).toEqual({ location: null, playerIds: new Set() });
+	});
+
+	test('another account releases the old instance topic and starts empty', async () => {
+		instanceTopic.send(stay(true, me(), 'usr_alice'));
+		const before = me();
+		await startAccount();
+		expect(instanceTopic.released).toContain(before);
+		expect(instanceTopic.accounts[instanceTopic.accounts.length - 1]).toBe(me());
+		expect(sidebarData.gameInstance).toEqual({ location: null, playerIds: new Set() });
+	});
+});
+
+describe('shared sidebar state without a topic yet (continued)', () => {
 	test('your own profile keeps being read under a steady stream of changes: at least every 10 seconds', async () => {
 		for (let i = 0; i < 25; i++) {
 			sidebarData.apply(ev({ case: 'user', value: create(UserChangedSchema, { userId: me(), changed: ['status'] }) }));
@@ -206,7 +273,9 @@ describe('shared sidebar state without a topic yet', () => {
 		sidebarData.resync();
 		await vi.advanceTimersByTimeAsync(5000);
 		expect(asked('/friends')).toBe(0);
-		for (const path of ['/favorites', '/me', '/game/instance', '/group-instances']) expect(asked(path)).toBe(1);
+		for (const path of ['/favorites', '/me', '/group-instances']) expect(asked(path)).toBe(1);
+		// The game's instance is the topic's, which subscribes again by itself.
+		expect(asked('/game/instance')).toBe(0);
 	});
 
 	test('an event read again while an older read runs gets a read of its own after it', async () => {

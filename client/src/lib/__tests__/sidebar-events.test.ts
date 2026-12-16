@@ -4,7 +4,7 @@ import { PresenceChangedSchema, ServerEventSchema, type ServerEvent } from '../g
 import { gameLogEventMatters, planSidebarEvent, type SidebarContext } from '../people/sidebar-events.js';
 
 const ev = (event: ServerEvent['event']): ServerEvent => create(ServerEventSchema, { event });
-const ctx: SidebarContext = { owner: 'usr_me', gameLocation: 'wrld_a:1' };
+const ctx: SidebarContext = { owner: 'usr_me' };
 
 // What each live event means for the shared sidebar state that has no topic, with the stream
 // carrying every account's events. Friends and notifications follow their topics, so their events
@@ -34,16 +34,13 @@ describe('sidebar event plan', () => {
 		expect(planSidebarEvent(account('usr_other'), ctx)).toEqual({});
 	});
 
-	test("visits: your own move reads you and the game again, others only count in the game's instance by its log", () => {
+	test("visits: your own move reads your profile again; the game's instance and its players are the topic's, so no one else's visit plans anything", () => {
 		const visit = (userId: string, instanceLocation: string, source = 'game_log', joined = true) =>
 			ev({ case: 'visit', value: { $typeName: 'vrcx.live.InstanceVisitChanged', userId, displayName: '', instanceLocation, worldId: '', joined, source, accountId: '' } });
-		expect(planSidebarEvent(visit('usr_me', 'wrld_b:1'), ctx)).toEqual({ me: true, game: true });
-		expect(planSidebarEvent(visit('usr_bob', 'wrld_a:1'), ctx)).toEqual({ player: { userId: 'usr_bob', joined: true } });
-		expect(planSidebarEvent(visit('usr_bob', 'wrld_a:1', 'game_log', false), ctx)).toEqual({ player: { userId: 'usr_bob', joined: false } });
-		// A friend's visit somewhere else, or the pipeline's view of one here, is not the game's.
-		expect(planSidebarEvent(visit('usr_bob', 'wrld_c:1'), ctx)).toEqual({});
+		expect(planSidebarEvent(visit('usr_me', 'wrld_b:1'), ctx)).toEqual({ me: true });
+		expect(planSidebarEvent(visit('usr_bob', 'wrld_a:1'), ctx)).toEqual({});
+		expect(planSidebarEvent(visit('usr_bob', 'wrld_a:1', 'game_log', false), ctx)).toEqual({});
 		expect(planSidebarEvent(visit('usr_bob', 'wrld_a:1', 'pipeline'), ctx)).toEqual({});
-		expect(planSidebarEvent(visit('usr_bob', 'wrld_a:1'), { ...ctx, gameLocation: null })).toEqual({});
 	});
 
 	test('favorites are never read again for presence; only a favorites refresh of this account', () => {

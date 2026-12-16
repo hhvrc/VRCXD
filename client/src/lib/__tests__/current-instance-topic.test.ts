@@ -13,7 +13,7 @@ import {
 	type CurrentInstancePlayer as CurrentInstancePlayerMessage,
 	type Subscribe
 } from '../gen/vrcx_live_pb.js';
-import { applyCurrentInstanceDelta, applyCurrentInstanceSnapshot, NO_INSTANCE, playerFromEntry, type CurrentInstance } from '../live/topics/current-instance.js';
+import { applyCurrentInstanceDelta, applyCurrentInstanceSnapshot, gameInstanceOf, NO_INSTANCE, playerFromEntry, type CurrentInstance } from '../live/topics/current-instance.js';
 
 vi.mock('#lib/api/client.js', () => ({ mediaCookie: { isReady: () => true, ensure: async () => {}, forget: () => {} }, stopSharingGets: () => {} }));
 
@@ -79,6 +79,7 @@ describe('current instance topic codec', () => {
 		});
 		expect(state).toEqual({
 			location: HERE,
+			pcGame: false,
 			joinedAt: '2026-11-25T12:00:00.000Z',
 			world: {
 				id: 'wrld_club',
@@ -164,6 +165,30 @@ describe('current instance topic codec', () => {
 	test('leaving the game is the empty instance and everyone removed', () => {
 		const state = snapshot({ instance: instance(HERE, 0, 'Club'), players: [player('usr_me', 0), player('usr_b', 1)] });
 		expect(delta(state, { instance: instance('', 0), removedUserIds: ['usr_me', 'usr_b'] })).toEqual(NO_INSTANCE);
+	});
+
+	test('pc_game comes with the instance: a snapshot says it, a delta with an instance replaces it, one without leaves it', () => {
+		const state = snapshot({ instance: instance(HERE, 0, 'Club', { pcGame: true }), players: [player('usr_me', 0), player('usr_b', 1)] });
+		expect(state.pcGame).toBe(true);
+		expect(delta(state, { upserts: [player('usr_c', 2)] })!.pcGame).toBe(true);
+		// The same location, but no PC game keeps the stay open any more.
+		const moved = delta(state, { instance: instance(HERE, 0, 'Club', { pcGame: false }) })!;
+		expect(moved.pcGame).toBe(false);
+		expect(moved.players).toBe(state.players);
+		expect(delta(moved, { instance: instance(HERE, 0, 'Club', { pcGame: true }) })!.pcGame).toBe(true);
+		expect(snapshot({ players: [] }).pcGame).toBe(false);
+	});
+
+	test("the game's instance is the PC game's stay without the account itself, and nothing for VRChat's own location", () => {
+		const players = [player('usr_me', 0), player('usr_b', 1), player('usr_c', 2)];
+		const game = gameInstanceOf(snapshot({ instance: instance(HERE, 0, 'Club', { pcGame: true }), players }), 'usr_me');
+		expect(game.location).toBe(HERE);
+		expect([...game.playerIds]).toEqual(['usr_b', 'usr_c']);
+		// Without a PC game the location is VRChat's and the list is the account alone, as GET game/instance had it.
+		const vrchat = gameInstanceOf(snapshot({ instance: instance(HERE, 0, 'Club'), players: [player('usr_me', 0)] }), 'usr_me');
+		expect(vrchat.location).toBeNull();
+		expect(vrchat.playerIds.size).toBe(0);
+		expect(gameInstanceOf(NO_INSTANCE, 'usr_me')).toEqual({ location: null, playerIds: new Set() });
 	});
 
 	test('an empty delta leaves the same object', () => {

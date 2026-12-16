@@ -26,12 +26,17 @@ export type TopicStatus = 'connecting' | 'live' | 'closed';
 
 export type TopicListener<S> = (value: S | undefined, status: TopicStatus) => void;
 
+/** A delta as it arrived, with the value before and after it: for what a delta says that the value does not keep. */
+export type TopicDeltaListener<S> = (payload: TopicDelta['payload'], before: S, after: S) => void;
+
 /** One holder's share of a topic store. */
 export type TopicHandle<S> = {
 	readonly value: S | undefined;
 	readonly status: TopicStatus;
 	/** Called on every change of value or status, and once now; returns the unsubscribe. */
 	listen(listener: TopicListener<S>): () => void;
+	/** Called for each delta applied after this call, never for a snapshot; returns the unsubscribe. */
+	onDelta(listener: TopicDeltaListener<S>): () => void;
 	/** This holder is done; the subscription ends with the last one. */
 	release(): void;
 };
@@ -47,6 +52,7 @@ class TopicEntry<S> {
 	rev: bigint | undefined;
 	retry: ReturnType<typeof setTimeout> | undefined;
 	listeners = new Set<TopicListener<S>>();
+	deltaListeners = new Set<TopicDeltaListener<S>>();
 	disconnect: () => void = () => {};
 
 	constructor(
@@ -102,8 +108,10 @@ function received(message: TopicMessage) {
 				subscribe(entry);
 				return;
 			}
+			const before = entry.value;
 			entry.rev = delta.rev;
 			entry.set(next, 'live');
+			for (const listener of entry.deltaListeners) listener(delta.payload, before, next);
 			break;
 		}
 		case 'topicClosed': {
@@ -148,6 +156,7 @@ export function subscribeTopic<S>(topic: string, account: string, codec: TopicCo
 	const held = entry;
 	let released = false;
 	const mine = new Set<TopicListener<S>>();
+	const mineDelta = new Set<TopicDeltaListener<S>>();
 	return {
 		get value() {
 			return held.value;
@@ -164,10 +173,19 @@ export function subscribeTopic<S>(topic: string, account: string, codec: TopicCo
 				mine.delete(listener);
 			};
 		},
+		onDelta(listener) {
+			held.deltaListeners.add(listener);
+			mineDelta.add(listener);
+			return () => {
+				held.deltaListeners.delete(listener);
+				mineDelta.delete(listener);
+			};
+		},
 		release() {
 			if (released) return;
 			released = true;
 			for (const listener of mine) held.listeners.delete(listener);
+			for (const listener of mineDelta) held.deltaListeners.delete(listener);
 			held.refs -= 1;
 			if (held.refs > 0) return;
 			clearTimeout(held.retry);

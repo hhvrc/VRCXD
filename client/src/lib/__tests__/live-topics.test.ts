@@ -102,6 +102,27 @@ describe('live topics', () => {
 		handle.release();
 	});
 
+	test('onDelta hears each applied delta with the list before and after it, never a snapshot, a dropped delta or a released holder', () => {
+		const handle = topics.friendsTopic('usr_me');
+		const ws = latest();
+		ws.open();
+		ws.hello();
+		const sub = ws.lastSubId();
+		const heard: string[] = [];
+		const stop = handle.onDelta((payload, before, after) => heard.push(`${payload.case}: ${ids(before)} -> ${ids(after)}`));
+		ws.snapshot(sub, 1n, [entry('usr_a', 1)]);
+		expect(heard).toEqual([]);
+		ws.delta(sub, 2n, [entry('usr_b', 2)]);
+		ws.delta(sub, 4n, [entry('usr_gap', 3)]);
+		expect(heard).toEqual(['friends: usr_a -> usr_a,usr_b']);
+		stop();
+		const later = ws.lastSubId();
+		ws.snapshot(later, 1n, [entry('usr_a', 1)]);
+		ws.delta(later, 2n, [entry('usr_c', 3)]);
+		expect(heard).toHaveLength(1);
+		handle.release();
+	});
+
 	test('a delta whose rev is not the next one is dropped and the topic subscribed again', () => {
 		const handle = topics.friendsTopic('usr_me');
 		const ws = latest();

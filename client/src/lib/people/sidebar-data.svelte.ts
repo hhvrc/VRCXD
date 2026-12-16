@@ -10,6 +10,8 @@ import { m } from '#lib/paraglide/messages.js';
 import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 import { friendsTopic } from '#lib/live/topics/friends.svelte.js';
+import { currentInstanceTopic } from '#lib/live/topics/current-instance.svelte.js';
+import { gameInstanceOf, type CurrentInstance, type GameInstance } from '#lib/live/topics/current-instance.js';
 import type { TopicHandle } from '#lib/api/topics.svelte.js';
 
 // What the right-hand sidebar shows: friends with their favorite groups, the account itself, and
@@ -40,12 +42,12 @@ export type Me = {
 };
 export type GroupInstance = { location: string; groupId: string; groupName: string; groupIconUrl?: string | null; userCount: number; capacity: number; ageGate: boolean };
 
-type GameInstance = { location: string | null; playerIds: Set<string>; joinedAt?: string | null };
-
 // One copy for the whole app: the sidebar, Friends Locations, the feed's menus, the user dialog,
 // the notifications and the wrist overlay all read these. start() loads them once per account and
 // keeps them current from the live socket (sidebar-live.ts), so a page or the sidebar mounting
 // again reads them as they are instead of asking the server again.
+//
+// The game's instance and its players come from the current_instance topic the same way.
 //
 // The friend list comes from the live socket's friends topic: a snapshot and then the server's
 // deltas. There is no other way it is read. The web client and the server are released together,
@@ -75,6 +77,8 @@ class SidebarData {
 	#ids: { of: Friend[]; ids: Set<string> } = { of: [], ids: new Set() };
 	/** The friends topic for #owner, while held. */
 	#topic: TopicHandle<Friend[]> | undefined;
+	/** The current instance topic for #owner, while held. */
+	#instanceTopic: TopicHandle<CurrentInstance> | undefined;
 	#topicWait: ReturnType<typeof setTimeout> | undefined;
 	/** Settles once the friend list is first there for #owner, or the server said it never will be. */
 	#friendsReady: { promise: Promise<void>; resolve: () => void } = SidebarData.#deferred();
@@ -89,7 +93,6 @@ class SidebarData {
 	// 10 seconds (the original's friend store has no such reads: its pipeline events carry the users).
 	#reloadFavorites = debounce(() => this.loadFavorites(true), { wait: 1500, maxWait: 10_000 });
 	#reloadMe = debounce(() => this.loadMe(true), { wait: 1500, maxWait: 10_000 });
-	#reloadGame = debounce(() => this.loadGameInstance(true), { wait: 1500, maxWait: 10_000 });
 	#reloadGroups = debounce(() => this.loadGroupInstances(true), { wait: 1500, maxWait: 10_000 });
 
 	/** The favorite groups the sidebar shows, all of them when none are picked: the original's VIP groups. */
@@ -123,9 +126,9 @@ class SidebarData {
 		if (!owner || owner === this.#owner) return;
 		this.#reset(owner);
 		this.#followFriends(owner);
+		this.#followInstance(owner);
 		void this.loadFavorites();
 		void this.loadMe();
-		void this.loadGameInstance();
 		void this.loadGroupInstances();
 	}
 
@@ -140,16 +143,9 @@ class SidebarData {
 	apply(event: ServerEvent): SidebarPlan {
 		const owner = vrchatAuth.ownerUserId;
 		if (!owner || owner !== this.#owner) return {};
-		const plan = planSidebarEvent(event, { owner, gameLocation: this.gameInstance.location });
-		if (plan.player) {
-			const playerIds = new Set(this.gameInstance.playerIds);
-			if (plan.player.joined) playerIds.add(plan.player.userId);
-			else playerIds.delete(plan.player.userId);
-			this.gameInstance = { ...this.gameInstance, playerIds };
-		}
+		const plan = planSidebarEvent(event, { owner });
 		if (plan.favorites) this.#reloadFavorites();
 		if (plan.me) this.#reloadMe();
-		if (plan.game) this.#reloadGame();
 		if (plan.groups) this.#reloadGroups();
 		return plan;
 	}
@@ -157,11 +153,10 @@ class SidebarData {
 	/** The live socket came back: whatever changed while it was down was never seen, so read it all once. */
 	resync(): void {
 		if (!vrchatAuth.ownerUserId || vrchatAuth.ownerUserId !== this.#owner) return;
-		for (const held of [this.#reloadFavorites, this.#reloadMe, this.#reloadGame, this.#reloadGroups]) held.cancel();
-		// The friends topic subscribes again on the new connection and its snapshot replaces the list.
+		for (const held of [this.#reloadFavorites, this.#reloadMe, this.#reloadGroups]) held.cancel();
+		// The friends and current instance topics subscribe again on the new connection and their snapshots replace what they held.
 		void this.loadFavorites(true);
 		void this.loadMe(true);
-		void this.loadGameInstance(true);
 		void this.loadGroupInstances(true);
 	}
 
@@ -177,8 +172,10 @@ class SidebarData {
 		this.#topic = undefined;
 		this.#friendsReady.resolve();
 		this.#friendsReady = SidebarData.#deferred();
+		this.#instanceTopic?.release();
+		this.#instanceTopic = undefined;
 		this.#running.clear();
-		for (const held of [this.#reloadFavorites, this.#reloadMe, this.#reloadGame, this.#reloadGroups]) held.cancel();
+		for (const held of [this.#reloadFavorites, this.#reloadMe, this.#reloadGroups]) held.cancel();
 		this.friends = [];
 		this.groups = [];
 		this.me = null;
@@ -250,10 +247,13 @@ class SidebarData {
 		});
 	}
 
-	loadGameInstance(fresh = false): Promise<void> {
-		return this.#once('game', fresh, async (owner, current) => {
-			const data = await api.get<{ location: string | null; playerIds: string[]; joinedAt?: string | null }>(accountPath(owner, '/game/instance')).catch(() => null);
-			if (data && current()) this.gameInstance = { location: data.location, playerIds: new Set(data.playerIds), joinedAt: data.joinedAt ?? null };
+	/** Follows the account's current instance topic: the game's instance and its players are read from it. */
+	#followInstance(owner: string) {
+		const topic = currentInstanceTopic(owner);
+		this.#instanceTopic = topic;
+		topic.listen((state) => {
+			if (this.#instanceTopic !== topic) return;
+			this.gameInstance = state ? gameInstanceOf(state, owner) : { location: null, playerIds: new Set() };
 		});
 	}
 

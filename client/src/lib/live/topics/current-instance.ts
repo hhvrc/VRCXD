@@ -59,11 +59,13 @@ export type CurrentInstance = {
 	location: string | null;
 	joinedAt: string | null;
 	world: CurrentInstanceWorld | null;
+	/** A connected PC reports its game running and this is its open stay (the players include the account itself); false for VRChat's own location. */
+	pcGame: boolean;
 	players: CurrentInstancePlayer[];
 };
 
 /** What is shown before the topic has delivered, and for an account that is in no instance. */
-export const NO_INSTANCE: CurrentInstance = { location: null, joinedAt: null, world: null, players: [] };
+export const NO_INSTANCE: CurrentInstance = { location: null, joinedAt: null, world: null, pcGame: false, players: [] };
 
 const text = (value: string) => (value === '' ? null : value);
 const time = (value: Timestamp | undefined) => (value ? timestampDate(value).toISOString() : null);
@@ -98,6 +100,7 @@ function instanceFromMessage(i: CurrentInstanceMessage | undefined): Omit<Curren
 	return {
 		location: text(i?.location ?? ''),
 		joinedAt: time(i?.joinedAt),
+		pcGame: i?.pcGame ?? false,
 		world: w
 			? {
 					id: w.id,
@@ -148,8 +151,22 @@ export function applyCurrentInstanceDelta(state: CurrentInstance, payload: Topic
 		for (const entry of upserts) byId.set(entry.userId, playerFromEntry(entry));
 		players = [...byId.values()].sort(joinedFirst);
 	}
-	const { location, joinedAt, world } = instance ? instanceFromMessage(instance) : state;
-	return { location, joinedAt, world, players };
+	const { location, joinedAt, world, pcGame } = instance ? instanceFromMessage(instance) : state;
+	return { location, joinedAt, world, pcGame, players };
 }
 
 export const currentInstanceCodec: TopicCodec<CurrentInstance> = { snapshot: applyCurrentInstanceSnapshot, delta: applyCurrentInstanceDelta };
+
+/** The game's own instance by the PC's game log and who is in it besides the account: what GET game/instance answered. */
+export type GameInstance = { location: string | null; playerIds: Set<string> };
+
+/**
+ * The sidebar's "Same Instance" input, from the topic. Only a stay a PC game keeps open counts: with
+ * no PC game the location is VRChat's own (and the list the account alone), which GET game/instance
+ * answered with no location. The topic's players include the account itself, which the REST ids did
+ * not, so it is dropped here.
+ */
+export function gameInstanceOf(state: CurrentInstance, owner: string): GameInstance {
+	if (!state.pcGame || !state.location) return { location: null, playerIds: new Set() };
+	return { location: state.location, playerIds: new Set(state.players.map((p) => p.userId).filter((id) => id !== owner)) };
+}

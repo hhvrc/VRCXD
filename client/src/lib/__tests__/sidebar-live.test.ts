@@ -14,6 +14,7 @@ vi.mock('#lib/api/live.svelte.js', () => ({
 
 // The topics deliver nothing in these tests: what is counted is what the wiring reads over REST.
 vi.mock('#lib/live/topics/friends.svelte.js', () => import('./helpers/mocks.js').then((m) => ({ friendsTopic: m.quietTopic })));
+vi.mock('#lib/live/topics/current-instance.svelte.js', () => import('./helpers/mocks.js').then((m) => ({ currentInstanceTopic: m.quietTopic })));
 vi.mock('#lib/live/topics/notifications.svelte.js', () => import('./helpers/mocks.js').then((m) => ({ notificationsTopic: m.quietTopic })));
 
 const { startSidebarLive } = await import('../people/sidebar-live.js');
@@ -27,7 +28,6 @@ beforeEach(async () => {
 	get.mockImplementation(async (path: string) => {
 		if (path.endsWith('/notifications')) return { items: [] };
 		if (path.endsWith('/favorites')) return { groups: [], favorites: [] };
-		if (path.endsWith('/game/instance')) return { location: null, playerIds: [] };
 		if (path.endsWith('/me')) return { id: 'usr_me' };
 		return [];
 	});
@@ -48,11 +48,11 @@ describe('sidebar live wiring', () => {
 		expect(hooks.reconnects).toHaveLength(1);
 	});
 
-	test('a reconnect reads the favorites, profile, game and groups once, and leaves friends and notifications to their topics', async () => {
+	test('a reconnect reads the favorites, profile and groups once, and leaves friends, the game instance and notifications to their topics', async () => {
 		hooks.reconnects.forEach((listener) => listener());
 		await vi.advanceTimersByTimeAsync(20_000);
-		for (const path of ['/favorites', '/me', '/game/instance', '/group-instances']) expect(asked(path)).toBe(1);
-		for (const path of ['/friends', '/notifications']) expect(asked(path)).toBe(0);
+		for (const path of ['/favorites', '/me', '/group-instances']) expect(asked(path)).toBe(1);
+		for (const path of ['/friends', '/notifications', '/game/instance']) expect(asked(path)).toBe(0);
 	});
 
 	test('a notification reads nothing: the notification center follows its topic', async () => {

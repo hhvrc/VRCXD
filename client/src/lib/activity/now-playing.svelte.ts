@@ -1,14 +1,13 @@
-import { accountPath, api } from '#lib/api/client.js';
 import { onLiveEvent } from '#lib/api/live.svelte.js';
-import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+import { gameLogTopic } from '#lib/live/topics/game-log.svelte.js';
 import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
-import { debounce } from '#lib/helpers/debounce.js';
 import { applyPosition, applySpec, elapsed, fromGameLogRow, isOver, type NowPlaying, type Seek } from './now-playing.js';
 
-// The status bar's Now Playing (now-playing.ts) as state: read from the newest stored play, then
-// kept current by the live nowPlayingSpec and nowPlayingPosition events and reread after your own
-// move or game log. Its play position comes from the desktop's video events, which the server
-// does not keep, so a stored play without them only knows where it started.
+// The status bar's Now Playing (now-playing.ts) as state: read from the game_log topic's
+// current_video_play (the row GET game-log?types=Location,VideoPlay&limit=1 gave, which changes
+// when your own move or game log does), then kept current by the live nowPlayingSpec and
+// nowPlayingPosition events. Its play position comes from the desktop's video events, which the
+// server does not keep, so a stored play without them only knows where it started.
 export class NowPlayingState {
 	playing = $state<NowPlaying | null>(null);
 	/** The clock the progress is read against, in seconds; tick() moves it. */
@@ -26,32 +25,33 @@ export class NowPlayingState {
 		if (isOver(this.playing, this.now)) this.playing = null;
 	}
 
-	async load(account: string) {
+	/** What the account's newest Location or VideoPlay row says plays, unless a producer's own media does. */
+	#show(video: GameLogRow | undefined) {
 		if (this.playing?.clock) return;
-		try {
-			const [last] = await api.get<GameLogRow[]>(accountPath(account, '/game-log'), { types: 'Location,VideoPlay', limit: 1 });
-			if (account !== vrchatAuth.ownerUserId || this.playing?.clock) return;
-			this.now = Date.now() / 1000;
-			const read = fromGameLogRow(last, this.#seek, this.now);
-			this.playing = read.playing;
-			this.#seek = read.seek;
-		} catch (err) {
-			// Keeps what it showed; a refresh nobody asked for is not worth a toast.
-			console.error('Failed to read the video playing:', err);
-		}
+		this.now = Date.now() / 1000;
+		const read = fromGameLogRow(video, this.#seek, this.now);
+		this.playing = read.playing;
+		this.#seek = read.seek;
 	}
 
 	/** Follows the account's Now Playing until the returned stop is called. */
 	follow(account: string): () => void {
-		void this.load(account);
-		const reload = debounce(() => this.load(account), { wait: 1000 });
+		const topic = gameLogTopic(account);
+		// The topic says when the video changed: its snapshot, or a delta with current_video_play. A
+		// state whose video is the row already shown (a player joined) leaves what plays alone.
+		let shown: { video: GameLogRow | undefined } | undefined;
+		const stopTopic = topic.listen((state) => {
+			if (!state || (shown && shown.video === state.currentVideoPlay)) return;
+			shown = { video: state.currentVideoPlay };
+			this.#show(state.currentVideoPlay);
+		});
 		const unsubscribe = onLiveEvent((event) => {
 			const e = event.event;
 			if (e.case === 'nowPlayingSpec') {
 				if (e.value.accountId !== account) return;
 				this.playing = applySpec(e.value);
 				this.now = Date.now() / 1000;
-				if (!this.playing) void this.load(account);
+				if (!this.playing) this.#show(topic.value?.currentVideoPlay);
 				return;
 			}
 			if (e.case === 'nowPlayingPosition') {
@@ -63,14 +63,12 @@ export class NowPlayingState {
 					this.playing = applied.playing;
 					this.now = Date.now() / 1000;
 				}
-				return;
 			}
-			// Your own move or your game log, not anyone else's (the stream carries every account's).
-			if ((e.case === 'visit' && e.value.userId === account) || (e.case === 'gameLog' && e.value.accountId === account)) reload();
 		});
 		return () => {
-			reload.cancel();
 			unsubscribe();
+			stopTopic();
+			topic.release();
 		};
 	}
 }

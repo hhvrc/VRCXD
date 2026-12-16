@@ -131,7 +131,8 @@
 		// After the live connection was lost, what came meanwhile is in the new snapshot, but REST is
 		// read again too (quietly), for the older and filtered rows the topic does not carry.
 		let lost = false;
-		const stop = topic.listen((value, status) => {
+		const stop = topic.listen((state, status) => {
+			const value = state?.rows;
 			liveRows = value ?? [];
 			if (status === 'live' && lost) untrack(() => load(true));
 			lost = status === 'connecting' && (lost || value !== undefined);

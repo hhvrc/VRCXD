@@ -254,7 +254,7 @@ const stillSwallowed: Record<string, number> = {
 	'lib/notifications/notification-center.svelte.ts': 1,
 	'lib/people/friend-groups.ts': 1,
 	'lib/people/names.svelte.ts': 1,
-	'lib/people/sidebar-data.svelte.ts': 4,
+	'lib/people/sidebar-data.svelte.ts': 3,
 	'lib/people/user-lookup.ts': 1
 };
 

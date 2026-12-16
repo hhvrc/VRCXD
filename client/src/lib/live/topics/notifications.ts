@@ -71,4 +71,16 @@ export function applyNotificationsDelta(notifications: Notification[], payload: 
 	return [...byId.values()].sort(newestFirst);
 }
 
+/**
+ * The rows of a delta that arrived as new notifications (`received_ids`, the ones the `notification`
+ * server event announced), as they are in the list after it. Only these light the nav dot: a row the
+ * server wrote some other way (a sync, an action on the Notifications page, a group change notice)
+ * is an upsert without it, and the first snapshot has none.
+ */
+export function receivedFromDelta(after: Notification[], payload: TopicDelta['payload']): Notification[] {
+	if (payload.case !== 'notifications' || !payload.value.receivedIds.length) return [];
+	const received = new Set(payload.value.receivedIds);
+	return after.filter((n) => received.has(n.id));
+}
+
 export const notificationsCodec: TopicCodec<Notification[]> = { snapshot: applyNotificationsSnapshot, delta: applyNotificationsDelta };

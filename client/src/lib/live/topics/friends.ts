@@ -63,4 +63,21 @@ export function applyFriendsDelta(friends: Friend[], payload: TopicDelta['payloa
 	return [...byId.values()].sort((a, b) => a.friendNumber - b.friendNumber);
 }
 
+/** Whose friendship a delta began, ended or found on the account's first friend sync. */
+export type FriendshipChanges = { added: string[]; removed: string[]; initial: string[] };
+
+/**
+ * What a delta says about friendships, against the list before it: an upsert of a user the list did
+ * not hold began a friendship (an upsert of a held one is a profile or presence change), a removal
+ * ended one, and `initial` names the added users the account's first friend sync found
+ * (`initial_user_ids`, a subset of the upserts, so they are in `added` too).
+ */
+export function friendshipChanges(before: Friend[], payload: TopicDelta['payload']): FriendshipChanges {
+	if (payload.case !== 'friends') return { added: [], removed: [], initial: [] };
+	const held = new Set(before.map((f) => f.userId));
+	const added = payload.value.upserts.map((e) => e.userId).filter((id) => !held.has(id));
+	const initial = payload.value.initialUserIds.filter((id) => added.includes(id));
+	return { added, removed: [...payload.value.removedUserIds], initial };
+}
+
 export const friendsCodec: TopicCodec<Friend[]> = { snapshot: applyFriendsSnapshot, delta: applyFriendsDelta };

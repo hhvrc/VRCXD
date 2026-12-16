@@ -36,7 +36,7 @@
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
 		const topic = gameLogTopic(account);
-		const stop = topic.listen((value) => (rows = value ?? []));
+		const stop = topic.listen((state) => (rows = state?.rows ?? []));
 		return () => {
 			stop();
 			topic.release();

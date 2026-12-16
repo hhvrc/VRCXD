@@ -257,7 +257,8 @@
 		if (!account) return;
 		const topic = gameLogTopic(account);
 		let previous: GameLogRow[] | undefined;
-		const stop = topic.listen((value) => {
+		const stop = topic.listen((state) => {
+			const value = state?.rows;
 			const gone = previous && value ? removedKeys(previous, value) : [];
 			previous = value;
 			if (gone.length > 0) {

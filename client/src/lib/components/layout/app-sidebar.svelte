@@ -23,8 +23,10 @@
 	import { shortcutCaps } from '#lib/nav/shortcuts.js';
 	import { isMac, keyboardShortcuts } from '#lib/nav/shortcuts.svelte.js';
 	import { setOwnerUserId, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
-	import { onLiveEvent } from '#lib/api/live.svelte.js';
-	import { NOTIFICATION_FILTERS_KEY, navNotify, notificationLightsNav } from '#lib/nav/nav-notify.svelte.js';
+	import { NOTIFICATION_FILTERS_KEY, navNotify } from '#lib/nav/nav-notify.svelte.js';
+	import { followNavDots } from '#lib/nav/nav-dots.js';
+	import { friendsTopic } from '#lib/live/topics/friends.svelte.js';
+	import { notificationsTopic } from '#lib/live/topics/notifications.svelte.js';
 	import { readSetting } from '#lib/settings/settings-storage.js';
 
 	// The active entry comes from the path; a tool page lights its pinned tool, or else Tools.
@@ -54,16 +56,26 @@
 	let confirming = $state<Confirming | undefined>();
 	const SUPPORT_LINKS = { wiki: 'https://github.com/vrcx-team/VRCX/wiki', github: 'https://github.com/vrcx-team/VRCX', discord: 'https://vrcx.app/discord' };
 
-	// New notifications and friendships light their page's entry until it is opened.
-	$effect(() =>
-		onLiveEvent((event) => {
-			const account = vrchatAuth.ownerUserId;
-			if (event.event.case === 'notification' && event.event.value.ownerUserId === account) {
-				if (notificationLightsNav(event.event.value, readSetting<string[]>(NOTIFICATION_FILTERS_KEY, []), account)) navNotify.notify('notification', page.url.pathname);
-			}
-			else if (event.event.case === 'friendship' && event.event.value.ownerUserId === account) navNotify.notify('friend-log', page.url.pathname);
-		})
-	);
+	// New notifications and friendships light their page's entry until it is opened, read from the
+	// notifications and friends topics (nav-dots.ts).
+	$effect(() => {
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
+		const notifications = notificationsTopic(account);
+		const friends = friendsTopic(account);
+		const stop = followNavDots({
+			notifications,
+			friends,
+			account,
+			filters: () => readSetting<string[]>(NOTIFICATION_FILTERS_KEY, []),
+			notify: (key) => navNotify.notify(key, page.url.pathname)
+		});
+		return () => {
+			stop();
+			notifications.release();
+			friends.release();
+		};
+	});
 	$effect(() => navNotify.remove(page.url.pathname.slice(1)));
 
 	// The original's nav menu: New Dashboard on top, each dashboard an entry with Edit and Delete.
