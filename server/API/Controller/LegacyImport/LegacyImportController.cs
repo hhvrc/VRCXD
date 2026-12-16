@@ -81,14 +81,53 @@ public sealed class LegacyImportController(LegacyImportRuns runs) : VrcxControll
     /// to the file's newest row of each are deleted first, and the file's rows take their place.
     /// </summary>
     /// <response code="200">The import has started</response>
+    /// <response code="400">The choices in the body are not safe to run (an overwrite not confirmed by the table's name, an unknown column or table)</response>
     /// <response code="404">No such upload</response>
     /// <response code="409">The file is not all there (or was imported already), or a run is already going</response>
     [HttpPost("{uploadId}/import")]
     [ProducesResponseType<LegacyImportStatus>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public IActionResult Import([FromRoute] string uploadId, [FromQuery] bool replaceHistory = false) => Answer(runs.Import(uploadId, replaceHistory));
+    public IActionResult Import([FromRoute] string uploadId, [FromQuery] bool replaceHistory = false, [FromBody] ImportChoices? choices = null) =>
+        Answer(runs.Import(uploadId, replaceHistory, choices));
+
+    /// <summary>
+    /// Compares the uploaded file's friend feeds with what this server holds, in the background, and
+    /// writes nothing. When the state is "checked", GET /legacy-import/comparison has the result.
+    /// </summary>
+    /// <response code="200">The comparison has started</response>
+    /// <response code="404">No such upload</response>
+    /// <response code="409">The file is not all there, or a run is already going</response>
+    [HttpPost("{uploadId}/compare")]
+    [ProducesResponseType<LegacyImportStatus>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public IActionResult Compare([FromRoute] string uploadId) => Answer(runs.Compare(uploadId));
+
+    /// <summary>The last comparison as JSON: per table the counts, the window, the clock offset and the sample rows. Holds real names and ids.</summary>
+    /// <response code="200">The comparison</response>
+    /// <response code="404">None was made since the upload</response>
+    [HttpGet("comparison")]
+    [Produces(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [MapToApiVersion("1")]
+    public IActionResult GetComparison() =>
+        runs.Comparison() is { } report ? Content(ComparisonReport.ToJson(report), MediaTypeNames.Application.Json) : NotFound();
+
+    /// <summary>The last comparison as a Markdown download.</summary>
+    /// <response code="200">The comparison</response>
+    /// <response code="404">None was made since the upload</response>
+    [HttpGet("comparison.md")]
+    [Produces("text/markdown")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [MapToApiVersion("1")]
+    public IActionResult GetComparisonMarkdown() =>
+        runs.Comparison() is { } report ? File(System.Text.Encoding.UTF8.GetBytes(ComparisonReport.ToMarkdown(report)), "text/markdown; charset=utf-8", "vrcx-compare.md") : NotFound();
 
     /// <summary>Forgets the upload and deletes the file.</summary>
     /// <response code="204">Gone</response>

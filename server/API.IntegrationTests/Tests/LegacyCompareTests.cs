@@ -1,8 +1,11 @@
 using System.Globalization;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using VRCX.Common.Features.LegacyImport;
+using Microsoft.Extensions.DependencyInjection;
 using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
@@ -244,6 +247,81 @@ public sealed class LegacyCompareTests
         await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("on the server", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await using var db = app.CreateDbContext();
         await Assert.That(await db.Set<VRCX.Common.VrcxDb.UserBioChange>().CountAsync()).IsEqualTo(1);
+    }
+
+    // ---- through the endpoints, as the Settings page does ----------------------------------
+
+    private static async Task<string> UploadAsync(VrcxScenario app, string path)
+    {
+        byte[] file;
+        await using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            file = new byte[stream.Length];
+            await stream.ReadExactlyAsync(file);
+        }
+        var start = await app.Api.PostAsJsonAsync("/1/legacy-import", new { size = file.LongLength });
+        await VrcxScenario.EnsureSuccessAsync(start, "start upload");
+        var uploadId = (await start.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("uploadId").GetString()!;
+        var content = new ByteArrayContent(file);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsync($"/1/legacy-import/{uploadId}?offset=0", content), "upload");
+        return uploadId;
+    }
+
+    [Test]
+    public async Task The_comparison_is_started_read_and_downloaded_through_the_endpoints()
+    {
+        var (app, fixture) = await OneDifferingStatusAsync();
+        await using var _ = app;
+        using var __ = fixture;
+        await Assert.That((await app.Api.GetAsync("/1/legacy-import/comparison")).StatusCode).IsEqualTo(System.Net.HttpStatusCode.NotFound);
+        var uploadId = await UploadAsync(app, fixture.Path);
+
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync($"/1/legacy-import/{uploadId}/compare", null), "compare");
+        await app.Services.GetRequiredService<LegacyImportRuns>().Running;
+
+        await Assert.That((await app.GetJsonAsync("/1/legacy-import")).GetProperty("state").GetString()).IsEqualTo("checked");
+        var json = await app.GetJsonAsync("/1/legacy-import/comparison");
+        var status = json.GetProperty("comparisons").EnumerateArray().Single(c => c.GetProperty("target").GetString() == "user_status_changes");
+        await Assert.That(status.GetProperty("fileRows").GetInt64()).IsEqualTo(1);
+        var markdown = await app.Api.GetAsync("/1/legacy-import/comparison.md");
+        await Assert.That(markdown.Content.Headers.ContentType!.MediaType).IsEqualTo("text/markdown");
+        await Assert.That(await markdown.Content.ReadAsStringAsync()).Contains("`user_status_changes`");
+        // Nothing was written.
+        await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("on the server", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task An_import_with_an_unconfirmed_overwrite_is_refused_before_it_starts()
+    {
+        var (app, fixture) = await OneDifferingStatusAsync();
+        await using var _ = app;
+        using var __ = fixture;
+        var uploadId = await UploadAsync(app, fixture.Path);
+
+        var response = await app.Api.PostAsJsonAsync($"/1/legacy-import/{uploadId}/import",
+            new { overwrite = new Dictionary<string, object> { ["user_status_changes"] = new { columns = new[] { "status_description" }, confirm = "yes" } } });
+
+        await Assert.That((int)response.StatusCode).IsEqualTo(400);
+        await Assert.That((await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("type").GetString()).Contains("LegacyImport.InvalidChoice");
+        await Assert.That((await app.GetJsonAsync("/1/legacy-import")).GetProperty("state").GetString()).IsEqualTo("uploaded");
+        await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("on the server", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task An_import_with_a_confirmed_overwrite_changes_the_chosen_column()
+    {
+        var (app, fixture) = await OneDifferingStatusAsync();
+        await using var _ = app;
+        using var __ = fixture;
+        var uploadId = await UploadAsync(app, fixture.Path);
+
+        var response = await app.Api.PostAsJsonAsync($"/1/legacy-import/{uploadId}/import",
+            new { overwrite = new Dictionary<string, object> { ["user_status_changes"] = new { columns = new[] { "status_description" }, confirm = "user_status_changes" } } });
+        await VrcxScenario.EnsureSuccessAsync(response, "import");
+        await app.Services.GetRequiredService<LegacyImportRuns>().Running;
+
+        await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("from the file", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>

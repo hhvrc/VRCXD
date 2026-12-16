@@ -73,6 +73,7 @@ public sealed class LegacyImportRuns(
     private long _received;
     private LegacyImportProgress? _progress;
     private ImportReport? _report;
+    private ImportReport? _comparison;
     private string? _error;
     private DateTimeOffset? _finishedAt;
     private Task _running = Task.CompletedTask;
@@ -251,7 +252,19 @@ public sealed class LegacyImportRuns(
     /// <paramref name="replaceHistory"/> the server's history of the kinds the file holds goes first
     /// (<see cref="LegacyImportOptions.ReplaceHistory"/>).
     /// </summary>
-    public Result<LegacyImportStatus> Import(string uploadId, bool replaceHistory = false) => Begin(uploadId, dryRun: false, replaceHistory);
+    public Result<LegacyImportStatus> Import(string uploadId, bool replaceHistory = false, ImportChoices? choices = null) => Begin(uploadId, dryRun: false, replaceHistory, choices: choices);
+
+    /// <summary>
+    /// Compares the file's friend feeds with what this server holds, in the background, and writes
+    /// nothing. The result is <see cref="Comparison"/>; the page reads it once the state is Checked.
+    /// </summary>
+    public Result<LegacyImportStatus> Compare(string uploadId) => Begin(uploadId, dryRun: false, replaceHistory: false, compare: true);
+
+    /// <summary>The last comparison, or null when none was made since the upload.</summary>
+    public ImportReport? Comparison()
+    {
+        lock (_lock) return _comparison;
+    }
 
     /// <summary>Forgets the upload and deletes the file.</summary>
     public async Task<VrcxProblem?> DiscardAsync(CancellationToken ct)
@@ -268,6 +281,7 @@ public sealed class LegacyImportRuns(
                 _size = _received = 0;
                 _progress = null;
                 _report = null;
+                _comparison = null;
                 _error = null;
                 _finishedAt = null;
             }
@@ -292,8 +306,10 @@ public sealed class LegacyImportRuns(
 
     private bool IsRunning => _state is LegacyImportState.Checking or LegacyImportState.Importing;
 
-    private Result<LegacyImportStatus> Begin(string uploadId, bool dryRun, bool replaceHistory)
+    private Result<LegacyImportStatus> Begin(string uploadId, bool dryRun, bool replaceHistory, bool compare = false, ImportChoices? choices = null)
     {
+        var options = Options(dryRun, replaceHistory, compare, choices);
+        if (!dryRun && LegacyImporter.CheckChoices(options) is { } unsafeChoice) return LegacyImportError.InvalidChoice(unsafeChoice);
         Restore();
         lock (_lock)
         {
@@ -301,34 +317,41 @@ public sealed class LegacyImportRuns(
             if (IsRunning) return LegacyImportError.Busy;
             // Once imported the file is gone; an upload never finished has nothing to read.
             if (_state is LegacyImportState.Uploading or LegacyImportState.Imported || _received != _size) return LegacyImportError.NotUploaded;
-            _state = dryRun ? LegacyImportState.Checking : LegacyImportState.Importing;
+            _state = dryRun || compare ? LegacyImportState.Checking : LegacyImportState.Importing;
+            if (compare) _comparison = null;
             _progress = null;
             _error = null;
             _finishedAt = null;
-            _running = Task.Run(() => RunAsync(uploadId, dryRun, replaceHistory));
+            _running = Task.Run(() => RunAsync(uploadId, options));
         }
         Announce();
         return Status();
     }
 
-    private async Task RunAsync(string uploadId, bool dryRun, bool replaceHistory)
+    private LegacyImportOptions Options(bool dryRun, bool replaceHistory, bool compare, ImportChoices? choices) => new()
     {
+        SqlitePath = FilePath,
+        ConnectionString = dryRun ? null : database.Conn,
+        DryRun = dryRun,
+        Compare = compare,
+        ReplaceHistory = replaceHistory,
+        SkipTables = (choices?.SkipTables ?? []).ToHashSet(StringComparer.Ordinal),
+        Overwrite = choices?.Overwrite ?? new Dictionary<string, OverwriteChoice>(),
+    };
+
+    private async Task RunAsync(string uploadId, LegacyImportOptions baseOptions)
+    {
+        var dryRun = baseOptions.DryRun;
+        var compare = baseOptions.Compare;
         try
         {
-            var report = await LegacyImporter.RunAsync(new LegacyImportOptions
-            {
-                SqlitePath = FilePath,
-                ConnectionString = dryRun ? null : database.Conn,
-                DryRun = dryRun,
-                ReplaceHistory = replaceHistory,
-                Progress = new StepProgress(this, uploadId),
-            }, lifetime.ApplicationStopping);
-            logger.LogInformation("Legacy import {Kind} finished in {Elapsed}", dryRun ? "dry run" : "import", report.Elapsed);
-            if (!dryRun) TryDelete();
+            var report = await LegacyImporter.RunAsync(baseOptions with { Progress = new StepProgress(this, uploadId) }, lifetime.ApplicationStopping);
+            logger.LogInformation("Legacy import {Kind} finished in {Elapsed}", compare ? "comparison" : dryRun ? "dry run" : "import", report.Elapsed);
+            if (!dryRun && !compare) TryDelete();
             // The import writes in bulk, with no change tracker to tell the topics: stays (it may close
             // an open one), friendships with their users and memos, notifications, the game log and the feed. Each topic reads
             // its subscribed accounts' rows again.
-            if (!dryRun)
+            if (!dryRun && !compare)
             {
                 currentInstance?.HistoryImported();
                 friends?.HistoryImported();
@@ -336,23 +359,24 @@ public sealed class LegacyImportRuns(
                 gameLog?.HistoryImported();
                 feed?.HistoryImported();
             }
-            Finish(uploadId, dryRun ? LegacyImportState.Checked : LegacyImportState.Imported, report, null);
+            Finish(uploadId, dryRun || compare ? LegacyImportState.Checked : LegacyImportState.Imported, report, null, compare);
         }
         catch (Exception e)
         {
-            logger.LogError(e, "Legacy import {Kind} failed", dryRun ? "dry run" : "import");
+            logger.LogError(e, "Legacy import {Kind} failed", compare ? "comparison" : dryRun ? "dry run" : "import");
             // The file stays, so the import can be run again: it picks up where it failed.
             Finish(uploadId, LegacyImportState.Failed, null, e.Message);
         }
     }
 
-    private void Finish(string uploadId, LegacyImportState state, ImportReport? report, string? error)
+    private void Finish(string uploadId, LegacyImportState state, ImportReport? report, string? error, bool compared = false)
     {
         lock (_lock)
         {
             if (_uploadId != uploadId) return;
             _state = state;
             if (report is not null) _report = report;
+            if (compared && report is not null) _comparison = report;
             _error = error;
             _finishedAt = time.GetUtcNow();
         }

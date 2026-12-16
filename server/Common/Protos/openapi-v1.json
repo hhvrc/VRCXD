@@ -8643,6 +8643,107 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImportChoices"
+                  }
+                ]
+              }
+            },
+            "text/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImportChoices"
+                  }
+                ]
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImportChoices"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyImportStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/1/legacy-import/{uploadId}/compare": {
+      "post": {
+        "tags": [
+          "Legacy import"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -8670,6 +8771,58 @@
               "application/problem\u002Bjson": {
                 "schema": {
                   "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/1/legacy-import/comparison": {
+      "get": {
+        "tags": [
+          "Legacy import"
+        ],
+        "summary": "",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {}
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/1/legacy-import/comparison.md": {
+      "get": {
+        "tags": [
+          "Legacy import"
+        ],
+        "summary": "",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/markdown": {}
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -22627,6 +22780,48 @@
           }
         }
       },
+      "ComparedRow": {
+        "required": [
+          "userId",
+          "at",
+          "group",
+          "file",
+          "server",
+          "differing"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "group": {
+            "type": "string"
+          },
+          "file": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "server": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "differing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "One row the check found, in one of its classes. Values are the fields the table compares, as text."
+      },
       "ConfirmBody": {
         "required": [
           "confirm"
@@ -26530,11 +26725,56 @@
         "type": "string",
         "format": "binary"
       },
+      "ImportChoices": {
+        "required": [
+          "skipTables",
+          "overwrite"
+        ],
+        "type": "object",
+        "properties": {
+          "skipTables": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "overwrite": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OverwriteChoice"
+            }
+          }
+        },
+        "description": "What the owner chose in the review: tables to leave alone, and tables to overwrite (with their confirmation)."
+      },
       "ImportReport": {
         "type": "object",
         "properties": {
           "dryRun": {
             "type": "boolean"
+          },
+          "compare": {
+            "type": "boolean",
+            "description": "The run only compared the file with the server and wrote nothing."
+          },
+          "comparisons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableComparison"
+            }
+          },
+          "overwritten": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverwrittenValue"
+            },
+            "description": "Every value an overwrite replaced, with what it was: the way back."
           },
           "tables": {
             "type": "array",
@@ -28842,6 +29082,65 @@
           }
         }
       },
+      "OverwriteChoice": {
+        "required": [
+          "columns",
+          "confirm"
+        ],
+        "type": "object",
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "confirm": {
+            "type": "string"
+          }
+        },
+        "description": "Which columns of a table to overwrite, and the table\u0027s name typed again as the owner\u0027s confirmation."
+      },
+      "OverwrittenValue": {
+        "required": [
+          "table",
+          "rowId",
+          "userId",
+          "at",
+          "column",
+          "old",
+          "new"
+        ],
+        "type": "object",
+        "properties": {
+          "table": {
+            "type": "string"
+          },
+          "rowId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "column": {
+            "type": "string"
+          },
+          "old": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "new": {
+            "type": "string"
+          }
+        },
+        "description": "One value an overwrite changed on the server."
+      },
       "OwnActivityResult": {
         "required": [
           "window",
@@ -30140,6 +30439,44 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "status": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "instance": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -31863,6 +32200,158 @@
           },
           "details": {}
         }
+      },
+      "TableComparison": {
+        "required": [
+          "source",
+          "target"
+        ],
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "windowFrom": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The window both sides were compared in: the server\u0027s first row up to the older of the two newest rows, less a margin.",
+            "format": "date-time"
+          },
+          "windowTo": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "folded": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "File rows that were copies of one another (every account kept one) and were folded into one.",
+            "format": "int64"
+          },
+          "fileRows": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "serverRows": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "fileOutsideWindow": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Rows outside the window: not judged either way.",
+            "format": "int64"
+          },
+          "serverOutsideWindow": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "matched": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Paired, and every field both sides hold is the same.",
+            "format": "int64"
+          },
+          "differs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Paired, and at least one field differs ( says which and how often).",
+            "format": "int64"
+          },
+          "onlyInFile": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "onlyOnServer": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "clockOffsetMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "description": "Median of server time minus file time over the pairs, in milliseconds: how far apart the two apps stamp the same moment.",
+            "format": "double"
+          },
+          "columns": {
+            "type": "object",
+            "additionalProperties": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          },
+          "sampleDiffers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComparedRow"
+            }
+          },
+          "sampleOnlyInFile": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComparedRow"
+            }
+          },
+          "sampleOnlyOnServer": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComparedRow"
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "What the check found for one pair of tables: the file\u0027s rows and the server\u0027s, paired one to one\n(the same user, the same kind of event, at most the match window apart). The window it looked in\nis part of the answer, since a row at its edge may only not have been written yet."
       },
       "TableReport": {
         "required": [

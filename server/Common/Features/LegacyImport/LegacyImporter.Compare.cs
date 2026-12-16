@@ -122,21 +122,27 @@ public sealed partial class LegacyImporter
         report.Updated += changes.Select(c => c.Key).Distinct().Count();
     }
 
-    /// <summary>Refuses a choice that is not safe before anything is read or written.</summary>
-    private void ValidateChoices()
+    /// <summary>Why the choices are not safe to run, or null. Checked before anything is read or written, and by the endpoint before it starts a run.</summary>
+    public static string? CheckChoices(LegacyImportOptions options)
     {
-        foreach (var table in _options.SkipTables)
-            if (!FeedSpecs.ContainsKey(table)) throw new InvalidOperationException($"{table} cannot be skipped yet: only the friend feed tables ({string.Join(", ", FeedSpecs.Keys)}) take a choice");
-        foreach (var (table, choice) in _options.Overwrite)
+        foreach (var table in options.SkipTables)
+            if (!FeedSpecs.ContainsKey(table)) return $"{table} cannot be skipped yet: only the friend feed tables ({string.Join(", ", FeedSpecs.Keys)}) take a choice";
+        foreach (var (table, choice) in options.Overwrite)
         {
-            if (!FeedSpecs.TryGetValue(table, out var feed)) throw new InvalidOperationException($"{table} cannot be overwritten yet: only the friend feed tables ({string.Join(", ", FeedSpecs.Keys)}) take a choice");
-            if (_options.SkipTables.Contains(table)) throw new InvalidOperationException($"{table} is both skipped and overwritten");
+            if (!FeedSpecs.TryGetValue(table, out var feed)) return $"{table} cannot be overwritten yet: only the friend feed tables ({string.Join(", ", FeedSpecs.Keys)}) take a choice";
+            if (options.SkipTables.Contains(table)) return $"{table} is both skipped and overwritten";
             if (!string.Equals(choice.Confirm, table, StringComparison.Ordinal))
-                throw new InvalidOperationException($"Overwriting {table} needs its name typed to confirm, and \"{choice.Confirm}\" is not it");
-            if (choice.Columns.Count == 0) throw new InvalidOperationException($"Overwriting {table} needs the columns to overwrite named");
+                return $"Overwriting {table} needs its name typed to confirm, and \"{choice.Confirm}\" is not it";
+            if (choice.Columns.Count == 0) return $"Overwriting {table} needs the columns to overwrite named";
             foreach (var column in choice.Columns)
                 if (feed.Spec.Columns.FirstOrDefault(c => c.Name == column) is not { Overwritable: true })
-                    throw new InvalidOperationException($"{column} cannot be overwritten in {table}: it is not one of the compared text columns ({string.Join(", ", feed.Spec.Columns.Where(c => c.Overwritable).Select(c => c.Name))})");
+                    return $"{column} cannot be overwritten in {table}: it is not one of the compared text columns ({string.Join(", ", feed.Spec.Columns.Where(c => c.Overwritable).Select(c => c.Name))})";
         }
+        return null;
+    }
+
+    private void ValidateChoices()
+    {
+        if (CheckChoices(_options) is { } why) throw new InvalidOperationException(why);
     }
 }

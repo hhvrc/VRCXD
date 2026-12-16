@@ -59,6 +59,9 @@ public sealed record LegacyImportOptions
     public IProgress<LegacyImportProgress>? Progress { get; init; }
 }
 
+/// <summary>What the owner chose in the review: tables to leave alone, and tables to overwrite (with their confirmation).</summary>
+public sealed record ImportChoices(IReadOnlyList<string>? SkipTables, Dictionary<string, OverwriteChoice>? Overwrite);
+
 /// <summary>Which columns of a table to overwrite, and the table's name typed again as the owner's confirmation.</summary>
 public sealed record OverwriteChoice(IReadOnlyList<string> Columns, string Confirm);
 

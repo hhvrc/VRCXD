@@ -109,6 +109,7 @@ public static class LegacyImportError
     public static VrcxProblem Empty => new("LegacyImport.Empty", "The file is empty", HttpStatusCode.BadRequest);
     public static VrcxProblem NoSpace(long free) => new("LegacyImport.NoSpace", "There is not enough free disk space on the server for the file", HttpStatusCode.InsufficientStorage, $"{free} bytes are free");
     public static VrcxProblem NotSqlite => new("LegacyImport.NotSqlite", "That is not an SQLite database; pick VRCX.sqlite3", HttpStatusCode.UnsupportedMediaType);
+    public static VrcxProblem InvalidChoice(string detail) => new("LegacyImport.InvalidChoice", "The choices for the import are not safe to run", HttpStatusCode.BadRequest, detail);
     public static VrcxProblem PastTheEnd => new("LegacyImport.PastTheEnd", "More was sent than the file's size", HttpStatusCode.BadRequest);
 }
 
