@@ -41,6 +41,8 @@ public sealed class PgTarget : IAsyncDisposable
 
     public VrcxContext Db { get; }
 
+    public NpgsqlTransaction? CurrentTransaction => _transaction?.GetDbTransaction() as NpgsqlTransaction;
+
     public NpgsqlConnection Connection => (NpgsqlConnection)Db.Database.GetDbConnection();
 
     public static async Task<PgTarget> OpenAsync(string connectionString, CancellationToken ct)

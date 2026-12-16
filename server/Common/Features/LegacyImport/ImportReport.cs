@@ -30,6 +30,9 @@ public sealed class TableReport(string source, string target)
 public sealed class ImportReport
 {
     public bool DryRun { get; init; }
+    /// <summary>The run only compared the file with the server and wrote nothing.</summary>
+    public bool Compare { get; init; }
+    public List<TableComparison> Comparisons { get; } = [];
     public List<TableReport> Tables { get; } = [];
     public List<string> Notes { get; } = [];
     public TimeSpan Elapsed { get; set; }
@@ -55,6 +58,15 @@ public sealed class ImportReport
             if (t.Skipped.Count > 0)
                 sb.Append(", skipped ").Append(string.Join("; ", t.Skipped.OrderByDescending(s => s.Value).Select(s => $"{s.Value} {s.Key}")));
             sb.AppendLine();
+        }
+        foreach (var c in Comparisons)
+        {
+            sb.Append($"{c.Source} vs {c.Target}: {c.Matched} matched, {c.Differs} differ, {c.OnlyInFile} only in the file, {c.OnlyOnServer} only on the server");
+            if (c.WindowFrom is { } from && c.WindowTo is { } to) sb.Append($" (window {from:u} to {to:u})");
+            if (c.ClockOffsetMs is { } offset) sb.Append($", clock offset {offset / 1000:0.0}s");
+            sb.AppendLine();
+            foreach (var column in c.Columns.OrderByDescending(x => x.Value)) sb.AppendLine($"    {column.Key} differs in {column.Value}");
+            foreach (var note in c.Notes) sb.AppendLine("    " + note);
         }
         foreach (var note in Notes) sb.AppendLine("note: " + note);
         sb.AppendLine($"took {Elapsed.TotalSeconds:0.0}s");

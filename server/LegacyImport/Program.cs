@@ -1,10 +1,11 @@
 using VRCX.Common.Features.LegacyImport;
 
-// LegacyImport --sqlite <VRCX.sqlite3> [--dry-run] [--replace-history] [--connection <npgsql>] [--game-log-account usr_...] [--match-window-seconds N]
+// LegacyImport --sqlite <VRCX.sqlite3> [--dry-run] [--compare] [--replace-history] [--connection <npgsql>] [--game-log-account usr_...] [--match-window-seconds N]
 // The connection string can also come from VRCX__DB__CONN, as for the server and dotnet ef.
 string? sqlite = null, connection = Environment.GetEnvironmentVariable("VRCX__DB__CONN"), gameLogAccount = null;
 var dryRun = false;
 var replaceHistory = false;
+var compare = false;
 var window = TimeSpan.FromMinutes(2);
 for (var i = 0; i < args.Length; i++)
 {
@@ -15,6 +16,7 @@ for (var i = 0; i < args.Length; i++)
         case "--connection": connection = Next(); break;
         case "--dry-run": dryRun = true; break;
         case "--replace-history": replaceHistory = true; break;
+        case "--compare": compare = true; break;
         case "--game-log-account": gameLogAccount = Next(); break;
         case "--match-window-seconds": window = TimeSpan.FromSeconds(int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture)); break;
         case "-h" or "--help":
@@ -23,6 +25,8 @@ for (var i = 0; i < args.Length; i++)
 
                   --sqlite PATH               the VRCX.sqlite3 file (default %APPDATA%\VRCX\VRCX.sqlite3)
                   --dry-run                   read the file only and report what would be imported; Postgres is not contacted
+                  --compare                   compare the file's friend feeds with what this server holds, one row to one row, and report
+                                              how many match, differ, or are only on one side; nothing is written
                   --replace-history           first delete this server's feeds, name/trust changes, friend requests and game log
                                               up to the file's newest row of each, so the file's copy replaces them
                   --connection CONN           Npgsql connection string (or set VRCX__DB__CONN)
@@ -53,6 +57,7 @@ try
         SqlitePath = sqlite,
         ConnectionString = connection,
         DryRun = dryRun,
+        Compare = compare,
         ReplaceHistory = replaceHistory,
         GameLogAccountId = gameLogAccount,
         MatchWindow = window,

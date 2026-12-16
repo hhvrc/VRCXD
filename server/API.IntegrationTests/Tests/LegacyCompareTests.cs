@@ -1,0 +1,205 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using Npgsql;
+using VRCX.Common.Features.LegacyImport;
+using VRCX.Testing;
+
+namespace VRCX.API.IntegrationTests.Tests;
+
+// The import check: the original's feed rows read against what this server recorded, paired one to
+// one, with nothing written. The ids are made up.
+public sealed class LegacyCompareTests
+{
+    private const string Me = "usr_aaaaaaaa-0000-4000-8000-000000000001";
+    private const string Other = "usr_bbbbbbbb-0000-4000-8000-000000000002";
+    private const string Alice = "usr_alice";
+    private const string Bob = "usr_bob";
+    private const string Carol = "usr_carol";
+    private const string Here = "wrld_club:777~friends(usr_host)~region(eu)";
+    private const string There = "wrld_bar:12~region(eu)";
+
+    [Test]
+    public async Task Rows_are_paired_one_to_one_and_each_class_is_counted()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me, Other);
+        // Both accounts logged the same Alice coming online; the server recorded it once, 3 s later.
+        foreach (var prefix in fixture.Prefixes)
+            fixture.Run($"INSERT INTO {prefix}_feed_online_offline (created_at, user_id, display_name, type, location, world_name, time, group_name) VALUES ('{Iso(t0.AddHours(1))}', '{Alice}', 'Alice', 'Online', '{Here}', 'Club', NULL, '')");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state, display_name) VALUES ('{Alice}', '{Iso(t0.AddHours(1).AddSeconds(3))}', 'online', '{Here}', 'offline', 'Alice')");
+        // A move both saw, but the stay lasted a minute longer by the original's count.
+        fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_gps (created_at, user_id, display_name, location, world_name, previous_location, time, group_name) VALUES ('{Iso(t0.AddHours(2))}', '{Bob}', 'Bob', '{There}', 'Bar', '{Here}', 3600000, '')");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state, duration_at_previous) VALUES ('{Bob}', '{Iso(t0.AddHours(2).AddSeconds(3))}', 'location', '{There}', '{Here}', 'online', '00:59:00')");
+        // Only the server saw Carol; only the file saw Bob go offline.
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddHours(3))}', 'online', '{Here}', 'offline')");
+        fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_online_offline (created_at, user_id, display_name, type, location, world_name, time, group_name) VALUES ('{Iso(t0.AddHours(4))}', '{Bob}', 'Bob', 'Offline', '{There}', 'Bar', 600000, '')");
+        // The window ends ten minutes before the older newest row: a file row 5 minutes before the server's last is not judged.
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddDays(2))}', 'online', '{Here}', 'offline')");
+        fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_online_offline (created_at, user_id, display_name, type, location, world_name, time, group_name) VALUES ('{Iso(t0.AddDays(2).AddMinutes(-5))}', '{Alice}', 'Alice', 'Online', '{There}', 'Bar', NULL, '')");
+
+        var report = await CompareAsync(app, fixture.Path);
+
+        var presence = report.Comparisons.Single(c => c.Target == "presence_events");
+        await Assert.That(presence.Matched).IsEqualTo(1);
+        await Assert.That(presence.Differs).IsEqualTo(1);
+        await Assert.That(presence.Columns["duration"]).IsEqualTo(1);
+        await Assert.That(presence.OnlyInFile).IsEqualTo(1);
+        await Assert.That(presence.OnlyOnServer).IsEqualTo(1);
+        await Assert.That(presence.Folded).IsEqualTo(1);
+        await Assert.That(presence.FileOutsideWindow).IsEqualTo(1);
+        await Assert.That(presence.ClockOffsetMs).IsEqualTo(3000);
+        await Assert.That(presence.SampleOnlyInFile.Single().UserId).IsEqualTo(Bob);
+        await Assert.That(presence.SampleOnlyOnServer.Single().UserId).IsEqualTo(Carol);
+        await Assert.That(presence.SampleDiffers.Single().Differing).IsEquivalentTo(["duration"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+    }
+
+    [Test]
+    public async Task A_field_one_side_does_not_hold_is_not_a_difference_but_a_changed_one_is()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        // The file never held the previous description; the server did, and the names differ in case only by being absent.
+        fixture.Run($"INSERT INTO {prefix}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{Iso(t0.AddHours(1))}', '{Alice}', NULL, 'busy', 'working', 'active', NULL)");
+        await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description, display_name) VALUES ('{Alice}', '{Iso(t0.AddHours(1))}', 'busy', 'working', 'active', 'was here', 'Alice')");
+        fixture.Run($"INSERT INTO {prefix}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{Iso(t0.AddHours(2))}', '{Alice}', 'Alice', 'busy', 'in a meeting', 'busy', 'working')");
+        await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description, display_name) VALUES ('{Alice}', '{Iso(t0.AddHours(2))}', 'busy', 'in a meeting!', 'busy', 'working', 'Alice')");
+        // A last row on each side, so the window reaches the rows above.
+        fixture.Run($"INSERT INTO {prefix}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{Iso(t0.AddHours(5))}', '{Bob}', 'Bob', 'active', '', 'busy', '')");
+        await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description, display_name) VALUES ('{Bob}', '{Iso(t0.AddHours(5))}', 'active', '', 'busy', '', 'Bob')");
+
+        var status = (await CompareAsync(app, fixture.Path)).Comparisons.Single(c => c.Target == "user_status_changes");
+
+        // The last row of each side is the window's end, which is left alone.
+        await Assert.That(status.Matched).IsEqualTo(1);
+        await Assert.That(status.Differs).IsEqualTo(1);
+        await Assert.That(status.FileOutsideWindow).IsEqualTo(1);
+        await Assert.That(status.Columns.Keys).IsEquivalentTo(["status_description"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        await Assert.That(status.OnlyInFile).IsEqualTo(0);
+        await Assert.That(status.OnlyOnServer).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task The_check_writes_nothing_and_a_second_run_says_the_same()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        fixture.Run($"INSERT INTO {prefix}_feed_bio (created_at, user_id, display_name, bio, previous_bio, bio_links, previous_bio_links) VALUES ('{Iso(t0.AddHours(1))}', '{Alice}', 'Alice', 'hi', '', '[\"https://example.invalid/a\"]', '[]')");
+        fixture.Run($"INSERT INTO {prefix}_feed_avatar (created_at, user_id, display_name, owner_id, avatar_name, current_avatar_image_url, current_avatar_thumbnail_image_url, previous_current_avatar_image_url, previous_current_avatar_thumbnail_image_url) VALUES ('{Iso(t0.AddHours(1))}', '{Alice}', 'Alice', '{Bob}', 'Fox', 'https://example.invalid/fox.png', 'https://example.invalid/fox-t.png', '', '')");
+        await Server(app, $"INSERT INTO user_bio_changes (user_id, changed_at, bio, bio_links, previous_bio, previous_bio_links, display_name) VALUES ('{Alice}', '{Iso(t0.AddHours(1).AddSeconds(2))}', 'hi', ARRAY['https://example.invalid/a'], '', ARRAY[]::text[], 'Alice')");
+        var before = await CountsAsync(app);
+
+        var first = await CompareAsync(app, fixture.Path);
+        var second = await CompareAsync(app, fixture.Path);
+
+        await Assert.That(await CountsAsync(app)).IsEquivalentTo(before);
+        await Assert.That(first.Comparisons.Single(c => c.Target == "user_bio_changes").Differs).IsEqualTo(0);
+        await Assert.That(first.Comparisons.Select(c => (c.Target, c.Matched, c.Differs, c.OnlyInFile, c.OnlyOnServer)))
+            .IsEquivalentTo(second.Comparisons.Select(c => (c.Target, c.Matched, c.Differs, c.OnlyInFile, c.OnlyOnServer)));
+        // The server holds no avatar change, so there is nothing to compare that table with, and the report says so.
+        await Assert.That(first.Comparisons.Single(c => c.Target == "user_avatar_changes").Notes.Single()).Contains("no rows");
+    }
+
+    private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>
+        LegacyImporter.RunAsync(new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Compare = true });
+
+    /// <summary>The server already knows these users, as it does the friends it records.</summary>
+    private static async Task KnowAsync(VrcxScenario app)
+    {
+        await using var db = app.CreateDbContext();
+        foreach (var id in new[] { Alice, Bob, Carol })
+            db.Users.Add(new VRCX.Common.VrcxDb.User { Id = id, DisplayName = id[4..] });
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task Server(VrcxScenario app, string sql)
+    {
+        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<Dictionary<string, long>> CountsAsync(VrcxScenario app)
+    {
+        var counts = new Dictionary<string, long>();
+        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
+        await connection.OpenAsync();
+        foreach (var table in new[] { "users", "accounts", "presence_events", "user_status_changes", "user_bio_changes", "user_avatar_changes", "instances", "worlds", "avatars" })
+        {
+            await using var command = new NpgsqlCommand($"SELECT count(*) FROM {table}", connection);
+            counts[table] = Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+        }
+        return counts;
+    }
+
+    private static DateTimeOffset Second(DateTimeOffset at) => new(at.Ticks - at.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
+
+    private static string Iso(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+
+    /// <summary>A VRCX.sqlite3 with the original's feed tables for each account, nothing else.</summary>
+    private sealed class Fixture : IDisposable
+    {
+        private readonly string _directory;
+        private readonly SqliteConnection _db;
+
+        private Fixture(string directory, string[] users)
+        {
+            _directory = directory;
+            Path = System.IO.Path.Combine(directory, "VRCX.sqlite3");
+            Prefixes = users.Select(LegacyDatabase.TablePrefix).ToArray();
+            _db = new SqliteConnection($"Data Source={Path};Pooling=False");
+            _db.Open();
+            Run("CREATE TABLE configs (`key` TEXT PRIMARY KEY, `value` TEXT)");
+            Run($"INSERT INTO configs (`key`, `value`) VALUES ('config:lastuserloggedin', '{users[0]}')");
+            foreach (var user in users) Run($"INSERT INTO configs (`key`, `value`) VALUES ('config:{user}', '1')");
+            foreach (var prefix in Prefixes)
+            foreach (var ddl in new[]
+                     {
+                         "_feed_gps (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, location TEXT, world_name TEXT, previous_location TEXT, time INTEGER, group_name TEXT)",
+                         "_feed_status (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, status TEXT, status_description TEXT, previous_status TEXT, previous_status_description TEXT)",
+                         "_feed_bio (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, bio TEXT, previous_bio TEXT, bio_links TEXT, previous_bio_links TEXT)",
+                         "_feed_avatar (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, owner_id TEXT, avatar_name TEXT, current_avatar_image_url TEXT, current_avatar_thumbnail_image_url TEXT, previous_current_avatar_image_url TEXT, previous_current_avatar_thumbnail_image_url TEXT)",
+                         "_feed_online_offline (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, type TEXT, location TEXT, world_name TEXT, time INTEGER, group_name TEXT)",
+                     })
+                Run("CREATE TABLE " + prefix + ddl);
+        }
+
+        public string Path { get; }
+        public string[] Prefixes { get; }
+
+        public void Run(string sql)
+        {
+            using var command = _db.CreateCommand();
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+
+        public static Fixture Create(DateTimeOffset t0, params string[] users)
+        {
+            var directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vrcx-compare-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            return new Fixture(directory, users);
+        }
+
+        public void Dispose()
+        {
+            _db.Dispose();
+            SqliteConnection.ClearAllPools();
+            try
+            {
+                Directory.Delete(_directory, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+}

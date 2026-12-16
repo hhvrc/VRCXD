@@ -33,6 +33,17 @@ public sealed record LegacyImportOptions
     /// A dry run only says what would go.
     /// </summary>
     public bool ReplaceHistory { get; init; }
+    /// <summary>
+    /// Compare the file with what this server holds and report the differences, writing nothing: for the
+    /// feeds, rows are paired one to one and counted as matched, differing, only in the file and only on
+    /// the server. Needs <see cref="ConnectionString"/>.
+    /// </summary>
+    public bool Compare { get; init; }
+    /// <summary>The compared window's ends. Unset: from this server's first row to the older newest row, less ten minutes.</summary>
+    public DateTimeOffset? CompareFrom { get; init; }
+    public DateTimeOffset? CompareTo { get; init; }
+    /// <summary>How many example rows the report keeps per table and class.</summary>
+    public int CompareSamples { get; init; } = 200;
     /// <summary>Told as each step starts, so a page can show how far the import is.</summary>
     public IProgress<LegacyImportProgress>? Progress { get; init; }
 }
@@ -71,7 +82,7 @@ public sealed partial class LegacyImporter
         _src = src;
         _pg = pg;
         _ct = ct;
-        _report = new ImportReport { DryRun = pg is null };
+        _report = new ImportReport { DryRun = pg is null && !options.Compare, Compare = options.Compare };
     }
 
     public static async Task<ImportReport> RunAsync(LegacyImportOptions options, CancellationToken ct = default)
@@ -79,7 +90,7 @@ public sealed partial class LegacyImporter
         var watch = Stopwatch.StartNew();
         using var src = LegacyDatabase.Open(options.SqlitePath);
         PgTarget? pg = null;
-        if (!options.DryRun)
+        if (!options.DryRun || options.Compare)
         {
             if (string.IsNullOrEmpty(options.ConnectionString)) throw new InvalidOperationException("A Postgres connection string is needed unless this is a dry run");
             await using (var migrations = new MigrationVrcxContext(options.ConnectionString, false, null))
@@ -106,6 +117,11 @@ public sealed partial class LegacyImporter
     private async Task ImportAsync()
     {
         _accounts = _src.Accounts();
+        if (_options.Compare)
+        {
+            await CompareAsync();
+            return;
+        }
         var steps = 7 + _accounts.Count + (_options.ReplaceHistory ? 1 : 0);
         var step = 0;
         void Starting(string name) => _options.Progress?.Report(new LegacyImportProgress(++step, steps, name));
