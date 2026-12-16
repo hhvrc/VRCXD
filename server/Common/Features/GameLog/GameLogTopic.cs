@@ -1,3 +1,4 @@
+using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Live;
@@ -68,18 +69,39 @@ public sealed class GameLogTopic(IDbContextFactory<VrcxContext> dbFactory, IPres
     protected override IEnumerable<string> Forget(IReadOnlyDictionary<string, GameLogRow> rows) =>
         rows.Count <= Cap ? [] : Ordered(rows.Values).Skip(Cap).Select(r => r.Key);
 
-    protected override TopicSnapshot ToSnapshot(IReadOnlyCollection<GameLogRow> rows)
+    // The video that plays can be older than the rows, so it is state of its own: the newest Location
+    // or VideoPlay row (Now Playing's read), when it is a play. A row of either type that changes
+    // may move it; so may a user's or world's name it shows.
+    protected override bool HasExtra => true;
+
+    protected override bool ExtraMayChange(IReadOnlyCollection<string> keys) =>
+        keys.Any(k => k.StartsWith("Location:", StringComparison.Ordinal) || k.StartsWith("VideoPlay:", StringComparison.Ordinal));
+
+    protected override async Task<IMessage?> ReadExtraAsync(string accountId, CancellationToken ct)
     {
-        var snapshot = new GameLogSnapshot();
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var play = await new GameLogQueries(db, presence, desktops).CurrentVideoPlayAsync(accountId, ct);
+        return play is null ? null : Row(play);
+    }
+
+    protected override TopicSnapshot ToSnapshot(IReadOnlyCollection<GameLogRow> rows) => ToSnapshot(rows, null);
+
+    protected override TopicSnapshot ToSnapshot(IReadOnlyCollection<GameLogRow> rows, IMessage? extra)
+    {
+        var snapshot = new GameLogSnapshot { CurrentVideoPlay = extra as GameLogRow };
         snapshot.Rows.AddRange(Ordered(rows));
         return new TopicSnapshot { GameLog = snapshot };
     }
 
-    protected override TopicDelta ToDelta(IReadOnlyCollection<GameLogRow> upserts, IReadOnlyCollection<string> removedKeys)
+    protected override TopicDelta ToDelta(IReadOnlyCollection<GameLogRow> upserts, IReadOnlyCollection<string> removedKeys) =>
+        ToDelta(upserts, removedKeys, new HashSet<string>(), null);
+
+    protected override TopicDelta ToDelta(IReadOnlyCollection<GameLogRow> upserts, IReadOnlyCollection<string> removedKeys, IReadOnlySet<string> flagged, ExtraChange? extra)
     {
         var delta = new GameLogDelta();
         delta.Upserts.AddRange(Ordered(upserts));
         delta.RemovedKeys.AddRange(removedKeys);
+        if (extra is { } changed) delta.CurrentVideoPlay = new GameLogCurrentVideoPlay { Row = changed.Value as GameLogRow };
         return new TopicDelta { GameLog = delta };
     }
 

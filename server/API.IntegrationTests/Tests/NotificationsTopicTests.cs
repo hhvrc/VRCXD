@@ -82,6 +82,89 @@ public sealed class NotificationsTopicTests
         await Assert.That(seen.Notifications.Upserts.Single().Seen).IsTrue();
     }
 
+    // The nav dot lit on the `notification` server event, which only the pipeline's notifications
+    // and the instance notices made from its events publish. A row a sync, the Notifications page's
+    // actions or a group change notice writes reaches the topic as an upsert too, and must not light it.
+    [Test]
+    public async Task Only_what_the_pipeline_delivers_is_marked_received_and_every_other_write_is_not()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe();
+        var bob = app.Vrchat.User("usr_bob", "Bob");
+        var club = app.Vrchat.Group("grp_club", "Club");
+        var guild = app.Vrchat.Group("grp_guild", "Guild");
+        app.Vrchat.Member(me.Id, club);
+        app.Vrchat.Member(me.Id, guild);
+        await app.LoginAsync();
+        await using var live = await app.ConnectLiveAsync();
+        await live.SubscribeSnapshotAsync(1, "notifications", app.AccountId);
+
+        // A version 1 notification from the pipeline.
+        var request = app.Vrchat.Notification("requestInvite", bob, n => n.Message("can I join"));
+        await app.Pipeline.NotificationAsync(request);
+        var first = await live.DeltaAsync(1);
+        await Assert.That(first.Notifications.Upserts.Select(n => n.Id)).IsEquivalentTo(new[] { request.Id });
+        await Assert.That(first.Notifications.ReceivedIds).IsEquivalentTo(new[] { request.Id });
+
+        // A version 2 notification from the pipeline.
+        var boop = app.Vrchat.NotificationV2("boop", new JsonObject { ["senderUserId"] = bob.Id, ["message"] = "boop" });
+        await app.Pipeline.NotificationV2Async(boop);
+        var second = await live.DeltaAsync(1, d => d.Rev == 3);
+        await Assert.That(second.Notifications.ReceivedIds).IsEquivalentTo(new[] { (string)boop["id"]! });
+
+        // The instance notice the server makes of the pipeline's instance-closed.
+        await app.Pipeline.InstanceClosedAsync("wrld_closed:1~region(eu)");
+        var notice = await live.DeltaAsync(1, d => d.Rev == 4);
+        await Assert.That(notice.Notifications.Upserts.Select(n => n.Type)).IsEquivalentTo(new[] { "instance.closed" });
+        await Assert.That(notice.Notifications.ReceivedIds).IsEquivalentTo(notice.Notifications.Upserts.Select(n => n.Id));
+
+        // The pipeline marking one seen is a change to a row, not a notification arriving.
+        await app.Pipeline.SeeNotificationAsync(request.Id);
+        var seen = await live.DeltaAsync(1, d => d.Rev == 5);
+        await Assert.That(seen.Notifications.Upserts.Single().Seen).IsTrue();
+        await Assert.That(seen.Notifications.ReceivedIds).IsEmpty();
+
+        // A notification the notification refresh finds on VRChat: stored, not received.
+        var found = app.Vrchat.Notification("invite", bob, n => n.Message("found by the refresh"));
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath("notifications/refresh"), null), "refresh");
+        var refreshed = await live.DeltaAsync(1, d => d.Rev == 6);
+        await Assert.That(refreshed.Notifications.Upserts.Select(n => n.Id)).Contains(found.Id);
+        await Assert.That(refreshed.Notifications.ReceivedIds).IsEmpty();
+
+        // The Notifications page's own action.
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"notifications/{found.Id}/hide"), null), "decline");
+        var hidden = await live.DeltaAsync(1, d => d.Rev == 7);
+        await Assert.That(hidden.Notifications.Upserts.Single().Hidden).IsTrue();
+        await Assert.That(hidden.Notifications.ReceivedIds).IsEmpty();
+
+        // The group change notices of a sync.
+        club.Set("name", "Club Renamed");
+        app.Vrchat.LeaveGroup(me.Id, guild.Id);
+        await app.SyncAsync();
+        var changes = await live.DeltaAsync(1, d => d.Notifications.Upserts.Any(n => n.Type == "groupChange"));
+        await Assert.That(changes.Notifications.Upserts.Count(n => n.Type == "groupChange")).IsEqualTo(2);
+        await Assert.That(changes.Notifications.ReceivedIds).IsEmpty();
+    }
+
+    // A row received once is not marked received again by a later change to it.
+    [Test]
+    public async Task A_row_received_once_is_not_marked_received_by_a_later_change()
+    {
+        var (app, bob, _) = await StartAsync();
+        await using var __ = app;
+        await using var live = await app.ConnectLiveAsync();
+        await live.SubscribeSnapshotAsync(1, "notifications", app.AccountId);
+
+        var request = app.Vrchat.Notification("requestInvite", bob);
+        await app.Pipeline.NotificationAsync(request);
+        var arrived = await live.DeltaAsync(1);
+        await Assert.That(arrived.Notifications.ReceivedIds).IsEquivalentTo(new[] { request.Id });
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"notifications/{request.Id}/hide"), null), "decline");
+        var later = await live.DeltaAsync(1, d => d.Rev == 3);
+        await Assert.That(later.Notifications.Upserts.Single().Hidden).IsTrue();
+        await Assert.That(later.Notifications.ReceivedIds).IsEmpty();
+    }
+
     [Test]
     public async Task Declining_marks_the_row_hidden_and_taking_it_off_the_page_removes_it()
     {

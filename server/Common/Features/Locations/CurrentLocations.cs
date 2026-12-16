@@ -5,8 +5,12 @@ using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Locations;
 
-/// <summary>Where the account is, since when, and whether its game log says so.</summary>
-public sealed record CurrentLocation(string Location, DateTimeOffset? Since, bool FromGameLog);
+/// <summary>
+/// Where the account is, since when, whether its game log says so, and whether that is a game a
+/// connected PC of the account reports running (<paramref name="PcGame"/>: the game's own instance, as
+/// the desktop app's game log has it, not a stay VRChat's location started).
+/// </summary>
+public sealed record CurrentLocation(string Location, DateTimeOffset? Since, bool FromGameLog, bool PcGame = false);
 
 /// <summary>
 /// Where the account is now: the one answer the sidebar's own row (GET me), the New Instance,
@@ -40,7 +44,7 @@ public sealed class CurrentLocations(VrcxContext db, IPresenceCache presence, De
         // Unless the game is known to run, a later VRChat move wins: without this the page shows a room
         // left hours ago, when the game exited without logging the leave.
         if (stay is not null && (stay.GameRunning || own?.CurrentInstanceLocation is null || own.CurrentInstanceLocation == stay.InstanceLocation || arrived is null || arrived <= stay.JoinedAt))
-            return new CurrentLocation(stay.InstanceLocation, stay.JoinedAt, FromGameLog: true);
+            return new CurrentLocation(stay.InstanceLocation, stay.JoinedAt, FromGameLog: true, PcGame: stay.GameRunning);
         return own?.CurrentInstanceLocation is { } location ? new CurrentLocation(location, arrived, FromGameLog: false) : null;
     }
 }

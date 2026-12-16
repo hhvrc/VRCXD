@@ -165,6 +165,38 @@ public sealed class QueryCountTests
         await Assert.That(trips).IsLessThanOrEqualTo(MaxGameLogSnapshotTrips).Because(app.Sql.Describe());
     }
 
+    // What a subscribed account's topic reads for a batch the agent sends: the changed rows by key
+    // and the video that plays, each once however many lines the batch has.
+    [Test]
+    public async Task A_game_log_batch_of_200_rows_reaches_a_subscribed_game_log_topic_in_a_bounded_number_of_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-topic-queries");
+        var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds());
+        await pc.SendLogAsync(GameLog.Location("wrld_q0:910~region(eu)", "World 0").At(start));
+        await using var live = await app.ConnectLiveAsync();
+        await live.SubscribeSnapshotAsync(1, VRCX.Common.Features.GameLog.GameLogTopic.TopicName, app.AccountId);
+        var lines = new List<LogEntry>();
+        for (var i = 0; i < 80; i++) lines.Add(GameLog.PlayerJoined($"Guest {i}", $"usr_qtopic{i:D3}").At(start.AddSeconds(1 + i)));
+        for (var i = 0; i < 119; i++) lines.Add(GameLog.Event($"Event {i}").At(start.AddSeconds(1 + i)));
+        lines.Add(GameLog.VideoPlay("https://example.test/q", "Guest 0").At(start.AddSeconds(200)));
+
+        TopicDelta? delta = null;
+        var trips = await app.Sql.CountAsync(async () =>
+        {
+            await pc.SendLogAsync([.. lines]);
+            delta = await live.DeltaAsync(1);
+        });
+
+        await Assert.That(delta!.GameLog.Upserts.Count).IsEqualTo(200);
+        await Assert.That(delta.GameLog.CurrentVideoPlay.Row.VideoUrl).IsEqualTo("https://example.test/q");
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxGameLogTopicBatchTrips).Because(app.Sql.Describe());
+    }
+
+    /// <summary>The batch's own writes (<see cref="MaxGameLogBatchTrips"/>), the changed rows by key (one query per kind, the friends, favorites and hidden rows), and the video that plays.</summary>
+    private const int MaxGameLogTopicBatchTrips = 25;
+
     [Test]
     public async Task A_feed_topic_snapshot_of_300_friends_and_over_500_rows_takes_a_bounded_number_of_queries()
     {
@@ -248,9 +280,11 @@ public sealed class QueryCountTests
     /// <summary>
     /// The account check, then what GET game-log reads: one query per kind of row (stays, joins,
     /// leaves, videos, portals, events, resource loads), the friends, the favorite groups setting and
-    /// the favorites, and the hidden rows, each once however many rows there are.
+    /// the favorites, and the hidden rows, each once however many rows there are; and again for the
+    /// one row of the video that plays (the newest Location or VideoPlay), which is the same read
+    /// with a limit of one.
     /// </summary>
-    private const int MaxGameLogSnapshotTrips = 12;
+    private const int MaxGameLogSnapshotTrips = 18;
 
     /// <summary>
     /// The account check, then what GET player-list reads: the account's stay, the world, the home,

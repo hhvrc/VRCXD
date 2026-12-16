@@ -14,6 +14,19 @@ namespace VRCX.Common.Features.Notifications;
 /// </summary>
 public sealed class NotificationWriter(NotificationsTopic topic)
 {
+    /// <summary>What the pipeline delivered in each unit of work, until its save announces it.</summary>
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<VrcxContext, HashSet<(string AccountId, string Id)>> _received = new();
+
+    /// <summary>
+    /// The pipeline delivered this notification (or the server made an instance notice of its
+    /// event): once the unit of work commits, the topic's delta that sends the row says it was
+    /// received, which is what lights the Notifications nav dot. It is the one fact a row does not
+    /// show: the same row written by a sync, the Notifications page's actions or a group change
+    /// notice is sent without it, as the `notification` event was never published for those.
+    /// </summary>
+    public void Received(VrcxContext db, Notification row) =>
+        _received.GetOrCreateValue(db).Add((row.OwnerUserId, row.Id));
+
     /// <summary>
     /// A friend request VRChat no longer lists was answered somewhere: the original drops those on
     /// refresh. Hides every open friend request of the account that is not in <paramref name="listed"/>.
@@ -46,9 +59,15 @@ public sealed class NotificationWriter(NotificationsTopic topic)
     private Action? Collect(VrcxContext db)
     {
         List<(string AccountId, string Id)> changed = [];
+        List<(string AccountId, string Id)> received = [];
+        var delivered = _received.TryGetValue(db, out var set) ? set : null;
         foreach (var entry in db.ChangeTracker.Entries<Notification>())
             if (entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
-                changed.Add((entry.Entity.OwnerUserId, entry.Entity.Id));
+            {
+                var key = (entry.Entity.OwnerUserId, entry.Entity.Id);
+                changed.Add(key);
+                if (delivered?.Remove(key) == true) received.Add(key);
+            }
         List<string> renamed = [];
         foreach (var entry in db.ChangeTracker.Entries<User>())
             if (entry.State == EntityState.Modified && entry.Property(nameof(User.DisplayName)).IsModified)
@@ -56,6 +75,9 @@ public sealed class NotificationWriter(NotificationsTopic topic)
         if (changed.Count == 0 && renamed.Count == 0) return null;
         return () =>
         {
+            // Before the changes that send them.
+            foreach (var account in received.GroupBy(c => c.AccountId))
+                topic.Received(account.Key, account.Select(c => c.Id).Distinct().ToList());
             foreach (var account in changed.GroupBy(c => c.AccountId))
                 topic.Changed(account.Key, account.Select(c => c.Id).Distinct().ToList());
             topic.SendersChanged(renamed);

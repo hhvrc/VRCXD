@@ -76,6 +76,12 @@ public sealed class GameLogSessionsResponse
 public sealed class PlayerListResponse
 {
     public string? Location { get; init; }
+    /// <summary>
+    /// A connected PC of the account reports its game running and the location is its game log's open
+    /// stay: the game's own instance (what the sidebar's Same Instance groups by). False when the
+    /// location is the account's own from VRChat, or a stay VRChat's location started with no PC game running.
+    /// </summary>
+    public bool PcGame { get; init; }
     public DateTimeOffset? JoinedAt { get; init; }
     public PlayerListWorld? World { get; init; }
     public required IReadOnlyList<PlayerListPlayer> Players { get; init; }
@@ -143,6 +149,17 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
 
         var rows = await LoadRowsAsync(accountId, wanted, null, string.IsNullOrWhiteSpace(search) ? null : search.Trim(), limit, null, cancellationToken);
         return await ShownAsync(accountId, rows, vip, limit, cancellationToken);
+    }
+
+    /// <summary>
+    /// The video the status bar's Now Playing shows: the newest Location or VideoPlay row of the
+    /// account's game log (as <see cref="ListAsync"/> lists those two types with a limit of one),
+    /// when it is a VideoPlay. Null when a Location is newer (the account moved on) or there is none.
+    /// </summary>
+    public async Task<GameLogRowResponse?> CurrentVideoPlayAsync(string accountId, CancellationToken cancellationToken)
+    {
+        var newest = (await ListAsync(accountId, "Location,VideoPlay", null, vip: false, 1, cancellationToken)).FirstOrDefault();
+        return newest?.Type == "VideoPlay" ? newest : null;
     }
 
     /// <summary>
@@ -258,6 +275,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         return new PlayerListResponse
         {
             Location = location,
+            PcGame = current.PcGame,
             JoinedAt = current.Since,
             World = world is null ? null : new PlayerListWorld
             {

@@ -50,11 +50,22 @@ public sealed class FriendsTopic(IDbContextFactory<VrcxContext> dbFactory, IPres
         return new TopicSnapshot { Friends = snapshot };
     }
 
-    protected override TopicDelta ToDelta(IReadOnlyCollection<FriendEntry> upserts, IReadOnlyCollection<string> removedKeys)
+    /// <summary>
+    /// These friendships were found by the account's first friend sync (committed), before their
+    /// <see cref="FriendshipsChanged"/>: the delta that sends them says so, as the friendship event's
+    /// `initial` did.
+    /// </summary>
+    internal void FriendshipsFoundInitially(string accountId, IReadOnlyCollection<string> userIds) => Flag(accountId, userIds);
+
+    protected override TopicDelta ToDelta(IReadOnlyCollection<FriendEntry> upserts, IReadOnlyCollection<string> removedKeys) =>
+        ToDelta(upserts, removedKeys, new HashSet<string>(), null);
+
+    protected override TopicDelta ToDelta(IReadOnlyCollection<FriendEntry> upserts, IReadOnlyCollection<string> removedKeys, IReadOnlySet<string> flagged, ExtraChange? extra)
     {
         var delta = new FriendsDelta();
         delta.Upserts.AddRange(upserts.OrderBy(r => r.FriendNumber));
         delta.RemovedUserIds.AddRange(removedKeys);
+        delta.InitialUserIds.AddRange(flagged.Order(StringComparer.Ordinal));
         return new TopicDelta { Friends = delta };
     }
 

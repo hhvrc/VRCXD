@@ -63,11 +63,21 @@ public sealed class NotificationsTopic(IDbContextFactory<VrcxContext> dbFactory,
         return new TopicSnapshot { Notifications = snapshot };
     }
 
-    protected override TopicDelta ToDelta(IReadOnlyCollection<NotificationEntry> upserts, IReadOnlyCollection<string> removedKeys)
+    /// <summary>
+    /// These notifications arrived through the pipeline (committed), before their <see cref="AccountRowsTopic{TRow}.Changed"/>:
+    /// the delta that sends them says so, as the `notification` server event did.
+    /// </summary>
+    internal void Received(string accountId, IReadOnlyCollection<string> ids) => Flag(accountId, ids);
+
+    protected override TopicDelta ToDelta(IReadOnlyCollection<NotificationEntry> upserts, IReadOnlyCollection<string> removedKeys) =>
+        ToDelta(upserts, removedKeys, new HashSet<string>(), null);
+
+    protected override TopicDelta ToDelta(IReadOnlyCollection<NotificationEntry> upserts, IReadOnlyCollection<string> removedKeys, IReadOnlySet<string> flagged, ExtraChange? extra)
     {
         var delta = new NotificationsDelta();
         delta.Upserts.AddRange(Ordered(upserts));
         delta.RemovedIds.AddRange(removedKeys);
+        delta.ReceivedIds.AddRange(flagged.Order(StringComparer.Ordinal));
         return new TopicDelta { Notifications = delta };
     }
 

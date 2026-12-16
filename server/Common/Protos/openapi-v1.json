@@ -29673,6 +29673,10 @@
               "string"
             ]
           },
+          "pcGame": {
+            "type": "boolean",
+            "description": "A connected PC of the account reports its game running and the location is its game log\u0027s open\nstay: the game\u0027s own instance (what the sidebar\u0027s Same Instance groups by). False when the\nlocation is the account\u0027s own from VRChat, or a stay VRChat\u0027s location started with no PC game running."
+          },
           "joinedAt": {
             "type": [
               "null",

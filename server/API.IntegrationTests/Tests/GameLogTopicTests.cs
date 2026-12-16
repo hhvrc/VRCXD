@@ -226,4 +226,163 @@ public sealed class GameLogTopicTests
         // The row it pushed past the cap is not removed from the clients' copy.
         await Assert.That(delta.GameLog.RemovedKeys).IsEmpty();
     }
+
+    /// <summary>What GET game-log answers for Now Playing's read: the newest Location or VideoPlay row, when it is a play.</summary>
+    private static async Task<JsonElement?> RestPlayAsync(VrcxScenario app)
+    {
+        var rows = (await app.GetJsonAsync(app.AccountPath("game-log?types=Location,VideoPlay&limit=1"))).EnumerateArray().ToArray();
+        return rows.Length == 1 && rows[0].GetProperty("type").GetString() == "VideoPlay" ? rows[0] : null;
+    }
+
+    /// <summary>The snapshot's video with the deltas received so far applied, as a client keeps it.</summary>
+    private static GameLogRow? PlayApplied(TopicSnapshot snapshot, IEnumerable<TopicDelta> deltas)
+    {
+        var play = snapshot.GameLog.CurrentVideoPlay;
+        foreach (var delta in deltas)
+            if (delta.GameLog.CurrentVideoPlay is { } changed) play = changed.Row;
+        return play;
+    }
+
+    private static async Task AssertPlayIsRestAsync(GameLogRow? play, VrcxScenario app)
+    {
+        var rest = await RestPlayAsync(app);
+        await Assert.That(play?.Key).IsEqualTo(rest?.GetProperty("key").GetString());
+        if (rest is not { } row) return;
+        await Assert.That(play!.VideoUrl).IsEqualTo(row.GetProperty("videoUrl").GetString());
+        await Assert.That(play.CreatedAt.ToDateTimeOffset()).IsEqualTo(row.GetProperty("createdAt").GetDateTimeOffset());
+        await Assert.That(play.DisplayName).IsEqualTo(row.TryGetProperty("displayName", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() : "");
+    }
+
+    // Now Playing reads the newest Location or VideoPlay row however old it is; the topic's rows
+    // end at the cap, so the video that plays rides next to them.
+    [Test]
+    public async Task The_snapshot_carries_the_video_that_plays_even_when_it_is_older_than_the_rows()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var t = Start();
+        await using var pc = await app.ConnectDesktopAsync();
+        var lines = new List<LogEntry>
+        {
+            GameLog.Location(Here, "Topic World").At(t),
+            GameLog.VideoPlay("https://example.test/long-video", "Guest").At(t.AddSeconds(1)),
+        };
+        for (var i = 0; i < GameLogTopic.Cap + 20; i++) lines.Add(GameLog.Event($"event {i}").At(t.AddSeconds(2 + i)));
+        await pc.SendLogAsync([.. lines]);
+
+        await using var live = await app.ConnectLiveAsync();
+        var snapshot = await live.SubscribeSnapshotAsync(1, GameLogTopic.TopicName, app.AccountId);
+
+        await Assert.That(snapshot.GameLog.Rows.Select(r => r.Type)).DoesNotContain("VideoPlay");
+        await Assert.That(snapshot.GameLog.CurrentVideoPlay.Type).IsEqualTo("VideoPlay");
+        await Assert.That(snapshot.GameLog.CurrentVideoPlay.VideoUrl).IsEqualTo("https://example.test/long-video");
+        await Assert.That(await RestPlayAsync(app)).IsNotNull();
+        await AssertPlayIsRestAsync(snapshot.GameLog.CurrentVideoPlay, app);
+    }
+
+    [Test]
+    public async Task The_snapshot_carries_no_video_when_the_account_moved_on_after_it_or_played_none()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var t = Start();
+        await using var pc = await app.ConnectDesktopAsync();
+        await using (var first = await app.ConnectLiveAsync())
+        {
+            var empty = await first.SubscribeSnapshotAsync(1, GameLogTopic.TopicName, app.AccountId);
+            await Assert.That(empty.GameLog.CurrentVideoPlay).IsNull();
+            await AssertPlayIsRestAsync(empty.GameLog.CurrentVideoPlay, app);
+        }
+
+        await pc.SendLogAsync(
+            GameLog.Location(Here, "Topic World").At(t),
+            GameLog.VideoPlay("https://example.test/video", "Guest").At(t.AddSeconds(1)),
+            GameLog.Location("wrld_topic_next:1~region(eu)", "Next World").At(t.AddSeconds(2)));
+        await using var live = await app.ConnectLiveAsync();
+        var snapshot = await live.SubscribeSnapshotAsync(1, GameLogTopic.TopicName, app.AccountId);
+
+        await Assert.That(snapshot.GameLog.Rows.Select(r => r.Type)).Contains("VideoPlay");
+        await Assert.That(snapshot.GameLog.CurrentVideoPlay).IsNull();
+        await AssertPlayIsRestAsync(snapshot.GameLog.CurrentVideoPlay, app);
+    }
+
+    [Test]
+    public async Task A_video_starting_and_the_account_moving_on_are_deltas_and_other_rows_are_not()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var t = Start();
+        await using var pc = await app.ConnectDesktopAsync();
+        await pc.SendLogAsync(GameLog.Location(Here, "Topic World").At(t));
+        await using var live = await app.ConnectLiveAsync();
+        var snapshot = await live.SubscribeSnapshotAsync(1, GameLogTopic.TopicName, app.AccountId);
+        await Assert.That(snapshot.GameLog.CurrentVideoPlay).IsNull();
+
+        // Rows that say nothing of what plays do not repeat it.
+        await pc.SendLogAsync(GameLog.PlayerJoined("Guest", "usr_topic_guest").At(t.AddSeconds(1)), GameLog.Event("hello").At(t.AddSeconds(2)));
+        var other = await live.DeltaAsync(1);
+        await Assert.That(other.GameLog.CurrentVideoPlay).IsNull();
+
+        await pc.SendLogAsync(GameLog.VideoPlay("https://example.test/one", "Guest").At(t.AddSeconds(3)));
+        var started = await live.DeltaAsync(1, d => d.Rev == 3);
+        await Assert.That(started.GameLog.Upserts.Select(r => r.Type)).IsEquivalentTo(new[] { "VideoPlay" });
+        await Assert.That(started.GameLog.CurrentVideoPlay.Row.VideoUrl).IsEqualTo("https://example.test/one");
+        await AssertPlayIsRestAsync(PlayApplied(snapshot, live.Deltas(1)), app);
+
+        // A row after it that is not a move leaves it.
+        await pc.SendLogAsync(GameLog.PlayerLeft("Guest", "usr_topic_guest").At(t.AddSeconds(4)));
+        var left = await live.DeltaAsync(1, d => d.Rev == 4);
+        await Assert.That(left.GameLog.CurrentVideoPlay).IsNull();
+
+        await pc.SendLogAsync(GameLog.VideoPlay("https://example.test/two", "Guest").At(t.AddSeconds(5)));
+        var second = await live.DeltaAsync(1, d => d.Rev == 5);
+        await Assert.That(second.GameLog.CurrentVideoPlay.Row.VideoUrl).IsEqualTo("https://example.test/two");
+        await AssertPlayIsRestAsync(PlayApplied(snapshot, live.Deltas(1)), app);
+
+        // Moving on ends it: the delta says so with no row.
+        await pc.SendLogAsync(GameLog.Location("wrld_topic_next:1~region(eu)", "Next World").At(t.AddSeconds(6)));
+        var moved = await live.DeltaAsync(1, d => d.Rev == 6);
+        await Assert.That(moved.GameLog.CurrentVideoPlay).IsNotNull();
+        await Assert.That(moved.GameLog.CurrentVideoPlay.Row).IsNull();
+        await Assert.That(PlayApplied(snapshot, live.Deltas(1))).IsNull();
+        await AssertPlayIsRestAsync(PlayApplied(snapshot, live.Deltas(1)), app);
+
+        // A video in the new instance, then hiding it from the view.
+        await pc.SendLogAsync(GameLog.VideoPlay("https://example.test/three", "Guest").At(t.AddSeconds(7)));
+        var third = await live.DeltaAsync(1, d => d.Rev == 7);
+        var key = third.GameLog.CurrentVideoPlay.Row.Key;
+        await Assert.That((await app.Api.DeleteAsync(app.AccountPath($"game-log/{key}"))).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        var hidden = await live.DeltaAsync(1, d => d.Rev == 8);
+        await Assert.That(hidden.GameLog.RemovedKeys).IsEquivalentTo(new[] { key });
+        await Assert.That(hidden.GameLog.CurrentVideoPlay.Row).IsNull();
+        await AssertPlayIsRestAsync(PlayApplied(snapshot, live.Deltas(1)), app);
+        await Assert.That(live.Deltas(1).Select(d => d.Rev)).IsEquivalentTo(Enumerable.Range(2, live.Deltas(1).Count).Select(i => (ulong)i), TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    // The video can be older than the rows, and hiding it changes none of them.
+    [Test]
+    public async Task Hiding_a_video_older_than_the_rows_clears_it_with_no_row_changing()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var t = Start();
+        await using var pc = await app.ConnectDesktopAsync();
+        var lines = new List<LogEntry>
+        {
+            GameLog.Location(Here, "Topic World").At(t),
+            GameLog.VideoPlay("https://example.test/long-video", "Guest").At(t.AddSeconds(1)),
+        };
+        for (var i = 0; i < GameLogTopic.Cap + 20; i++) lines.Add(GameLog.Event($"event {i}").At(t.AddSeconds(2 + i)));
+        await pc.SendLogAsync([.. lines]);
+        await using var live = await app.ConnectLiveAsync();
+        var snapshot = await live.SubscribeSnapshotAsync(1, GameLogTopic.TopicName, app.AccountId);
+        var key = snapshot.GameLog.CurrentVideoPlay.Key;
+
+        await Assert.That((await app.Api.DeleteAsync(app.AccountPath($"game-log/{key}"))).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        var hidden = await live.DeltaAsync(1);
+        await Assert.That(hidden.GameLog.Upserts).IsEmpty();
+        await Assert.That(hidden.GameLog.RemovedKeys).IsEmpty();
+        await Assert.That(hidden.GameLog.CurrentVideoPlay.Row).IsNull();
+        await AssertPlayIsRestAsync(PlayApplied(snapshot, live.Deltas(1)), app);
+    }
 }

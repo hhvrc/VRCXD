@@ -19,7 +19,7 @@ public interface IPipelineIngestor
 }
 
 /// <inheritdoc />
-public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, ILiveEventBus bus, PresenceDebouncer debouncer, FriendWriter friends, ILogger<PipelineIngestor> logger, TimeProvider time, VRCX.Common.Services.Live.DesktopClients desktops, VRCX.Common.Services.Live.InstanceQueues queues, Sessions.CurrentUserCache currentUsers, VRCX.Common.Services.Presence.PresenceLocks presenceLocks, VRCX.Common.Services.Live.DiscordPresenceService? discordPresence = null) : IPipelineIngestor
+public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, ILiveEventBus bus, PresenceDebouncer debouncer, FriendWriter friends, ILogger<PipelineIngestor> logger, TimeProvider time, VRCX.Common.Services.Live.DesktopClients desktops, VRCX.Common.Services.Live.InstanceQueues queues, Sessions.CurrentUserCache currentUsers, VRCX.Common.Services.Presence.PresenceLocks presenceLocks, VRCX.Common.Services.Live.DiscordPresenceService? discordPresence = null, VRCX.Common.Features.Notifications.NotificationWriter? notifications = null) : IPipelineIngestor
 {
     private readonly TimeProvider _time = time;
     private readonly VRCX.Common.Services.Presence.PresenceLocks _presenceLocks = presenceLocks;
@@ -71,12 +71,14 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
             case NotificationEvent n:
                 {
                     var row = await store.UpsertNotificationAsync(db, accountId, n.Notification, now, ct);
+                    notifications?.Received(db, row);
                     published.Add(LiveEvents.Notification(row, n.Notification.SenderUsername));
                     break;
                 }
             case NotificationV2Event n2:
                 {
                     var row = await store.UpsertNotificationAsync(db, accountId, n2.Notification, now, ct);
+                    notifications?.Received(db, row);
                     published.Add(LiveEvents.Notification(row, n2.Notification.SenderUsername));
                     break;
                 }
@@ -123,6 +125,7 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
                         published.Add(LiveEvents.InstanceQueue(accountId, readyQueue, left: true, removedByMove: false));
                     var row = await InstanceNoticeAsync(db, accountId, instance.Type, location, now, ct);
                     db.Notifications.Add(row);
+                    notifications?.Received(db, row);
                     published.Add(LiveEvents.Notification(row, null));
                     break;
                 }

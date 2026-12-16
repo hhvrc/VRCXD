@@ -190,6 +190,69 @@ public sealed class FriendsTopicTests
         await live.AssertNoDeltaAsync(1, Quiet);
     }
 
+    // The friend log's nav dot lit on every friendship event, and the event said `initial` for the
+    // friends the account's first friend sync found. The topic carries the same fact on the delta.
+    // A login runs that first sync before anyone can subscribe, so the account is made one that has
+    // never synced its friends.
+    [Test]
+    public async Task The_friends_the_first_sync_finds_are_marked_initial_and_the_ones_after_it_are_not()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_alice", "Alice");
+        await app.LoginAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            (await db.Accounts.FindAsync(app.AccountId!))!.LastFriendSyncAt = null;
+            await db.SaveChangesAsync();
+        }
+        await using var live = await app.ConnectLiveAsync();
+        await live.SubscribeSnapshotAsync(1, "friends", app.AccountId);
+        var sync = app.Services.GetRequiredService<IAccountSyncService>();
+
+        app.Vrchat.Friend("usr_dave", "Dave");
+        await sync.SyncFriendsAsync(app.AccountId!, CancellationToken.None);
+        var first = await live.DeltaAsync(1);
+        await Assert.That(first.Friends.Upserts.Select(u => u.UserId)).IsEquivalentTo(new[] { "usr_dave" });
+        await Assert.That(first.Friends.InitialUserIds).IsEquivalentTo(new[] { "usr_dave" });
+
+        // A friend a later sync finds began after the account's friend list was first read.
+        app.Vrchat.Friend("usr_erin", "Erin");
+        await sync.SyncFriendsAsync(app.AccountId!, CancellationToken.None);
+        var second = await live.DeltaAsync(1, d => d.Rev == 3);
+        await Assert.That(second.Friends.Upserts.Select(u => u.UserId)).IsEquivalentTo(new[] { "usr_erin" });
+        await Assert.That(second.Friends.InitialUserIds).IsEmpty();
+
+        // As does one the pipeline adds.
+        var carol = app.Vrchat.User("usr_carol", "Carol");
+        await app.Pipeline.FriendAddAsync(carol);
+        var third = await live.DeltaAsync(1, d => d.Rev == 4);
+        await Assert.That(third.Friends.Upserts.Single().UserId).IsEqualTo("usr_carol");
+        await Assert.That(third.Friends.InitialUserIds).IsEmpty();
+    }
+
+    // A change to a friend's row that is not a new friendship is not marked initial.
+    [Test]
+    public async Task A_row_that_changes_without_a_new_friendship_is_not_marked_initial()
+    {
+        var (app, alice, _) = await StartAsync();
+        await using var _ = app;
+        await using var live = await app.ConnectLiveAsync();
+        await live.SubscribeSnapshotAsync(1, "friends", app.AccountId);
+
+        await app.Pipeline.FriendLocationAsync(alice, Elsewhere);
+        var moved = await live.DeltaAsync(1);
+        await Assert.That(moved.Friends.Upserts.Single().UserId).IsEqualTo("usr_alice");
+        await Assert.That(moved.Friends.InitialUserIds).IsEmpty();
+
+        // Unfriending and befriending again is a new friendship, not the first sync's.
+        await app.Pipeline.FriendDeleteAsync(alice);
+        await live.DeltaAsync(1, d => d.Rev == 3);
+        await app.Pipeline.FriendAddAsync(alice);
+        var back = await live.DeltaAsync(1, d => d.Rev == 4);
+        await Assert.That(back.Friends.Upserts.Single().UserId).IsEqualTo("usr_alice");
+        await Assert.That(back.Friends.InitialUserIds).IsEmpty();
+    }
+
     [Test]
     public async Task Unfriending_through_the_api_is_a_removal()
     {

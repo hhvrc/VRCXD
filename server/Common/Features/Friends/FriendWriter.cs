@@ -110,6 +110,10 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
     {
         HashSet<string> users = [with(StringComparer.Ordinal)];
         var friendships = new List<(string AccountId, string UserId)>();
+        // The account's friend list read for the first time: LastFriendSyncAt is set in the same unit
+        // of work as the friendships it found (the sync's `initial`).
+        HashSet<string> firstSyncs = [with(StringComparer.Ordinal)];
+        var added = new List<(string AccountId, string UserId)>();
         foreach (var entry in db.ChangeTracker.Entries())
         {
             switch (entry.Entity)
@@ -117,6 +121,10 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
                 case Friendship f when entry.State is EntityState.Added or EntityState.Deleted
                     || (entry.State == EntityState.Modified && entry.Property(nameof(Friendship.EndedAt)).IsModified):
                     friendships.Add((f.OwnerUserId, f.FriendUserId));
+                    if (entry.State == EntityState.Added) added.Add((f.OwnerUserId, f.FriendUserId));
+                    break;
+                case Account a when entry.State == EntityState.Modified && entry.Property(nameof(Account.LastFriendSyncAt)) is { IsModified: true, OriginalValue: null }:
+                    firstSyncs.Add(a.UserId);
                     break;
                 case User u when entry.State == EntityState.Modified && entry.Properties.Any(p => p.IsModified && ListedColumns.Contains(p.Metadata.Name)):
                     users.Add(u.Id);
@@ -128,8 +136,12 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
         }
         users.UnionWith(db.Presence.ChangedUserIds);
         if (users.Count == 0 && friendships.Count == 0) return null;
+        // Before the changes that send them.
+        var initial = added.Where(f => firstSyncs.Contains(f.AccountId)).ToList();
         return () =>
         {
+            foreach (var group in initial.GroupBy(f => f.AccountId))
+                topic.FriendshipsFoundInitially(group.Key, group.Select(f => f.UserId).Distinct().ToList());
             topic.UsersChanged(users);
             foreach (var group in friendships.GroupBy(f => f.AccountId))
                 topic.FriendshipsChanged(group.Key, group.Select(f => f.UserId).Distinct().ToList());

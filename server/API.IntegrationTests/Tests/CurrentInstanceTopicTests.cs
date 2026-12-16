@@ -39,6 +39,7 @@ public sealed class CurrentInstanceTopicTests
     {
         await Assert.That(state.Instance.Location).IsEqualTo(Text(rest, "location"));
         await Assert.That(state.Instance.JoinedAt?.ToDateTimeOffset()).IsEqualTo(Time(rest, "joinedAt"));
+        await Assert.That(state.Instance.PcGame).IsEqualTo(rest.GetProperty("pcGame").GetBoolean());
         var hasWorld = rest.TryGetProperty("world", out var world) && world.ValueKind == JsonValueKind.Object;
         await Assert.That(state.Instance.World is not null).IsEqualTo(hasWorld);
         if (hasWorld)
@@ -234,6 +235,46 @@ public sealed class CurrentInstanceTopicTests
         await AssertIsRestAsync(Applied(snapshot, live.Deltas(1)), await app.GetJsonAsync(app.AccountPath("player-list")));
     }
 
+    // The sidebar's Same Instance group counts the players of the game log's stay, which GET
+    // game/instance answers and the account's own VRChat location is no part of: the instance says
+    // which of the two it shows.
+    [Test]
+    public async Task The_instance_says_whether_it_is_the_game_logs_stay_or_the_location_vrchat_reports()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var pc = await app.ConnectDesktopAsync("pc-ci-source");
+        await pc.GameRunningAsync(true);
+        var at = app.Time.GetUtcNow();
+        await pc.SendLogAsync(GameLog.Location(Here, "Club").At(at), GameLog.PlayerJoined("Guest", "usr_ci_guest").At(at.AddSeconds(1)));
+        await using var live = await app.ConnectLiveAsync();
+        var snapshot = await live.SubscribeSnapshotAsync(1, Topic, app.AccountId);
+
+        // The game log's stay: the players are the log's, and GET game/instance names the same ones besides the account.
+        await Assert.That(snapshot.CurrentInstance.Instance.PcGame).IsTrue();
+        var game = await app.GetJsonAsync(app.AccountPath("game/instance"));
+        await Assert.That(Text(game, "location")).IsEqualTo(snapshot.CurrentInstance.Instance.Location);
+        await Assert.That(Texts(game, "playerIds")).IsEquivalentTo(snapshot.CurrentInstance.Players.Select(p => p.UserId).Where(id => id != app.AccountId));
+        await AssertIsRestAsync(snapshot.CurrentInstance, await app.GetJsonAsync(app.AccountPath("player-list")));
+
+        // The PC goes away and VRChat says the account moved on: not the game log's any more.
+        app.Time.Advance(TimeSpan.FromHours(2));
+        await app.Pipeline.UserLocationAsync(There);
+        await pc.DisposeAsync();
+        var vrchat = await live.DeltaAsync(1, d => d.CurrentInstance.Instance?.Location == There);
+        await Assert.That(vrchat.CurrentInstance.Instance.PcGame).IsFalse();
+        await Assert.That(vrchat.CurrentInstance.Instance.Location).IsEqualTo(There);
+        await AssertIsRestAsync(Applied(snapshot, live.Deltas(1)), await app.GetJsonAsync(app.AccountPath("player-list")));
+        await Assert.That(Text(await app.GetJsonAsync(app.AccountPath("game/instance")), "location")).IsEqualTo("");
+
+        // The PC comes back saying the game runs: the stay again.
+        await using var back = await app.ConnectDesktopAsync("pc-ci-source");
+        await back.GameRunningAsync(true);
+        var stay = await live.DeltaAsync(1, d => d.CurrentInstance.Instance?.Location == Here);
+        await Assert.That(stay.CurrentInstance.Instance.PcGame).IsTrue();
+        await AssertIsRestAsync(Applied(snapshot, live.Deltas(1)), await app.GetJsonAsync(app.AccountPath("player-list")));
+    }
+
     [Test]
     public async Task Without_a_pc_game_the_accounts_own_location_from_vrchat_is_the_instance()
     {
@@ -247,6 +288,10 @@ public sealed class CurrentInstanceTopicTests
         var entered = await live.DeltaAsync(1);
         await Assert.That(entered.Rev).IsEqualTo(2ul);
         await Assert.That(entered.CurrentInstance.Instance.Location).IsEqualTo(Here);
+        await Assert.That(entered.CurrentInstance.Instance.PcGame).IsFalse();
+        // VRChat's location starts a stay of the game log's too (the original's Quest support), which
+        // is no PC game: GET game/instance has no location, and says the same.
+        await Assert.That(Text(await app.GetJsonAsync(app.AccountPath("game/instance")), "location")).IsEqualTo("");
         await Assert.That(entered.CurrentInstance.Upserts.Select(p => p.UserId)).IsEquivalentTo(new[] { app.AccountId! });
 
         await app.Pipeline.UserLocationAsync(There);

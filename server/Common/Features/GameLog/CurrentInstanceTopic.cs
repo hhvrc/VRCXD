@@ -200,7 +200,7 @@ public sealed class CurrentInstanceTopic(IDbContextFactory<VrcxContext> dbFactor
     /// <summary>The wire shape of GET player-list: the instance, and the players in the order it lists them.</summary>
     public static CurrentInstanceSnapshot Snapshot(PlayerListResponse list)
     {
-        var instance = new CurrentInstance { Location = list.Location ?? "" };
+        var instance = new CurrentInstance { Location = list.Location ?? "", PcGame = list.PcGame };
         if (list.JoinedAt is { } joined) instance.JoinedAt = Timestamp.FromDateTimeOffset(joined);
         if (list.World is { } w)
         {

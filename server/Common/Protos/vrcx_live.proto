@@ -382,6 +382,11 @@ message NotificationsSnapshot {
 // the server's cap (500), newest first. Older rows are only on REST.
 message GameLogSnapshot {
     repeated GameLogRow rows = 1;
+    // The video Now Playing shows: the newest Location or VideoPlay row of the account's game log
+    // (the rows GET game-log?types=Location,VideoPlay&limit=1 returns), when that is a VideoPlay;
+    // unset when it is a Location (the account moved on) or there is neither. It can be older than
+    // the rows above, which end at the server's cap.
+    GameLogRow current_video_play = 2;
 }
 
 // Whole rows: an upsert replaces the row with its key (or adds it: a line the agent sent, a stay
@@ -389,6 +394,13 @@ message GameLogSnapshot {
 message GameLogDelta {
     repeated GameLogRow upserts = 1;
     repeated string removed_keys = 2;
+    // Set when current_video_play of the snapshot changed: its new value.
+    GameLogCurrentVideoPlay current_video_play = 3;
+}
+
+// The new value of the snapshot's current_video_play; the row is unset when there is none now.
+message GameLogCurrentVideoPlay {
+    GameLogRow row = 1;
 }
 
 // One row of GET game-log. Which fields are set depends on type; strings are empty and the optional
@@ -485,6 +497,11 @@ message FeedRow {
 message NotificationsDelta {
     repeated NotificationEntry upserts = 1;
     repeated string removed_ids = 2;
+    // The ids among upserts that arrived as new notifications: what VRChat's pipeline delivered
+    // (a notification, or an instance notice the server makes of its events), the ones the
+    // `notification` server event announced and the nav dot lights for. The rows a sync, the
+    // Notifications page's actions or a group change notice wrote are upserts without it.
+    repeated string received_ids = 3;
 }
 
 // One notification as stored. Strings are empty and timestamps unset when unknown.
@@ -523,6 +540,9 @@ message FriendsSnapshot {
 message FriendsDelta {
     repeated FriendEntry upserts = 1;
     repeated string removed_user_ids = 2;
+    // The user ids among upserts whose friendship was found by the account's first friend sync,
+    // not a friendship that began just now (the `initial` of the friendship server event).
+    repeated string initial_user_ids = 3;
 }
 
 // One friend: their profile as stored, their presence from Redis, the account's memo on them.
@@ -589,6 +609,13 @@ message CurrentInstance {
     google.protobuf.Timestamp joined_at = 2;
     // The world's record as stored; unset when the server has none or the account is in no instance.
     CurrentInstanceWorld world = 3;
+    // A connected PC of the account reports its game running, and the location is the stay its game
+    // log has open: the game's own instance, with the players its log names (the account itself
+    // among them). False when the location is the account's own from VRChat, or a stay that no PC
+    // game keeps open (VRChat's location also starts a stay when no PC game runs), where the
+    // player list is the account alone. GET game/instance answers the same: a location only when
+    // true.
+    bool pc_game = 4;
 }
 
 message CurrentInstanceWorld {

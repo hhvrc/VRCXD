@@ -53,6 +53,35 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
     /// <summary>The delta for these changes; the upserts in the topic's order.</summary>
     protected abstract TopicDelta ToDelta(IReadOnlyCollection<TRow> upserts, IReadOnlyCollection<string> removedKeys);
 
+    /// <summary>The snapshot when the topic also holds <see cref="HasExtra"/> state: <paramref name="extra"/> is a copy of it (null for none).</summary>
+    protected virtual TopicSnapshot ToSnapshot(IReadOnlyCollection<TRow> rows, IMessage? extra) => ToSnapshot(rows);
+
+    /// <summary>
+    /// The delta when the topic marks rows (<see cref="Flag"/>) or holds <see cref="HasExtra"/> state:
+    /// <paramref name="flagged"/> are the keys among the upserts that were flagged, and
+    /// <paramref name="extra"/> is set when the extra state changed, with its new value.
+    /// </summary>
+    protected virtual TopicDelta ToDelta(IReadOnlyCollection<TRow> upserts, IReadOnlyCollection<string> removedKeys, IReadOnlySet<string> flagged, ExtraChange? extra) =>
+        ToDelta(upserts, removedKeys);
+
+    /// <summary>The new value of a topic's extra state; Value is null when it has none now.</summary>
+    protected readonly record struct ExtraChange(IMessage? Value);
+
+    /// <summary>
+    /// Whether the topic holds one more value per account that the rows do not give (what the rows'
+    /// window leaves out). It is read with the first rows (<see cref="ReadExtraAsync"/>), carried by
+    /// the snapshot, and read again when a change may have moved it; a delta says so when it did.
+    /// </summary>
+    protected virtual bool HasExtra => false;
+
+    /// <summary>The account's extra state; null for none.</summary>
+    protected virtual Task<IMessage?> ReadExtraAsync(string accountId, CancellationToken ct) => Task.FromResult<IMessage?>(null);
+
+    /// <summary>Whether a change to rows with these keys may have moved the extra state, so it is read again.</summary>
+    protected virtual bool ExtraMayChange(IReadOnlyCollection<string> keys) => true;
+
+    private static IMessage? Copy(IMessage? message) => message?.Descriptor.Parser.ParseFrom(message.ToByteArray());
+
     /// <summary>
     /// The rows the feed stops keeping, without a removal: for a topic whose state is the newest rows
     /// up to a cap, what newer rows pushed past it. The clients keep them until they subscribe again;
@@ -78,12 +107,13 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
                 if (feed.Rows is null)
                 {
                     feed.Rows = (await ReadAsync(accountId, null, ct)).ToDictionary(KeyOf, StringComparer.Ordinal);
+                    if (HasExtra) feed.Extra = await ReadExtraAsync(accountId, ct);
                     foreach (var key in Forget(feed.Rows).ToList()) feed.Rows.Remove(key);
                     lock (_gate) feed.Keys = feed.Rows.Keys.ToHashSet(StringComparer.Ordinal);
                 }
                 // Under the gate, and the sink joins only now: no delta can reach it before its
                 // snapshot, and every delta after it is the change from these rows.
-                sink.Snapshot(ToSnapshot(feed.Rows.Values.Select(r => r.Clone()).ToList()));
+                sink.Snapshot(ToSnapshot(feed.Rows.Values.Select(r => r.Clone()).ToList(), Copy(feed.Extra)));
                 lock (_gate) feed.Sinks.Add(sink);
             }
             finally { feed.Gate.Release(); }
@@ -109,6 +139,21 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
         Feed? feed;
         lock (_gate) feed = _feeds.GetValueOrDefault(accountId);
         if (feed is not null) Mark(feed, keys);
+    }
+
+    /// <summary>
+    /// Marks these rows of the account, which the account's next delta sends as upserts: that delta
+    /// says they were flagged (<see cref="ToDelta(IReadOnlyCollection{TRow}, IReadOnlyCollection{string}, IReadOnlySet{string}, ExtraChange?)"/>),
+    /// for a fact about how a row came that the row itself does not show. Called before the
+    /// <see cref="Changed"/> that sends them. Nothing is kept for an account nobody is subscribed to.
+    /// </summary>
+    protected void Flag(string accountId, IReadOnlyCollection<string> keys)
+    {
+        if (keys.Count == 0) return;
+        Feed? feed;
+        lock (_gate) feed = _feeds.GetValueOrDefault(accountId);
+        if (feed is null) return;
+        lock (feed.Marks) feed.Flagged.UnionWith(keys);
     }
 
     /// <summary>
@@ -213,14 +258,21 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
                 feed.Scheduled = false;
             }
             // Not read yet: the subscriber reading it sees these changes already.
-            if (feed.Rows is null) return;
+            if (feed.Rows is null)
+            {
+                lock (feed.Marks) feed.Flagged.Clear();
+                return;
+            }
             if (!all && matchers.Count > 0)
                 foreach (var (key, row) in feed.Rows)
                     if (matchers.Any(m => m(row))) dirty.Add(key);
-            // A change elsewhere that none of this account's rows show.
-            if (!all && dirty.Count == 0) return;
+            // A change elsewhere that none of this account's rows show; the extra state may show it.
+            var extraAsked = HasExtra && (all || matchers.Count > 0 || ExtraMayChange(dirty));
+            if (!all && dirty.Count == 0 && !extraAsked) return;
 
-            var fresh = (await ReadAsync(feed.AccountId, all ? null : dirty, CancellationToken.None)).ToDictionary(KeyOf, StringComparer.Ordinal);
+            var fresh = (all || dirty.Count > 0
+                ? await ReadAsync(feed.AccountId, all ? null : dirty, CancellationToken.None)
+                : []).ToDictionary(KeyOf, StringComparer.Ordinal);
             List<TRow> upserts = [];
             foreach (var (key, row) in fresh)
             {
@@ -231,7 +283,25 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
             List<string> removed = [];
             foreach (var key in all ? feed.Rows.Keys.ToList() : dirty.ToList())
                 if (!fresh.ContainsKey(key) && feed.Rows.Remove(key)) removed.Add(key);
-            if (upserts.Count == 0 && removed.Count == 0) return;
+            ExtraChange? extra = null;
+            if (extraAsked)
+            {
+                var freshExtra = await ReadExtraAsync(feed.AccountId, CancellationToken.None);
+                if (!Equals(feed.Extra, freshExtra))
+                {
+                    feed.Extra = freshExtra;
+                    extra = new ExtraChange(Copy(freshExtra));
+                }
+            }
+            HashSet<string> flagged;
+            lock (feed.Marks)
+            {
+                flagged = upserts.Select(KeyOf).Where(feed.Flagged.Contains).ToHashSet(StringComparer.Ordinal);
+                // What was flagged for the rows read is spent, sent or not.
+                if (all) feed.Flagged.Clear();
+                else feed.Flagged.ExceptWith(dirty);
+            }
+            if (upserts.Count == 0 && removed.Count == 0 && extra is null) return;
             var forgotten = Forget(feed.Rows).ToList();
             foreach (var key in forgotten) feed.Rows.Remove(key);
 
@@ -243,7 +313,7 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
                 foreach (var key in forgotten) feed.Keys?.Remove(key);
                 sinks = [.. feed.Sinks];
             }
-            var delta = ToDelta(upserts, removed);
+            var delta = ToDelta(upserts, removed, flagged, extra);
             foreach (var sink in sinks) sink.Delta(delta.Clone());
         }
         catch (Exception ex)
@@ -286,6 +356,10 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
         public SemaphoreSlim Gate { get; } = new(1, 1);
         /// <summary>Under Gate. Null until first read.</summary>
         public Dictionary<string, TRow>? Rows { get; set; }
+        /// <summary>Under Gate: the extra state as last sent (null for none, and until first read).</summary>
+        public IMessage? Extra { get; set; }
+        /// <summary>Under Marks: rows flagged and not yet sent.</summary>
+        public HashSet<string> Flagged { get; } = [with(StringComparer.Ordinal)];
         /// <summary>Under the topic's lock: the keys of Rows, for matching a change to the accounts that show it. Null until first read.</summary>
         public HashSet<string>? Keys { get; set; }
         /// <summary>Under the topic's lock.</summary>
