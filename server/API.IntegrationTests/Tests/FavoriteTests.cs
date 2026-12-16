@@ -161,8 +161,8 @@ public sealed class FavoriteTests
         var worlds = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/local?type=world");
         var friends = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/local?type=friend");
         var avatars = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/local?type=avatar");
-        await Assert.That(worlds.EnumerateArray().Select(f => f.GetProperty("targetId").GetString())).IsEquivalentTo(["wrld_local_one"], TUnit.Assertions.Enums.CollectionOrdering.Any);
-        await Assert.That(friends.EnumerateArray().Select(f => f.GetProperty("targetId").GetString())).IsEquivalentTo(["usr_local_one"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        await Assert.That(worlds.EnumerateArray().Select(f => f.GetProperty("targetId").GetString()!)).IsEquivalentTo(["wrld_local_one"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        await Assert.That(friends.EnumerateArray().Select(f => f.GetProperty("targetId").GetString()!)).IsEquivalentTo(["usr_local_one"], TUnit.Assertions.Enums.CollectionOrdering.Any);
         await Assert.That(avatars.GetArrayLength()).IsEqualTo(0);
         await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(calls);
     }

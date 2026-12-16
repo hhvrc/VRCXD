@@ -22906,7 +22906,8 @@
             ],
             "format": "int32"
           }
-        }
+        },
+        "description": "One image of a cosmetic: base (still), introAnimation (played once) or mainAnimation."
       },
       "CosmeticResponse": {
         "required": [
@@ -22963,7 +22964,8 @@
               "type": "string"
             }
           }
-        }
+        },
+        "description": "A cosmetic template from VRChat\u0027s index, as the original\u0027s IconFrame and ProfileEffect use it."
       },
       "CreateGroupBody": {
         "required": [
