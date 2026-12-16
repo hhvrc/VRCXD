@@ -16,7 +16,7 @@ namespace VRCX.Common.Features.Feed;
 /// account's feed, and it did not ask for them to go.
 /// </para>
 /// </summary>
-public sealed class AvatarFeedCleanup(IDbContextFactory<VrcxContext> dbFactory, TimeProvider time, ILogger<AvatarFeedCleanup> logger)
+public sealed class AvatarFeedCleanup(IDbContextFactory<VrcxContext> dbFactory, TimeProvider time, FeedWriter feed, ILogger<AvatarFeedCleanup> logger)
 {
     /// <summary>The original's auto-cleanup choices, in days; anything else is Off.</summary>
     public static readonly string[] AutoCleanupDays = ["30", "90", "180", "365"];
@@ -46,7 +46,10 @@ public sealed class AvatarFeedCleanup(IDbContextFactory<VrcxContext> dbFactory, 
         var sharedIds = db.Friendships.Where(f => f.OwnerUserId != accountId).Select(f => f.FriendUserId);
         var rows = db.UserAvatarChanges.Where(c => friendIds.Contains(c.UserId) && !sharedIds.Contains(c.UserId));
         if (cutoff is { } before) rows = rows.Where(c => c.ChangedAt < before);
-        return await rows.ExecuteDeleteAsync(ct);
+        var deleted = await rows.ExecuteDeleteAsync(ct);
+        // A bulk delete, which no change tracker sees: say the rows are gone.
+        if (deleted > 0) feed.AvatarRowsPurged(accountId);
+        return deleted;
     }
 
     /// <summary>

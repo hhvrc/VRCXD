@@ -165,6 +165,86 @@ public sealed class QueryCountTests
         await Assert.That(trips).IsLessThanOrEqualTo(MaxGameLogSnapshotTrips).Because(app.Sql.Describe());
     }
 
+    [Test]
+    public async Task A_feed_topic_snapshot_of_300_friends_and_over_500_rows_takes_a_bounded_number_of_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var feedKeys = await SeedFeedAsync(app, 300);
+        await using var live = await app.ConnectLiveAsync();
+
+        TopicSnapshot? snapshot = null;
+        var trips = await app.Sql.CountAsync(async () => snapshot = await live.SubscribeSnapshotAsync(1, VRCX.Common.Features.Feed.FeedTopic.TopicName, app.AccountId));
+
+        await Assert.That(snapshot!.Feed.Rows.Count).IsEqualTo(VRCX.Common.Features.Feed.FeedTopic.Cap);
+        await Assert.That(feedKeys.Count).IsGreaterThan(VRCX.Common.Features.Feed.FeedTopic.Cap);
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxFeedSnapshotTrips).Because(app.Sql.Describe());
+    }
+
+    [Test]
+    public async Task Reading_over_300_feed_rows_by_key_takes_the_queries_of_one_read_not_one_per_row()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var feedKeys = await SeedFeedAsync(app, 300);
+        var feed = app.Services.GetRequiredService<VRCX.Common.Features.Feed.FeedService>();
+
+        IReadOnlyList<VRCX.Common.Features.Feed.FeedEntry>? rows = null;
+        var trips = await app.Sql.CountAsync(async () => rows = await feed.QueryAsync(app.AccountId!, new VRCX.Common.Features.Feed.FeedQuery { Keys = feedKeys.Where((_, i) => i % 3 == 0).ToList() }, CancellationToken.None));
+
+        await Assert.That(rows!.Count).IsEqualTo((feedKeys.Count + 2) / 3);
+        await Assert.That(rows.Select(r => r.Type).Distinct().Count()).IsEqualTo(4);
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxFeedSnapshotTrips).Because(app.Sql.Describe());
+    }
+
+    /// <summary>
+    /// What GET feed reads: the favorite groups setting, one query for each kind of row (presence,
+    /// status, bio, avatar) with the friends inside it, the world and group names of the presence
+    /// rows (two more when rows have a previous place), and which of the rows' users are favorites,
+    /// each once however many rows there are; the account check of the subscription on top. Measured at 7.
+    /// </summary>
+    private const int MaxFeedSnapshotTrips = 9;
+
+    /// <summary>300 friends with a presence, a status and a bio row each (and an avatar row for a third): over 900 rows. The keys of them all.</summary>
+    private static async Task<List<string>> SeedFeedAsync(VrcxScenario app, int friends)
+    {
+        var at = DateTimeOffset.UtcNow.AddHours(-3);
+        await using var db = app.CreateDbContext();
+        db.Worlds.Add(new World { Id = "wrld_q_feed", Name = "Feed World", FirstSeenAt = at });
+        db.Instances.Add(new Instance { Location = "wrld_q_feed:1~region(eu)", WorldId = "wrld_q_feed", InstanceId = "1~region(eu)", InstanceName = "1", Type = InstanceAccessType.Public, FirstSeenAt = at });
+        for (var i = 0; i < friends; i++)
+        {
+            var id = $"usr_q_feed{i:D3}";
+            db.Users.Add(new User { Id = id, DisplayName = $"Feeder {i}" });
+            db.Friendships.Add(new Friendship { OwnerUserId = app.AccountId!, FriendUserId = id, FriendNumber = 3000 + i, StartedAt = at, LastConfirmedAt = at });
+            if (i % 10 == 0) db.Favorites.Add(new Favorite { Id = $"fvrt_q_feed{i:D3}", OwnerUserId = app.AccountId!, Type = FavoriteType.Friend, TargetId = id, GroupName = "group_0", FirstSeenAt = at, FetchedAt = at });
+        }
+        await db.SaveChangesAsync();
+        var keys = new List<string>();
+        var presence = new List<PresenceEvent>();
+        var status = new List<UserStatusChange>();
+        var bio = new List<UserBioChange>();
+        var avatar = new List<UserAvatarChange>();
+        for (var i = 0; i < friends; i++)
+        {
+            var id = $"usr_q_feed{i:D3}";
+            presence.Add(new PresenceEvent { UserId = id, At = at.AddSeconds(i), Kind = PresenceKind.Online, PreviousState = UserState.Offline, Location = "wrld_q_feed:1~region(eu)", InstanceLocation = "wrld_q_feed:1~region(eu)" });
+            status.Add(new UserStatusChange { UserId = id, ChangedAt = at.AddSeconds(i + 1000), Status = "busy", PreviousStatus = "active" });
+            bio.Add(new UserBioChange { UserId = id, ChangedAt = at.AddSeconds(i + 2000), Bio = "new", PreviousBio = "old" });
+            if (i % 3 == 0) avatar.Add(new UserAvatarChange { UserId = id, ChangedAt = at.AddSeconds(i + 3000), ImageUrl = "https://img.test/a.png" });
+        }
+        db.PresenceEvents.AddRange(presence);
+        db.UserStatusChanges.AddRange(status);
+        db.UserBioChanges.AddRange(bio);
+        db.UserAvatarChanges.AddRange(avatar);
+        await db.SaveChangesAsync();
+        keys.AddRange(presence.Select(p => $"Online:{p.Id}"));
+        keys.AddRange(status.Select(c => $"Status:{c.Id}"));
+        keys.AddRange(bio.Select(c => $"Bio:{c.Id}"));
+        keys.AddRange(avatar.Select(c => $"Avatar:{c.Id}"));
+        return keys;
+    }
+
     /// <summary>
     /// The account check, then what GET game-log reads: one query per kind of row (stays, joins,
     /// leaves, videos, portals, events, resource loads), the friends, the favorite groups setting and

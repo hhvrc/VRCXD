@@ -51,6 +51,7 @@ public static class VrcxServiceHelper
         services.AddSingleton(sp => new NotificationWriter.CommitHook(new Lazy<NotificationWriter>(sp.GetRequiredService<NotificationWriter>), sp.GetRequiredService<AfterCommit>()));
         services.AddSingleton(sp => new CurrentInstanceWriter.CommitHook(new Lazy<CurrentInstanceWriter>(sp.GetRequiredService<CurrentInstanceWriter>), sp.GetRequiredService<AfterCommit>()));
         services.AddSingleton(sp => new GameLogWriter.CommitHook(new Lazy<GameLogWriter>(sp.GetRequiredService<GameLogWriter>), sp.GetRequiredService<AfterCommit>()));
+        services.AddSingleton(sp => new FeedWriter.CommitHook(new Lazy<FeedWriter>(sp.GetRequiredService<FeedWriter>), sp.GetRequiredService<AfterCommit>()));
         services.AddSingleton(sp => new Lazy<IPresenceCache>(sp.GetRequiredService<IPresenceCache>));
         // The host's own data source, built by the container so the container closes it with the host.
         services.AddSingleton(_ => VrcxContext.BuildDataSource(options.Conn));
@@ -60,7 +61,7 @@ public static class VrcxServiceHelper
             // The friend and current instance writers' hooks after the presence flush: they announce changes that rows read from Redis show.
             builder.AddInterceptors(sp.GetRequiredService<VRCX.Common.Profiling.DbTimingInterceptor>(), sp.GetRequiredService<PresenceFlushInterceptor>(), sp.GetRequiredService<LiveChangeInterceptor>(), sp.GetRequiredService<FriendWriter.CommitHook>(),
                 sp.GetRequiredService<NotificationWriter.CommitHook>(), sp.GetRequiredService<CurrentInstanceWriter.CommitHook>(),
-                sp.GetRequiredService<GameLogWriter.CommitHook>(),
+                sp.GetRequiredService<GameLogWriter.CommitHook>(), sp.GetRequiredService<FeedWriter.CommitHook>(),
                 // What those do "once committed" waits here while an explicit transaction is open.
                 sp.GetRequiredService<AfterCommit>());
         });
@@ -292,6 +293,9 @@ public static class VrcxServiceHelper
         services.AddSingleton<GameLogTopic>();
         services.AddSingleton<ILiveTopic>(sp => sp.GetRequiredService<GameLogTopic>());
         services.AddSingleton<GameLogWriter>();
+        services.AddSingleton<FeedTopic>();
+        services.AddSingleton<ILiveTopic>(sp => sp.GetRequiredService<FeedTopic>());
+        services.AddSingleton<FeedWriter>();
         services.AddSingleton<GameClientRegistry>();
         services.AddSingleton<VRCX.Common.Services.Sync.OwnAvatarsFetchLog>();
         services.AddSingleton<DesktopClients>();

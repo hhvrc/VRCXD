@@ -15,7 +15,7 @@ namespace VRCX.Common.Features.Favorites;
 /// the account's own session; the local groups are only this server's. A method that goes to VRChat
 /// returns null when it worked, else the problem to answer with.
 /// </summary>
-public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner, IAccountSyncService sync, VrchatStore store, FavoriteQueries queries, TimeProvider time)
+public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner, IAccountSyncService sync, VrchatStore store, FavoriteQueries queries, TimeProvider time, VRCX.Common.Features.Feed.FeedWriter feed)
 {
     /// <summary>What the favorite dialog offers for one thing: every group slot with its count, and the local groups.</summary>
     public async Task<Result<FavoritePickerResponse>> PickerAsync(string accountId, FavoriteType type, string? targetId, CancellationToken ct)
@@ -159,8 +159,12 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
         }, ct);
 
     /// <summary>Takes something out of a local group.</summary>
-    public Task RemoveLocalAsync(string accountId, FavoriteType type, string targetId, string group, CancellationToken ct) =>
-        db.LocalFavorites.Where(f => f.OwnerUserId == accountId && f.Type == type && f.TargetId == targetId && f.GroupName == group).ExecuteDeleteAsync(ct);
+    public async Task RemoveLocalAsync(string accountId, FavoriteType type, string targetId, string group, CancellationToken ct)
+    {
+        await db.LocalFavorites.Where(f => f.OwnerUserId == accountId && f.Type == type && f.TargetId == targetId && f.GroupName == group).ExecuteDeleteAsync(ct);
+        // A bulk delete, which no change tracker sees: the feed's rows show who is a favorite friend.
+        if (type == FavoriteType.Friend) feed.FavoritesChanged(accountId);
+    }
 
     /// <summary>Makes an empty local group. Nothing happens when the name is blank or the group exists.</summary>
     public async Task CreateLocalGroupAsync(string accountId, FavoriteType type, string name, CancellationToken ct)
@@ -197,6 +201,7 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
         await db.LocalFavoriteGroups.Where(g => g.OwnerUserId == accountId && g.Type == type && g.Name == name).ExecuteDeleteAsync(ct);
         if (type == FavoriteType.Friend)
         {
+            feed.FavoritesChanged(accountId);
             await RenameFavoriteFriendGroupAsync(accountId, name, null, ct);
             await db.SaveChangesAsync(ct);
         }

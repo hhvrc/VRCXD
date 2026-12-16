@@ -330,6 +330,7 @@ message TopicSnapshot {
         LegacyImportUpdate legacy_import = 12;
         CurrentInstanceSnapshot current_instance = 13;
         GameLogSnapshot game_log = 14;
+        FeedSnapshot feed = 15;
     }
 }
 
@@ -343,6 +344,7 @@ message TopicDelta {
         LegacyImportUpdate legacy_import = 12;
         CurrentInstanceDelta current_instance = 13;
         GameLogDelta game_log = 14;
+        FeedDelta feed = 15;
     }
 }
 
@@ -419,6 +421,63 @@ message GameLogRow {
     string instance_id = 20;
     bool is_friend = 21;
     bool is_favorite = 22;
+}
+
+// The account's feed as GET feed lists it with no filter: the newest rows of the server's cap (500),
+// newest first. Older rows and the types, search, date range and excluded users views are read over
+// REST; the page applies them to these rows itself (every field they look at is on the row).
+message FeedSnapshot {
+    repeated FeedRow rows = 1;
+}
+
+// Whole rows: an upsert replaces the row with its key (or adds it: a new event or change, or a name
+// or favorite the row shows that changed), a removal drops it (avatar rows purged, or a row that left
+// the window when the account's rows were read again). Upserts newest first.
+message FeedDelta {
+    repeated FeedRow upserts = 1;
+    repeated string removed_keys = 2;
+}
+
+// One row of GET feed. Which fields are set depends on type; strings are empty and the optional
+// numbers unset when the row has none.
+message FeedRow {
+    // Type and row id, "GPS:812". Ids are per source table, so the key is the identity.
+    string key = 1;
+    // GPS, Online, Offline, Status, Avatar or Bio.
+    string type = 2;
+    int64 row_id = 3;
+    google.protobuf.Timestamp created_at = 4;
+    string user_id = 5;
+    string display_name = 6;
+    // GPS, Online, Offline (an Offline row's location is where the user was).
+    string location = 7;
+    string world_name = 8;
+    string group_name = 9;
+    string previous_location = 10;
+    string previous_world_name = 11;
+    // Milliseconds at the previous location (GPS) or at location (Offline).
+    optional int64 time_ms = 12;
+    // Status.
+    string status = 13;
+    string status_description = 14;
+    string previous_status = 15;
+    string previous_status_description = 16;
+    // Bio.
+    string bio = 17;
+    string previous_bio = 18;
+    repeated string bio_links = 19;
+    repeated string previous_bio_links = 20;
+    // Avatar.
+    string owner_id = 21;
+    string previous_owner_id = 22;
+    string avatar_name = 23;
+    string previous_avatar_name = 24;
+    string current_avatar_image_url = 25;
+    string current_avatar_thumbnail_image_url = 26;
+    string previous_current_avatar_image_url = 27;
+    string previous_current_avatar_thumbnail_image_url = 28;
+    // The user is one of the account's favorite friends now (what the vip filter keeps).
+    bool is_favorite = 29;
 }
 
 // Whole rows: an upsert replaces the notification's row (or adds it), a removal drops it (taken off

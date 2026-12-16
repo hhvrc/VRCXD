@@ -23703,6 +23703,10 @@
             "type": "string",
             "description": "GPS, Online, Offline, Status, Avatar, Bio."
           },
+          "key": {
+            "type": "string",
+            "description": "\u0022GPS:812\u0022: ids are per source table, so a row is named by its type and id. What a live copy of the feed keys its rows by."
+          },
           "rowId": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
@@ -23862,6 +23866,10 @@
               "null",
               "string"
             ]
+          },
+          "isFavorite": {
+            "type": "boolean",
+            "description": "The user is one of the account\u0027s favorite friends now (the Favorite Friends Groups setting\napplied, as the vip filter does), so a page can apply that filter to rows it holds. Set once\nthe rows are chosen, not by the source queries."
           }
         },
         "description": "One row of the feed: the original\u0027s feed_* tables unioned, newest first."

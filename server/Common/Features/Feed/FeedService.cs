@@ -11,6 +11,8 @@ public sealed class FeedEntry
 {
     /// <summary>GPS, Online, Offline, Status, Avatar, Bio.</summary>
     public required string Type { get; init; }
+    /// <summary>"GPS:812": ids are per source table, so a row is named by its type and id. What a live copy of the feed keys its rows by.</summary>
+    public string Key => $"{Type}:{RowId}";
     public required long RowId { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public required string UserId { get; init; }
@@ -46,6 +48,13 @@ public sealed class FeedEntry
     public string? CurrentAvatarThumbnailImageUrl { get; init; }
     public string? PreviousCurrentAvatarImageUrl { get; init; }
     public string? PreviousCurrentAvatarThumbnailImageUrl { get; init; }
+
+    /// <summary>
+    /// The user is one of the account's favorite friends now (the Favorite Friends Groups setting
+    /// applied, as the vip filter does), so a page can apply that filter to rows it holds. Set once
+    /// the rows are chosen, not by the source queries.
+    /// </summary>
+    public bool IsFavorite { get; set; }
 }
 
 public sealed class FeedQuery
@@ -67,6 +76,12 @@ public sealed class FeedQuery
     public IReadOnlyCollection<string> ExcludeUserIds { get; init; } = [];
     /// <summary>Only the rows that come after this one in the feed's order: where a page continues, however deep it is.</summary>
     public FeedCursor? After { get; init; }
+    /// <summary>
+    /// Only the rows with these keys (<see cref="FeedEntry.Key"/>), those that are still in the feed:
+    /// what a live copy of it reads again for the rows that changed. The other filters still apply, and
+    /// <see cref="Limit"/> does not (the keys are the bound). Keys that name no row of the feed return nothing.
+    /// </summary>
+    public IReadOnlyCollection<string>? Keys { get; init; }
 }
 
 /// <summary>
@@ -134,20 +149,44 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
             .Where(id => id.StartsWith("usr_", StringComparison.Ordinal))
             .Distinct(StringComparer.Ordinal).Take(MaxExcludedUsers).ToArray();
 
+    /// <summary>The type and row id a key names ("GPS:812"); null when it is not one.</summary>
+    public static (string Type, long RowId)? ParseKey(string key)
+    {
+        var colon = key.IndexOf(':');
+        if (colon <= 0) return null;
+        var type = AllTypes.FirstOrDefault(t => string.Equals(t, key[..colon], StringComparison.Ordinal));
+        return type is not null && long.TryParse(key[(colon + 1)..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ? (type, id) : null;
+    }
+
     public async Task<IReadOnlyList<FeedEntry>> QueryAsync(string accountId, FeedQuery query, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var types = query.Types.Count == 0 ? AllTypes : query.Types.ToArray();
         // The client's Search Limit Returns setting goes up to 100000 (the original's SEARCH_LIMIT_MAX).
         var limit = Math.Clamp(query.Limit, 1, 100_000);
+
+        // A read by key asks each source only for the ids its keys name, and only for the types they name.
+        HashSet<string>? wanted = null;
+        long[] presenceIds = [], statusIds = [], bioIds = [], avatarIds = [];
+        if (query.Keys is { } keys)
+        {
+            var parsed = keys.Select(ParseKey).OfType<(string Type, long RowId)>().ToList();
+            wanted = parsed.Select(k => $"{k.Type}:{k.RowId}").ToHashSet(StringComparer.Ordinal);
+            types = types.Where(t => parsed.Any(k => k.Type == t)).ToArray();
+            if (types.Length == 0) return [];
+            long[] IdsOf(params string[] of) => parsed.Where(k => of.Contains(k.Type)).Select(k => k.RowId).Distinct().ToArray();
+            (presenceIds, statusIds, bioIds, avatarIds) = (IdsOf("GPS", "Online", "Offline"), IdsOf("Status"), IdsOf("Bio"), IdsOf("Avatar"));
+            limit = 100_000;
+        }
         var search = query.Search.Trim();
         var like = LikePattern.Containing(search);
         var locationSearch = search.StartsWith("wrld_", StringComparison.Ordinal) || search.StartsWith("grp_", StringComparison.Ordinal);
 
+        // Read once: the vip filter and each row's favorite flag both need it.
+        var groups = await FavoriteFriends.GroupsAsync(db, accountId, ct);
         var friendIds = db.Friendships.Where(f => f.OwnerUserId == accountId).Select(f => f.FriendUserId);
         if (query.Vip)
         {
-            var groups = await FavoriteFriends.GroupsAsync(db, accountId, ct);
             friendIds = friendIds.Intersect(FavoriteFriends.Ids(db, accountId, groups));
         }
         // Every source reads its rows through friendIds, so one filter here leaves the excluded users out of all of them.
@@ -175,6 +214,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
                              || ((e.Kind == PresenceKind.Offline || e.Kind == PresenceKind.Active) && e.PreviousState == UserState.Online)
                              || (e.Kind == PresenceKind.Online && e.PreviousState != UserState.Online));
             q = ApplyDates(q, e => e.At, query);
+            if (wanted is not null) q = q.Where(e => presenceIds.Contains(e.Id));
             if (query.UserId is { } presenceOf) q = q.Where(e => e.UserId == presenceOf);
             if (query.After is { } afterPresence)
             {
@@ -240,6 +280,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
         {
             var q = db.UserStatusChanges.AsNoTracking().Where(c => friendIds.Contains(c.UserId));
             q = ApplyDates(q, c => c.ChangedAt, query);
+            if (wanted is not null) q = q.Where(c => statusIds.Contains(c.Id));
             if (query.UserId is { } statusOf) q = q.Where(c => c.UserId == statusOf);
             if (query.After is { } afterStatus)
             {
@@ -260,6 +301,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
         {
             var q = db.UserBioChanges.AsNoTracking().Where(c => friendIds.Contains(c.UserId));
             q = ApplyDates(q, c => c.ChangedAt, query);
+            if (wanted is not null) q = q.Where(c => bioIds.Contains(c.Id));
             if (query.UserId is { } bioOf) q = q.Where(c => c.UserId == bioOf);
             if (query.After is { } afterBio)
             {
@@ -283,6 +325,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
         {
             var q = db.UserAvatarChanges.AsNoTracking().Where(c => friendIds.Contains(c.UserId));
             q = ApplyDates(q, c => c.ChangedAt, query);
+            if (wanted is not null) q = q.Where(c => avatarIds.Contains(c.Id));
             if (query.UserId is { } avatarOf) q = q.Where(c => c.UserId == avatarOf);
             if (query.After is { } afterAvatar)
             {
@@ -308,7 +351,17 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
         }
 
         // The table breaks a tie of time and id, so the order is total and a cursor names one place in it.
-        return rows.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.RowId).ThenByDescending(r => SourceOf(r.Type)).Take(limit).ToList();
+        var page = rows.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.RowId).ThenByDescending(r => SourceOf(r.Type))
+            .Where(r => wanted is null || wanted.Contains(r.Key)).Take(limit).ToList();
+
+        // One query for all the rows: which of their users are favorites.
+        if (page.Count > 0)
+        {
+            var userIds = page.Select(r => r.UserId).Distinct().ToArray();
+            var favorites = (await FavoriteFriends.Ids(db, accountId, groups).Where(id => userIds.Contains(id)).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+            foreach (var row in page) row.IsFavorite = favorites.Contains(row.UserId);
+        }
+        return page;
     }
 
     private static IQueryable<T> ApplyDates<T>(IQueryable<T> q, System.Linq.Expressions.Expression<Func<T, DateTimeOffset>> at, FeedQuery query)
