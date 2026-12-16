@@ -27,6 +27,7 @@
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import type { MutualGraphFetchStatus, MutualGraphSnapshot, MutualRefreshResult } from '#lib/api/types.js';
 	import { isDarkMode } from '#lib/activity/charts.js';
+	import { FetchPoller } from '#lib/activity/fetch-poller.js';
 	import { LayoutClient } from '#lib/activity/layout-client.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -95,7 +96,6 @@
 	let lastMutualMap: MutualMap | null = null;
 	const layoutClient = new LayoutClient(() => new Worker(new URL('../../lib/activity/graph-layout.worker.ts', import.meta.url), { type: 'module' }));
 	let pendingLayoutUpdate: ReturnType<typeof setTimeout> | null = null;
-	let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const isFetching = $derived(fetchStatus?.running ?? false);
 	const totalFriends = $derived(snapshot ? Object.keys(snapshot.friends).length : 0);
@@ -379,25 +379,19 @@
 		resolve?.(ok);
 	}
 
+	const poller = new FetchPoller<MutualGraphFetchStatus>(
+		() => api.get<MutualGraphFetchStatus>(accountPath(vrchatAuth.ownerUserId!, '/mutuals/fetch')),
+		() => !!vrchatAuth.ownerUserId && (fetchStatus?.running ?? false)
+	);
+
 	function startPolling() {
-		if (pollTimer) return;
-		const poll = async () => {
-			const accountId = vrchatAuth.ownerUserId;
-			if (!accountId) return;
-			try {
-				fetchStatus = await api.get<MutualGraphFetchStatus>(accountPath(accountId, '/mutuals/fetch'));
-			} catch {
-				// try again next tick
-			}
-			if (fetchStatus?.running) {
-				pollTimer = setTimeout(poll, 1500);
-			} else {
-				pollTimer = null;
+		poller.start(
+			(status) => (fetchStatus = status),
+			async () => {
 				statusMessage = fetchStatus?.cancelRequested ? 'Fetch cancelled' : 'Mutual friend network graph is ready';
 				await loadSnapshot({ prompt: false });
 			}
-		};
-		pollTimer = setTimeout(poll, 1500);
+		);
 	}
 
 	async function startFetch() {
@@ -503,7 +497,7 @@
 		if (graphContainer) observer.observe(graphContainer);
 		return () => {
 			observer.disconnect();
-			if (pollTimer) clearTimeout(pollTimer);
+			poller.stop();
 			if (pendingLayoutUpdate) clearTimeout(pendingLayoutUpdate);
 			sigmaInstance?.kill();
 			sigmaInstance = null;

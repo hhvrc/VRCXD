@@ -221,7 +221,7 @@ const stillSwallowed: Record<string, number> = {
 	'lib/people/user-display.ts': 1,
 	'lib/settings/settings-storage.ts': 2,
 	'routes/charts-instance/+page.svelte': 1,
-	'routes/charts-mutual/+page.svelte': 3,
+	'routes/charts-mutual/+page.svelte': 2,
 
 	// The PC's agent not answering, which is the normal case when the PC is off.
 	'lib/agent/bundle-cache.svelte.ts': 1,
