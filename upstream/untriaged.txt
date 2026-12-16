@@ -155,27 +155,22 @@
 #360 issue [Feature Request] Hide specific users on feeds
 #361 issue Some languages are not displayed
 #362 issue Player count in instance isnt shown correctly.
-#366 issue Memory leak?
-#367 issue New README images
 #368 issue No longer getting notifications for Avatar changes ingame same world?
 #369 issue Instance ID in new instance menu doesnt allow hyphens
 #370 issue VRCX makes me appear offline
 #373 issue Add tooltip to "Online For" in User Dialog to display exact online timestamp
 #375 issue Add local world favorite and categorys
 #378 issue avatar search not working
-#379 issue Steam login not working
 #380 issue self-invite is not working
 #383 issue New Instance-Invite-Invite myself, not workin'
 #384 issue New Vrchat rules
 #385 issue Unable to view avatars of VRC+ members
 #387 pr Replace Osu! emojis with Twemoji
-#388 pr Update README.md concerning VRChatRPC.dll
 #389 issue Self inviting no longer fuctional
 #390 issue [Feature Request] Increase Avatar Favoriting Capabilities
 #391 issue "Avatar Privated or Deleted"
 #392 issue Adding in Synced User Notes
 #394 issue Instance API region change for US West
-#396 issue Can't login
 #398 issue World slot display bug
 #402 issue [Bug] Feed is not automatically updated in time
 #403 issue VRCX Discord Rich Presence stuck after closing game
@@ -195,8 +190,6 @@
 #442 issue Softlock When removing 2FA
 #444 issue Icons are lower
 #449 issue [Feature Request] Have option for instead of asking "Start another instance?", show the current instance.
-#456 pr Update README.md
-#458 pr feat: Localization
 #466 issue VRCX 2022.12.30 - Login with 2FA not possible
 #468 issue [Feature Request] Add a way to change the status colors.
 #472 issue [Feature Request] Add groups to the search bar
@@ -208,24 +201,13 @@
 #479 issue [Feature Request] Workaround VRChat's character mangling
 #480 issue [Feature Request] A seperate toggle for displaying desktop/VR mode on the Discord Presence
 #484 issue 2FA suddenly active and doesn't let me log in
-#486 issue Can't Login, Error 401
-#488 pr feat: Add zh_CN Localization
 #489 issue Two-Factor Authenticator needed.
 #494 issue 2fa authentication spamming
-#497 pr fix:localization update
 #501 issue [Feature Request] Sorting friends by Time Together
-#503 pr update localization for zh_CN
-#504 pr Update Traditional Chinese Translation File
 #507 issue [Feature request] Add player info when use camera
-#512 pr Update README.md
-#516 pr Update localization
 #518 issue [Feature Request] Add Recently used display names to a friend
 #520 issue Cant Change Image
-#522 pr Add japanese localization
 #527 issue [Feature Request] Search box for Group member lists
-#534 pr fix translation & add japanese link (readme.md)
-#539 pr update translation PR #536
-#543 pr Update zh_TW.json
 #548 issue Feed does not seem to be getting new data all the time
 #555 issue [Feature Request] Batch Operation for Favorites
 #557 issue [Feature Request] LogWatcher.cs: "[Behaviour] OnDisconnected:" and "Restart VRChat on Timeout"
@@ -334,7 +316,6 @@
 #1479 pr Adding keyboard shortcut for direct access + Fixes for Linux clipboard reading
 #1496 issue [Feature Request] Show the whole ID for deleted/private favorites
 #1535 issue [Bug] crash on viewing profile
-#1601 issue [Bug] Performance mainly and some other issues
 #1609 issue [Bug] Can't process bulk world favorite register if world is private
 #1625 pr OpenAI api add Fetch Models
 #1626 issue [Bug] Only able to see friend list
@@ -348,4 +329,3 @@
 #1736 pr Location Action Bar Overhaul
 #1762 pr fix dashboard game-log and friend-log
 #1820 issue [Feature Request] Detailed personal profile card in VRCX
-#1884 issue [Bug] Broken Images and badges hidden after Video Mem Crash
