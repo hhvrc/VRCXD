@@ -131,8 +131,8 @@ public sealed partial class LegacyImporter
     ];
 
     /// <summary>Every account's friend_log_history as it is, with the misspelt cancel type fixed; the specs below pick the kinds.</summary>
-    private IEnumerable<object?[]> FriendLogRows() =>
-        _accounts.SelectMany(a => _src.Rows(a.Table("friend_log_history"), "created_at", "type", "user_id", "display_name", "previous_display_name", "trust_level", "previous_trust_level", "friend_number")
+    private IEnumerable<object?[]> FriendLogRows(IEnumerable<LegacyAccount>? accounts = null) =>
+        (accounts ?? _accounts).SelectMany(a => _src.Rows(a.Table("friend_log_history"), "created_at", "type", "user_id", "display_name", "previous_display_name", "trust_level", "previous_trust_level", "friend_number")
             .Where(r => r.Time(0) is not null && r.String(2) is not null)
             .Select(r => new object?[] { a.UserId, r.String(2), r.Time(0), r.String(1) == "CancelFriendRequst" ? "CancelFriendRequest" : r.String(1), r.String(3), r.String(4), r.String(5), r.String(6), r.Long(7) }));
 
@@ -151,7 +151,7 @@ public sealed partial class LegacyImporter
                   ORDER BY user_id, at, previous_display_name, display_name) f
             """,
             "SELECT user_id, previous_display_name || chr(31) || display_name, changed_at, NULL::text, id::text, display_name FROM user_display_name_changes",
-            [new("display_name")], PairWindow: Always, Choosable: false, Stage: "stage_friend_log"),
+            [new("display_name")], PairWindow: Always, Stage: "stage_friend_log", Table: "user_display_name_changes"),
         new("friend_log_history (TrustLevel)", "user_trust_changes",
             """
             SELECT user_id, previous_trust_level || chr(31) || trust_level, at, NULL::text, NULL::text, nullif(display_name, '')
@@ -160,7 +160,7 @@ public sealed partial class LegacyImporter
                   ORDER BY user_id, at, previous_trust_level, trust_level) f
             """,
             "SELECT user_id, previous_trust_level || chr(31) || trust_level, changed_at, NULL::text, id::text, nullif(display_name, '') FROM user_trust_changes",
-            [new("display_name", FilledFromVrchat: true)], PairWindow: Always, Choosable: false, Stage: "stage_friend_log"),
+            [new("display_name", FilledFromVrchat: true)], PairWindow: Always, Stage: "stage_friend_log", Table: "user_trust_changes"),
         new("friend_log_history (FriendRequest)", "friend_request_events",
             """
             SELECT user_id, owner_user_id || chr(31) || type, at, NULL::text, NULL::text, nullif(display_name, '')
@@ -168,21 +168,21 @@ public sealed partial class LegacyImporter
                   WHERE type IN ('FriendRequest', 'CancelFriendRequest') ORDER BY owner_user_id, user_id, type, at) f
             """,
             "SELECT target_user_id, owner_user_id || chr(31) || type, created_at, NULL::text, id::text, nullif(display_name, '') FROM friend_request_events",
-            [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false, Stage: "stage_friend_log"),
+            [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Stage: "stage_friend_log", Table: "friend_request_events"),
         new("friend_log_history (Friend)", "friendships (started_at)",
             """
             SELECT user_id, owner_user_id, at, NULL::text, NULL::text, friend_number::text, nullif(display_name, '')
             FROM (SELECT DISTINCT ON (owner_user_id, user_id, at) * FROM stage_friend_log WHERE type = 'Friend' ORDER BY owner_user_id, user_id, at) f
             """,
             "SELECT friend_user_id, owner_user_id, started_at, NULL::text, id::text, friend_number::text, nullif(display_name, '') FROM friendships",
-            [new("friend_number"), new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false, Stage: "stage_friend_log"),
+            [new("friend_number", Cast: "u.v::integer"), new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Stage: "stage_friend_log", Table: "friendships"),
         new("friend_log_history (Unfriend)", "friendships (ended_at)",
             """
             SELECT user_id, owner_user_id, at, NULL::text, NULL::text, nullif(display_name, '')
             FROM (SELECT DISTINCT ON (owner_user_id, user_id, at) * FROM stage_friend_log WHERE type = 'Unfriend' ORDER BY owner_user_id, user_id, at) f
             """,
             "SELECT friend_user_id, owner_user_id, ended_at, NULL::text, id::text, nullif(ended_display_name, '') FROM friendships WHERE ended_at IS NOT NULL",
-            [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false, Stage: "stage_friend_log"),
+            [new("display_name", FilledFromVrchat: true, Db: "ended_display_name")], PairWindow: TimeSpan.FromSeconds(1), Stage: "stage_friend_log", Table: "friendships"),
     ];
 
     // A notification is the same one when its id is: VRChat gives them out. Time does not enter, so any gap pairs.
@@ -315,7 +315,9 @@ public sealed partial class LegacyImporter
     }
 
     /// <summary>Whether the owner chose to leave this table out of the import.</summary>
-    private bool Skipped(CompareSpec spec) => _options.SkipTables.Contains(spec.Target);
+    private bool Skipped(CompareSpec spec) => Skipped(spec.Target);
+
+    private bool Skipped(string target) => _options.SkipTables.Contains(target);
 
     /// <summary>Why the choices are not safe to run, or null. Checked before anything is read or written, and by the endpoint before it starts a run.</summary>
     public static string? CheckChoices(LegacyImportOptions options)

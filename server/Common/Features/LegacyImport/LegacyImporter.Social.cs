@@ -49,6 +49,7 @@ public sealed partial class LegacyImporter
     /// </summary>
     private async Task FriendLogAsync(LegacyAccount account)
     {
+        await FriendLogOverwriteAsync(account);
         var history = _report.Table(account.Table("friend_log_history"), "friendships, friend_request_events, user_display_name_changes, user_trust_changes");
         var currentReport = _report.Table(account.Table("friend_log_current"), "friendships (open), users (stub names)");
         var current = new Dictionary<string, (string? Name, string? Trust, int Number)>(StringComparer.Ordinal);
@@ -150,7 +151,8 @@ public sealed partial class LegacyImporter
         friendships.Read = events.Count + current.Count;
         friendships.Candidates = intervals.Count;
         foreach (var i in intervals) _refs.User(i.FriendId, i.DisplayName ?? i.EndedDisplayName ?? current.GetValueOrDefault(i.FriendId).Name, i.Start);
-        await InTransactionAsync(friendships, async pg =>
+        // The Friend and Unfriend rows are one table's two ends: leaving either out leaves the friendships as the server has them.
+        if (!Skipped("friendships (started_at)") && !Skipped("friendships (ended_at)")) await InTransactionAsync(friendships, async pg =>
         {
             var existing = await pg.Db.Friendships.Where(f => f.OwnerUserId == account.UserId).ToListAsync(_ct);
             foreach (var i in intervals)
@@ -194,13 +196,32 @@ public sealed partial class LegacyImporter
         });
 
         var requestReport = _report.Table(account.Table("friend_log_history") + " (FriendRequest / CancelFriendRequest)", "friend_request_events");
-        await BulkAsync(requestReport, "stage_requests", [Text("target"), Text("display_name"), Text("type"), Time("at")], requests, async pg =>
+        if (!Skipped("friend_request_events")) await BulkAsync(requestReport, "stage_requests", [Text("target"), Text("display_name"), Text("type"), Time("at")], requests, async pg =>
         {
             requestReport.Inserted += await pg.ExecuteAsync("""
                 INSERT INTO friend_request_events (owner_user_id, target_user_id, display_name, type, created_at)
                 SELECT DISTINCT ON (s.target, s.type, s.at) @owner, s.target, s.display_name, s.type, s.at FROM stage_requests s
                 WHERE NOT EXISTS (SELECT 1 FROM friend_request_events t WHERE t.owner_user_id = @owner AND t.target_user_id = s.target AND t.type = s.type AND t.created_at = s.at)
                 """, _ct, Owner(account));
+        });
+    }
+
+    private static readonly string[] FriendLogTargets =
+        ["user_display_name_changes", "user_trust_changes", "friend_request_events", "friendships (started_at)", "friendships (ended_at)"];
+
+    /// <summary>
+    /// The guarded overwrite for the friend log's tables. The friend log is written through EF from rows built in
+    /// memory, so the account's rows are staged as the check stages them and each chosen table is overwritten from
+    /// them, before anything is added.
+    /// </summary>
+    private async Task FriendLogOverwriteAsync(LegacyAccount account)
+    {
+        var chosen = FriendLogTargets.Where(t => _options.Overwrite.ContainsKey(t) && !Skipped(t)).ToList();
+        if (chosen.Count == 0 || _pg is null) return;
+        var report = new TableReport("", "");
+        await BulkAsync(report, "stage_friend_log", FriendLogColumns, FriendLogRows([account]), async pg =>
+        {
+            foreach (var target in chosen) await OverwriteAsync(pg, target, report);
         });
     }
 
@@ -213,9 +234,9 @@ public sealed partial class LegacyImporter
     /// </summary>
     private async Task NameAndTrustChangesAsync()
     {
-        await ChangesAsync(_report.Table("*_friend_log_history (DisplayName)", "user_display_name_changes"), _nameChanges, "user_display_name_changes", "previous_display_name", "display_name",
+        if (!Skipped("user_display_name_changes")) await ChangesAsync(_report.Table("*_friend_log_history (DisplayName)", "user_display_name_changes"), _nameChanges, "user_display_name_changes", "previous_display_name", "display_name",
             c => new UserDisplayNameChange { UserId = c.UserId, ChangedAt = c.At, PreviousDisplayName = c.Previous, DisplayName = c.Next });
-        await ChangesAsync(_report.Table("*_friend_log_history (TrustLevel)", "user_trust_changes"), _trustChanges, "user_trust_changes", "previous_trust_level", "trust_level",
+        if (!Skipped("user_trust_changes")) await ChangesAsync(_report.Table("*_friend_log_history (TrustLevel)", "user_trust_changes"), _trustChanges, "user_trust_changes", "previous_trust_level", "trust_level",
             c => new UserTrustChange { UserId = c.UserId, ChangedAt = c.At, PreviousTrustLevel = c.Previous, TrustLevel = c.Next, DisplayName = c.DisplayName });
     }
 

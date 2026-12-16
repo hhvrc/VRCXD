@@ -329,6 +329,44 @@ public sealed class LegacyCompareTests
         await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM game_log_events")).IsEqualTo("1");
     }
 
+    [Test]
+    public async Task The_friend_log_takes_an_overwrite_and_a_skip_like_the_other_tables()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        app.Vrchat.Friend(Alice, "Alice");
+        await app.LoginAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            db.Users.Add(new VRCX.Common.VrcxDb.User { Id = Bob, DisplayName = "Bob" });
+            await db.SaveChangesAsync();
+        }
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        string Log(int minutes, string type, string user, string? name = null, string? trust = null, string? previousTrust = null, int? number = null) =>
+            $"INSERT INTO {prefix}_friend_log_history (created_at, type, user_id, display_name, previous_display_name, trust_level, previous_trust_level, friend_number) VALUES ('{Iso(t0.AddMinutes(minutes))}', '{type}', '{user}', {(name is null ? "NULL" : $"'{name}'")}, NULL, {(trust is null ? "NULL" : $"'{trust}'")}, {(previousTrust is null ? "NULL" : $"'{previousTrust}'")}, {(number is null ? "NULL" : number.ToString())})";
+        // The friendship's number: the file says 3, the server 5.
+        fixture.Run(Log(70, "Friend", Alice, "Alice", number: 3));
+        await Server(app, $"UPDATE friendships SET friend_number = 5, started_at = '{Iso(t0.AddMinutes(70))}' WHERE friend_user_id = '{Alice}'");
+        // A trust change both saw, noted under two names.
+        fixture.Run(Log(80, "TrustLevel", Alice, "Alice From File", "Known User", "User"));
+        await Server(app, $"INSERT INTO user_trust_changes (user_id, changed_at, previous_trust_level, trust_level, display_name) VALUES ('{Alice}', '{Iso(t0.AddMinutes(80))}', 'User', 'Known User', 'Alice From Server')");
+        // A request only the file holds, which is left out.
+        fixture.Run($"INSERT INTO {prefix}_friend_log_history (created_at, type, user_id, display_name) VALUES ('{Iso(t0.AddMinutes(90))}', 'FriendRequest', '{Bob}', 'Bob')");
+
+        await LegacyImporter.RunAsync(Import(app, fixture.Path, c =>
+        {
+            c["friendships (started_at)"] = new OverwriteChoice(["friend_number"], "friendships (started_at)");
+            c["user_trust_changes"] = new OverwriteChoice(["display_name"], "user_trust_changes");
+        }, "friend_request_events"));
+
+        await Assert.That(await TextAsync(app, $"SELECT friend_number::text FROM friendships WHERE friend_user_id = '{Alice}'")).IsEqualTo("3");
+        await Assert.That(await TextAsync(app, "SELECT display_name FROM user_trust_changes")).IsEqualTo("Alice From File");
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM user_trust_changes")).IsEqualTo("1");
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM friend_request_events")).IsEqualTo("0");
+    }
+
     // ---- through the endpoints, as the Settings page does ----------------------------------
 
     private static async Task<string> UploadAsync(VrcxScenario app, string path)
@@ -481,7 +519,7 @@ public sealed class LegacyCompareTests
         // Bob's friendship starts 15 minutes apart: not the same moment, so it is one on each side.
         await Assert.That(started.OnlyInFile).IsEqualTo(1);
         await Assert.That(started.OnlyOnServer).IsEqualTo(1);
-        await Assert.That(started.Choosable).IsFalse();
+        await Assert.That(started.Choosable).IsTrue();
         await Assert.That(report.Comparisons.Single(c => c.Target == "user_status_changes").Choosable).IsTrue();
     }
 
