@@ -55,6 +55,7 @@
 		type ScreenshotMetadata,
 		type SearchType
 	} from '#lib/content/screenshot-metadata.js';
+	import { MetadataCache, nextSort, searchRows, sortRows, type RowSort, type SearchRow } from '#lib/content/screenshot-search.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { lookupUser } from '#lib/people/user-lookup.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
@@ -78,7 +79,7 @@
 		resolution: string;
 		dateTime: number;
 	};
-	type Row = { path: string; dateTime: number; dateFormatted: string; world: string; playerCount: number; resolution: string; match: string; author: string };
+	type Row = SearchRow;
 
 	const FOLDER_KEY = 'vrchat-photos';
 	const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
@@ -96,27 +97,15 @@
 	let viewMode = $state<'detail' | 'grid' | 'table'>('detail');
 	/** The list view the search results and Back go to: the last of grid and table picked (upstream's listViewMode). */
 	let listViewMode = $state<'grid' | 'table'>('table');
-	let sort = $state<{ key: keyof Row; asc: boolean }>({ key: 'dateTime', asc: false });
+	let sort = $state<RowSort>({ key: 'dateTime', asc: false });
 	let supporter = $state(false);
 	let uploading = $state(false);
 	let fileInput: HTMLInputElement | undefined = $state();
 
-	// What each file read gave, so a second search doesn't read the folder again (the original's metadata cache).
-	const cache = new Map<string, { lastModified: number; metadata: ScreenshotMetadata; resolution: string; dateTime: number }>();
+	const cache = new MetadataCache();
 
 	const hasMatchColumn = $derived(searchType === 'Player Name' || searchType === 'Player ID');
-	const sortedResults = $derived.by(() => {
-		const { key, asc } = sort;
-		return [...results].sort((a, b) => {
-			let va: unknown = a[key];
-			let vb: unknown = b[key];
-			if (typeof va === 'string') va = va.toLowerCase();
-			if (typeof vb === 'string') vb = vb.toLowerCase();
-			if ((va as number) < (vb as number)) return asc ? -1 : 1;
-			if ((va as number) > (vb as number)) return asc ? 1 : -1;
-			return 0;
-		});
-	});
+	const sortedResults = $derived(sortRows(results, sort));
 
 	const folderIndex = $derived(new Map(folderFiles.map((f) => [f.path, f])));
 	const folderPaths = $derived(folderFiles.map((f) => f.path));
@@ -181,22 +170,14 @@
 		return false;
 	}
 
-	async function readEntry(path: string, file: File) {
-		const hit = cache.get(path);
-		if (hit && hit.lastModified === file.lastModified) return hit;
-		const bytes = new Uint8Array(await file.arrayBuffer());
-		const metadata = getScreenshotMetadata(bytes);
-		const value = { lastModified: file.lastModified, metadata, resolution: readResolution(bytes), dateTime: screenshotDate(file.name, metadata, file.lastModified) };
-		cache.set(path, value);
-		return value;
-	}
+	const readEntry = (path: string, file: File) => cache.read(path, file);
 
 	async function display(path: string, file: File, handle?: FileSystemFileHandle, fresh = true) {
 		if (!file.name.toLowerCase().endsWith('.png')) {
 			error = INVALID_FILE;
 			return;
 		}
-		if (fresh) cache.delete(path);
+		if (fresh) cache.forget(path);
 		const read = await readEntry(path, file);
 		if (shown) URL.revokeObjectURL(shown.url);
 		shown = { path, name: file.name.replace(/\.png$/i, ''), url: URL.createObjectURL(file), file, handle, ...read };
@@ -212,7 +193,7 @@
 		const entry = folderIndex.get(path);
 		if (!entry) return false;
 		try {
-			cache.delete(path);
+			cache.forget(path);
 			const read = await readEntry(path, await entry.handle.getFile());
 			return read.metadata.error !== INVALID_FILE;
 		} catch {
@@ -352,24 +333,13 @@
 		const current = searchRun.current();
 		searching = true;
 		try {
-			const found: Row[] = [];
-			for (const entry of folderFiles) {
-				const file = await entry.handle.getFile();
-				const read = await readEntry(entry.path, file);
-				if (read.metadata.error) continue;
-				const { matches, match } = searchMatch(read.metadata, query, searchType);
-				if (!matches) continue;
-				found.push({
-					path: entry.path,
-					dateTime: read.dateTime,
-					dateFormatted: read.dateTime ? formatDateFilter(new Date(read.dateTime).toISOString(), 'short') : NONE,
-					world: read.metadata.world.name ?? '',
-					playerCount: read.metadata.players.length,
-					resolution: read.resolution,
-					match,
-					author: read.metadata.author.displayName ?? ''
-				});
-			}
+			const found = await searchRows(
+				folderFiles.map((f) => ({ path: f.path, getFile: () => f.handle.getFile() })),
+				query,
+				searchType,
+				cache,
+				(dateTime) => (dateTime ? formatDateFilter(new Date(dateTime).toISOString(), 'short') : NONE)
+			);
 			if (!current()) return;
 			if (!found.length) {
 				results = [];
@@ -388,7 +358,7 @@
 	}
 
 	function toggleSort(key: keyof Row) {
-		sort = sort.key === key ? { key, asc: !sort.asc } : { key, asc: key !== 'dateTime' };
+		sort = nextSort(sort, key);
 	}
 
 	async function selectResult(index: number) {
