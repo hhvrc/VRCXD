@@ -370,7 +370,7 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 		try {
 			await setRegistryKey(groupOrderKey(vrchatAuth.ownerUserId), JSON.stringify(this.inGameOrder), 3);
 		} catch {
-			toast.error('Failed to save in-game group order');
+			toast.error(m.message_group_in_game_order_save_failed());
 		}
 	}
 

@@ -2916,6 +2916,7 @@
 	"message_user_id_copied": "User ID copied to clipboard",
 	"message_user_url_copied": "User URL copied to clipboard",
 	"message_user_display_name_copied": "User DisplayName copied to clipboard",
+	"message_group_in_game_order_save_failed": "Failed to save in-game group order",
 	"message_user_home_reset": "Home world has been reset",
 	"message_user_request_invite_sent": "Request invite sent",
 	"message_user_no_fallback_avatar": "No fallback avatar set",

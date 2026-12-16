@@ -5,6 +5,9 @@ const send = vi.hoisted(() => ({ put: vi.fn(), post: vi.fn(), delete: vi.fn() })
 vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('#lib/api/client.js')>()), api: { get, ...send } }));
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock('svelte-sonner', () => ({ toast }));
+
 const registry = vi.hoisted(() => ({ read: vi.fn(), set: vi.fn() }));
 vi.mock('#lib/agent/desktop.svelte.js', async (original) => ({ ...(await original<typeof import('#lib/agent/desktop.svelte.js')>()), agentCan: () => true }));
 vi.mock('#lib/agent/agent.js', async (original) => ({ ...(await original<typeof import('#lib/agent/agent.js')>()), readRegistryKey: registry.read, setRegistryKey: registry.set }));
@@ -29,6 +32,7 @@ const load = async (state: InstanceType<typeof UserTabs>) => {
 // Braces: a function returned from a hook is run as its cleanup.
 beforeEach(() => {
 	get.mockReset();
+	toast.error.mockReset();
 });
 
 // Another user's Created Avatars showed names with empty pictures for the avatars a remote avatar
@@ -197,5 +201,17 @@ describe('upstream #1268 Shift skips the confirmation when leaving groups', () =
 		await state.bulkGroupAction('leave');
 		await vi.waitFor(() => expect(listed(state)).toEqual(['grp_c']));
 		expect(actions.confirming).toBeUndefined();
+	});
+});
+
+// The original's moveGroup* and Reset Order tell you when VRChat's registry would not take the order.
+describe('saving the in-game group order', () => {
+	test('a registry the agent cannot write shows a toast and keeps the order shown', async () => {
+		registry.set.mockRejectedValue(new Error('no agent'));
+		const { state } = tabs('usr_me');
+		state.inGameOrder = ['grp_a', 'grp_b'];
+		await state.moveGroup('grp_b', 'up');
+		expect(toast.error).toHaveBeenCalledWith('Failed to save in-game group order');
+		expect(state.inGameOrder).toEqual(['grp_b', 'grp_a']);
 	});
 });

@@ -513,7 +513,7 @@
 				</div>
 
 				<TabsPrimitive.Content value="info" class={PADDED_TAB}>
-					<UserInfoTab {user} {userId} {isSelf} instance={details.instance} worldThumbnail={details.worldThumbnail} {note} {memo} {friend} together={details.together} {actions} {iconStyle} {tabs} oneditnote={() => details.editNoteAndMemo()} />
+					<UserInfoTab {user} {userId} {isSelf} instance={details.instance} worldThumbnail={details.worldThumbnail} {note} {memo} {friend} together={details.together} {actions} {iconStyle} {tabs} oneditnote={() => details.editNoteAndMemo()} onresethome={() => details.resetHome()} />
 				</TabsPrimitive.Content>
 
 				{#each ['mutuals', 'groups', 'worlds', 'avatars'] as tab (tab)}

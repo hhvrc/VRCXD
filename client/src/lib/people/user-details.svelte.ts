@@ -297,6 +297,23 @@ export class UserDetails {
 
 	// The commands.
 
+	/** The original's resetHome: clears the account's home world after a confirm. */
+	resetHome(): void {
+		const owner = this.#owner();
+		if (!owner) return;
+		this.actions.confirming = {
+			command: m.dialog_user_actions_reset_home(),
+			get title() {
+				return m.dialog_user_note_memo_confirm();
+			},
+			run: () =>
+				this.actions.act(async () => {
+					await api.delete(accountPath(owner, '/home'));
+					await sidebarData.loadMe();
+				}, m.message_user_home_reset())
+		};
+	}
+
 	/** The original's setPlayerModeration: Hide and Show Avatar toggle, through the PC's agent. */
 	async setLocalAvatar(type: number): Promise<void> {
 		const id = this.id;

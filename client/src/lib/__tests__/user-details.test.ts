@@ -34,13 +34,13 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.
 vi.mock('svelte-sonner', () => ({ toast }));
 const userDialog = vi.hoisted(() => ({ setLabel: vi.fn(), setProfile: vi.fn(), profileOf: vi.fn((): unknown => undefined) }));
 vi.mock('../people/user-dialog.svelte.js', () => ({ userDialog }));
-const sidebar = vi.hoisted(() => ({ friends: [] as unknown[], failFriends: false, me: { hasSharedConnectionsOptOut: false } as unknown }));
+const sidebar = vi.hoisted(() => ({ friends: [] as unknown[], failFriends: false, loadMe: vi.fn(async () => {}), me: { hasSharedConnectionsOptOut: false } as unknown }));
 vi.mock('../people/sidebar-data.svelte.js', () => ({
 	sidebarData: {
 		get me() {
 			return sidebar.me;
 		},
-		loadMe: async () => {},
+		loadMe: sidebar.loadMe,
 		ensureFriends: () => (sidebar.failFriends ? Promise.reject(new Error('friends failed')) : Promise.resolve(sidebar.friends))
 	}
 }));
@@ -100,6 +100,7 @@ beforeEach(() => {
 	toast.success.mockClear();
 	toast.error.mockClear();
 	toast.warning.mockClear();
+	sidebar.loadMe.mockClear();
 	userDialog.setLabel.mockClear();
 	userDialog.setProfile.mockClear();
 	userDialog.profileOf.mockReturnValue(undefined);
@@ -492,5 +493,33 @@ describe('commands', () => {
 		avatar.open.mockRejectedValueOnce(new Error('lookup refused'));
 		await d.showAvatarAuthor();
 		expect(toast.error).toHaveBeenCalledWith('lookup refused');
+	});
+});
+
+// The original's resetHome (UserDialogInfoTab): clears your home world after a confirm.
+describe('reset home', () => {
+	test('asks first, then DELETEs the account home, reloads the account and says so', async () => {
+		server.routes[`${own}/home`] = {};
+		const d = await opened();
+		calls.length = 0;
+		d.resetHome();
+		expect(calls).toEqual([]);
+		expect(d.actions.confirming?.command).toBe('Reset Home');
+		await d.actions.confirming?.run();
+
+		expect(calls).toEqual([{ method: 'DELETE', path: `${own}/home`, body: undefined }]);
+		expect(sidebar.loadMe).toHaveBeenCalled();
+		expect(toast.success).toHaveBeenCalledWith('Home world has been reset');
+	});
+
+	test('a refused reset shows the error and does not reload the account', async () => {
+		server.routes[`${own}/home`] = {};
+		server.fails.add(`${own}/home`);
+		const d = await opened();
+		d.resetHome();
+		await d.actions.confirming?.run();
+
+		expect(sidebar.loadMe).not.toHaveBeenCalled();
+		expect(d.actions.error).toBe(`${own}/home failed`);
 	});
 });

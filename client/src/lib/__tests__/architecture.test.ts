@@ -426,7 +426,6 @@ const stillRequesting: Record<string, number> = {
 	'lib/components/details/set-avatar-styles-dialog.svelte': 2,
 	'lib/components/details/set-world-tags-dialog.svelte': 1,
 	'lib/components/details/user-activity-tab.svelte': 2,
-	'lib/components/details/user/user-info-tab.svelte': 1,
 	'lib/components/details/world-allowed-domains-dialog.svelte': 1,
 	'lib/components/details/world-rating.svelte': 3,
 	'lib/components/details/world-store-tab.svelte': 1,
@@ -497,7 +496,6 @@ const stillRequesting: Record<string, number> = {
 /** Literal English messages per file as they were when the rule came. Replace one with a paraglide message and lower the count; never raise one or add a file. */
 const stillEnglish: Record<string, number> = {
 	'lib/components/details/set-world-tags-dialog.svelte': 1,
-	'lib/components/details/user/user-tabs.svelte.ts': 1,
 	'lib/components/details/world-allowed-domains-dialog.svelte': 1,
 	'lib/components/dialogs/image-viewer-host.svelte': 2,
 	'lib/components/dialogs/store-check-dialogs.svelte': 1,

@@ -31,8 +31,7 @@
 	import { credits, refreshCredits } from '#lib/content/credits.svelte.js';
 	import { INFO_ROW, NONE, PANEL, PROFILE_SECTION, SECTION_ROW } from '#lib/details.js';
 	import type { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
-	import { accountPath, api } from '#lib/api/client.js';
-	import { imageSrc } from '#lib/api/links.js';
+		import { imageSrc } from '#lib/api/links.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { formatDate, formatDateFilter, replaceBioSymbols, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
@@ -62,7 +61,8 @@
 		actions,
 		iconStyle,
 		tabs,
-		oneditnote
+		oneditnote,
+		onresethome
 	}: {
 		user: User;
 		userId: string;
@@ -77,6 +77,7 @@
 		iconStyle: string;
 		tabs: UserTabs;
 		oneditnote: () => void;
+		onresethome: () => void;
 	} = $props();
 
 	const where = $derived(parseLocation(user?.location ?? ''));
@@ -91,21 +92,6 @@
 	const friendedTitle = $derived(
 		friended.entries.length === 1 ? formatDateFilter(friended.at, 'long') : friended.entries.length > 1 ? friended.entries.map((e) => `${e.type}: ${formatDateFilter(e.createdAt, 'long')}`).join('\n') : undefined
 	);
-
-	// The original's resetHome: clears the account's home world after a confirm.
-	function resetHome() {
-		const ownerUserId = vrchatAuth.ownerUserId;
-		if (!ownerUserId) return;
-		actions.confirming = {
-			command: m.dialog_user_actions_reset_home(),
-			get title() { return m.dialog_user_note_memo_confirm(); },
-			run: () =>
-				actions.act(async () => {
-					await api.delete(accountPath(ownerUserId, '/home'));
-					await sidebarData.loadMe();
-				}, m.message_user_home_reset())
-		};
-	}
 </script>
 
 {#snippet sectionTitle(label: string)}
@@ -281,7 +267,7 @@
 					<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 					<div class="flex cursor-pointer items-center justify-between gap-2 text-xs" onclick={() => userDialog.openWorld(home)}>
 						<span class="truncate">{worldNames.get(home.split(':')[0]) ?? home}</span>
-						<Button class="size-5 flex-none rounded-full" size="icon-sm" variant="ghost" aria-label={m.dialog_user_actions_reset_home()} onclick={(e) => { e.stopPropagation(); resetHome(); }}>
+						<Button class="size-5 flex-none rounded-full" size="icon-sm" variant="ghost" aria-label={m.dialog_user_actions_reset_home()} onclick={(e) => { e.stopPropagation(); onresethome(); }}>
 							<Trash2 class="size-3" style={iconStyle} />
 						</Button>
 					</div>
