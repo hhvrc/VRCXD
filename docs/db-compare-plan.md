@@ -7,6 +7,25 @@ trace each "only in the original" row to a bug or a missing feature. The owner d
 (a review step in the import, on the Settings page and the command line, with an exported
 report) and its options.
 
+## Status
+
+Built, for the four friend feed tables (`presence_events`, `user_status_changes`,
+`user_bio_changes`, `user_avatar_changes`):
+
+- `server_runs` (migration `ServerRuns`) records when the server ran; the check reads it to tell a
+  row the server could not have recorded from one it missed (`ServerUptime`).
+- The diff engine (`TableComparer`, `LegacyImporter.Compare.cs`): one-to-one pairing, the window,
+  the clock offset, folded per-account copies, null versus value not a difference.
+- The report as JSON and Markdown (`ComparisonReport`; `--report-dir` on the console tool, a
+  download on the Settings page). `import-reports/` is git-ignored.
+- The Settings review with per-table choices (add what is missing, skip, guarded overwrite), the
+  endpoints `POST .../compare`, `GET /1/legacy-import/comparison[.md]` and the import body, and the
+  console tool's `--compare`, `--skip-table`, `--overwrite-table NAME:COLS`. The import refuses an
+  unconfirmed overwrite before it starts and returns every replaced value with its old one.
+
+Still to do: tables 3 to 7 (the importer's other tables take no choice yet and are refused if
+named), `duration` and `bio_links` overwrites, and the first real run on the owner's files.
+
 ## What exists
 
 `server/Common/Features/LegacyImport/` reads `VRCX.sqlite3` read-only and already holds, per
