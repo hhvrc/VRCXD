@@ -194,7 +194,7 @@ public sealed class AccountsTests
 
     // The verification code was asked for again every time the app was opened. What VRChat hands
     // over after a code is kept, so a restart goes on without one.
-    [Test, Regressions.Issue(1441), Regressions.Issue(1136), Regressions.Issue(1153)]
+    [Test, Regressions.Issue(1441), Regressions.Issue(1136), Regressions.Issue(1153), Regressions.Issue(711), Regressions.Issue(494)]
     public async Task Issue_1441_a_restart_does_not_ask_for_the_two_factor_code_again()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -226,6 +226,45 @@ public sealed class AccountsTests
         await Assert.That(sessions.Get(me.Id)).IsNotNull();
         await Assert.That(codesAskedFor).IsEqualTo(asked);
         await Assert.That((await app.GetJsonAsync("/1/accounts")).EnumerateArray().Single().GetProperty("sessionValid").GetBoolean()).IsTrue();
+    }
+
+    // The login ended at "Two-Factor authentication needed" with no way to enter the code, or the code was
+    // refused. Each method VRChat names (the authenticator app, a recovery code, an e-mailed code) can be
+    // entered, a wrong code is refused with VRChat's own answer and does not end the login, and the right
+    // one logs the account in.
+    [Test, Regressions.Issue(437), Regressions.Issue(466), Regressions.Issue(484), Regressions.Issue(489), Regressions.Issue(200)]
+    [Arguments("totp")]
+    [Arguments("otp")]
+    [Arguments("emailOtp")]
+    public async Task Issue_466_a_login_that_needs_two_factor_takes_the_code_by_every_method_and_then_logs_in(string method)
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe();
+        app.Vrchat.TwoFactorCode = "123456";
+        app.Vrchat.TwoFactorMethods = [method];
+
+        var login = await (await app.Api.PostAsJsonAsync("/1/accounts/login", new { username = "me", password = "pw" })).Content.ReadFromJsonAsync<JsonElement>();
+        var pending = login.GetProperty("pendingId").GetString();
+        var wrong = await app.Api.PostAsJsonAsync("/1/accounts/login/2fa", new { pendingId = pending, method, code = "000000" });
+        var right = await app.Api.PostAsJsonAsync("/1/accounts/login/2fa", new { pendingId = pending, method, code = "123456" });
+
+        await Assert.That(login.GetProperty("status").GetString()).IsEqualTo("needsTwoFactor");
+        await Assert.That(login.GetProperty("methods").EnumerateArray().Select(m => m.GetString())).Contains(method);
+        await Assert.That(wrong.IsSuccessStatusCode).IsFalse();
+        await VrcxScenario.EnsureSuccessAsync(right, "2fa");
+        await Assert.That((await app.GetJsonAsync("/1/accounts")).EnumerateArray().Single().GetProperty("userId").GetString()).IsEqualTo(me.Id);
+    }
+
+    // Logging in with 2FA turned off again (the account was set back) must go straight through.
+    [Test, Regressions.Issue(442)]
+    public async Task Issue_442_a_login_with_two_factor_turned_off_needs_no_code()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe();
+
+        var login = await (await app.Api.PostAsJsonAsync("/1/accounts/login", new { username = "me", password = "pw" })).Content.ReadFromJsonAsync<JsonElement>();
+
+        await Assert.That(login.GetProperty("status").GetString()).IsNotEqualTo("needsTwoFactor");
     }
 
     // Logging in failed, or no e-mail code arrived, until the saved account was removed: the old

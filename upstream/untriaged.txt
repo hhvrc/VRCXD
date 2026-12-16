@@ -80,7 +80,6 @@
 #194 pr fix date grabbing
 #196 issue [Feature Request] Calculate instance player list
 #198 issue [Feature Request] Moderated Notifacation filter
-#200 issue [Feature Request] Implement 2fa directly inside vrcx
 #201 issue New update
 #202 issue [Feature Request] Windows 'toast' notifications.
 #205 issue [Feature Request] List all your uploaded avatar's IDs
@@ -185,12 +184,9 @@
 #430 issue VRCX avatar lookup fail (Solved!)
 #431 issue Clear Moderations (Block, Show Avatar, Hide Avatar ...)
 #435 issue showAvatar and hideAvatar no longer stored remotely
-#437 issue Two-Factor authentication issue
 #440 issue [Feature Request] Hide Avatar Globally
-#442 issue Softlock When removing 2FA
 #444 issue Icons are lower
 #449 issue [Feature Request] Have option for instead of asking "Start another instance?", show the current instance.
-#466 issue VRCX 2022.12.30 - Login with 2FA not possible
 #468 issue [Feature Request] Add a way to change the status colors.
 #472 issue [Feature Request] Add groups to the search bar
 #474 issue 2fa suddenly?
@@ -200,9 +196,6 @@
 #478 issue [Feature Request] Group Owner Link
 #479 issue [Feature Request] Workaround VRChat's character mangling
 #480 issue [Feature Request] A seperate toggle for displaying desktop/VR mode on the Discord Presence
-#484 issue 2FA suddenly active and doesn't let me log in
-#489 issue Two-Factor Authenticator needed.
-#494 issue 2fa authentication spamming
 #501 issue [Feature Request] Sorting friends by Time Together
 #507 issue [Feature request] Add player info when use camera
 #518 issue [Feature Request] Add Recently used display names to a friend
@@ -234,7 +227,6 @@
 #677 pr Update UI to match VRChats Cache Expiry range
 #681 issue [Bug] not changing avatar when cloning or trying to change from avatar list
 #708 issue [Feature Request] It is recommended to add specific friend following function
-#711 issue [Bug] VRCX always asks for 2fa code even though there were no changes to prompt for 2fa
 #718 issue [Bug] Very slow, delayed updates on the Feed tab
 #719 issue [Feature Request] Add notification when app is trying to re-log in
 #724 issue Login not possible with too many accounts saved
