@@ -1,10 +1,8 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
-import { timestampDate } from '@bufbuild/protobuf/wkt';
 import {
 	ClientMessageSchema,
 	ServerMessageSchema,
 	type ClientMessage,
-	type InstanceVisitChanged,
 	type PresenceChanged,
 	type ServerEvent,
 	type ServerHello,
@@ -34,12 +32,6 @@ export type LiveState = {
 	serverStartedAt: number;
 	/** Latest presence per user id, from PresenceChanged events. */
 	presence: Map<string, PresenceChanged>;
-	/** Open visits per instance location, from InstanceVisitChanged events. */
-	present: Map<string, Map<string, InstanceVisitChanged>>;
-	/** Every event, newest first, capped - for the feed. */
-	events: { at: Date; event: ServerEvent }[];
-	/** Bumped on every event, so pages can refetch cheaply when anything changed. */
-	version: number;
 	/** Bumped each time the socket opens again after the first time: whatever came meanwhile was missed. */
 	reconnects: number;
 };
@@ -50,13 +42,8 @@ export const live = $state<LiveState>({
 	serverVersion: '',
 	serverStartedAt: 0,
 	presence: new Map(),
-	present: new Map(),
-	events: [],
-	version: 0,
 	reconnects: 0
 });
-
-const MAX_EVENTS = 500;
 
 type Listener = (event: ServerEvent) => void;
 const listeners = new Set<Listener>();
@@ -131,20 +118,7 @@ function apply(event: ServerEvent) {
 			live.presence = new Map(live.presence).set(presence.userId, presence);
 			break;
 		}
-		case 'visit': {
-			const visit = event.event.value;
-			const present = new Map(live.present);
-			const inInstance = new Map(present.get(visit.instanceLocation) ?? []);
-			if (visit.joined) inInstance.set(visit.userId, visit);
-			else inInstance.delete(visit.userId);
-			present.set(visit.instanceLocation, inInstance);
-			live.present = present;
-			break;
-		}
 	}
-	const at = event.at ? timestampDate(event.at) : new Date();
-	live.events = [{ at, event }, ...live.events].slice(0, MAX_EVENTS);
-	live.version += 1;
 	for (const listener of listeners) listener(event);
 }
 

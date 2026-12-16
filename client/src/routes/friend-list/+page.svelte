@@ -27,7 +27,10 @@
 	import removeConfusables, { removeWhitespace } from '#lib/people/confusables.js';
 	import { formatDateFilter, replaceBioSymbols, timeToText } from '#lib/helpers/format.js';
 	import { statusClass } from '#lib/people/user-status.js';
-	import { watchLive } from '#lib/api/live.svelte.js';
+	import { connectLive, onReconnect } from '#lib/api/live.svelte.js';
+	import { debounce } from '#lib/helpers/debounce.js';
+	import { friendSetChanged } from '#lib/people/friend-set-change.js';
+	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { hueToHex, languagesOf, sortStatus, trustInfo } from '#lib/people/user-display.js';
@@ -185,10 +188,31 @@
 		if (!loadCancelled) notice = 'Missing entries loaded';
 	}
 
+	// The details are read again after a reconnect, as the events between were missed, and when
+	// someone is added or removed (below).
+	const refresh = debounce(load, { wait: 750 });
+
 	$effect(() => {
 		if (!vrchatAuth.ownerUserId) return;
 		untrack(load);
-		return watchLive(['friendship'], load, 750);
+		sidebarData.start();
+		const disconnect = connectLive();
+		const unsubscribe = onReconnect(refresh);
+		return () => {
+			refresh.cancel();
+			unsubscribe();
+			disconnect();
+		};
+	});
+
+	// The friends topic's list says who was added or removed, as the original's friendship event
+	// did; a friend only moving or changing status does not touch the details.
+	let friendsBefore: typeof sidebarData.friends | undefined;
+	$effect(() => {
+		const after = sidebarData.friends;
+		const loaded = sidebarData.friendsLoaded;
+		if (loaded && friendSetChanged(friendsBefore, after)) refresh();
+		friendsBefore = loaded ? after : undefined;
 	});
 
 	function byNumber(a: FriendDetail, b: FriendDetail) {
