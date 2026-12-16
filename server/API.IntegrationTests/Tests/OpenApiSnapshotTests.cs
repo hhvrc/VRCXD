@@ -30,7 +30,9 @@ public sealed class OpenApiSnapshotTests
         response.EnsureSuccessStatusCode();
         using var live = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         // LF and a closing newline, as every .json in the repo is stored.
-        var current = JsonSerializer.Serialize(live.RootElement, Indented).ReplaceLineEndings("\n") + "\n";
+        // A doc comment's own line breaks are escaped inside the JSON strings, so a build that keeps a source file's
+        // CRLF there reads differently from one that does not; they are one text.
+        var current = JsonSerializer.Serialize(live.RootElement, Indented).ReplaceLineEndings("\n").Replace("\\r\\n", "\\n") + "\n";
 
         var path = FindSnapshot() ?? throw new InvalidOperationException("server/Common/Protos was not found above the test binaries.");
         if (Environment.GetEnvironmentVariable(Regenerate) == "1")
@@ -41,7 +43,17 @@ public sealed class OpenApiSnapshotTests
 
         var committed = File.Exists(path) ? (await File.ReadAllTextAsync(path)).ReplaceLineEndings("\n") : "";
         if (committed != current)
-            Assert.Fail($"The OpenAPI document changed. If that is intended, regenerate the snapshot and commit it: from server/, run `{Regenerate}=1 dotnet test --project API.IntegrationTests --treenode-filter \"/*/*/OpenApiSnapshotTests/*\"` (PowerShell: `$env:{Regenerate}=\"1\"; ...`), then check the diff of Common/Protos/openapi-v1.json.");
+            Assert.Fail($"{FirstDifference(committed, current)}\nThe OpenAPI document changed. If that is intended, regenerate the snapshot and commit it: from server/, run `{Regenerate}=1 dotnet test --project API.IntegrationTests --treenode-filter \"/*/*/OpenApiSnapshotTests/*\"` (PowerShell: `$env:{Regenerate}=\"1\"; ...`), then check the diff of Common/Protos/openapi-v1.json.");
         await Assert.That(committed).IsEqualTo(current);
+    }
+
+    /// <summary>Where the two documents first differ, with the lines around it, so a failure on another machine says what changed.</summary>
+    private static string FirstDifference(string committed, string current)
+    {
+        var a = committed.Split('\n');
+        var b = current.Split('\n');
+        var at = Enumerable.Range(0, Math.Min(a.Length, b.Length)).FirstOrDefault(i => a[i] != b[i], Math.Min(a.Length, b.Length));
+        string Around(string[] lines) => string.Join("\n", lines.Skip(Math.Max(0, at - 2)).Take(6));
+        return $"First difference at line {at + 1}.\n--- committed\n{Around(a)}\n--- live\n{Around(b)}";
     }
 }
