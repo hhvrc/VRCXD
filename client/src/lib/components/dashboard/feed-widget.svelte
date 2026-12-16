@@ -2,7 +2,6 @@
 	import { CENTERED_NOTE } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
-	import { untrack } from 'svelte';
 	import Box from '@lucide/svelte/icons/box';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -10,44 +9,41 @@
 	import UserContextMenu from '#lib/components/common/user-context-menu.svelte';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api } from '#lib/api/client.js';
 	import { FEED_TYPES, type FeedEntry } from '#lib/api/types.js';
 	import { FEED_TYPE_LABELS } from '#lib/activity/type-labels.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import { statusClass } from '#lib/people/user-status.js';
-	import { live, watchLive } from '#lib/api/live.svelte.js';
-	import { feedEventMatters } from '#lib/people/sidebar-events.js';
+	import { feedTopic } from '#lib/live/topics/feed.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import WidgetHeader from './widget-header.svelte';
 	import { filterActive } from './widget-filters';
 	import WidgetSettingsMenu from './widget-settings-menu.svelte';
 
-	// The original's FeedWidget: the newest 100 feed rows of the chosen types.
+	// The original's FeedWidget: the newest 100 feed rows of the chosen types, from the feed topic,
+	// which carries the newest rows of every type.
 	let { config = {}, configUpdater }: { config?: Record<string, unknown>; configUpdater?: (config: Record<string, unknown>) => void } = $props();
 
 	let rows = $state.raw<FeedEntry[]>([]);
 	const showType = $derived(config.showType === true);
 	const filtered = $derived(rows.filter((row) => filterActive(config.filters, row.type)).slice(0, 100));
 
-	async function load() {
+	$effect(() => {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
-		try {
-			rows = await api.get<FeedEntry[]>(accountPath(account, '/feed'), { types: '', limit: 500 });
-		} catch {
-			rows = [];
-		}
-	}
-
-	$effect(() => {
-		if (!vrchatAuth.ownerUserId) return;
-		untrack(load);
-		return watchLive((event) => feedEventMatters(event, (id) => !sidebarData.friendsLoaded || sidebarData.isFriend(id)), load, 750);
+		const topic = feedTopic(account);
+		const stop = topic.listen((value) => (rows = value ?? []));
+		return () => {
+			stop();
+			topic.release();
+		};
 	});
 
-	const presenceState = (id: string) => live.presence.get(id)?.state ?? '';
-	const where = (id: string) => live.presence.get(id)?.location ?? '';
+	// The context menu's state and location: the friend list, which the friends topic keeps current.
+	const friendsById = $derived(new Map(sidebarData.friends.map((f) => [f.userId, f])));
+	const friendOf = (id: string) => friendsById.get(id);
+	const presenceState = (id: string) => friendOf(id)?.state ?? '';
+	const where = (id: string) => friendOf(id)?.location ?? '';
 	const favorites = $derived(sidebarData.vipIds);
 </script>
 
@@ -67,7 +63,7 @@
 			<Tooltip.Provider>
 				<Table.Root>
 					<Table.Body>
-						{#each filtered as row, index (`${row.type}-${row.rowId}-${index}`)}
+						{#each filtered as row, index (`${row.key}-${index}`)}
 							<!-- The original's favourite stripe, for friends in the favorite groups the sidebar shows. -->
 							<Table.Row class={['cursor-default', favorites.has(row.userId) && 'border-l-2 border-l-chart-4']}>
 								<Table.Cell class="w-28 text-2xs text-muted-foreground tabular-nums">

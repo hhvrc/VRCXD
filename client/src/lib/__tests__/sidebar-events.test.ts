@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import { PresenceChangedSchema, ServerEventSchema, type ServerEvent } from '../gen/vrcx_live_pb.js';
-import { feedEventMatters, gameLogEventMatters, planSidebarEvent, type SidebarContext } from '../people/sidebar-events.js';
+import { gameLogEventMatters, planSidebarEvent, type SidebarContext } from '../people/sidebar-events.js';
 
 const ev = (event: ServerEvent['event']): ServerEvent => create(ServerEventSchema, { event });
 const ctx: SidebarContext = { owner: 'usr_me', gameLocation: 'wrld_a:1' };
@@ -57,15 +57,6 @@ describe('sidebar event plan', () => {
 });
 
 describe('page refetch filters', () => {
-	const isFriend = (id: string) => id === 'usr_bob';
-	test("the feed grows from friends' presence and their status, avatar and bio", () => {
-		expect(feedEventMatters(ev({ case: 'presence', value: create(PresenceChangedSchema, { userId: 'usr_bob' }) }), isFriend)).toBe(true);
-		expect(feedEventMatters(ev({ case: 'presence', value: create(PresenceChangedSchema, { userId: 'usr_x' }) }), isFriend)).toBe(false);
-		const user = (changed: string[]) => ev({ case: 'user', value: { $typeName: 'vrcx.live.UserChanged', userId: 'usr_bob', displayName: '', changed } });
-		expect(feedEventMatters(user(['bio']), isFriend)).toBe(true);
-		expect(feedEventMatters(user(['trust']), isFriend)).toBe(false);
-	});
-
 	test("the game log grows from game log visits and this account's batches", () => {
 		const visit = (source: string) => ev({ case: 'visit', value: { $typeName: 'vrcx.live.InstanceVisitChanged', userId: 'usr_bob', displayName: '', instanceLocation: 'wrld_a:1', worldId: '', joined: true, source, accountId: '' } });
 		expect(gameLogEventMatters(visit('game_log'), 'usr_me')).toBe(true);

@@ -288,6 +288,8 @@ export type FeedType = 'GPS' | 'Online' | 'Offline' | 'Status' | 'Avatar' | 'Bio
 export const FEED_TYPES: FeedType[] = ['GPS', 'Online', 'Offline', 'Status', 'Avatar', 'Bio'];
 
 export type FeedEntry = {
+	/** Type and row id, "GPS:812": ids are per source table, so this is the row's identity. */
+	key: string;
 	type: FeedType;
 	rowId: number;
 	createdAt: string;
@@ -316,6 +318,8 @@ export type FeedEntry = {
 	currentAvatarThumbnailImageUrl?: string | null;
 	previousCurrentAvatarImageUrl?: string | null;
 	previousCurrentAvatarThumbnailImageUrl?: string | null;
+	/** The user is a favorite friend now (the vip filter's meaning), so a page can apply that filter to rows it holds. */
+	isFavorite: boolean;
 };
 
 // ---- charts ----------------------------------------------------------------------------

@@ -3,7 +3,6 @@ import {
 	ClientMessageSchema,
 	ServerMessageSchema,
 	type ClientMessage,
-	type PresenceChanged,
 	type ServerEvent,
 	type ServerHello,
 	type ServerMessage
@@ -30,8 +29,6 @@ export type LiveState = {
 	 * status bar's uptime is the server's, not the page's.
 	 */
 	serverStartedAt: number;
-	/** Latest presence per user id, from PresenceChanged events. */
-	presence: Map<string, PresenceChanged>;
 	/** Bumped each time the socket opens again after the first time: whatever came meanwhile was missed. */
 	reconnects: number;
 };
@@ -41,7 +38,6 @@ export const live = $state<LiveState>({
 	error: '',
 	serverVersion: '',
 	serverStartedAt: 0,
-	presence: new Map(),
 	reconnects: 0
 });
 
@@ -112,13 +108,6 @@ let everOpened = false;
 let keepalive: Keepalive | undefined;
 
 function apply(event: ServerEvent) {
-	switch (event.event.case) {
-		case 'presence': {
-			const presence = event.event.value;
-			live.presence = new Map(live.presence).set(presence.userId, presence);
-			break;
-		}
-	}
 	for (const listener of listeners) listener(event);
 }
 

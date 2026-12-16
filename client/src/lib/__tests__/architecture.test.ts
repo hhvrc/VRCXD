@@ -58,6 +58,14 @@ const storeFeatures: StoreFeature[] = [
 		name: 'game log',
 		paths: /\/(game-log)(?=['"`?])/g,
 		elsewhere: /(\bhref=\{?["'`]|\bgoto\(\s*["'`]|\broutes)$/
+	},
+	{
+		// The feed list, which the feed topic carries (feedTopic) and lib/activity/feed-api.ts reads
+		// the older and filtered rows of. The page has the same name as the path, so a link or a
+		// navigation to it is not a request.
+		name: 'feed',
+		paths: /\/(feed)(?=['"`?])/g,
+		elsewhere: /(\bhref=\{?["'`]|\bgoto\(\s*["'`]|\broutes)$/
 	}
 ];
 
@@ -74,7 +82,7 @@ function storeRequests(feature: StoreFeature, source: string): string[] {
 	return found;
 }
 
-const [friends, notifications, currentInstance, gameLog] = storeFeatures;
+const [friends, notifications, currentInstance, gameLog, feed] = storeFeatures;
 
 /**
  * Violations that predate the rule, as "file: path segment". There are none left for any feature.
@@ -137,9 +145,17 @@ describe('architecture ratchet', () => {
 		expect(storeRequests(gameLog, "goto('/game-log');")).toEqual([]);
 	});
 
+	test('the scan sees the feed list read and leaves the page of that name alone', () => {
+		expect(storeRequests(feed, "rows = await api.get<FeedEntry[]>(accountPath(account, '/feed'), { types: '', limit: 500 });")).toEqual(['feed']);
+		expect(storeRequests(feed, 'const rows = await api.get(`${accountPath(account)}/feed?limit=500`);')).toEqual(['feed']);
+		expect(storeRequests(feed, '<WidgetHeader title={m.dashboard_widget_feed()} icon="ri-rss-line" href="/feed">')).toEqual([]);
+		expect(storeRequests(feed, "goto('/feed');")).toEqual([]);
+		expect(storeRequests(feed, "'feed': () => import('../../../routes/feed/+page.svelte'),")).toEqual([]);
+	});
+
 	test('a request planted in a component is a violation of its feature only', () => {
 		const planted = "<script lang=\"ts\">\n\tonMount(async () => (players = await api.get(ownPath('/player-list'))));\n</script>\n<a href=\"/player-list\">Players</a>";
-		expect(storeFeatures.map((feature) => storeRequests(feature, planted))).toEqual([[], [], ['player-list'], []]);
+		expect(storeFeatures.map((feature) => storeRequests(feature, planted))).toEqual([[], [], ['player-list'], [], []]);
 	});
 
 	test('no component or page newly asks the REST client for a feature that has a store', () => {
@@ -420,7 +436,6 @@ const stillRequesting: Record<string, number> = {
 	'lib/components/activity/game-log-sessions.svelte': 1,
 	'lib/components/common/emoji.svelte': 1,
 	'lib/components/common/user-context-menu.svelte': 1,
-	'lib/components/dashboard/feed-widget.svelte': 1,
 	'lib/components/details/avatar-gallery.svelte': 3,
 	'lib/components/details/memo-card.svelte': 2,
 	'lib/components/details/set-avatar-styles-dialog.svelte': 2,
@@ -481,7 +496,6 @@ const stillRequesting: Record<string, number> = {
 	'routes/charts-hot-worlds/+page.svelte': 2,
 	'routes/charts-instance/+page.svelte': 2,
 	'routes/charts-mutual/+page.svelte': 5,
-	'routes/feed/+page.svelte': 1,
 	'routes/game-log/+page.svelte': 1,
 	'routes/launch/+page.svelte': 2,
 	'routes/moderation/+page.svelte': 3,

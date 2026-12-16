@@ -56,11 +56,10 @@ test('upstream #1446 Hide Unfriends hides only the unfriended entries', async ({
 // The dashboard's feed ignored the table density every other table follows.
 test('upstream #1731 the dashboard feed follows the table density', async ({ page }) => {
 	await settings(page, { ...dashboardWith({ key: 'widget:feed', config: { filters: [] } }), VRCX_tableDensity: 'standard' });
-	await page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/feed\\?`), (route) =>
-		route.fulfill({ json: [{ type: 'Offline', rowId: 1, createdAt: '2026-01-02T03:04:05Z', userId: friends.bob.id, displayName: 'E2E Feed Row' }] })
-	);
+	// The widget reads the feed topic, so a friend coming online writes the row it shows.
+	await control(`/friends/${friends.bob.id}/online?location=wrld_e2e_feed:1`);
 	await page.goto('/dashboard/e2e');
-	const cell = page.getByRole('cell').filter({ hasText: 'E2E Feed Row' });
+	const cell = page.getByRole('cell').filter({ hasText: friends.bob.name }).first();
 	await expect(cell).toBeVisible();
 	const padding = () => cell.evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
 	const standard = await padding();
@@ -69,6 +68,21 @@ test('upstream #1731 the dashboard feed follows the table density', async ({ pag
 	await page.reload();
 	await expect(cell).toBeVisible();
 	expect(await padding()).toBeLessThan(standard);
+});
+
+// The feed page holds the newest rows from the feed topic, so a change shows without a read of GET /feed.
+test('a friend coming online shows in the feed with no refetch of the feed', async ({ page }) => {
+	let reads = 0;
+	await page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/feed\\?`), (route) => {
+		reads++;
+		return route.continue();
+	});
+	await page.goto('/feed');
+	await expect.poll(() => reads).toBeGreaterThan(0);
+	const opened = reads;
+	await control(`/friends/${friends.carol.id}/online?location=wrld_e2e_feed_live:1`);
+	await expect(page.getByRole('cell').filter({ hasText: friends.carol.name }).first()).toBeVisible();
+	expect(reads).toBe(opened);
 });
 
 /** Answers the Activity tab's data: the friend online for two hours a day over the last three days. */

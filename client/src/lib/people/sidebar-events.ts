@@ -59,21 +59,6 @@ export function planSidebarEvent(event: ServerEvent, ctx: SidebarContext): Sideb
 	}
 }
 
-/** The user fields the feed has rows for (its Status, Avatar and Bio types). */
-const FEED_FIELDS = ['status', 'avatar', 'bio'];
-
-/**
- * Whether a live event can have added to the feed: a friend's presence (GPS, Online, Offline), or a
- * friend's status, avatar or bio change. The feed only holds friends, and the stream carries every
- * user the server hears about.
- */
-export function feedEventMatters(event: ServerEvent, isFriend: (userId: string) => boolean): boolean {
-	const e = event.event;
-	if (e.case === 'presence') return isFriend(e.value.userId);
-	if (e.case === 'user') return e.value.changed.some((c) => FEED_FIELDS.includes(c)) && isFriend(e.value.userId);
-	return false;
-}
-
 /**
  * Whether a live event can have added to the account's game log: a visit read from a game log (not
  * friends moving, which the pipeline reports for every friend), or a game log batch of this account.

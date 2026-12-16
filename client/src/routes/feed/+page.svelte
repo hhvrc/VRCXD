@@ -46,23 +46,27 @@
 		storedExcludedUsers,
 		type ExcludedUsers
 	} from '#lib/activity/feed-filters.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
+	import { loadFeed } from '#lib/activity/feed-api.js';
+	import { mergeFeed } from '#lib/activity/feed-view.js';
+	import { feedTopic } from '#lib/live/topics/feed.svelte.js';
 	import { FEED_TYPES, type FeedEntry, type FeedType } from '#lib/api/types.js';
 	import { formatDateFilter, formatDifference, getFaviconUrl, replaceBioSymbols, timeToText } from '#lib/helpers/format.js';
 	import { statusClass } from '#lib/people/user-status.js';
-	import { live, watchLive } from '#lib/api/live.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
-	import { feedEventMatters } from '#lib/people/sidebar-events.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 
-	// The original's Feed view over GET /1/accounts/{id}/feed. Filters (type set, favorites
-	// only, search, date range) go to the server; like the original, the result is capped at
-	// maxTableSize rows and sorted and paged here. New rows arrive by refetching when the live
-	// socket reports a presence or profile change.
+	// The original's Feed view. The newest rows come over the feed topic, which the server keeps
+	// current, and are filtered here (type set, favorites only, search, date range, excluded users;
+	// feed-view.ts); older rows are read over GET /1/accounts/{id}/feed when the page opens, when a
+	// filter or the search changes and quietly when the live connection returns, and the topic's rows
+	// are laid over them. Like the original, the table is capped at maxTableSize rows (the search
+	// limit while one is typed) and sorted and paged here.
 
 	// Settings > Interface > Table Entries Settings and Table Page Sizes.
 	const MAX_TABLE_SIZE = $derived(appearance.maxTableSize.value);
+	const SEARCH_LIMIT = $derived(appearance.searchLimit.value);
 	const PAGE_SIZES = $derived(appearance.tablePageSizes.value);
 	const FILTERS_KEY = 'VRCX_feedTableFilters';
 	const VIP_KEY = 'VRCX_feedTableVIPFilter';
@@ -75,7 +79,10 @@
 	let search = $state('');
 	let dateFrom = $state('');
 	let dateTo = $state('');
-	let rows = $state<FeedEntry[]>([]);
+	// What the search box held when REST was last read: the search the table shows.
+	let searched = $state('');
+	let restRows = $state.raw<FeedEntry[]>([]);
+	let liveRows = $state.raw<FeedEntry[]>([]);
 	let loading = $state(false);
 	let loadError = $state('');
 
@@ -102,8 +109,12 @@
 	const activeFilterSelection = $derived(filter.length === 0 ? ['All'] : filter as string[]);
 
 	function rowKey(row: FeedEntry) {
-		return `row:${row.rowId}:${row.type}`;
+		return row.key;
 	}
+
+	const query = $derived({ types: filter, vip, search: searched, from: dateFrom, to: dateTo, excluded: new Set(excluded.keys()) });
+	const limit = $derived(searched.trim() ? SEARCH_LIMIT : MAX_TABLE_SIZE);
+	const rows = $derived(mergeFeed(liveRows, restRows, query, limit));
 
 	const sorted = $derived.by(() => {
 		if (sortAsc === null) return rows;
@@ -118,27 +129,25 @@
 	const hasActiveFilters = $derived(search.trim().length > 0 || vip || filter.length > 0 || !!dateFrom || !!dateTo || excluded.size > 0);
 
 	const requestId = new Latest();
-	async function lookup() {
+	/** Reads the table over REST. `quiet` when nothing the user did asked for it: the loading icon stays off. */
+	async function lookup(quiet = false) {
 		const ownerUserId = vrchatAuth.ownerUserId;
 		if (!ownerUserId) return;
 		const current = requestId.start();
-		loading = true;
+		if (!quiet) loading = true;
 		loadError = '';
+		searched = search;
 		storeSetting(FILTERS_KEY, filter);
 		storeSetting(VIP_KEY, vip);
 		storeSetting(FEED_EXCLUDED_USERS_KEY, storedExcludedUsers(excluded));
 		try {
-			const result = await api.get<FeedEntry[]>(accountPath(ownerUserId, '/feed'), {
-				types: filter.join(','),
-				search: search.trim(),
-				vip,
-				from: dateFrom,
-				to: dateTo,
-				exclude: excludeParam(excluded),
-				limit: search.trim() ? appearance.searchLimit.value : MAX_TABLE_SIZE
-			});
+			const result = await loadFeed(
+				ownerUserId,
+				{ types: filter, search: search.trim(), vip, from: dateFrom, to: dateTo, exclude: excludeParam(excluded) },
+				search.trim() ? SEARCH_LIMIT : MAX_TABLE_SIZE
+			);
 			if (!current()) return;
-			rows = result;
+			restRows = result;
 			if (currentPage > Math.max(1, Math.ceil(result.length / pageSize))) currentPage = 1;
 		} catch (err) {
 			if (!current()) return;
@@ -153,11 +162,23 @@
 		untrack(lookup);
 	});
 
-	// Refetch (debounced) when the feed can have grown: a friend's presence, or a status, avatar or
-	// bio change (the feed's rows), not every user the server hears about.
 	$effect(() => {
-		if (!vrchatAuth.ownerUserId) return;
-		return watchLive((event) => feedEventMatters(event, (id) => !sidebarData.friendsLoaded || sidebarData.isFriend(id)), lookup, 750);
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
+		const topic = feedTopic(account);
+		// After the live connection was lost, what came meanwhile is in the new snapshot, but REST is
+		// read again too (quietly), for the older rows the topic does not carry.
+		let lost = false;
+		const stop = topic.listen((value, status) => {
+			liveRows = value ?? [];
+			if (status === 'live' && lost) untrack(() => lookup(true));
+			lost = status === 'connecting' && (lost || value !== undefined);
+		});
+		return () => {
+			stop();
+			topic.release();
+			liveRows = [];
+		};
 	});
 
 	function handleFeedFilterChange(value: string[]) {
@@ -231,15 +252,15 @@
 		if (next !== pageSize) untrack(() => setPageSize(String(next)));
 	});
 
-	// The context menu's state and location: the shared friend list, which the live socket keeps current.
+	// The context menu's state and location: the shared friend list, which the friends topic keeps current.
 	const friendsById = $derived(new Map(sidebarData.friends.map((f) => [f.userId, f])));
 	const friendOf = (userId: string) => friendsById.get(userId);
 
 	function friendState(userId: string): string {
-		return live.presence.get(userId)?.state ?? friendOf(userId)?.state ?? '';
+		return friendOf(userId)?.state ?? '';
 	}
 	function friendLocation(userId: string): string {
-		return live.presence.get(userId)?.location ?? friendOf(userId)?.location ?? '';
+		return friendOf(userId)?.location ?? '';
 	}
 
 	function bioLinkDifference(previousLinks: string[] | null | undefined, links: string[] | null | undefined) {
