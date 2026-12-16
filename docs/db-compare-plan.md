@@ -88,8 +88,8 @@ Run both apps over the same period, then the check:
    column differences, for tables 1 and 2. Tests first against a made-up SQLite and Postgres
    pair (made-up `usr_` ids), with the edge cases: a row at the window edge, a clock offset, a
    duplicate, a field that differs, a re-run.
-3. **The report:** JSON and Markdown from the one result, with the sample size set and the
-   privacy rule above. The existing `GET /1/legacy-import` status carries the result; the
+3. **The report:** JSON and Markdown from the one result, with 200 sample rows per table and
+   class in the Markdown and the privacy rule above. The existing `GET /1/legacy-import` status carries the result; the
    report is a download beside it.
 4. **The page and the command line:** the review table, the per-table choices and the guarded
    overwrite on the Settings page; the same report and the same choices as options on the console
@@ -112,6 +112,13 @@ Run both apps over the same period, then the check:
 
 ## Open questions
 
-- Is there a record of when VRCXD or the agent was down, to tell "down" from "bug"? If not,
-  step 2 reads the gaps in VRCXD's own rows, or adds a small uptime marker.
-- How many sample rows per table and class should the Markdown hold (50 by default)?
+Answered by the owner:
+
+- **Down or bug?** There is no record of when VRCXD or the agent was down (checked in step 1:
+  `game_log_clients` keeps only the latest connection, the heartbeat is in Redis, the server writes
+  nothing). Step 2 adds a small uptime marker, a `server_runs` table the server writes while it runs
+  (start, heartbeat every 30 s, clean stop), so downtime is known from then on. Sketch and the
+  migration it needs: `docs/db-compare-map.md`, "Proposal: an uptime marker". Before it ships,
+  gaps stay "unknown", never "up". An agent connection history is optional and waits for the owner.
+- **Sample size.** The Markdown report holds 200 sample rows per table and class (the JSON holds
+  every differing row).
