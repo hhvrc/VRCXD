@@ -35,7 +35,6 @@
 #84 pr Remove current user from shared feed
 #88 issue [Feature Request] Desktop Notification
 #94 issue current world no longer shown for logged in user
-#101 issue VRCX 2020.10.25 - Launch through Steam feature doesnt work.
 #102 pr Hide self from shared feed
 #104 pr notification timeout setting
 #106 issue Custom Color options for ranks
@@ -49,7 +48,6 @@
 #116 issue Increase Favorite Avatar Limit to 25
 #117 issue [Feature request] Relog after disconnect
 #119 issue [Feature Request]
-#120 issue [Bug] Close to tray doesnt work
 #123 issue [Request] Allow us to disable the Icon instead of Avatar Thumbnail
 #124 pr VRC Plus icons toggle option
 #125 pr Stuff and things
@@ -62,51 +60,32 @@
 #138 issue Desktop Notifications Bug When Selecting When to Display Them
 #140 issue [Feature Request] I would like to see a Notification filter added.
 #141 issue [Feature Request] Readd lastplatform to online/offline for
-#143 issue High gpu usage
 #146 issue [Feature Request] Export all friends discord names
 #147 issue [Feature Request] Detailed friends table
 #150 issue Block: log and options
 #151 issue Error that i dont understand
 #153 issue Friends list doesn't update sometimes
 #154 issue App hangs, stops refreshing/reacting to any user input
-#157 issue White Screen with SharedVariable is not defined error
-#158 pr Bump pug-code-gen from 3.0.1 to 3.0.2 in /html
-#159 pr Bump pug from 3.0.0 to 3.0.1 in /html
-#160 issue vrchat update broke some of the endpoints
-#161 issue 503 spam
 #162 issue Rnadom freezing/hanging of the application
 #163 issue [Feature Request] Sort by Location
 #164 issue Friend No. is no longer accurate
 #167 issue [Feature Request] bulk friend removal and other features.
 #170 issue Friends constantly switching between online / offline, spams feed
-#171 issue 403 for everything
-#172 issue 403 Forbidden appears when I try to log in
 #173 issue Avatar Image Upload Not Working
 #176 issue [Feature Request] Possible to add VRC+ management menu?
-#177 issue Cannot open the program without an error showing up
 #178 pr update api stance image
 #179 issue [Feature Request] Use favicons for bio link icons
-#180 issue 404 while user is in default avatars
-#182 issue Error 400 and Error 401 (List Own Avatars/Public Avatars)
-#185 issue Public avatars are no longer listable
-#186 issue Built VRCX using .NET Visual Studio but there's an issue
 #187 issue Refresh option is missing in avatars menu
-#188 pr One-click build
-#189 issue Error 404 Requesting other users avatars
 #193 issue synchronisation bug in VRCX
 #194 pr fix date grabbing
-#195 issue Any way to define the large image key for rich presence?
 #196 issue [Feature Request] Calculate instance player list
 #198 issue [Feature Request] Moderated Notifacation filter
-#199 issue Launch
 #200 issue [Feature Request] Implement 2fa directly inside vrcx
 #201 issue New update
 #202 issue [Feature Request] Windows 'toast' notifications.
 #205 issue [Feature Request] List all your uploaded avatar's IDs
-#206 issue Token auth error, any solution?
 #207 issue Notifications issue since latest vrcx update
 #209 issue 400 Bad request when using Notifications + Recieving blank incoming notifications
-#212 issue VRCX HAS RANSOMWARE, DO NOT DOWNLOAD
 #213 issue Orange status remains for yourself regardless if you change it
 #214 pr Change getFaviconUrl to DuckDuckGo #179
 #215 pr Limit the type of input
@@ -133,17 +112,13 @@
 #243 issue [Feature Request] Auto Download Avatars
 #244 issue [Bug? Feature?] "assetUrl" no longer exists for public avatars
 #245 issue Avatar getting
-#246 issue Unable to log in using Steam credentials.
 #247 issue [Feature Request] Save Filter VIP Only
 #248 issue Ignored Friend Requests feature integration
 #249 issue Adjustable width for userlist sidebar
 #252 issue [Feature Request] Quick Social Status
 #254 issue [Feature Request] Sort "Join Me" (Blue status) to top
 #255 issue Feature request: Alert (desktop notification or taskbar flash?) when certain friends log into vrc
-#256 issue [BUG] SteamVR Overlay not working (AMD GPU driver crash?)
-#257 issue Error 401 Unauthorised "Missing Credentials"
 #258 issue vrc
-#259 issue 401 unauthorized
 #261 issue In the new update, the function of adding an avatar by id has disappeared
 #267 issue Attack of the Robots
 #268 issue [Feature Request] Have an option to accept join request and invites
@@ -151,28 +126,17 @@
 #272 issue Import/Export world favorite lists
 #276 issue [Feature Request] Add Join Count to Friends List tab
 #277 issue IP roaming breaks autologin
-#278 issue Blank Screen
 #279 issue [Feature Request] Set fallback avatar
 #282 issue [Bug Report] Clearing the search results does not clear previous pages
-#286 issue VRCX is getting very slow/freezes when VRC is running
-#288 issue High idle GPU usage
 #292 issue [Feature Request] Use short link for instance join links
-#293 issue [Feature Suggestion - WEIRD] Remote database for storing records ?
 #296 issue VRCX freezing again while in vr
 #297 issue [Feature request] Add platform indicator in Player List (PC/VR/Q)
-#299 issue [Feature Request] Portable-Aware Updater
 #300 issue Two notifications when a person leaves the instance
-#301 issue Opening VRChat while having VRCX open will now spam 429 errors
 #302 issue VRCX freezes shortly after opening
-#304 issue 403 Forbidden "config"
-#305 issue blank screen when starting VRCX.exe
 #306 issue Pop-ups lose focus when releasing mouse outside pop-up
 #315 issue Add mic resetting to default mic log watcher + notification when it happens
 #317 issue photon id parsing is still broken for me without VRCX companion
 #319 issue [Feature request] Finer control for desktop notifcations
-#320 issue [Feature request] Don't close the application when attempting to Auto-Update
-#321 issue [Feature Request] Specify VRC executable path
-#322 issue dumb question
 #324 pr Light/Dark themer added for Winform title bar
 #328 issue [April fools] Titlebar is reversed (toggle theme to disable)
 #330 issue [FEEDBACK] Add option to sort and group friends together in sidebar by location
@@ -183,23 +147,14 @@
 #337 issue System Trust
 #338 issue [Feature Request] Capture Udon Exceptions
 #339 issue [Report] Veteran and Legend ranks gone in 2022.1.2p4 build 1194?
-#341 pr check if Override Path points to folder or exe
-#344 issue Installer desktop shortcut FIX for all users on pc
 #346 issue [Bug] Adjusting sort by date in Moderation resets sort by date in Notifications and vice versa
 #347 issue [Bug] Unable to sort by Last Activity in Friend's List tab
 #348 issue Previous Instances menu gets you stuck
 #350 issue [Feedback] Possibility of an recent avatars worn list? (Avatar history?)
-#351 issue 403 Forbidden "file/file_..." popups
 #352 issue Problems with avatar not showing in vrchat list after adding as favorite
-#355 issue Having VRCX open shows you as active in a private world on website?
-#356 issue (question) Avatar and World tab don't show anything for other users
-#358 issue Is there a way to backup all the content including Logs, player note and such?
-#359 issue [Question] How to get the id of all players in a world instance?
 #360 issue [Feature Request] Hide specific users on feeds
 #361 issue Some languages are not displayed
 #362 issue Player count in instance isnt shown correctly.
-#363 issue Virus detected?
-#365 issue Companion seems to be marked as broken by VRCMod Updater and melon assistant
 #366 issue Memory leak?
 #367 issue New README images
 #368 issue No longer getting notifications for Avatar changes ingame same world?
@@ -221,23 +176,19 @@
 #392 issue Adding in Synced User Notes
 #394 issue Instance API region change for US West
 #396 issue Can't login
-#397 issue I did a question now I want to ask to get it deleted
 #398 issue World slot display bug
-#399 issue Just a quick question
 #402 issue [Bug] Feed is not automatically updated in time
 #403 issue VRCX Discord Rich Presence stuck after closing game
 #405 issue New version scrubbed settings
 #407 issue In the Friends List tab, the unfriend button is off screen
 #410 issue [Feature Request] Export log lists, especially friends
 #411 issue it always logs me out
-#413 issue Force shutdown and delete executable when running VRCX
 #421 issue Avatar local history shows the oldest 100 records instead of the latest one.
 #422 issue Friends list doesn't work
 #424 issue [Feature Request] Search Avi by ID in own Remote Avatar Database Providers
 #425 issue [Feature Request] Support legacy user ids
 #430 issue VRCX avatar lookup fail (Solved!)
 #431 issue Clear Moderations (Block, Show Avatar, Hide Avatar ...)
-#432 issue Is it currently possible to have some sort of remote databases?
 #435 issue showAvatar and hideAvatar no longer stored remotely
 #437 issue Two-Factor authentication issue
 #440 issue [Feature Request] Hide Avatar Globally
@@ -273,7 +224,6 @@
 #522 pr Add japanese localization
 #527 issue [Feature Request] Search box for Group member lists
 #534 pr fix translation & add japanese link (readme.md)
-#538 issue [Bug] VRCX Fails to latch into SteamVR
 #539 pr update translation PR #536
 #543 pr Update zh_TW.json
 #548 issue Feed does not seem to be getting new data all the time
