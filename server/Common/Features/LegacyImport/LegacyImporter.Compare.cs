@@ -73,7 +73,7 @@ public sealed partial class LegacyImporter
         try
         {
             var staged = await pg.StageAsync(feed.Stage, columns, rows, _ct);
-            var result = await TableComparer.CompareAsync(pg, feed.Spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct);
+            var result = await TableComparer.CompareAsync(pg, feed.Spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct, uptime: await ServerUptime.ReadAsync(pg, _ct));
             result.Folded = Math.Max(0, staged - result.FileRows);
             _report.Comparisons.Add(result);
         }

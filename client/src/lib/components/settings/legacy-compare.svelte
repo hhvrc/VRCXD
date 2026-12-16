@@ -77,6 +77,9 @@
 						<Table.Row>
 							<Table.Cell colspan={6} class="text-muted-foreground">
 								{m.view_settings_advanced_legacy_import_review_window({ from: when(table.windowFrom), to: when(table.windowTo), offset: ((table.clockOffsetMs ?? 0) / 1000).toFixed(1) })}
+								{#if table.onlyInFile > 0}
+									<span class="block">{m.view_settings_advanced_legacy_import_review_only_file_split({ count: table.onlyInFile.toLocaleString(), down: (table.onlyInFileWhileDown ?? 0).toLocaleString(), up: (table.onlyInFileWhileUp ?? 0).toLocaleString(), before: (table.onlyInFileBeforeRecords ?? 0).toLocaleString() })}</span>
+								{/if}
 								{#each table.notes as note (note)}<span class="block">{note}</span>{/each}
 							</Table.Cell>
 						</Table.Row>

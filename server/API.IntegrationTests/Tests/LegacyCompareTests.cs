@@ -324,6 +324,37 @@ public sealed class LegacyCompareTests
         await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("from the file", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
+    [Test]
+    public async Task A_row_only_in_the_file_is_told_apart_by_whether_the_server_was_running()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        string File(int minutes, string user, string description) =>
+            $"INSERT INTO {prefix}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{Iso(t0.AddMinutes(minutes))}', '{user}', 'x', 'busy', '{description}', 'active', '')";
+        // Both apps saw Alice at the start and the end, which fixes the window.
+        foreach (var minutes in new[] { 60, 600 })
+        {
+            fixture.Run(File(minutes, Alice, "same"));
+            await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description) VALUES ('{Alice}', '{Iso(t0.AddMinutes(minutes))}', 'busy', 'same', 'active', '')");
+        }
+        // The server ran from 1 h 30 to 3 h and from 5 h to 11 h. Bob's changes the file alone has: one before the server wrote down
+        // when it ran, two while it was up, one while it was off.
+        await Server(app, $"INSERT INTO server_runs (started_at, last_heartbeat_at, stopped_at) VALUES ('{Iso(t0.AddMinutes(90))}', '{Iso(t0.AddHours(3))}', '{Iso(t0.AddHours(3))}'), ('{Iso(t0.AddHours(5))}', '{Iso(t0.AddHours(11))}', '{Iso(t0.AddHours(11))}')");
+        foreach (var (minutes, description) in new[] { (75, "before records"), (120, "up"), (240, "down"), (360, "up again") }) fixture.Run(File(minutes, Bob, description));
+
+        var status = (await CompareAsync(app, fixture.Path)).Comparisons.Single(c => c.Target == "user_status_changes");
+
+        await Assert.That(status.OnlyInFile).IsEqualTo(4);
+        await Assert.That(status.OnlyInFileBeforeRecords).IsEqualTo(1);
+        await Assert.That(status.OnlyInFileWhileUp).IsEqualTo(2);
+        await Assert.That(status.OnlyInFileWhileDown).IsEqualTo(1);
+        await Assert.That(status.SampleOnlyInFile.Single(r => r.File["status_description"] == "down").ServerWas).IsEqualTo(Uptime.Down);
+        await Assert.That(ComparisonReport.ToMarkdown(new ImportReport { Comparisons = { status } })).Contains("1 fell while the server was not running, 2 while it was");
+    }
+
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>
         LegacyImporter.RunAsync(new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Compare = true });
 

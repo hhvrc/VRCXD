@@ -1,7 +1,7 @@
 namespace VRCX.Common.Features.LegacyImport;
 
 /// <summary>One row the check found, in one of its classes. Values are the fields the table compares, as text.</summary>
-public sealed record ComparedRow(string UserId, DateTimeOffset At, string Group, Dictionary<string, string?> File, Dictionary<string, string?> Server, List<string> Differing);
+public sealed record ComparedRow(string UserId, DateTimeOffset At, string Group, Dictionary<string, string?> File, Dictionary<string, string?> Server, List<string> Differing, Uptime? ServerWas = null);
 
 /// <summary>
 /// What the check found for one pair of tables: the file's rows and the server's, paired one to one
@@ -27,6 +27,10 @@ public sealed class TableComparison(string source, string target)
     /// <summary>Paired, and at least one field differs (<see cref="Columns"/> says which and how often).</summary>
     public long Differs { get; set; }
     public long OnlyInFile { get; set; }
+    /// <summary>Of the rows only in the file: how many the server could not have recorded because it was not running, how many fell while it was (a gap to look into), and how many are older than its uptime record.</summary>
+    public long OnlyInFileWhileDown { get; set; }
+    public long OnlyInFileWhileUp { get; set; }
+    public long OnlyInFileBeforeRecords { get; set; }
     public long OnlyOnServer { get; set; }
     /// <summary>Median of server time minus file time over the pairs, in milliseconds: how far apart the two apps stamp the same moment.</summary>
     public double? ClockOffsetMs { get; set; }

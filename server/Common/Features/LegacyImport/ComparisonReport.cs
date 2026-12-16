@@ -37,6 +37,8 @@ public static class ComparisonReport
             sb.AppendLine(CultureInfo.InvariantCulture, $"## {c.Source} and `{c.Target}`");
             sb.AppendLine();
             if (c.WindowFrom is { } from && c.WindowTo is { } to) sb.AppendLine(CultureInfo.InvariantCulture, $"Window {from:u} to {to:u}. {c.Folded} copies folded.");
+            if (c.OnlyInFile > 0)
+                sb.AppendLine(CultureInfo.InvariantCulture, $"\nOf the {c.OnlyInFile} rows only in the file, {c.OnlyInFileWhileDown} fell while the server was not running, {c.OnlyInFileWhileUp} while it was (look at these), and {c.OnlyInFileBeforeRecords} before it recorded when it ran.");
             foreach (var note in c.Notes) sb.AppendLine("- " + note);
             if (c.Columns.Count > 0)
             {
@@ -65,6 +67,7 @@ public static class ComparisonReport
             {
                 var values = (row.File.Count > 0 ? row.File : row.Server).Where(v => v.Value is not null);
                 sb.Append(": ").Append(string.Join("; ", values.Select(v => $"{v.Key} `{v.Value}`")));
+                if (row.ServerWas is { } was) sb.Append($" (server {was.ToString().ToLowerInvariant()})");
             }
             sb.AppendLine();
         }

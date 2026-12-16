@@ -29,7 +29,7 @@ public static class TableComparer
     /// <summary>A pair that differs, handed to whoever asked to act on it: the server row, and the file's and the server's value of each column that differs.</summary>
     public sealed record DifferingPair(string ServerKey, string UserId, DateTimeOffset At, IReadOnlyList<(string Column, string? File, string? Server)> Columns);
 
-    public static async Task<TableComparison> CompareAsync(PgTarget pg, CompareSpec spec, TimeSpan window, DateTimeOffset? from, DateTimeOffset? to, int samples, CancellationToken ct, Action<DifferingPair>? onDiffering = null)
+    public static async Task<TableComparison> CompareAsync(PgTarget pg, CompareSpec spec, TimeSpan window, DateTimeOffset? from, DateTimeOffset? to, int samples, CancellationToken ct, Action<DifferingPair>? onDiffering = null, ServerUptime? uptime = null)
     {
         var result = new TableComparison(spec.Source, spec.Target) { Compared = [.. spec.Columns] };
         var names = string.Join(", ", Enumerable.Range(0, spec.Columns.Length).Select(i => $"v{i}"));
@@ -85,13 +85,13 @@ public static class TableComparer
             }
             if (row.UserId != userId || row.Group != group)
             {
-                Flush(spec, result, file, server, window, offsets, samples, onDiffering);
+                Flush(spec, result, file, server, window, offsets, samples, onDiffering, uptime ?? ServerUptime.None);
                 userId = row.UserId;
                 group = row.Group;
             }
             (side == 0 ? file : server).Add(row);
         }
-        Flush(spec, result, file, server, window, offsets, samples, onDiffering);
+        Flush(spec, result, file, server, window, offsets, samples, onDiffering, uptime ?? ServerUptime.None);
         if (offsets.Count > 0)
         {
             offsets.Sort();
@@ -107,7 +107,7 @@ public static class TableComparer
         return rows[0];
     }
 
-    private static void Flush(CompareSpec spec, TableComparison result, List<Row> file, List<Row> server, TimeSpan window, List<int> offsets, int samples, Action<DifferingPair>? onDiffering)
+    private static void Flush(CompareSpec spec, TableComparison result, List<Row> file, List<Row> server, TimeSpan window, List<int> offsets, int samples, Action<DifferingPair>? onDiffering, ServerUptime uptime)
     {
         int i = 0, j = 0;
         while (i < file.Count && j < server.Count)
@@ -119,11 +119,11 @@ public static class TableComparer
                 i++;
                 j++;
             }
-            else if (delta < TimeSpan.Zero) Alone(spec, result, server[j++], true, samples);
-            else Alone(spec, result, file[i++], false, samples);
+            else if (delta < TimeSpan.Zero) Alone(spec, result, server[j++], true, samples, uptime);
+            else Alone(spec, result, file[i++], false, samples, uptime);
         }
-        while (i < file.Count) Alone(spec, result, file[i++], false, samples);
-        while (j < server.Count) Alone(spec, result, server[j++], true, samples);
+        while (i < file.Count) Alone(spec, result, file[i++], false, samples, uptime);
+        while (j < server.Count) Alone(spec, result, server[j++], true, samples, uptime);
         file.Clear();
         server.Clear();
     }
@@ -157,7 +157,7 @@ public static class TableComparer
         if (result.SampleDiffers.Count < samples) result.SampleDiffers.Add(Sample(spec, f, s, differing));
     }
 
-    private static void Alone(CompareSpec spec, TableComparison result, Row row, bool onServer, int samples)
+    private static void Alone(CompareSpec spec, TableComparison result, Row row, bool onServer, int samples, ServerUptime uptime)
     {
         if (onServer)
         {
@@ -169,7 +169,11 @@ public static class TableComparer
         else
         {
             result.OnlyInFile++;
-            if (result.SampleOnlyInFile.Count < samples) result.SampleOnlyInFile.Add(Sample(spec, row, null, []));
+            var was = uptime.At(row.At);
+            if (was == Uptime.Down) result.OnlyInFileWhileDown++;
+            else if (was == Uptime.Up) result.OnlyInFileWhileUp++;
+            else result.OnlyInFileBeforeRecords++;
+            if (result.SampleOnlyInFile.Count < samples) result.SampleOnlyInFile.Add(Sample(spec, row, null, []) with { ServerWas = was });
         }
     }
 

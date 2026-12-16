@@ -30,6 +30,10 @@ export type TableComparison = {
 	matched: number;
 	differs: number;
 	onlyInFile: number;
+	/** Of the rows only in the file: while the server was off, while it was running, and before it recorded when it ran. */
+	onlyInFileWhileDown?: number;
+	onlyInFileWhileUp?: number;
+	onlyInFileBeforeRecords?: number;
 	onlyOnServer: number;
 	clockOffsetMs?: number | null;
 	compared: ComparedColumn[];

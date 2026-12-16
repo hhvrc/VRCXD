@@ -1209,6 +1209,7 @@
 	"view_settings_advanced_legacy_import_overwrite_refilled": "refilled from VRChat, the next sync can change it back",
 	"view_settings_advanced_legacy_import_overwrite_type": "Type {table} to confirm",
 	"view_settings_advanced_legacy_import_overwrite_pending": "Pick a column and type the table's name to confirm each overwrite before importing.",
+	"view_settings_advanced_legacy_import_review_only_file_split": "Of the {count} rows only in the file, {down} fell while this server was not running, {up} while it was (those are worth looking at), and {before} before it kept a record of when it ran.",
 	"view_settings_advanced_legacy_import_sample_here": "Here",
 	"view_settings_advanced_legacy_import_sample_file": "File",
 	"view_settings_advanced_legacy_import_download_json": "Download JSON",

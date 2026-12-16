@@ -22780,6 +22780,35 @@
           }
         }
       },
+      "CompareColumn": {
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "toleranceMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?(?:[eE][\u002B-]?\\d\u002B)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "filledFromVrchat": {
+            "type": "boolean",
+            "default": false
+          },
+          "overwritable": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "description": "A field both sides hold. Compared as text, or as milliseconds within \u0060ToleranceMs\u0060. One the server refills from VRChat (a name) is marked, since an overwrite of it can be undone by the next sync."
+      },
       "ComparedRow": {
         "required": [
           "userId",
@@ -22818,6 +22847,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "serverWas": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Uptime"
+              }
+            ]
           }
         },
         "description": "One row the check found, in one of its classes. Values are the fields the table compares, as text."
@@ -32297,6 +32336,31 @@
             ],
             "format": "int64"
           },
+          "onlyInFileWhileDown": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Of the rows only in the file: how many the server could not have recorded because it was not running, how many fell while it was (a gap to look into), and how many are older than its uptime record.",
+            "format": "int64"
+          },
+          "onlyInFileWhileUp": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "onlyInFileBeforeRecords": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
           "onlyOnServer": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
@@ -32314,6 +32378,13 @@
             ],
             "description": "Median of server time minus file time over the pairs, in milliseconds: how far apart the two apps stamp the same moment.",
             "format": "double"
+          },
+          "compared": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompareColumn"
+            },
+            "description": "The fields this table is compared on, and which the server refills from VRChat or the import cannot overwrite."
           },
           "columns": {
             "type": "object",
@@ -32917,6 +32988,14 @@
             "type": "string"
           }
         }
+      },
+      "Uptime": {
+        "enum": [
+          "unknown",
+          "up",
+          "down",
+          null
+        ]
       },
       "UserActivityResponse": {
         "required": [
