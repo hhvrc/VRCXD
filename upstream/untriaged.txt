@@ -8,7 +8,6 @@
 #13 issue [Feature request] Show rank changes in friend log
 #14 issue [Feature request] Desktop notifications
 #15 issue [Feature Request] Current avatar author
-#25 issue More favorite avatars stored locally
 #26 issue [Feature request] Notify if a friend is about to join the instance you're currently in
 #27 issue [Feature request] View and edit bios
 #33 issue [Feature Request] Filter Private
@@ -41,11 +40,8 @@
 #107 issue Missing Credential issues still ongoing. Unable to use VRCX.
 #108 pr Notification position
 #109 issue "Show Avatar Author" User Context Menu is Misnamed
-#111 pr expands avatar favorites from 16 to 25x4
-#112 issue Add support for increased/expanded favorite avatar groups
 #114 issue Searching for Avatars and Users gives JSON error
 #115 pr VRCPlus icons
-#116 issue Increase Favorite Avatar Limit to 25
 #117 issue [Feature request] Relog after disconnect
 #119 issue [Feature Request]
 #123 issue [Request] Allow us to disable the Icon instead of Avatar Thumbnail
@@ -92,7 +88,6 @@
 #219 issue [Feature request] Use a Primary Password to protect stored passwords
 #221 issue vrcx making me look like i am offline
 #222 pr More language
-#223 issue Max Favorite slot count to match latest update
 #226 pr feat: Add primary password #219
 #227 pr Add primary password
 #228 issue [Feature Request] Auto-accept friend requests
@@ -158,7 +153,6 @@
 #369 issue Instance ID in new instance menu doesnt allow hyphens
 #370 issue VRCX makes me appear offline
 #373 issue Add tooltip to "Online For" in User Dialog to display exact online timestamp
-#375 issue Add local world favorite and categorys
 #378 issue avatar search not working
 #380 issue self-invite is not working
 #383 issue New Instance-Invite-Invite myself, not workin'
@@ -208,7 +202,6 @@
 #571 issue [Feature Request] Blacklist certain lobbies
 #576 issue [Bug] Groups
 #579 issue [Feature Request] Friend Locations
-#584 issue [Feature Request] Local Friend and Avatar Favorites
 #594 issue [Feature Request] Log Vote kicks
 #600 issue [Feature Request] Would like to be able to log merge events
 #602 issue [Bug] Avatar Image
@@ -314,7 +307,6 @@
 #1630 issue [Bug]
 #1639 issue [Feature Request] Add back # of mutual friends in Friend Network bubbles
 #1641 issue [Bug] Missing instance user counter in the user page
-#1655 issue [Feature Request] Allow adding users to custom clientside lists
 #1666 issue [Feature Request] Collapsible side panel
 #1672 issue [Bug] Friends side panel cannot be extended back if the middle panel is extended too far
 #1726 pr fix: settings route now selects the settings cog instead of the feed in the nav

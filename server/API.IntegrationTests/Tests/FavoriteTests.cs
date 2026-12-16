@@ -55,6 +55,25 @@ public sealed class FavoriteTests
         await Assert.That(await client.GetFromJsonAsync<bool>($"/1/accounts/{Account}/favorites/status?targetId={world}")).IsFalse();
     }
 
+    // The group count and size were fixed in the app (16 groups of 25, then 25 by 4) and fell behind when VRChat raised
+    // them. The groups offered, and how many each holds, are what VRChat says the account may have.
+    [Test, Regressions.Issue(111), Regressions.Issue(112), Regressions.Issue(116), Regressions.Issue(223)]
+    public async Task Issue_111_the_favorite_groups_follow_the_limits_vrchat_gives()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat
+            .Json("auth/user", $$"""{"id":"{{Account}}","displayName":"Favorites","username":"favorites","tags":[]}""")
+            .Json("auth/user/favoritelimits", """{"maxFavoriteGroups":{"avatar":6,"friend":1,"world":1,"vrcPlusWorld":1},"maxFavoritesPerGroup":{"avatar":25,"friend":150,"world":100,"vrcPlusWorld":100}}""");
+        using var client = app.CreateClient();
+        await client.PostAsJsonAsync("/1/accounts/login", new { username = "favorites", password = "pw" });
+
+        var picker = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/picker?type=avatar&targetId=avtr_any");
+
+        var groups = picker.GetProperty("groups").EnumerateArray().Where(g => g.GetProperty("type").GetString() == "avatar").ToList();
+        await Assert.That(groups.Count).IsEqualTo(6);
+        await Assert.That(groups.Select(g => g.GetProperty("capacity").GetInt32()).Distinct()).IsEquivalentTo([25], TUnit.Assertions.Enums.CollectionOrdering.Any);
+    }
+
     [Test]
     public async Task A_vrc_plus_world_group_counts_as_a_world()
     {
@@ -84,7 +103,7 @@ public sealed class FavoriteTests
     }
 
     // Local avatar favorites have no cap of VRChat's 50 per group: the 60th is stored like the first.
-    [Test, Regressions.Pr(845)]
+    [Test, Regressions.Issue(25), Regressions.Pr(845)]
     public async Task Pr_845_a_local_avatar_group_holds_more_than_vrchats_group_limit()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -125,5 +144,26 @@ public sealed class FavoriteTests
 
         await client.DeleteAsync($"/1/accounts/{Account}/favorites/local?type=avatar&targetId={avatar}&group=Nice");
         await Assert.That(await client.GetFromJsonAsync<bool>($"/1/accounts/{Account}/favorites/status?targetId={avatar}")).IsFalse();
+    }
+
+    // Only avatars could be kept locally, and only a few. Worlds and friends have local groups of their own too,
+    // each named by the owner and kept apart by type, with no VRChat call.
+    [Test, Regressions.Issue(375), Regressions.Issue(584), Regressions.Issue(1655)]
+    public async Task Issue_375_worlds_and_friends_have_local_groups_like_avatars_and_keep_them_apart()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
+        var calls = app.Vrchat.Calls.Count;
+
+        await client.PostAsJsonAsync($"/1/accounts/{Account}/favorites/local", new { type = "world", targetId = "wrld_local_one", group = "Chill" });
+        await client.PostAsJsonAsync($"/1/accounts/{Account}/favorites/local", new { type = "friend", targetId = "usr_local_one", group = "Close" });
+
+        var worlds = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/local?type=world");
+        var friends = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/local?type=friend");
+        var avatars = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/local?type=avatar");
+        await Assert.That(worlds.EnumerateArray().Select(f => f.GetProperty("targetId").GetString())).IsEquivalentTo(["wrld_local_one"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        await Assert.That(friends.EnumerateArray().Select(f => f.GetProperty("targetId").GetString())).IsEquivalentTo(["usr_local_one"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        await Assert.That(avatars.GetArrayLength()).IsEqualTo(0);
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(calls);
     }
 }
