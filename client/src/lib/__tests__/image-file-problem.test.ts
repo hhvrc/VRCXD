@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { imageFileProblem, isImageType, MAX_GALLERY_SELECT_BYTES, MAX_INPUT_BYTES } from '../content/image-upload.js';
+import { chosenImage, imageFileProblem, isImageType, MAX_GALLERY_SELECT_BYTES, MAX_INPUT_BYTES } from '../content/image-upload.js';
 import { m } from '../paraglide/messages.js';
 
 // The original's handleImageUploadInput: 20 MB or more is too large, and the type must match /image.*/.
@@ -21,5 +21,45 @@ describe('a chosen image file', () => {
 		expect(imageFileProblem({ size: 10, type: 'text/plain' })).toBe(m.message_file_not_image());
 		expect(isImageType('')).toBe(false);
 		expect(isImageType('image/webp')).toBe(true);
+	});
+});
+
+describe('chosenImage', () => {
+	const event = (file: File | undefined) => {
+		const input = { files: file ? [file] : [], value: 'C:\\fakepath\\x.png' };
+		return { event: { currentTarget: input } as unknown as Event, input };
+	};
+
+	test('hands over a usable image and empties the input so the same file can be chosen again', () => {
+		const file = new File(['x'], 'a.png', { type: 'image/png' });
+		const { event: e, input } = event(file);
+		const problems: string[] = [];
+
+		expect(chosenImage(e, (p) => problems.push(p))).toBe(file);
+		expect(input.value).toBe('');
+		expect(problems).toEqual([]);
+	});
+
+	test('says why a file is refused and hands nothing over', () => {
+		const { event: e } = event(new File(['x'], 'a.txt', { type: 'text/plain' }));
+		const problems: string[] = [];
+
+		expect(chosenImage(e, (p) => problems.push(p))).toBeNull();
+		expect(problems).toEqual([imageFileProblem({ size: 1, type: 'text/plain' })]);
+	});
+
+	test('holds a file to the limit the caller names', () => {
+		const big = new File([new Uint8Array(30)], 'a.png', { type: 'image/png' });
+		const problems: string[] = [];
+
+		expect(chosenImage(event(big).event, (p) => problems.push(p), 20)).toBeNull();
+		expect(problems).toHaveLength(1);
+	});
+
+	test('does nothing when no file was chosen', () => {
+		const problems: string[] = [];
+
+		expect(chosenImage(event(undefined).event, (p) => problems.push(p))).toBeNull();
+		expect(problems).toEqual([]);
 	});
 });

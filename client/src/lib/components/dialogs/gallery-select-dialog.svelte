@@ -10,7 +10,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import { fitImage, imageFileProblem, MAX_GALLERY_SELECT_BYTES } from '#lib/content/image-upload.js';
+	import { chosenImage, fitImage, MAX_GALLERY_SELECT_BYTES } from '#lib/content/image-upload.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's GallerySelectDialog: pick one of the account's gallery photos, or with icon set
@@ -53,15 +53,8 @@
 	}
 
 	async function onFileChange(e: Event) {
-		const target = e.currentTarget as HTMLInputElement;
-		const file = target.files?.[0];
-		target.value = '';
+		const file = chosenImage(e, undefined, MAX_GALLERY_SELECT_BYTES);
 		if (!file) return;
-		const problem = imageFileProblem(file, MAX_GALLERY_SELECT_BYTES);
-		if (problem) {
-			toast.error(problem);
-			return;
-		}
 		const uploadTag = tag;
 		try {
 			const form = new FormData();

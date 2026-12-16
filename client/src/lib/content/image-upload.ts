@@ -1,6 +1,7 @@
 // What the original's desktop app did to an image before sending it to VRChat
 // (Dotnet/AppApi/Common/ImageSaving.cs), done in the browser so any client can upload.
 
+import { toast } from 'svelte-sonner';
 import { m } from '#lib/paraglide/messages.js';
 
 const MAX_SIDE = 2000;
@@ -22,6 +23,28 @@ export function imageFileProblem(file: { size: number; type: string }, maxBytes 
 	if (file.size >= maxBytes) return m.message_file_too_large();
 	if (!isImageType(file.type)) return m.message_file_not_image();
 	return null;
+}
+
+/**
+ * The image a file input just chose, or null when none was or it can't be uploaded (then
+ * `onProblem` is told why, a toast unless the caller shows it elsewhere). The input is emptied so
+ * choosing the same file again fires again.
+ */
+export function chosenImage(e: Event, onProblem: (problem: string) => void = toastProblem, maxBytes = MAX_INPUT_BYTES): File | null {
+	const input = e.currentTarget as HTMLInputElement;
+	const file = input.files?.[0];
+	input.value = '';
+	if (!file) return null;
+	const problem = imageFileProblem(file, maxBytes);
+	if (problem) {
+		onProblem(problem);
+		return null;
+	}
+	return file;
+}
+
+function toastProblem(problem: string): void {
+	toast.error(problem);
 }
 
 function loadBitmap(blob: Blob): Promise<HTMLImageElement> {

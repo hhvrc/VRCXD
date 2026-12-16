@@ -31,7 +31,8 @@
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
-	import { fitImage, fitPrint, imageFileProblem, isImageType } from '#lib/content/image-upload.js';
+	import { withTimeout } from '#lib/helpers/time.js';
+	import { chosenImage, fitImage, fitPrint, isImageType } from '#lib/content/image-upload.js';
 	import { emojiUploadFields, localAsUtc, printTimestamp, type EmojiOptions, type UploadKind } from '#lib/content/gallery-upload.js';
 	import {
 		canDeleteImage,
@@ -284,7 +285,7 @@
 		pendingUploads += 1;
 		message = '';
 		try {
-			await Promise.race([upload(), new Promise((_, reject) => setTimeout(() => reject(new Error('Upload timed out')), 30_000))]);
+			await withTimeout(upload(), 30_000, 'Upload timed out');
 			message = 'Upload completed';
 		} catch (err) {
 			message = `Upload failed: ${ApiError.from(err).message}`;
@@ -295,15 +296,8 @@
 	}
 
 	function onFileChosen(e: Event, aspect: number, upload: (blob: Blob) => Promise<void>) {
-		const input = e.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
-		input.value = '';
+		const file = chosenImage(e, (problem) => (message = problem));
 		if (!file) return;
-		const problem = imageFileProblem(file);
-		if (problem) {
-			message = problem;
-			return;
-		}
 		cropFile = file;
 		cropAspect = aspect;
 		cropUpload = upload;

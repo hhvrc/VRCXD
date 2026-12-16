@@ -26,7 +26,7 @@
 		type NameplateAnchor
 	} from '#lib/groups/group-dialog.svelte.js';
 	import { DEFAULT_GROUP_LIMITS, groupLimits } from '#lib/groups/group-limits.js';
-	import { fitImage, imageFileProblem } from '#lib/content/image-upload.js';
+	import { chosenImage, fitImage } from '#lib/content/image-upload.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -114,15 +114,8 @@
 	}
 
 	function nameplateChosen(e: Event) {
-		const target = e.currentTarget as HTMLInputElement;
-		const file = target.files?.[0];
-		target.value = '';
+		const file = chosenImage(e);
 		if (!file) return;
-		const problem = imageFileProblem(file);
-		if (problem) {
-			toast.error(problem);
-			return;
-		}
 		nameplateFile = file;
 		nameplateCropOpen = true;
 	}

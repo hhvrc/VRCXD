@@ -3,7 +3,8 @@
 	import { toast } from 'svelte-sonner';
 	import { api } from '#lib/api/client.js';
 	import ImageCropDialog from '#lib/components/tools/image-crop-dialog.svelte';
-	import { fitImage, imageFileProblem } from '#lib/content/image-upload.js';
+	import { withTimeout } from '#lib/helpers/time.js';
+	import { chosenImage, fitImage } from '#lib/content/image-upload.js';
 
 	// The original's Change Image for avatars and worlds: pick a file, crop it to 4:3, fit it to
 	// VRChat's limits, and the server runs the file and signature upload (uploadImageLegacy).
@@ -18,15 +19,8 @@
 	}
 
 	function chosen(e: Event) {
-		const target = e.currentTarget as HTMLInputElement;
-		const next = target.files?.[0];
-		target.value = '';
+		const next = chosenImage(e);
 		if (!next) return;
-		const problem = imageFileProblem(next);
-		if (problem) {
-			toast.error(problem);
-			return;
-		}
 		file = next;
 		open = true;
 	}
@@ -36,7 +30,7 @@
 			const form = new FormData();
 			form.append('image', await fitImage(blob, false), 'image.png');
 			form.append('imageUrl', imageUrl);
-			await Promise.race([api.upload(`${path}/image`, form), new Promise((_, reject) => setTimeout(() => reject(new Error('Upload timed out')), 30_000))]);
+			await withTimeout(api.upload(`${path}/image`, form), 30_000, 'Upload timed out');
 			toast.success(m.message_upload_success());
 			onuploaded();
 		} catch (err) {
