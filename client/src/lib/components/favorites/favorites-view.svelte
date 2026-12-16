@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sleep } from '#lib/helpers/time.js';
 	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
@@ -301,7 +302,7 @@
 						checking = { current: i + 1, total: ids.length };
 						const found = await api.get<{ exists: boolean }>(accountPath(account, `/avatars/${encodeURIComponent(id)}/exists`)).catch(() => ({ exists: false }));
 						if (!found.exists) invalid.push(id);
-						else await new Promise((resolve) => setTimeout(resolve, 500));
+						else await sleep(500);
 					}
 				} finally {
 					checking = null;

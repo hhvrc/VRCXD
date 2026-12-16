@@ -287,7 +287,7 @@
 			await Promise.race([upload(), new Promise((_, reject) => setTimeout(() => reject(new Error('Upload timed out')), 30_000))]);
 			message = 'Upload completed';
 		} catch (err) {
-			message = `Upload failed: ${err instanceof Error ? err.message : String(err)}`;
+			message = `Upload failed: ${ApiError.from(err).message}`;
 			throw err;
 		} finally {
 			pendingUploads -= 1;

@@ -1,3 +1,4 @@
+import { sleep } from '#lib/helpers/time.js';
 import { api } from '#lib/api/client.js';
 import { mergeGroupMemberSearchResults } from '#lib/groups/group-dialog.svelte.js';
 import { MemberLoadAll } from '#lib/groups/member-load-all.svelte.js';
@@ -164,7 +165,7 @@ export class GroupMemberPager<T extends PagedMember> {
 		for (let page = 0; page < SEARCH_MAX_PAGES; ++page) {
 			if (this.results.length || this.#params.groupId !== groupId || stale()) return;
 			host.setLoading(true);
-			await new Promise((resolve) => setTimeout(resolve, 1000));
+			await sleep(1000);
 			host.setLoading(false);
 			if (stale()) return;
 			await this.loadMore(true);

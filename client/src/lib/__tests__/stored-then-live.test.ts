@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { showStoredThenLive, whenCurrent } from '../api/stored-then-live';
+import { showStoredThenLive } from '../api/stored-then-live';
 
 /** A read that answers when the test says so. */
 function pending<T>() {
@@ -105,18 +105,5 @@ describe('showStoredThenLive', () => {
 		live.answer('vrchat');
 		await done;
 		expect(view.shown).toEqual(['stored:row']);
-	});
-});
-
-describe('whenCurrent', () => {
-	test('hands the answer over while the item is still open, and drops it after', async () => {
-		const got: number[] = [];
-		await whenCurrent(Promise.resolve(1), () => true, (n) => got.push(n));
-		await whenCurrent(Promise.resolve(2), () => false, (n) => got.push(n));
-		expect(got).toEqual([1]);
-	});
-
-	test('passes a failure on to the caller', async () => {
-		await expect(whenCurrent(Promise.reject(new Error('no')), () => true, () => {})).rejects.toThrow('no');
 	});
 });

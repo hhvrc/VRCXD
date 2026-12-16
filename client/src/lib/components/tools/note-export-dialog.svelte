@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sleep } from '#lib/helpers/time.js';
 	import { EMPTY_STATE } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { imageSrc, userHref } from '#lib/api/links.js';
@@ -65,7 +66,7 @@
 				await api.put(ownPath(`/user-notes/${encodeURIComponent(row.userId)}`), { note: row.edited.slice(0, 256) });
 				rows = rows.filter((r) => r.userId !== row.userId);
 				progress++;
-				await new Promise((resolve) => setTimeout(resolve, SEND_DELAY_MS));
+				await sleep(SEND_DELAY_MS);
 			}
 		} catch (err) {
 			errors = `Name: ${current?.displayName}\n${ApiError.from(err).message}\n\n`;

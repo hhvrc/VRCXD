@@ -44,10 +44,3 @@ export async function showStoredThenLive<S, L>(options: {
 	if (!shown && stub && options.isCurrent() && options.showStored(stub.value)) shown = true;
 	return shown;
 }
-
-/** Hands an answer over when it comes, unless another item was opened meanwhile. */
-export function whenCurrent<T>(read: Promise<T>, isCurrent: () => boolean, show: (value: T) => void): Promise<void> {
-	return read.then((value) => {
-		if (isCurrent()) show(value);
-	});
-}

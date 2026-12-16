@@ -1,3 +1,4 @@
+import { sleep } from '#lib/helpers/time.js';
 import { api, ApiError } from '#lib/api/client.js';
 import type { ImportChoices } from '#lib/settings/legacy-compare.svelte.js';
 
@@ -85,7 +86,7 @@ export type UploadOptions = {
 export async function uploadInParts(file: Blob, transport: LegacyImportTransport, options: UploadOptions = {}): Promise<UploadPosition> {
 	const partSize = options.partSize ?? PART_SIZE;
 	const retries = options.retries ?? PART_RETRIES;
-	const wait = options.wait ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+	const wait = options.wait ?? sleep;
 	let status = await transport.start(file.size);
 	const uploadId = status.uploadId;
 	if (!uploadId) throw new Error('The server did not start an upload');

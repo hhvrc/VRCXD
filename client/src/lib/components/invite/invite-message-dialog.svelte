@@ -106,7 +106,7 @@
 			photoUrl = URL.createObjectURL(fitted);
 		} catch (err) {
 			clearPhoto();
-			error = err instanceof Error ? err.message : String(err);
+			error = ApiError.from(err).message;
 		}
 	}
 

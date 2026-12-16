@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ApiError } from '#lib/api/client.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';
 	import ImageOff from '@lucide/svelte/icons/image-off';
@@ -118,7 +119,7 @@
 			await refreshDesktop();
 			await Promise.all([loadGroups(), refreshItems || !items.length ? onrefresh() : null]);
 		} catch (err) {
-			toast.error(err instanceof Error ? err.message : String(err));
+			toast.error(ApiError.from(err).message);
 		} finally {
 			loading = false;
 		}

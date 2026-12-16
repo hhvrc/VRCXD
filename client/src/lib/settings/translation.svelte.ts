@@ -1,3 +1,4 @@
+import { ApiError } from '#lib/api/client.js';
 import { toast } from 'svelte-sonner';
 import { Setting } from '#lib/settings/setting.svelte.js';
 import { DEFAULT_CHAT_ENDPOINT, translateChat, translateGoogle, type TranslationApiType } from '#lib/settings/translation-api.js';
@@ -69,7 +70,7 @@ class Translation {
 			try {
 				return await translateGoogle(text, target, config.key);
 			} catch (err) {
-				toast.error(`Translation failed: ${err instanceof Error ? err.message : String(err)}`);
+				toast.error(`Translation failed: ${ApiError.from(err).message}`);
 				return null;
 			}
 		}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sleep } from '#lib/helpers/time.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -69,7 +70,7 @@
 				errors += `${userId}: ${err}\n`;
 			}
 			// Rate limit delay between requests.
-			if (i < userIds.length - 1 && !cancelled) await new Promise((resolve) => setTimeout(resolve, 1000));
+			if (i < userIds.length - 1 && !cancelled) await sleep(1000);
 		}
 		resultMessage = cancelled ? `Cancelled. Banned ${successCount}/${progressCurrent} users.` : `Done. Banned ${successCount}/${userIds.length} users.`;
 		importing = false;

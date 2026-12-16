@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sleep } from '#lib/helpers/time.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { SUBTEXT_MUTED } from '#lib/details.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -97,7 +98,7 @@
 			if (session !== qrSession) return void api.delete(`/1/accounts/login/device/${device.pendingId}`).catch(() => {});
 			qr = { pendingId: device.pendingId, image: await QRCode.toDataURL(device.verificationUrl, { width: 184 }) };
 			while (session === qrSession) {
-				await new Promise((resolve) => setTimeout(resolve, (device.interval || 5) * 1000));
+				await sleep((device.interval || 5) * 1000);
 				if (session !== qrSession) return;
 				const response = await api.post<LoginResponse>(`/1/accounts/login/device/${device.pendingId}`);
 				if (session !== qrSession) return;

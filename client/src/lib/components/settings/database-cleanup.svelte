@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sleep } from '#lib/helpers/time.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -45,7 +46,7 @@
 			toast.dismiss(msgBox);
 			toast.success(m.view_settings_advanced_advanced_database_cleanup_purge_complete());
 			// The original restarts; a reload is the page's restart.
-			await new Promise((resolve) => setTimeout(resolve, 1500));
+			await sleep(1500);
 			location.reload();
 		} catch (err) {
 			console.error(err);

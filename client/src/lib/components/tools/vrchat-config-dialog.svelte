@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ApiError } from '#lib/api/client.js';
 	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';
@@ -53,7 +54,7 @@
 					await clearCache();
 					toast.success(m.message_cache_deleted());
 				} catch (err) {
-					toast.error(m.message_cache_delete_error({ error: err instanceof Error ? err.message : String(err) }));
+					toast.error(m.message_cache_delete_error({ error: ApiError.from(err).message }));
 				}
 				refreshCacheSize();
 			}
