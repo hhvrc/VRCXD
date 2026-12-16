@@ -1,0 +1,117 @@
+# Comparing the original's database with VRCXD's, inside the import
+
+Goal: when the server already holds data, an import of the original's database must not run
+blind. It shows what differs, per table, and the owner chooses what to do. The same report is
+how we find gaps in VRCXD's own recording: run both apps side by side, import-check the file, and
+trace each "only in the original" row to a bug or a missing feature. The owner decided this shape
+(a review step in the import, on the Settings page and the command line, with an exported
+report) and its options.
+
+## What exists
+
+`server/Common/Features/LegacyImport/` reads `VRCX.sqlite3` read-only and already holds, per
+table, the natural keys and match windows (a game log stay within 2 seconds of the join, a feed
+row within 120 seconds, the rest by real keys; see `server/LegacyImport/README.md`). The dry run
+(`POST .../dry-run`, `--dry-run`) reads the file and reports what an import would add. The
+import runs in the background and reports per table. The review extends the dry run, so "same
+row" keeps meaning what the import means.
+
+## The flow
+
+1. **Check** (the existing dry run, now with Postgres read as well). For each table the report
+   gives four classes: matched, only in the file, only on the server, and matched with a field
+   that differs (the fields named, old and new value).
+2. **Review.** The Settings page shows a table of counts per table and class, and opens a table to
+   show samples. Nothing is written until the owner picks.
+3. **Choose, per table:**
+   - **Add what is missing.** The default and today's behaviour. Rows the server has are left
+     alone.
+   - **Skip the table.** Leave it alone, whatever the file holds.
+   - **Replace this server's history** for the kinds that have no key (today's switch; it stays
+     as it is, with its own list of what goes).
+   - **Overwrite fields that differ.** Off by default, per table, and guarded (see below).
+4. **Import** acts on exactly the choices, and its report says what it did, per table.
+5. **Export the report** at either step: JSON (every differing row, for tools) and Markdown (the
+   summary and samples, to read or to hand to me). Both are downloads. They hold real names and
+   ids, so they are never written into the repo; the command line writes them to a git-ignored
+   folder.
+
+## Guards on "overwrite fields that differ"
+
+It can undo something the owner changed on the server since, so it is made hard to do by
+accident:
+
+- It is off until the owner opens a table's differences and switches it on for that table. There
+  is no "overwrite everything" control.
+- The page shows, in place, a warning in plain words: what it replaces, that the server's value
+  is lost, and that it cannot be undone except from a backup. It shows the count and the first
+  rows with the server's value next to the file's value.
+- Matched fields are listed per column, and the owner picks the columns. A column the server
+  fills from VRChat (names, avatar names) is marked, since the next sync can change it back.
+- The owner types the table's name to confirm, and the import refuses to overwrite without that
+  confirmation in the request (the command line needs `--overwrite-table <name>` with the table
+  named, never a bare flag).
+- Each overwritten row is logged in the report with the old value, so it can be put back.
+
+## Finding VRCXD's gaps
+
+Run both apps over the same period, then the check:
+
+- **The window.** From the first row VRCXD recorded to the older of the two newest rows minus 10
+  minutes, so a row still being written is not "missing". Both ends can be overridden.
+- **The clock.** The apps stamp the same moment seconds apart. The check reports the median
+  difference over rows that match unambiguously; a large offset is a finding.
+- **Causes.** Each "only in the file" row is tagged with what VRCXD was doing then: the server
+  was down, the agent was not connected (game log rows need it), VRChat refused or paced a
+  request, a decision rule differs from the original (a bug), or VRCXD does not record that kind
+  at all (a missing feature). "Only on the server" is split into the original missed it (not
+  ours) and a duplicate or stray row (ours).
+
+## Tables, in order of value
+
+| Order | Original table | VRCXD table | Why |
+| --- | --- | --- | --- |
+| 1 | `feed_gps`, `feed_online_offline` | `presence_events` | Most rows, clearest rule (pipeline events) |
+| 2 | `feed_status`, `feed_bio`, `feed_avatar` | `user_status_changes`, `user_bio_changes`, `user_avatar_changes` | Same source, simple |
+| 3 | friend log: history, display names, trust | `friendships`, `user_display_name_changes`, `user_trust_changes`, `friend_request_events` | Friend sync rules |
+| 4 | `gamelog_location`, `gamelog_join_leave` | `stored_instance_visits` (source `game_log`), `unidentified_visits` | Needs the agent; most likely to differ |
+| 5 | video plays, events, portal spawns, resource loads | their tables | Parsers on the agent |
+| 6 | notifications | `notifications` | The router rules |
+| 7 | memos, notes, favorites, avatar and world caches, moderations | their tables | Mostly user-written, low risk |
+
+## Steps
+
+1. **Map (read-only, no code).** For each original table: the VRCXD table, the match key, the
+   columns that can differ, and which of them VRCXD refills from VRChat. Anything with no place
+   on the server is listed. Output: `docs/db-compare-map.md`.
+2. **The diff engine** (`Common/Features/LegacyImport`): per table, the four classes and the
+   column differences, for tables 1 and 2. Tests first against a made-up SQLite and Postgres
+   pair (made-up `usr_` ids), with the edge cases: a row at the window edge, a clock offset, a
+   duplicate, a field that differs, a re-run.
+3. **The report:** JSON and Markdown from the one result, with the sample size set and the
+   privacy rule above. The existing `GET /1/legacy-import` status carries the result; the
+   report is a download beside it.
+4. **The page and the command line:** the review table, the per-table choices and the guarded
+   overwrite on the Settings page; the same report and the same choices as options on the console
+   tool. Browser tests for the guards (nothing is written without the typed confirmation).
+5. **The import honours the choices**, including the overwrite with the old values logged.
+6. **Extend** the engine to tables 3, then 4 and 5, then 6 and 7, each with its tests.
+7. **First real run on the owner's own files.** Triage the causes. Each gap that is a VRCXD bug
+   becomes a fix with a regression test (and a ledger tag if it traces to an upstream issue). A
+   gap that is the original's own bug is written down and left.
+
+## Rules this keeps
+
+- No VRChat requests. The source file is never written; Postgres is written only by an import the
+  owner started with explicit choices.
+- No personal data in committed files or outside services; reports are downloads or in an
+  ignored folder.
+- The importer's keys are the one definition of "same row". If the check finds a bad key, the
+  importer is fixed too.
+- Every step comes with tests in the same commit.
+
+## Open questions
+
+- Is there a record of when VRCXD or the agent was down, to tell "down" from "bug"? If not,
+  step 2 reads the gaps in VRCXD's own rows, or adds a small uptime marker.
+- How many sample rows per table and class should the Markdown hold (50 by default)?
