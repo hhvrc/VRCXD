@@ -269,7 +269,7 @@ public sealed partial class LegacyImporter
     [
         Text("id"), Long("version"), Text("type"), Text("sender_user_id"), Text("sender_username"), Text("receiver_user_id"), Text("title"), Text("message"),
         Text("image_url"), Text("link"), Text("link_text"), Json("details"), Json("responses"), Json("v2_details"), Bool("seen"), Bool("hidden"),
-        Time("created_at"), Time("updated_at"), Time("expires_at"),
+        Time("created_at"), Time("updated_at"), Time("expires_at"), Text("owner_user_id"),
     ];
 
     private IEnumerable<object?[]> NotificationV1Rows(LegacyAccount account, TableReport v1)
@@ -288,7 +288,7 @@ public sealed partial class LegacyImporter
                 ["worldId"] = r.Raw(7), ["worldName"] = r.Raw(8), ["imageUrl"] = r.Raw(9),
                 ["inviteMessage"] = r.Raw(10), ["requestMessage"] = r.Raw(11), ["responseMessage"] = r.Raw(12),
             }.Where(kv => !string.IsNullOrEmpty(kv.Value)).ToDictionary());
-            yield return [id, 1L, type, r.String(3), r.Raw(4), r.String(5), null, r.Raw(6), r.String(9), null, null, details, null, null, true, r.Bool(13), at, null, null];
+            yield return [id, 1L, type, r.String(3), r.Raw(4), r.String(5), null, r.Raw(6), r.String(9), null, null, details, null, null, true, r.Bool(13), at, null, null, account.UserId];
         }
     }
 
@@ -304,7 +304,7 @@ public sealed partial class LegacyImporter
                 continue;
             }
             yield return [id, 2L, type, r.String(11), r.Raw(12), null, r.Raw(8), r.Raw(7), r.String(9), r.String(5), r.String(6),
-                JsonText(r.Raw(13)), JsonText(r.Raw(14)), JsonText(r.Raw(15)), r.Bool(10), false, at, r.Time(2), r.Time(3)];
+                JsonText(r.Raw(13)), JsonText(r.Raw(14)), JsonText(r.Raw(15)), r.Bool(10), false, at, r.Time(2), r.Time(3), account.UserId];
         }
     }
 
@@ -313,17 +313,26 @@ public sealed partial class LegacyImporter
         const string insert = """
             INSERT INTO notifications (id, owner_user_id, version, type, sender_user_id, sender_username, receiver_user_id, title, message, image_url, link, link_text,
                                        details, responses, v2_details, seen, hidden, log_hidden, created_at, updated_at, expires_at, fetched_at)
-            SELECT DISTINCT ON (s.id) s.id, @owner, s.version, s.type, s.sender_user_id, s.sender_username, s.receiver_user_id, s.title, coalesce(s.message, ''), s.image_url,
+            SELECT DISTINCT ON (s.id) s.id, s.owner_user_id, s.version, s.type, s.sender_user_id, s.sender_username, s.receiver_user_id, s.title, coalesce(s.message, ''), s.image_url,
                    s.link, s.link_text, s.details, s.responses, s.v2_details, s.seen, s.hidden, false, s.created_at, s.updated_at, s.expires_at, s.created_at
             FROM stage_notifications s
             ON CONFLICT (owner_user_id, id) DO NOTHING
             """;
 
         var v1 = _report.Table(account.Table("notifications"), "notifications (version 1)");
-        await BulkAsync(v1, "stage_notifications", NotificationColumns, Rows(NotificationV1Rows(account, v1), NoteSender), async pg => v1.Inserted += await pg.ExecuteAsync(insert, _ct, Owner(account)));
-
         var v2 = _report.Table(account.Table("notifications_v2"), "notifications (version 2)");
-        await BulkAsync(v2, "stage_notifications", NotificationColumns, Rows(NotificationV2Rows(account, v2), NoteSender), async pg => v2.Inserted += await pg.ExecuteAsync(insert, _ct, Owner(account)));
+        if (Skipped(NotificationSpec)) return;
+        await BulkAsync(v1, "stage_notifications", NotificationColumns, Rows(NotificationV1Rows(account, v1), NoteSender), async pg =>
+        {
+            await OverwriteAsync(pg, NotificationSpec.Target, v1);
+            v1.Inserted += await pg.ExecuteAsync(insert, _ct);
+        });
+
+        await BulkAsync(v2, "stage_notifications", NotificationColumns, Rows(NotificationV2Rows(account, v2), NoteSender), async pg =>
+        {
+            await OverwriteAsync(pg, NotificationSpec.Target, v2);
+            v2.Inserted += await pg.ExecuteAsync(insert, _ct);
+        });
     }
 
     private void NoteSender(object?[] row)

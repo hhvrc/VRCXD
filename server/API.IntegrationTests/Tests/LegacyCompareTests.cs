@@ -228,10 +228,10 @@ public sealed class LegacyCompareTests
 
         var skip = await Assert.ThrowsAsync<InvalidOperationException>(async () => await LegacyImporter.RunAsync(Import(app, fixture.Path, null, "friendships")));
         var overwrite = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await LegacyImporter.RunAsync(Import(app, fixture.Path, c => c["notifications"] = new OverwriteChoice(["message"], "notifications"))));
+            await LegacyImporter.RunAsync(Import(app, fixture.Path, c => c["no_such_table"] = new OverwriteChoice(["message"], "no_such_table"))));
 
-        await Assert.That(skip!.Message).Contains("cannot be skipped yet");
-        await Assert.That(overwrite!.Message).Contains("cannot be overwritten yet");
+        await Assert.That(skip!.Message).Contains("cannot be skipped");
+        await Assert.That(overwrite!.Message).Contains("cannot be overwritten");
     }
 
     [Test]
@@ -247,6 +247,86 @@ public sealed class LegacyCompareTests
         await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("on the server", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await using var db = app.CreateDbContext();
         await Assert.That(await db.Set<VRCX.Common.VrcxDb.UserBioChange>().CountAsync()).IsEqualTo(1);
+    }
+
+    private static async Task<string?> TextAsync(VrcxScenario app, string sql)
+    {
+        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        return (await command.ExecuteScalarAsync()) is { } value and not DBNull ? value.ToString() : null;
+    }
+
+    [Test]
+    public async Task The_typed_columns_are_overwritten_from_the_compared_text_a_duration_a_list_and_a_time()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        string At(int minutes) => Iso(t0.AddMinutes(minutes));
+        // A move whose stay the file counts as an hour and the server as 59 minutes.
+        fixture.Run($"INSERT INTO {prefix}_feed_gps (created_at, user_id, display_name, location, world_name, previous_location, time, group_name) VALUES ('{At(120)}', '{Bob}', 'Bob', '{There}', 'Bar', '{Here}', 3600000, '')");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state, duration_at_previous) VALUES ('{Bob}', '{At(120)}', 'location', '{There}', '{Here}', 'online', '00:59:00')");
+        // A bio whose links differ.
+        fixture.Run($"INSERT INTO {prefix}_feed_bio (created_at, user_id, display_name, bio, previous_bio, bio_links, previous_bio_links) VALUES ('{At(61)}', '{Alice}', 'Alice', 'hello', '', '[\"https://file.example\"]', '[]')");
+        await Server(app, $"INSERT INTO user_bio_changes (user_id, changed_at, bio, previous_bio, bio_links, previous_bio_links) VALUES ('{Alice}', '{At(61)}', 'hello', '', ARRAY['https://server.example'], ARRAY[]::text[])");
+        // Bob's visit: the file says he left at minute 64, the server at 90.
+        fixture.Run($"INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES ('{At(60)}', '{Here}', 'wrld_club', 'Club', 3600000, '')");
+        fixture.Run($"INSERT INTO gamelog_join_leave (created_at, type, display_name, location, user_id, time) VALUES ('{At(62)}', 'OnPlayerJoined', 'Bob', '{Here}', '{Bob}', NULL)");
+        fixture.Run($"INSERT INTO gamelog_join_leave (created_at, type, display_name, location, user_id, time) VALUES ('{At(64)}', 'OnPlayerLeft', 'Bob', '{Here}', '{Bob}', NULL)");
+        await using (var db = app.CreateDbContext())
+        {
+            db.Worlds.Add(new VRCX.Common.VrcxDb.World { Id = "wrld_club", Name = "Club", FirstSeenAt = t0, UpdatedAt = t0 });
+            db.Instances.Add(new VRCX.Common.VrcxDb.Instance { Location = Here, WorldId = "wrld_club", InstanceId = "777", InstanceName = "777", Type = VRCX.Common.VrcxDb.InstanceAccessType.Friends, FirstSeenAt = t0 });
+            db.InstanceVisits.Add(new VRCX.Common.VrcxDb.InstanceVisit { UserId = Bob, InstanceLocation = Here, JoinedAt = t0.AddMinutes(62), LeftAt = t0.AddMinutes(90), Source = VRCX.Common.VrcxDb.VisitSource.GameLog });
+            await db.SaveChangesAsync();
+        }
+
+        await LegacyImporter.RunAsync(Import(app, fixture.Path, c =>
+        {
+            c["presence_events"] = new OverwriteChoice(["duration"], "presence_events");
+            c["user_bio_changes"] = new OverwriteChoice(["bio_links"], "user_bio_changes");
+            c["stored_instance_visits (source game_log)"] = new OverwriteChoice(["left_at"], "stored_instance_visits (source game_log)");
+        }));
+
+        await Assert.That(await TextAsync(app, $"SELECT duration_at_previous::text FROM presence_events WHERE user_id = '{Bob}'")).IsEqualTo("01:00:00");
+        await Assert.That(await TextAsync(app, "SELECT array_to_string(bio_links, ',') FROM user_bio_changes")).IsEqualTo("https://file.example");
+        await Assert.That(await TextAsync(app, $"SELECT round(extract(epoch FROM left_at - joined_at))::text FROM stored_instance_visits WHERE user_id = '{Bob}' AND source = 'game_log'")).IsEqualTo("120");
+    }
+
+    [Test]
+    public async Task Notifications_and_parser_rows_take_an_overwrite_and_a_skip_like_the_feeds()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        string At(int minutes) => Iso(t0.AddMinutes(minutes));
+        fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_notifications (id, created_at, type, sender_user_id, message, expired) VALUES ('not_text', '{At(63)}', 'invite', '{Alice}', 'one', 0)");
+        await Server(app, $"INSERT INTO notifications (id, owner_user_id, version, type, sender_user_id, message, seen, hidden, log_hidden, created_at, fetched_at) VALUES ('not_text', '{Me}', 1, 'invite', '{Alice}', 'two', true, false, false, '{At(63)}', '{At(63)}')");
+        fixture.Run($"INSERT INTO gamelog_video_play (created_at, video_url, video_name, video_id, location, display_name, user_id) VALUES ('{At(62)}', 'https://example.invalid/b', 'Tune', NULL, '{Here}', 'Alice', '{Alice}')");
+        await Server(app, $"INSERT INTO video_plays (at, user_id, display_name, video_url, video_name) VALUES ('{At(62)}', '{Alice}', 'Alice', 'https://example.invalid/b', 'Tune (live)')");
+        fixture.Run($"INSERT INTO gamelog_resource_load (created_at, resource_url, resource_type, location) VALUES ('{At(64)}', 'https://example.invalid/new.png', 'ImageLoad', '{Here}')");
+        fixture.Run($"INSERT INTO gamelog_event (created_at, data) VALUES ('{At(65)}', 'a line')");
+        await Server(app, $"INSERT INTO resource_loads (at, url, kind) VALUES ('{At(900)}', 'https://example.invalid/late.png', 'image')");
+
+        await LegacyImporter.RunAsync(Import(app, fixture.Path, c =>
+        {
+            c["notifications"] = new OverwriteChoice(["message"], "notifications");
+            c["video_plays"] = new OverwriteChoice(["video_name"], "video_plays");
+        }, "resource_loads"));
+
+        await Assert.That(await TextAsync(app, "SELECT message FROM notifications WHERE id = 'not_text'")).IsEqualTo("one");
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM notifications")).IsEqualTo("1");
+        await Assert.That(await TextAsync(app, "SELECT video_name FROM video_plays")).IsEqualTo("Tune");
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM video_plays")).IsEqualTo("1");
+        // The skipped table is left alone and the one not skipped is imported.
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM resource_loads")).IsEqualTo("1");
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM game_log_events")).IsEqualTo("1");
     }
 
     // ---- through the endpoints, as the Settings page does ----------------------------------
@@ -448,7 +528,7 @@ public sealed class LegacyCompareTests
         await Assert.That(visits.Columns.Keys).IsEquivalentTo(["left_at"], TUnit.Assertions.Enums.CollectionOrdering.Any);
         await Assert.That(visits.OnlyOnServer).IsEqualTo(1);
         await Assert.That(visits.OnlyInFile).IsEqualTo(0);
-        await Assert.That(visits.Choosable).IsFalse();
+        await Assert.That(visits.Choosable).IsTrue();
         var named = report.Comparisons.Single(c => c.Target == "unidentified_visits");
         await Assert.That(named.Matched).IsEqualTo(1);
     }
@@ -487,7 +567,7 @@ public sealed class LegacyCompareTests
         var video = report.Comparisons.Single(c => c.Target == "video_plays");
         await Assert.That((video.Matched, video.Differs, video.OnlyInFile, video.OnlyOnServer)).IsEqualTo((1L, 1L, 1L, 1L));
         await Assert.That(video.Columns.Keys).IsEquivalentTo(["video_name"], TUnit.Assertions.Enums.CollectionOrdering.Any);
-        await Assert.That(video.Choosable).IsFalse();
+        await Assert.That(video.Choosable).IsTrue();
         var events = report.Comparisons.Single(c => c.Target == "game_log_events");
         await Assert.That((events.Matched, events.OnlyInFile, events.OnlyOnServer)).IsEqualTo((1L, 1L, 0L));
         var resources = report.Comparisons.Single(c => c.Target == "resource_loads");

@@ -3,15 +3,22 @@ using Npgsql;
 namespace VRCX.Common.Features.LegacyImport;
 
 /// <summary>A field both sides hold. Compared as text, or as milliseconds within <paramref name="ToleranceMs"/>. One the server refills from VRChat (a name) is marked, since an overwrite of it can be undone by the next sync.</summary>
-public sealed record CompareColumn(string Name, double? ToleranceMs = null, bool FilledFromVrchat = false, bool Overwritable = true);
+/// <summary>
+/// <paramref name="Db"/> is the column's name in the real table when it differs, and <paramref name="Cast"/> the SQL that turns the compared
+/// text (<c>v</c>) back into the column's type for an overwrite (milliseconds to an interval, joined lines to an array); without one the text is written as it is.
+/// </summary>
+public sealed record CompareColumn(string Name, double? ToleranceMs = null, bool FilledFromVrchat = false, bool Overwritable = true, string? Db = null, string? Cast = null);
 
 /// <summary>
 /// How one table is compared. Both selects give <c>user_id, grp, at, note, key, v0 .. vN</c> (text except
 /// <c>at</c>; <c>key</c> is the server row's id, null on the file side): <c>grp</c> is what must be equal for two rows to be the same event (the kind, and for a
 /// location its tag), <c>note</c> marks a server row that is only ever a partner, never a finding.
 /// The file select reads the staging table; the server select reads the real one.
+/// <paramref name="Stage"/> is the staging table the import fills, <paramref name="Table"/> the real table an overwrite changes (the target's
+/// name without its note), and <paramref name="KeyExpr"/> what a server row's <c>key</c> is when it is not the table's bigint id
+/// (a SQL expression over <c>t</c>, equal to the key text).
 /// </summary>
-public sealed record CompareSpec(string Source, string Target, string FileSelect, string ServerSelect, CompareColumn[] Columns, string? IgnoreUnpairedServerNote = null, TimeSpan? PairWindow = null, bool Choosable = true);
+public sealed record CompareSpec(string Source, string Target, string FileSelect, string ServerSelect, CompareColumn[] Columns, string? IgnoreUnpairedServerNote = null, TimeSpan? PairWindow = null, bool Choosable = true, string? Stage = null, string? Table = null, string? KeyExpr = null);
 
 /// <summary>
 /// Pairs the rows of the file with the rows of the server in one pass over both, sorted by user, kind

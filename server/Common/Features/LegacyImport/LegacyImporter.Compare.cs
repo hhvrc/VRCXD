@@ -8,15 +8,20 @@ namespace VRCX.Common.Features.LegacyImport;
 // has one definition.
 public sealed partial class LegacyImporter
 {
+    /// <summary>The compared text of a time (milliseconds since the epoch) back to a timestamp, and of an interval (milliseconds) and of joined lines to an array, for an overwrite.</summary>
+    private const string TimeCast = "(timestamptz 'epoch' + u.v::bigint * interval '1 millisecond')";
+    private const string IntervalCast = "(u.v::bigint * interval '1 millisecond')";
+    private const string LinesCast = "string_to_array(u.v, E'\n')";
+
     private static readonly CompareColumn[] PresenceCompared =
     [
-        new("location"), new("previous_location"), new("duration", 5000, Overwritable: false), new("display_name", FilledFromVrchat: true), new("world_name", FilledFromVrchat: true), new("group_name", FilledFromVrchat: true),
+        new("location"), new("previous_location"), new("duration", 5000, Db: "duration_at_previous", Cast: IntervalCast), new("display_name", FilledFromVrchat: true), new("world_name", FilledFromVrchat: true), new("group_name", FilledFromVrchat: true),
     ];
 
     /// <summary>How each feed is compared, by the table it lands in. The import's overwrite uses the same specs, so what it changes is what the check showed.</summary>
-    private static readonly Dictionary<string, (string Stage, CompareSpec Spec)> FeedSpecs = new(StringComparer.Ordinal)
+    private static readonly Lazy<Dictionary<string, CompareSpec>> SpecTable = new(() => new CompareSpec[]
     {
-        ["presence_events"] = ("stage_presence", new CompareSpec("feed_gps + feed_online_offline", "presence_events",
+        new CompareSpec("feed_gps + feed_online_offline", "presence_events",
                 """
                 SELECT user_id, CASE kind WHEN 'location' THEN 'location:' || coalesce(location, '') ELSE kind END, at, NULL::text, NULL::text,
                        nullif(location, ''), nullif(previous_location, ''), (extract(epoch FROM duration) * 1000)::bigint::text, nullif(display_name, ''), nullif(world_name, ''), nullif(group_name, '')
@@ -28,29 +33,29 @@ public sealed partial class LegacyImporter
                        nullif(location, ''), nullif(previous_location, ''), (extract(epoch FROM duration_at_previous) * 1000)::bigint::text, nullif(display_name, ''), nullif(world_name, ''), nullif(group_name, '')
                 FROM presence_events WHERE kind::text IN ('location', 'online', 'offline', 'active')
                 """,
-                PresenceCompared, IgnoreUnpairedServerNote: "active")),
-        ["user_status_changes"] = ("stage_status", new CompareSpec("feed_status", "user_status_changes",
+                PresenceCompared, IgnoreUnpairedServerNote: "active", Stage: "stage_presence", Table: "presence_events"),
+        new CompareSpec("feed_status", "user_status_changes",
                 """
                 SELECT user_id, '', at, NULL::text, NULL::text, status, nullif(status_description, ''), previous_status, nullif(previous_status_description, ''), nullif(display_name, '')
                 FROM (SELECT DISTINCT ON (user_id, at) * FROM stage_status ORDER BY user_id, at) f
                 """,
                 "SELECT user_id, '', changed_at, NULL::text, id::text, status, nullif(status_description, ''), previous_status, nullif(previous_status_description, ''), nullif(display_name, '') FROM user_status_changes",
-                [new("status"), new("status_description"), new("previous_status"), new("previous_status_description"), new("display_name", FilledFromVrchat: true)])), 
-        ["user_bio_changes"] = ("stage_bio", new CompareSpec("feed_bio", "user_bio_changes",
+                [new("status"), new("status_description"), new("previous_status"), new("previous_status_description"), new("display_name", FilledFromVrchat: true)], Stage: "stage_status", Table: "user_status_changes"),
+        new CompareSpec("feed_bio", "user_bio_changes",
                 """
                 SELECT user_id, '', at, NULL::text, NULL::text, bio, nullif(array_to_string(bio_links, E'\n'), ''), previous_bio, nullif(array_to_string(previous_bio_links, E'\n'), ''), nullif(display_name, '')
                 FROM (SELECT DISTINCT ON (user_id, at) * FROM stage_bio ORDER BY user_id, at) f
                 """,
                 "SELECT user_id, '', changed_at, NULL::text, id::text, bio, nullif(array_to_string(bio_links, E'\n'), ''), previous_bio, nullif(array_to_string(previous_bio_links, E'\n'), ''), nullif(display_name, '') FROM user_bio_changes",
-                [new("bio"), new("bio_links", Overwritable: false), new("previous_bio"), new("previous_bio_links", Overwritable: false), new("display_name", FilledFromVrchat: true)])), 
-        ["user_avatar_changes"] = ("stage_avatar", new CompareSpec("feed_avatar", "user_avatar_changes",
+                [new("bio"), new("bio_links", Cast: LinesCast), new("previous_bio"), new("previous_bio_links", Cast: LinesCast), new("display_name", FilledFromVrchat: true)], Stage: "stage_bio", Table: "user_bio_changes"),
+        new CompareSpec("feed_avatar", "user_avatar_changes",
                 """
                 SELECT user_id, '', at, NULL::text, NULL::text, image_url, thumbnail_image_url, previous_image_url, previous_thumbnail_image_url, avatar_name, avatar_owner_id, nullif(display_name, '')
                 FROM (SELECT DISTINCT ON (user_id, at) * FROM stage_avatar ORDER BY user_id, at) f
                 """,
                 "SELECT user_id, '', changed_at, NULL::text, id::text, image_url, thumbnail_image_url, previous_image_url, previous_thumbnail_image_url, avatar_name, avatar_owner_id, nullif(display_name, '') FROM user_avatar_changes",
-                [new("image_url"), new("thumbnail_image_url"), new("previous_image_url"), new("previous_thumbnail_image_url"), new("avatar_name", FilledFromVrchat: true), new("avatar_owner_id"), new("display_name", FilledFromVrchat: true)])), 
-    };
+                [new("image_url"), new("thumbnail_image_url"), new("previous_image_url"), new("previous_thumbnail_image_url"), new("avatar_name", FilledFromVrchat: true), new("avatar_owner_id"), new("display_name", FilledFromVrchat: true)], Stage: "stage_avatar", Table: "user_avatar_changes"),
+    }.Concat(OtherSpecs()).ToDictionary(s => s.Target, s => s, StringComparer.Ordinal));
 
     private static readonly StageColumn[] VisitColumns =
         [Text("user_id"), Text("instance_location"), Time("joined_at"), Time("left_at"), Text("world_name"), Text("group_name"), Text("display_name")];
@@ -71,8 +76,8 @@ public sealed partial class LegacyImporter
         SELECT user_id, instance_location, joined_at, NULL::text, id::text, (extract(epoch FROM left_at) * 1000)::bigint::text, nullif(world_name, ''), nullif(group_name, ''), nullif(display_name, '')
         FROM stored_instance_visits WHERE source = 'game_log'
         """,
-        [new("left_at", 2000, Overwritable: false), new("world_name", FilledFromVrchat: true), new("group_name", FilledFromVrchat: true), new("display_name", FilledFromVrchat: true)],
-        PairWindow: TimeSpan.FromSeconds(2), Choosable: false);
+        [new("left_at", 2000, Cast: TimeCast), new("world_name", FilledFromVrchat: true), new("group_name", FilledFromVrchat: true), new("display_name", FilledFromVrchat: true)],
+        PairWindow: TimeSpan.FromSeconds(2), Stage: "stage_visits", Table: "stored_instance_visits");
 
     /// <summary>Players the log names only by display name; the name stands where the user id would.</summary>
     private static readonly CompareSpec UnidentifiedSpec = new("gamelog_join_leave (named only)", "unidentified_visits",
@@ -81,7 +86,7 @@ public sealed partial class LegacyImporter
         FROM (SELECT DISTINCT ON (display_name, instance_location, joined_at) * FROM stage_unidentified_visits ORDER BY display_name, instance_location, joined_at) f
         """,
         "SELECT display_name, instance_location, joined_at, NULL::text, id::text, (extract(epoch FROM left_at) * 1000)::bigint::text FROM unidentified_visits",
-        [new("left_at", 2000, Overwritable: false)], PairWindow: TimeSpan.FromSeconds(2), Choosable: false);
+        [new("left_at", 2000, Cast: TimeCast)], PairWindow: TimeSpan.FromSeconds(2), Stage: "stage_unidentified_visits", Table: "unidentified_visits");
 
     // The rest of the game log, one table to one. They have no user to group by (the player is a column), so the
     // thing that makes two rows the same event is the video, the portal's owner, the url or the line's text.
@@ -93,7 +98,7 @@ public sealed partial class LegacyImporter
         FROM (SELECT DISTINCT ON (at, video_url) * FROM stage_video ORDER BY at, video_url) f
         """,
         "SELECT '', video_url, at, NULL::text, id::text, nullif(instance_location, ''), user_id, nullif(video_name, ''), nullif(video_id, ''), nullif(display_name, '') FROM video_plays",
-        [new("location"), new("user_id"), new("video_name"), new("video_id"), new("display_name", FilledFromVrchat: true)], PairWindow: SameSecond, Choosable: false);
+        [new("location", Db: "instance_location"), new("user_id"), new("video_name"), new("video_id"), new("display_name", FilledFromVrchat: true)], PairWindow: SameSecond, Stage: "stage_video", Table: "video_plays");
 
     private static readonly CompareSpec PortalSpec = new("gamelog_portal_spawn", "portal_spawns",
         """
@@ -101,7 +106,7 @@ public sealed partial class LegacyImporter
         FROM (SELECT DISTINCT ON (at, display_name) * FROM stage_portal ORDER BY at, display_name) f
         """,
         "SELECT '', coalesce(display_name, ''), at, NULL::text, id::text, nullif(instance_location, ''), user_id, nullif(target_instance_location, ''), nullif(target_world_name, '') FROM portal_spawns",
-        [new("location"), new("user_id"), new("target_instance_location"), new("target_world_name", FilledFromVrchat: true)], PairWindow: SameSecond, Choosable: false);
+        [new("location", Db: "instance_location"), new("user_id"), new("target_instance_location"), new("target_world_name", FilledFromVrchat: true)], PairWindow: SameSecond, Stage: "stage_portal", Table: "portal_spawns");
 
     private static readonly CompareSpec ResourceSpec = new("gamelog_resource_load", "resource_loads",
         """
@@ -109,7 +114,7 @@ public sealed partial class LegacyImporter
         FROM (SELECT DISTINCT ON (at, url) * FROM stage_resource ORDER BY at, url) f
         """,
         "SELECT '', url, at, NULL::text, id::text, nullif(instance_location, ''), kind FROM resource_loads",
-        [new("location"), new("kind")], PairWindow: SameSecond, Choosable: false);
+        [new("location", Db: "instance_location"), new("kind")], PairWindow: SameSecond, Stage: "stage_resource", Table: "resource_loads");
 
     private static readonly CompareSpec EventSpec = new("gamelog_event + gamelog_external", "game_log_events",
         """
@@ -117,7 +122,7 @@ public sealed partial class LegacyImporter
         FROM (SELECT DISTINCT ON (at, kind, data) * FROM stage_events ORDER BY at, kind, data) f
         """,
         "SELECT '', kind || chr(31) || data, at, NULL::text, id::text, nullif(instance_location, ''), user_id, nullif(display_name, '') FROM game_log_events",
-        [new("location"), new("user_id"), new("display_name", FilledFromVrchat: true)], PairWindow: SameSecond, Choosable: false);
+        [new("location", Db: "instance_location"), new("user_id"), new("display_name", FilledFromVrchat: true)], PairWindow: SameSecond, Stage: "stage_events", Table: "game_log_events");
 
     private static readonly StageColumn[] FriendLogColumns =
     [
@@ -146,7 +151,7 @@ public sealed partial class LegacyImporter
                   ORDER BY user_id, at, previous_display_name, display_name) f
             """,
             "SELECT user_id, previous_display_name || chr(31) || display_name, changed_at, NULL::text, id::text, display_name FROM user_display_name_changes",
-            [new("display_name")], PairWindow: Always, Choosable: false),
+            [new("display_name")], PairWindow: Always, Choosable: false, Stage: "stage_friend_log"),
         new("friend_log_history (TrustLevel)", "user_trust_changes",
             """
             SELECT user_id, previous_trust_level || chr(31) || trust_level, at, NULL::text, NULL::text, nullif(display_name, '')
@@ -155,7 +160,7 @@ public sealed partial class LegacyImporter
                   ORDER BY user_id, at, previous_trust_level, trust_level) f
             """,
             "SELECT user_id, previous_trust_level || chr(31) || trust_level, changed_at, NULL::text, id::text, nullif(display_name, '') FROM user_trust_changes",
-            [new("display_name", FilledFromVrchat: true)], PairWindow: Always, Choosable: false),
+            [new("display_name", FilledFromVrchat: true)], PairWindow: Always, Choosable: false, Stage: "stage_friend_log"),
         new("friend_log_history (FriendRequest)", "friend_request_events",
             """
             SELECT user_id, owner_user_id || chr(31) || type, at, NULL::text, NULL::text, nullif(display_name, '')
@@ -163,56 +168,61 @@ public sealed partial class LegacyImporter
                   WHERE type IN ('FriendRequest', 'CancelFriendRequest') ORDER BY owner_user_id, user_id, type, at) f
             """,
             "SELECT target_user_id, owner_user_id || chr(31) || type, created_at, NULL::text, id::text, nullif(display_name, '') FROM friend_request_events",
-            [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false),
+            [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false, Stage: "stage_friend_log"),
         new("friend_log_history (Friend)", "friendships (started_at)",
             """
             SELECT user_id, owner_user_id, at, NULL::text, NULL::text, friend_number::text, nullif(display_name, '')
             FROM (SELECT DISTINCT ON (owner_user_id, user_id, at) * FROM stage_friend_log WHERE type = 'Friend' ORDER BY owner_user_id, user_id, at) f
             """,
             "SELECT friend_user_id, owner_user_id, started_at, NULL::text, id::text, friend_number::text, nullif(display_name, '') FROM friendships",
-            [new("friend_number"), new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false),
+            [new("friend_number"), new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false, Stage: "stage_friend_log"),
         new("friend_log_history (Unfriend)", "friendships (ended_at)",
             """
             SELECT user_id, owner_user_id, at, NULL::text, NULL::text, nullif(display_name, '')
             FROM (SELECT DISTINCT ON (owner_user_id, user_id, at) * FROM stage_friend_log WHERE type = 'Unfriend' ORDER BY owner_user_id, user_id, at) f
             """,
             "SELECT friend_user_id, owner_user_id, ended_at, NULL::text, id::text, nullif(ended_display_name, '') FROM friendships WHERE ended_at IS NOT NULL",
-            [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false),
+            [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Choosable: false, Stage: "stage_friend_log"),
     ];
 
     // A notification is the same one when its id is: VRChat gives them out. Time does not enter, so any gap pairs.
     // The columns a v1 row cannot know (a v1 has no title) are left out; seen and hidden are the importer's own guesses.
+    // Its key is the owner and the id, the table's primary key.
     private static readonly CompareSpec NotificationSpec = new("notifications + notifications_v2", "notifications",
         """
         SELECT owner_user_id, id, created_at, NULL::text, NULL::text, type, sender_user_id, nullif(message, '')
-        FROM (SELECT DISTINCT ON (owner_user_id, id) * FROM stage_compare_notifications ORDER BY owner_user_id, id) f
+        FROM (SELECT DISTINCT ON (owner_user_id, id) * FROM stage_notifications ORDER BY owner_user_id, id) f
         """,
-        "SELECT owner_user_id, id, created_at, NULL::text, id, type, sender_user_id, nullif(message, '') FROM notifications",
-        [new("type"), new("sender_user_id"), new("message")], PairWindow: Always, Choosable: false);
-
-    // A property, not a field: static fields of a partial class initialise in no set order across its files.
-    private static StageColumn[] NotificationCompareColumns => [Text("owner_user_id"), .. NotificationColumns];
+        "SELECT owner_user_id, id, created_at, NULL::text, owner_user_id || chr(31) || id, type, sender_user_id, nullif(message, '') FROM notifications",
+        [new("type"), new("sender_user_id"), new("message")], PairWindow: Always,
+        Stage: "stage_notifications", Table: "notifications", KeyExpr: "t.owner_user_id || chr(31) || t.id");
 
     private IEnumerable<object?[]> NotificationRows() =>
         _accounts.SelectMany(a =>
         {
             var v1 = _report.Table(a.Table("notifications"), "(compared)");
             var v2 = _report.Table(a.Table("notifications_v2"), "(compared)");
-            return NotificationV1Rows(a, v1).Concat(NotificationV2Rows(a, v2)).Select(r => (object?[])[a.UserId, .. r]);
+            return NotificationV1Rows(a, v1).Concat(NotificationV2Rows(a, v2));
         });
+
+    /// <summary>Every table that is not a friend feed, by the spec the check and the import's choices share.</summary>
+    private static IEnumerable<CompareSpec> OtherSpecs() =>
+        [VisitSpec, UnidentifiedSpec, VideoSpec, PortalSpec, ResourceSpec, EventSpec, NotificationSpec, .. FriendLogSpecs];
+
+    private static Dictionary<string, CompareSpec> Specs => SpecTable.Value;
 
     private async Task CompareAsync()
     {
-        await CompareOneAsync(NotificationCompareColumns, NotificationRows(), ("stage_compare_notifications", NotificationSpec));
+        await CompareOneAsync(NotificationColumns, NotificationRows(), NotificationSpec);
         foreach (var spec in FriendLogSpecs)
-            await CompareOneAsync(FriendLogColumns, FriendLogRows(), ("stage_friend_log", spec));
+            await CompareOneAsync(FriendLogColumns, FriendLogRows(), spec);
         await CompareGameLogAsync();
         var tables = _accounts.Select(a => (Gps: _report.Table(a.Table("feed_gps"), "presence_events (kind location)"), OnlineOffline: _report.Table(a.Table("feed_online_offline"), "presence_events (kind online / offline)"), Account: a)).ToList();
         var made = new PresenceCounts();
-        await CompareOneAsync(PresenceColumns, tables.SelectMany(t => PresenceRows(t.Account, t.Gps, t.OnlineOffline, made)), FeedSpecs["presence_events"]);
-        await CompareOneAsync(StatusColumns, ForEachAccount("feed_status", StatusRows), FeedSpecs["user_status_changes"]);
-        await CompareOneAsync(BioColumns, ForEachAccount("feed_bio", BioRows), FeedSpecs["user_bio_changes"]);
-        await CompareOneAsync(AvatarColumns, ForEachAccount("feed_avatar", AvatarRows), FeedSpecs["user_avatar_changes"]);
+        await CompareOneAsync(PresenceColumns, tables.SelectMany(t => PresenceRows(t.Account, t.Gps, t.OnlineOffline, made)), Specs["presence_events"]);
+        await CompareOneAsync(StatusColumns, ForEachAccount("feed_status", StatusRows), Specs["user_status_changes"]);
+        await CompareOneAsync(BioColumns, ForEachAccount("feed_bio", BioRows), Specs["user_bio_changes"]);
+        await CompareOneAsync(AvatarColumns, ForEachAccount("feed_avatar", AvatarRows), Specs["user_avatar_changes"]);
     }
 
     /// <summary>The visits and unidentified visits as the import would write them, found without writing anything.</summary>
@@ -225,31 +235,31 @@ public sealed partial class LegacyImporter
         var joinLeave = ReadGameLog(locationReport, joinReport);
         AssignStayAccounts(joinLeave);
         var (players, unidentified) = PlayerRows(joinReport, joinLeave);
-        await CompareOneAsync(VisitColumns, StayRows(locationReport).Concat(players), ("stage_visits", VisitSpec));
-        await CompareOneAsync(UnidentifiedColumns, unidentified, ("stage_unidentified_visits", UnidentifiedSpec));
+        await CompareOneAsync(VisitColumns, StayRows(locationReport).Concat(players), VisitSpec);
+        await CompareOneAsync(UnidentifiedColumns, unidentified, UnidentifiedSpec);
         var video = _report.Table("gamelog_video_play", "(compared)");
-        await CompareOneAsync(VideoColumns, Rows(VideoRows(video), PrepareVideo), ("stage_video", VideoSpec));
+        await CompareOneAsync(VideoColumns, Rows(VideoRows(video), PrepareVideo), VideoSpec);
         var portal = _report.Table("gamelog_portal_spawn", "(compared)");
-        await CompareOneAsync(PortalColumns, Rows(PortalRows(portal), PreparePortal), ("stage_portal", PortalSpec));
+        await CompareOneAsync(PortalColumns, Rows(PortalRows(portal), PreparePortal), PortalSpec);
         var resource = _report.Table("gamelog_resource_load", "(compared)");
-        await CompareOneAsync(ResourceColumns, Rows(ResourceRows(resource), PrepareResource), ("stage_resource", ResourceSpec));
+        await CompareOneAsync(ResourceColumns, Rows(ResourceRows(resource), PrepareResource), ResourceSpec);
         var events = _report.Table("gamelog_event", "(compared)");
         var external = _report.Table("gamelog_external", "(compared)");
-        await CompareOneAsync(EventColumns, Rows(EventRows(events).Concat(ExternalRows(external)), PrepareEvent), ("stage_events", EventSpec));
+        await CompareOneAsync(EventColumns, Rows(EventRows(events).Concat(ExternalRows(external)), PrepareEvent), EventSpec);
     }
 
     private IEnumerable<object?[]> ForEachAccount(string suffix, Func<TableReport, LegacyAccount, IEnumerable<object?[]>> rows) =>
         _accounts.SelectMany(a => rows(_report.Table(a.Table(suffix), "(compared)"), a));
 
     /// <summary>Stages the rows of every account into one table, compares, and rolls back: the check never commits.</summary>
-    private async Task CompareOneAsync(StageColumn[] columns, IEnumerable<object?[]> rows, (string Stage, CompareSpec Spec) feed)
+    private async Task CompareOneAsync(StageColumn[] columns, IEnumerable<object?[]> rows, CompareSpec spec)
     {
         var pg = _pg!;
         await pg.BeginAsync(_ct);
         try
         {
-            var staged = await pg.StageAsync(feed.Stage, columns, rows, _ct);
-            var result = await TableComparer.CompareAsync(pg, feed.Spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct, uptime: await ServerUptime.ReadAsync(pg, _ct));
+            var staged = await pg.StageAsync(spec.Stage!, columns, rows, _ct);
+            var result = await TableComparer.CompareAsync(pg, spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct, uptime: await ServerUptime.ReadAsync(pg, _ct));
             result.Folded = Math.Max(0, staged - result.FileRows);
             _report.Comparisons.Add(result);
         }
@@ -267,10 +277,12 @@ public sealed partial class LegacyImporter
     /// emptied. Running first also means an overwritten row counts as present, so the insert does not add
     /// the file's version beside it.
     /// </summary>
-    private async Task OverwriteAsync(PgTarget pg, string target, TableReport report)
+    private async Task OverwriteAsync(PgTarget pg, string target, TableReport report, string? stage = null)
     {
         if (!_options.Overwrite.TryGetValue(target, out var choice)) return;
-        var (_, spec) = FeedSpecs[target];
+        var spec = Specs[target];
+        // The import may stage the same table under another name (the stays and the players are two stages of one table).
+        if (stage is not null && stage != spec.Stage) spec = spec with { FileSelect = spec.FileSelect.Replace(spec.Stage!, stage, StringComparison.Ordinal) };
         var chosen = choice.Columns.ToHashSet(StringComparer.Ordinal);
         var changes = new List<(string Key, string Column, string? Old, string New)>();
         void Collect(TableComparer.DifferingPair pair)
@@ -282,37 +294,44 @@ public sealed partial class LegacyImporter
                 _report.Overwritten.Add(new OverwrittenValue(target, pair.ServerKey, pair.UserId, pair.At, column, server, file));
             }
         }
-        var stage = FeedSpecs[target].Stage;
         // No window: the check's margin is there so a row still being written is not called missing, and a row that has a partner is a partner anywhere.
         await TableComparer.CompareAsync(pg, spec, _options.MatchWindow, DateTimeOffset.MinValue, DateTimeOffset.MaxValue, 0, _ct, Collect);
         foreach (var column in chosen)
         {
-            var ids = changes.Where(c => c.Column == column).Select(c => long.Parse(c.Key, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
-            var values = changes.Where(c => c.Column == column).Select(c => c.New).ToArray();
-            if (ids.Length == 0) continue;
-            // column comes from the spec's own names (validated before the run), never from the request.
-            await pg.ExecuteAsync($"UPDATE {target} t SET {column} = u.v FROM unnest(@ids, @vals) AS u(id, v) WHERE t.id = u.id", _ct,
-                new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = ids },
-                new NpgsqlParameter("vals", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = values });
+            var wanted = changes.Where(c => c.Column == column).ToList();
+            if (wanted.Count == 0) continue;
+            // Every name below comes from the spec's own columns and table (validated before the run), never from the request.
+            var compared = spec.Columns.Single(c => c.Name == column);
+            var set = $"{compared.Db ?? compared.Name} = {compared.Cast ?? "u.v"}";
+            var values = new NpgsqlParameter("vals", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = wanted.Select(c => c.New).ToArray() };
+            if (spec.KeyExpr is { } key)
+                await pg.ExecuteAsync($"UPDATE {spec.Table} t SET {set} FROM unnest(@ids, @vals) AS u(id, v) WHERE {key} = u.id", _ct,
+                    new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = wanted.Select(c => c.Key).ToArray() }, values);
+            else
+                await pg.ExecuteAsync($"UPDATE {spec.Table} t SET {set} FROM unnest(@ids, @vals) AS u(id, v) WHERE t.id = u.id", _ct,
+                    new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = wanted.Select(c => long.Parse(c.Key, System.Globalization.CultureInfo.InvariantCulture)).ToArray() }, values);
         }
         report.Updated += changes.Select(c => c.Key).Distinct().Count();
     }
+
+    /// <summary>Whether the owner chose to leave this table out of the import.</summary>
+    private bool Skipped(CompareSpec spec) => _options.SkipTables.Contains(spec.Target);
 
     /// <summary>Why the choices are not safe to run, or null. Checked before anything is read or written, and by the endpoint before it starts a run.</summary>
     public static string? CheckChoices(LegacyImportOptions options)
     {
         foreach (var table in options.SkipTables)
-            if (!FeedSpecs.ContainsKey(table)) return $"{table} cannot be skipped yet: only the friend feed tables ({string.Join(", ", FeedSpecs.Keys)}) take a choice";
+            if (!Specs.TryGetValue(table, out var skipped) || !skipped.Choosable) return $"{table} cannot be skipped: it takes no choice ({string.Join(", ", Specs.Values.Where(s => s.Choosable).Select(s => s.Target))})";
         foreach (var (table, choice) in options.Overwrite)
         {
-            if (!FeedSpecs.TryGetValue(table, out var feed)) return $"{table} cannot be overwritten yet: only the friend feed tables ({string.Join(", ", FeedSpecs.Keys)}) take a choice";
+            if (!Specs.TryGetValue(table, out var feed) || !feed.Choosable) return $"{table} cannot be overwritten: it takes no choice ({string.Join(", ", Specs.Values.Where(s => s.Choosable).Select(s => s.Target))})";
             if (options.SkipTables.Contains(table)) return $"{table} is both skipped and overwritten";
             if (!string.Equals(choice.Confirm, table, StringComparison.Ordinal))
                 return $"Overwriting {table} needs its name typed to confirm, and \"{choice.Confirm}\" is not it";
             if (choice.Columns.Count == 0) return $"Overwriting {table} needs the columns to overwrite named";
             foreach (var column in choice.Columns)
-                if (feed.Spec.Columns.FirstOrDefault(c => c.Name == column) is not { Overwritable: true })
-                    return $"{column} cannot be overwritten in {table}: it is not one of the compared text columns ({string.Join(", ", feed.Spec.Columns.Where(c => c.Overwritable).Select(c => c.Name))})";
+                if (feed.Columns.FirstOrDefault(c => c.Name == column) is not { Overwritable: true })
+                    return $"{column} cannot be overwritten in {table}: it is not one of the compared text columns ({string.Join(", ", feed.Columns.Where(c => c.Overwritable).Select(c => c.Name))})";
         }
         return null;
     }

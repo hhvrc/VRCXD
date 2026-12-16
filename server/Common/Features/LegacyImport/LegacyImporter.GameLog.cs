@@ -260,9 +260,11 @@ public sealed partial class LegacyImporter
     {
         var unidentifiedReport = _report.Table("gamelog_join_leave (players named only by display name)", "unidentified_visits");
         unidentifiedReport.Read = unidentified.Count;
+        if (Skipped(UnidentifiedSpec)) return;
         await BulkAsync(unidentifiedReport, "stage_unidentified", [Text("display_name"), Text("instance_location"), Time("joined_at"), Time("left_at")],
             Rows(unidentified, r => _refs.Instance(r[1] as string, (DateTimeOffset)r[2]!)), async pg =>
             {
+                await OverwriteAsync(pg, UnidentifiedSpec.Target, unidentifiedReport, "stage_unidentified");
                 unidentifiedReport.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO unidentified_visits (display_name, instance_location, joined_at, left_at)
                     SELECT DISTINCT ON (s.display_name, s.instance_location, s.joined_at) s.display_name, s.instance_location, s.joined_at, s.left_at
@@ -282,6 +284,7 @@ public sealed partial class LegacyImporter
     /// </summary>
     private async Task VisitsAsync(TableReport report, string stage, IEnumerable<object?[]> rows, bool own)
     {
+        if (Skipped(VisitSpec)) return;
         StageColumn[] columns = [Text("user_id"), Text("instance_location"), Time("joined_at"), Time("left_at"), Text("world_name"), Text("group_name"), Text("display_name")];
         await BulkAsync(report, stage, columns, Rows(rows, r =>
         {
@@ -290,6 +293,7 @@ public sealed partial class LegacyImporter
             _refs.Instance((string)r[1]!, at, r[4] as string, r[5] as string);
         }), async pg =>
         {
+            await OverwriteAsync(pg, VisitSpec.Target, report, stage);
             report.Updated += await pg.ExecuteAsync($"""
                 UPDATE stored_instance_visits t SET left_at = s.left_at
                 FROM {stage} s
@@ -426,8 +430,9 @@ public sealed partial class LegacyImporter
     private async Task GameLogRowsAsync()
     {
         var video = _report.Table("gamelog_video_play", "video_plays");
-        await BulkAsync(video, "stage_video", VideoColumns, Rows(VideoRows(video), PrepareVideo), async pg =>
+        if (!Skipped(VideoSpec)) await BulkAsync(video, "stage_video", VideoColumns, Rows(VideoRows(video), PrepareVideo), async pg =>
         {
+            await OverwriteAsync(pg, VideoSpec.Target, video);
             video.Inserted += await pg.ExecuteAsync("""
                 INSERT INTO video_plays (at, instance_location, user_id, display_name, video_url, video_name, video_id)
                 SELECT DISTINCT ON (s.at, s.video_url) s.at, s.location, s.user_id, s.display_name, s.video_url, s.video_name, s.video_id
@@ -437,8 +442,9 @@ public sealed partial class LegacyImporter
         });
 
         var portal = _report.Table("gamelog_portal_spawn", "portal_spawns");
-        await BulkAsync(portal, "stage_portal", PortalColumns, Rows(PortalRows(portal), PreparePortal), async pg =>
+        if (!Skipped(PortalSpec)) await BulkAsync(portal, "stage_portal", PortalColumns, Rows(PortalRows(portal), PreparePortal), async pg =>
         {
+            await OverwriteAsync(pg, PortalSpec.Target, portal);
             portal.Inserted += await pg.ExecuteAsync("""
                 INSERT INTO portal_spawns (at, instance_location, user_id, display_name, target_instance_location, target_world_name)
                 SELECT DISTINCT ON (s.at, s.display_name) s.at, s.location, s.user_id, s.display_name, s.target, s.target_world_name
@@ -452,8 +458,9 @@ public sealed partial class LegacyImporter
         });
 
         var resource = _report.Table("gamelog_resource_load", "resource_loads");
-        await BulkAsync(resource, "stage_resource", ResourceColumns, Rows(ResourceRows(resource), PrepareResource), async pg =>
+        if (!Skipped(ResourceSpec)) await BulkAsync(resource, "stage_resource", ResourceColumns, Rows(ResourceRows(resource), PrepareResource), async pg =>
         {
+            await OverwriteAsync(pg, ResourceSpec.Target, resource);
             resource.Inserted += await pg.ExecuteAsync("""
                 INSERT INTO resource_loads (at, instance_location, url, kind)
                 SELECT DISTINCT ON (s.at, s.url) s.at, s.location, s.url, s.kind FROM stage_resource s
@@ -463,14 +470,15 @@ public sealed partial class LegacyImporter
 
         // gamelog_event and gamelog_external -> game_log_events (Kind Event / External)
         var events = _report.Table("gamelog_event", "game_log_events (kind Event)");
-        await GameLogEventsAsync(events, EventRows(events));
+        if (!Skipped(EventSpec)) await GameLogEventsAsync(events, EventRows(events));
         var external = _report.Table("gamelog_external", "game_log_events (kind External)");
-        await GameLogEventsAsync(external, ExternalRows(external));
+        if (!Skipped(EventSpec)) await GameLogEventsAsync(external, ExternalRows(external));
     }
 
     private Task GameLogEventsAsync(TableReport report, IEnumerable<object?[]> rows) =>
         BulkAsync(report, "stage_events", EventColumns, Rows(rows, PrepareEvent), async pg =>
         {
+            await OverwriteAsync(pg, EventSpec.Target, report);
             report.Inserted += await pg.ExecuteAsync("""
                 INSERT INTO game_log_events (at, instance_location, kind, data, user_id, display_name)
                 SELECT DISTINCT ON (s.at, s.kind, s.data) s.at, s.location, s.kind, s.data, s.user_id, s.display_name
