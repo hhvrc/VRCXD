@@ -6,6 +6,7 @@ string? sqlite = null, connection = Environment.GetEnvironmentVariable("VRCX__DB
 var dryRun = false;
 var replaceHistory = false;
 var compare = false;
+string? reportDir = null;
 var window = TimeSpan.FromMinutes(2);
 for (var i = 0; i < args.Length; i++)
 {
@@ -17,6 +18,7 @@ for (var i = 0; i < args.Length; i++)
         case "--dry-run": dryRun = true; break;
         case "--replace-history": replaceHistory = true; break;
         case "--compare": compare = true; break;
+        case "--report-dir": reportDir = Next(); break;
         case "--game-log-account": gameLogAccount = Next(); break;
         case "--match-window-seconds": window = TimeSpan.FromSeconds(int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture)); break;
         case "-h" or "--help":
@@ -27,6 +29,7 @@ for (var i = 0; i < args.Length; i++)
                   --dry-run                   read the file only and report what would be imported; Postgres is not contacted
                   --compare                   compare the file's friend feeds with what this server holds, one row to one row, and report
                                               how many match, differ, or are only on one side; nothing is written
+                  --report-dir DIR            with --compare, also write compare.json and compare.md there (they hold real names and ids: keep them out of the repository)
                   --replace-history           first delete this server's feeds, name/trust changes, friend requests and game log
                                               up to the file's newest row of each, so the file's copy replaces them
                   --connection CONN           Npgsql connection string (or set VRCX__DB__CONN)
@@ -63,6 +66,13 @@ try
         MatchWindow = window,
     }, cancel.Token);
     Console.Write(report.ToText());
+    if (compare && reportDir is not null)
+    {
+        Directory.CreateDirectory(reportDir);
+        await File.WriteAllTextAsync(Path.Combine(reportDir, "compare.json"), ComparisonReport.ToJson(report), cancel.Token);
+        await File.WriteAllTextAsync(Path.Combine(reportDir, "compare.md"), ComparisonReport.ToMarkdown(report), cancel.Token);
+        Console.WriteLine($"wrote compare.json and compare.md to {reportDir}");
+    }
     return 0;
 }
 catch (Exception e) when (e is InvalidOperationException or FileNotFoundException)

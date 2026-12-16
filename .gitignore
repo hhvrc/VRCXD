@@ -31,3 +31,6 @@ client/src/lib/gen/
 
 # Python bytecode (upstream/coverage.py)
 __pycache__/
+
+# Reports of the import check hold real names and ids
+import-reports/

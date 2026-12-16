@@ -42,6 +42,7 @@ dotnet run --project LegacyImport -- --connection "Host=...;Database=vrcx;Userna
 | --- | --- |
 | `--sqlite PATH` | The file. Defaults to `%APPDATA%\VRCX\VRCX.sqlite3`. |
 | `--compare` | Compare the file's friend feeds (presence, status, bio, avatar) with what this server holds and print, per table, how many rows match, differ in a field, or are only on one side, the window compared and the clock offset between the two apps. Writes nothing; needs Postgres. Rows are paired one to one by user, kind and time within `--match-window-seconds`. The window runs from the server's first row to ten minutes before the older of the two newest rows. |
+| `--report-dir DIR` | With `--compare`, also write `compare.json` (every number and kept sample) and `compare.md` (summary and samples) there. They hold real names and ids; use `import-reports/` at the repository root, which git ignores. |
 | `--dry-run` | Read the file only and print what would be imported. Postgres is not contacted. |
 | `--replace-history` | First delete this server's history of the kinds the file holds; see below. |
 | `--connection CONN` | Npgsql connection string. `VRCX__DB__CONN` works as well. |

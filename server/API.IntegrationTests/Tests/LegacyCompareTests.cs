@@ -107,6 +107,32 @@ public sealed class LegacyCompareTests
         await Assert.That(first.Comparisons.Single(c => c.Target == "user_avatar_changes").Notes.Single()).Contains("no rows");
     }
 
+    [Test]
+    public async Task The_report_is_made_as_json_and_as_markdown_with_the_samples()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        fixture.Run($"INSERT INTO {prefix}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{Iso(t0.AddHours(1))}', '{Alice}', 'Alice', 'busy', 'a', 'active', '')");
+        await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description) VALUES ('{Alice}', '{Iso(t0.AddHours(1))}', 'busy', 'b', 'active', '')");
+        fixture.Run($"INSERT INTO {prefix}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{Iso(t0.AddHours(3))}', '{Bob}', 'Bob', 'busy', '', 'active', '')");
+        await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description) VALUES ('{Carol}', '{Iso(t0.AddHours(5))}', 'busy', '', 'active', '')");
+
+        var report = await CompareAsync(app, fixture.Path);
+        var json = System.Text.Json.JsonDocument.Parse(ComparisonReport.ToJson(report));
+        var markdown = ComparisonReport.ToMarkdown(report);
+
+        var status = json.RootElement.GetProperty("comparisons").EnumerateArray().Single(c => c.GetProperty("target").GetString() == "user_status_changes");
+        await Assert.That(status.GetProperty("differs").GetInt64()).IsEqualTo(1);
+        await Assert.That(status.GetProperty("sampleDiffers")[0].GetProperty("differing")[0].GetString()).IsEqualTo("status_description");
+        await Assert.That(markdown).Contains("| `user_status_changes` |");
+        await Assert.That(markdown).Contains("status_description file `a` server `b`");
+        await Assert.That(markdown).Contains(Alice);
+        await Assert.That(markdown).Contains("do not commit");
+    }
+
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>
         LegacyImporter.RunAsync(new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Compare = true });
 
