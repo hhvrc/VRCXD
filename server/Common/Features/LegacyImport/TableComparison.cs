@@ -30,6 +30,8 @@ public sealed class TableComparison(string source, string target)
     public long OnlyOnServer { get; set; }
     /// <summary>Median of server time minus file time over the pairs, in milliseconds: how far apart the two apps stamp the same moment.</summary>
     public double? ClockOffsetMs { get; set; }
+    /// <summary>The fields this table is compared on, and which the server refills from VRChat or the import cannot overwrite.</summary>
+    public List<CompareColumn> Compared { get; set; } = [];
     public Dictionary<string, long> Columns { get; } = [];
     public List<ComparedRow> SampleDiffers { get; } = [];
     public List<ComparedRow> SampleOnlyInFile { get; } = [];

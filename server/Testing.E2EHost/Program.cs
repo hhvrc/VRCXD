@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
@@ -154,6 +155,24 @@ control.MapPut("/desktop/registry/{key}", (string key, JsonNode? value) =>
 {
     registry[key] = value;
     return Results.NoContent();
+});
+// What the legacy import's review needs: a status change this server recorded that the uploaded file
+// remembers differently, and the descriptions it holds now (to see nothing changed before the import).
+control.MapPost("/legacy/seed-status", async () =>
+{
+    await using var db = app.CreateDbContext();
+    await db.Database.ExecuteSqlRawAsync("""
+        INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description)
+        VALUES ('usr_e2e_alice', '2026-11-01T10:00:00Z', 'busy', 'on the server', 'active', 'server before'),
+               ('usr_e2e_bob', '2026-11-01T11:00:00Z', 'active', 'same', 'busy', '')
+        """);
+    return Results.NoContent();
+});
+control.MapGet("/legacy/status-descriptions", async () =>
+{
+    await using var db = app.CreateDbContext();
+    var rows = await db.Database.SqlQueryRaw<string>("SELECT coalesce(status_description, '') AS \"Value\" FROM user_status_changes ORDER BY id").ToListAsync();
+    return Results.Ok(rows);
 });
 await control.StartAsync();
 

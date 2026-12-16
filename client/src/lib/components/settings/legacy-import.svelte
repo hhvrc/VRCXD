@@ -20,6 +20,8 @@
 		type LegacyImportStatus
 	} from '#lib/settings/legacy-import.js';
 	import { legacyImportTopic } from '#lib/live/topics/legacy-import.svelte.js';
+	import { LegacyCompare } from '#lib/settings/legacy-compare.svelte.js';
+	import LegacyCompareReview from '#lib/components/settings/legacy-compare.svelte';
 
 	// Importing an original VRCX database, which the original has no counterpart for: it is that
 	// database. The work is the server's (POST /1/legacy-import and on); this page uploads the file
@@ -35,6 +37,15 @@
 			stopListening();
 			topic.release();
 		};
+	});
+
+	// The review of the file against this server, read once a check or a comparison has finished.
+	const review = new LegacyCompare();
+	// Keyed by the run that finished, so another update of the same status does not wipe what was chosen.
+	const reviewKey = $derived(status?.state === 'checked' ? `${status.uploadId}:${status.finishedAt}` : '');
+	$effect(() => {
+		if (reviewKey) void review.load();
+		else review.forget();
 	});
 
 	let file = $state<File | undefined>();
@@ -114,7 +125,8 @@
 			<SettingsItem label={m.view_settings_advanced_legacy_import_uploaded({ size: formatBytes(status.size) })}>
 				<div class="flex gap-2">
 					<Button size="sm" variant="outline" disabled={busy} onclick={() => act(() => legacyImportApi.dryRun(status!.uploadId!, replaceHistory))}>{m.view_settings_advanced_legacy_import_check()}</Button>
-					<Button size="sm" disabled={busy || status.state !== 'checked'} onclick={() => act(() => legacyImportApi.import(status!.uploadId!, replaceHistory))}>{m.view_settings_advanced_legacy_import_import()}</Button>
+					<Button size="sm" variant="outline" disabled={busy} title={m.view_settings_advanced_legacy_import_compare_description()} onclick={() => act(() => review.start(status!.uploadId!))}>{m.view_settings_advanced_legacy_import_compare()}</Button>
+					<Button size="sm" disabled={busy || status.state !== 'checked' || review.unconfirmed.length > 0} onclick={() => act(() => legacyImportApi.import(status!.uploadId!, replaceHistory, review.body))}>{m.view_settings_advanced_legacy_import_import()}</Button>
 					<Button size="sm" variant="ghost" disabled={busy} onclick={() => act(() => legacyImportApi.discard())}>{m.view_settings_advanced_legacy_import_discard()}</Button>
 				</div>
 			</SettingsItem>
@@ -134,7 +146,8 @@
 		{#if status.state === 'failed' && status.error}
 			<p class="text-sm text-destructive">{m.view_settings_advanced_legacy_import_failed({ error: status.error })}</p>
 		{/if}
-		{#if status.report && (status.state === 'checked' || status.state === 'imported')}
+		{#if status.state === 'checked'}<LegacyCompareReview {review} disabled={busy} />{/if}
+		{#if status.report && (status.state === 'imported' || (status.state === 'checked' && status.report.dryRun))}
 			<p class="text-sm">
 				{#if status.report.dryRun}
 					{m.view_settings_advanced_legacy_import_checked({ count: reportTotal(status.report).toLocaleString() })}

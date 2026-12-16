@@ -1,0 +1,136 @@
+<script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
+	import { ApiError } from '#lib/api/client.js';
+	import { downloadReport, type LegacyCompare, type TableMode } from '#lib/settings/legacy-compare.svelte.js';
+
+	// The review of a file against this server. The state and the rules are the module's
+	// (legacy-compare.svelte.ts); this renders them. Nothing here writes: the choices go out with the import.
+	let { review, disabled = false }: { review: LegacyCompare; disabled?: boolean } = $props();
+
+	let error = $state('');
+	let samplesOf = $state('');
+
+	async function download(kind: 'json' | 'md') {
+		error = '';
+		try {
+			await downloadReport(kind);
+		} catch (err) {
+			error = ApiError.from(err).message;
+		}
+	}
+
+	const modes: TableMode[] = ['add', 'skip', 'overwrite'];
+	const modeLabel = (mode: TableMode) => (mode === 'add' ? m.view_settings_advanced_legacy_import_mode_add() : mode === 'skip' ? m.view_settings_advanced_legacy_import_mode_skip() : m.view_settings_advanced_legacy_import_mode_overwrite());
+	const when = (at?: string | null) => (at ? new Date(at).toLocaleString() : '');
+</script>
+
+{#if review.comparison}
+	<div class="flex flex-col gap-2" data-testid="legacy-compare">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<span class="text-sm font-medium">{m.view_settings_advanced_legacy_import_review_header()}</span>
+			<div class="flex gap-2">
+				<Button size="sm" variant="outline" onclick={() => download('json')}>{m.view_settings_advanced_legacy_import_download_json()}</Button>
+				<Button size="sm" variant="outline" onclick={() => download('md')}>{m.view_settings_advanced_legacy_import_download_markdown()}</Button>
+			</div>
+		</div>
+		<Table.Root class="text-xs">
+			<Table.Header>
+				<Table.Row>
+					<Table.Head>{m.view_settings_advanced_legacy_import_table_target()}</Table.Head>
+					<Table.Head class="text-right">{m.view_settings_advanced_legacy_import_review_matched()}</Table.Head>
+					<Table.Head class="text-right">{m.view_settings_advanced_legacy_import_review_differ()}</Table.Head>
+					<Table.Head class="text-right">{m.view_settings_advanced_legacy_import_review_only_file()}</Table.Head>
+					<Table.Head class="text-right">{m.view_settings_advanced_legacy_import_review_only_server()}</Table.Head>
+					<Table.Head>{m.view_settings_advanced_legacy_import_review_choice()}</Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body>
+				{#each review.comparison.comparisons as table (table.target)}
+					{@const choice = review.choices[table.target]}
+					<Table.Row data-testid={`compare-${table.target}`}>
+						<Table.Cell>{table.target}</Table.Cell>
+						<Table.Cell class="text-right">{table.matched.toLocaleString()}</Table.Cell>
+						<Table.Cell class="text-right">
+							{#if table.differs > 0}
+								<button type="button" class="underline" onclick={() => (samplesOf = samplesOf === table.target ? '' : table.target)}>{table.differs.toLocaleString()}</button>
+							{:else}0{/if}
+						</Table.Cell>
+						<Table.Cell class="text-right">{table.onlyInFile.toLocaleString()}</Table.Cell>
+						<Table.Cell class="text-right">{table.onlyOnServer.toLocaleString()}</Table.Cell>
+						<Table.Cell>
+							<RadioGroup.Root value={choice?.mode ?? 'add'} {disabled} onValueChange={(v) => review.setMode(table.target, v as TableMode)}>
+								{#each modes.filter((mode) => mode !== 'overwrite' || table.differs > 0) as mode (mode)}
+									<label class="flex items-center gap-2">
+										<RadioGroup.Item value={mode} aria-label={`${table.target}: ${modeLabel(mode)}`} />
+										<span>{modeLabel(mode)}</span>
+									</label>
+								{/each}
+							</RadioGroup.Root>
+						</Table.Cell>
+					</Table.Row>
+					{#if table.windowFrom && table.windowTo}
+						<Table.Row>
+							<Table.Cell colspan={6} class="text-muted-foreground">
+								{m.view_settings_advanced_legacy_import_review_window({ from: when(table.windowFrom), to: when(table.windowTo), offset: ((table.clockOffsetMs ?? 0) / 1000).toFixed(1) })}
+								{#each table.notes as note (note)}<span class="block">{note}</span>{/each}
+							</Table.Cell>
+						</Table.Row>
+					{:else}
+						<Table.Row>
+							<Table.Cell colspan={6} class="text-muted-foreground">
+								{m.view_settings_advanced_legacy_import_review_no_window()}
+								{#each table.notes as note (note)}<span class="block">{note}</span>{/each}
+							</Table.Cell>
+						</Table.Row>
+					{/if}
+					{#if samplesOf === table.target}
+						<Table.Row>
+							<Table.Cell colspan={6}>
+								<div class="flex flex-col gap-1">
+									{#each table.sampleDiffers.slice(0, 5) as row (`${row.userId}${row.at}${row.group}`)}
+										<div class="font-mono">
+											{when(row.at)} {row.userId}
+											{#each row.differing as column (column)}
+												<div>{column}: {m.view_settings_advanced_legacy_import_sample_here()} “{row.server[column] ?? ''}” · {m.view_settings_advanced_legacy_import_sample_file()} “{row.file[column] ?? ''}”</div>
+											{/each}
+										</div>
+									{/each}
+								</div>
+							</Table.Cell>
+						</Table.Row>
+					{/if}
+					{#if choice?.mode === 'overwrite'}
+						<Table.Row data-testid={`overwrite-${table.target}`}>
+							<Table.Cell colspan={6}>
+								<div class="flex flex-col gap-2 rounded-md border border-destructive/60 p-3">
+									<p class="text-sm text-destructive">{m.view_settings_advanced_legacy_import_overwrite_warning({ count: review.replacing(table).toLocaleString() })}</p>
+									<span class="text-sm font-medium">{m.view_settings_advanced_legacy_import_overwrite_columns()}</span>
+									{#each review.overwritable(table) as column (column.name)}
+										<label class="flex items-center gap-2">
+											<Checkbox checked={choice.columns.includes(column.name)} {disabled} aria-label={column.name} onCheckedChange={() => review.toggleColumn(table.target, column.name)} />
+											<span>{column.name} ({(table.columns[column.name] ?? 0).toLocaleString()})</span>
+											{#if column.filledFromVrchat}<span class="text-muted-foreground">· {m.view_settings_advanced_legacy_import_overwrite_refilled()}</span>{/if}
+										</label>
+									{/each}
+									<label class="flex flex-col gap-1 text-sm">
+										{m.view_settings_advanced_legacy_import_overwrite_type({ table: table.target })}
+										<Input value={choice.typed} {disabled} autocomplete="off" spellcheck="false" oninput={(event) => review.type(table.target, event.currentTarget.value)} />
+									</label>
+								</div>
+							</Table.Cell>
+						</Table.Row>
+					{/if}
+				{/each}
+			</Table.Body>
+		</Table.Root>
+		{#if review.unconfirmed.length > 0}
+			<p class="text-sm text-destructive">{m.view_settings_advanced_legacy_import_overwrite_pending()}</p>
+		{/if}
+		{#if error}<p class="text-sm text-destructive">{error}</p>{/if}
+	</div>
+{/if}

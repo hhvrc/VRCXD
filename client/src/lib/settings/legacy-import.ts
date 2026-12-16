@@ -1,4 +1,5 @@
 import { api, ApiError } from '#lib/api/client.js';
+import type { ImportChoices } from '#lib/settings/legacy-compare.svelte.js';
 
 // Importing an original VRCX database (VRCX.sqlite3) from the Settings page. The original has no
 // such thing: it is the database. The file goes to the server in parts, since these files are
@@ -49,14 +50,15 @@ export type LegacyImportTransport = {
 export const legacyImportApi: LegacyImportTransport & {
 	/** With replaceHistory the report also says what of this server's history an import would delete. */
 	dryRun(uploadId: string, replaceHistory?: boolean): Promise<unknown>;
-	import(uploadId: string, replaceHistory?: boolean): Promise<unknown>;
+	/** The choices from the review (tables to skip, columns to overwrite) ride in the body; none is the plain import. */
+	import(uploadId: string, replaceHistory?: boolean, choices?: ImportChoices): Promise<unknown>;
 	discard(): Promise<void>;
 } = {
 	start: (size) => api.post<UploadPosition>('/1/legacy-import', { size }),
 	put: (uploadId, offset, part) => api.putBytes<UploadPosition>(`/1/legacy-import/${encodeURIComponent(uploadId)}`, part, { offset }),
 	position: () => api.get<UploadPosition>('/1/legacy-import'),
 	dryRun: (uploadId, replaceHistory = false) => api.post(`/1/legacy-import/${encodeURIComponent(uploadId)}/dry-run${replaceHistory ? '?replaceHistory=true' : ''}`),
-	import: (uploadId, replaceHistory = false) => api.post(`/1/legacy-import/${encodeURIComponent(uploadId)}/import${replaceHistory ? '?replaceHistory=true' : ''}`),
+	import: (uploadId, replaceHistory = false, choices) => api.post(`/1/legacy-import/${encodeURIComponent(uploadId)}/import${replaceHistory ? '?replaceHistory=true' : ''}`, choices),
 	discard: () => api.delete('/1/legacy-import')
 };
 

@@ -31,7 +31,7 @@ public static class TableComparer
 
     public static async Task<TableComparison> CompareAsync(PgTarget pg, CompareSpec spec, TimeSpan window, DateTimeOffset? from, DateTimeOffset? to, int samples, CancellationToken ct, Action<DifferingPair>? onDiffering = null)
     {
-        var result = new TableComparison(spec.Source, spec.Target);
+        var result = new TableComparison(spec.Source, spec.Target) { Compared = [.. spec.Columns] };
         var names = string.Join(", ", Enumerable.Range(0, spec.Columns.Length).Select(i => $"v{i}"));
         var shape = $"AS t(user_id, grp, at, note, key, {names})";
         var (fileMin, fileMax, fileCount) = await BoundsAsync(pg, $"({spec.FileSelect}) {shape}", ct);
