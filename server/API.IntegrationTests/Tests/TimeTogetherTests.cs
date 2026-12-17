@@ -12,6 +12,33 @@ public sealed class TimeTogetherTests
         new() { UserId = app.AccountId!, InstanceLocation = location, JoinedAt = joined, LeftAt = left, Source = VisitSource.GameLog };
 
     [Test]
+    public async Task Own_play_time_counts_replayed_game_logs_once_and_includes_uncovered_connection_time()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var owner = await app.LoginAsync();
+        var path = app.AccountPath($"users/{owner}/together");
+        var empty = await app.GetJsonAsync(path);
+        await Assert.That(empty.GetProperty("timeTogetherMs").GetInt64()).IsEqualTo(0);
+
+        var t = app.Time.GetUtcNow().AddDays(-1);
+        await using var db = app.CreateDbContext();
+        db.Worlds.Add(new World { Id = "wrld_t", Name = "T", FirstSeenAt = t, UpdatedAt = t });
+        db.Instances.Add(new Instance { Location = "wrld_t:1", WorldId = "wrld_t", InstanceId = "1", InstanceName = "1", Type = InstanceAccessType.Public, FirstSeenAt = t });
+        db.InstanceVisits.AddRange(
+            Own(app, "wrld_t:1", t, t.AddMinutes(30)),
+            Own(app, "wrld_t:1", t, t.AddMinutes(31)),
+            new InstanceVisit { UserId = owner, InstanceLocation = "wrld_t:1", JoinedAt = t.AddMinutes(1), LeftAt = t.AddMinutes(29), Source = VisitSource.Pipeline },
+            new InstanceVisit { UserId = owner, InstanceLocation = "wrld_t:1", JoinedAt = t.AddHours(1), LeftAt = t.AddMinutes(70), Source = VisitSource.Pipeline },
+            Own(app, "wrld_t:1", t.AddHours(2), null));
+        await db.SaveChangesAsync();
+        app.Vrchat.ClearRequests();
+        var result = await app.GetJsonAsync(path);
+        await Assert.That(result.GetProperty("timeTogetherMs").GetInt64()).IsEqualTo(2_400_000);
+        await Assert.That(result.GetProperty("joinCount").GetInt32()).IsEqualTo(3);
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Game_log_stays_count_once_and_open_ones_add_no_time()
     {
         await using var app = await VrcxScenario.StartAsync();

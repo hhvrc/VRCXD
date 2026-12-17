@@ -40,7 +40,7 @@ export class UserTabs {
 	ownedGroups = $state(0);
 	favorites = $state<{ lists: FavoriteWorlds[]; loading: boolean; error?: string } | undefined>();
 	favoriteList = $state('0');
-	tabSort = $state<Record<string, string>>({ mutuals: 'alphabetical', groups: 'alphabetical', worlds: 'name', avatars: 'updated' });
+	tabSort = $state<Record<string, string>>({ mutuals: 'alphabetical', groups: 'alphabetical', worlds: 'updated', avatars: 'updated' });
 	// The original's "Group by:" for your own avatars: all your uploads, public or private ones, or the ones you bought.
 	avatarGroup = $state('all');
 	worldOrder = $state('descending');
@@ -156,6 +156,13 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 			if (x === y) return byName(a, b);
 			return (x < y ? -1 : 1) * direction;
 		});
+	}
+
+	get favoriteWorlds() {
+		const lists = this.favorites?.lists ?? [];
+		const needle = this.tabFilter.trim().toLowerCase();
+		if (!needle) return lists[Number(this.favoriteList)]?.worlds ?? [];
+		return lists.flatMap((list) => list.worlds).filter((world) => world.name.toLowerCase().includes(needle));
 	}
 
 	loadFavorites(reload = false) {

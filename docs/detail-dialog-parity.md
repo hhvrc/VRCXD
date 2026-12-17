@@ -4,6 +4,22 @@ Source review of VRCXD at `5ac5545a` and its bundled VRCX. These are proposed
 changes and regression cases. The review did not use live accounts. Client
 paths below start in `client/src/lib`, upstream paths in `legacy/src`.
 
+## Implementation update
+
+All seven findings below have been addressed. Avatar badges use playable
+package variants and show the last impostor version when available. The
+user dialog searches all visible Favorite Worlds lists locally and starts
+the Worlds tab with the latest updates first. Play Time and Join Count
+open previous instances. The server uses the same visit deduplication for
+self playtime as it does for Activity.
+
+Each world room can refresh its own live data. The history shortcut uses
+the existing seven-day join marker, with no extra request to decide when
+to show it. Activity charts use the selected language and keep weekday
+labels aligned with their data when the first day of the week changes.
+
+The rest of this document records the original findings and test cases.
+
 ## Fix first
 
 1. **An impostor can make an avatar look playable on a platform.**

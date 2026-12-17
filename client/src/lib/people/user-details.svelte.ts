@@ -234,7 +234,7 @@ export class UserDetails {
 	/** A reload keeps showing what it had until the answer is in; open clears it for another user. */
 	#loadTogether(current: () => boolean, id: string): Promise<void> {
 		const owner = this.#owner();
-		if (!owner || id === owner) return Promise.resolve();
+		if (!owner) return Promise.resolve();
 		return this.#fill(current, 'together', api.get<Together>(`${accountPath(owner)}/users/${encodeURIComponent(id)}/together`), (totals) => ((this.together = totals), totals ? 'loaded' : 'absent'));
 	}
 

@@ -71,7 +71,7 @@ public sealed class UserActivityQueries(VrcxContext db)
     public async Task<List<TopWorldResponse>> TopWorldsAsync(string accountId, int days, int limit, string sortBy, string? excludeWorldId, CancellationToken cancellationToken)
     {
         DateTimeOffset? from = days > 0 ? DateTimeOffset.UtcNow.AddDays(-days) : null;
-        var stays = await OwnStaysAsync(accountId, from, cancellationToken);
+        var stays = await OwnStaysAsync(accountId, from, cancellationToken, includeWorld: true);
         var rows = stays.Where(s => (from is null || s.JoinedAt >= from) && (string.IsNullOrEmpty(excludeWorldId) || s.WorldId != excludeWorldId));
         var worlds = rows.GroupBy(r => r.WorldId).Select(g => new TopWorldResponse
         {
@@ -85,6 +85,13 @@ public sealed class UserActivityQueries(VrcxContext db)
         return worlds.Take(Math.Clamp(limit, 1, 100)).ToList();
     }
 
+    // The profile total must agree with Activity, including stays the desktop missed.
+    internal async Task<(int Count, long TimeMs, DateTimeOffset? LastSeen)> OwnTotalsAsync(string accountId, CancellationToken ct)
+    {
+        var stays = await OwnStaysAsync(accountId, null, ct);
+        return (stays.Count, stays.Sum(s => PreviousInstanceQueries.StayMs(s.JoinedAt, s.LeftAt)), stays.Max(s => s.LeftAt));
+    }
+
     private sealed record OwnStay(string Location, string WorldId, string? WorldName, string? ThumbnailImageUrl, DateTimeOffset JoinedAt, DateTimeOffset? LeftAt, VisitSource Source);
 
     /// <summary>
@@ -93,13 +100,16 @@ public sealed class UserActivityQueries(VrcxContext db)
     /// covers them (the desktop app was not running). Stored rows are read as they are; only what is
     /// returned is corrected.
     /// </summary>
-    private async Task<List<OwnStay>> OwnStaysAsync(string accountId, DateTimeOffset? from, CancellationToken ct)
+    private async Task<List<OwnStay>> OwnStaysAsync(string accountId, DateTimeOffset? from, CancellationToken ct, bool includeWorld = false)
     {
         var visits = db.InstanceVisits.AsNoTracking().Where(v => v.UserId == accountId);
         // A day before the period, so a stay running into it and the stay after an open one are known.
         if (from is { } since) visits = visits.Where(v => v.JoinedAt >= since.AddDays(-1) || v.LeftAt == null || v.LeftAt > since);
-        var rows = await visits.OrderBy(v => v.JoinedAt)
-            .Select(v => new OwnStay(v.InstanceLocation, v.Instance.WorldId, v.Instance.World.Name, v.Instance.World.ThumbnailImageUrl, v.JoinedAt, v.LeftAt, v.Source))
+        // Only the top worlds chart needs the instance and world joins.
+        var ordered = visits.OrderBy(v => v.JoinedAt);
+        var rows = await (includeWorld
+            ? ordered.Select(v => new OwnStay(v.InstanceLocation, v.Instance.WorldId, v.Instance.World.Name, v.Instance.World.ThumbnailImageUrl, v.JoinedAt, v.LeftAt, v.Source))
+            : ordered.Select(v => new OwnStay(v.InstanceLocation, "", null, null, v.JoinedAt, v.LeftAt, v.Source)))
             .ToListAsync(ct);
 
         // A replayed log can store the same entry twice; the copy that was closed first is the real one.

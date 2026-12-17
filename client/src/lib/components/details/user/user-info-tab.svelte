@@ -61,6 +61,7 @@
 		actions,
 		iconStyle,
 		tabs,
+		onprevious,
 		oneditnote,
 		onresethome
 	}: {
@@ -76,6 +77,7 @@
 		actions: DetailActions;
 		iconStyle: string;
 		tabs: UserTabs;
+		onprevious: () => void;
 		oneditnote: () => void;
 		onresethome: () => void;
 	} = $props();
@@ -216,8 +218,11 @@
 						<InfoRow label={m.dialog_user_info_last_seen()} value={timeAgo(together?.lastSeen)} title={together?.lastSeen ? formatDateFilter(together.lastSeen, 'long') : undefined} />
 						<InfoRow label={friended.unfriended ? m.dialog_user_info_unfriended() : m.dialog_user_info_friended()} value={timeAgo(friended.at)} title={friendedTitle} />
 						<InfoRow label={m.dialog_user_info_time_together()} value={together?.timeTogetherMs ? timeToText(together.timeTogetherMs) : NONE} title={together?.timeTogetherMs ? timeToText(together.timeTogetherMs, true) : undefined} />
-						<InfoRow label={m.dialog_user_info_join_count()} value={together?.joinCount ? String(together.joinCount) : NONE} />
 					{/if}
+					<button type="button" class="{INFO_ROW} w-full cursor-pointer text-left hover:text-foreground" title={m.dialog_user_info_open_previous_instance()} onclick={onprevious}>
+						<span class="shrink-0 text-muted-foreground">{isSelf ? m.dialog_user_info_play_time() : m.dialog_user_info_join_count()}</span>
+						<span class="text-right text-muted-foreground">{isSelf ? timeToText(together?.timeTogetherMs) || NONE : together?.joinCount || NONE}</span>
+					</button>
 				</div>
 			</div>
 			<div class={PANEL}>

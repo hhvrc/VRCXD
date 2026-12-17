@@ -236,15 +236,17 @@ describe('loading', () => {
 		expect(d.isFriend).toBe(true);
 	});
 
-	test('your own pop-up asks for no shared counts, no time together and no icon lookup', async () => {
+	test('your own pop-up loads play time without shared counts or an icon lookup', async () => {
+		server.routes[`${own}/users/usr_me/together`] = { joinCount: 1, timeTogetherMs: 60000, friendLog: [] };
 		server.routes['/1/users/usr_me'] = { id: 'usr_me', displayName: 'Me', tags: [], state: 'offline', iconUrl: 'https://img/icon' };
 		const d = details();
 		await d.load('usr_me');
 
 		expect(d.isSelf).toBe(true);
-		expect(calls.some((c) => c.path.endsWith('/together') || c.path.endsWith('/mutual-counts'))).toBe(false);
+		expect(calls.some((c) => c.path.endsWith('/mutual-counts'))).toBe(false);
 		expect(avatar.lookup).not.toHaveBeenCalled();
-		expect(d.parts.together).toBe('absent');
+		expect(d.parts.together).toBe('loaded');
+		expect(d.together?.timeTogetherMs).toBe(60000);
 	});
 
 	test('an account that hides its shared connections asks for no counts', async () => {

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Features.GameLog;
+using VRCX.Common.Features.UserActivity;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
@@ -407,6 +408,12 @@ public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPend
     /// </summary>
     public async Task<TimeTogetherResponse> TimeTogetherAsync(string accountId, string userId, CancellationToken cancellationToken)
     {
+        if (userId == accountId)
+        {
+            var own = await new UserActivityQueries(db).OwnTotalsAsync(accountId, cancellationToken);
+            return new TimeTogetherResponse(own.Count, own.TimeMs, own.LastSeen, []);
+        }
+
         // The user's stays the account's own game log saw: those that overlap a stay of the account in
         // the same instance. Another account's PC stores the stays it sees in the same table, and
         // they are not time this account spent with the user. Identical rows are counted once: the

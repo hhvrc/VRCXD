@@ -38,6 +38,36 @@ beforeEach(() => {
 	toast.error.mockReset();
 });
 
+test('Favorite Worlds searches all lists without a new request and restores the selected list', async () => {
+	const { state, shown } = tabs('usr_other');
+	get.mockResolvedValue([{ name: 'First', worlds: [{ name: 'Alpha' }] }, { name: 'Second', worlds: [{ name: 'Beta' }] }]);
+	state.loadFavorites();
+	await vi.waitFor(() => expect(state.favorites?.loading).toBe(false));
+	state.favoriteList = '1';
+	state.tabFilter = ' aLp ';
+	expect(state.favoriteWorlds.map((w) => w.name)).toEqual(['Alpha']);
+	state.tabFilter = ' ';
+	expect(state.favoriteWorlds.map((w) => w.name)).toEqual(['Beta']);
+	expect(get).toHaveBeenCalledTimes(1);
+	state.tabFilter = 'Alpha';
+	shown.id = 'usr_next';
+	state.reset();
+	expect(state.tabFilter).toBe('');
+	expect(state.favoriteWorlds).toEqual([]);
+});
+
+test('Worlds initially sorts by most recent update and lets the user reverse the order', async () => {
+	const { state } = tabs('usr_other');
+	get.mockResolvedValue([{ id: 'wrld_z', name: 'Zebra', updated_at: '2026-01-01' }, { id: 'wrld_a', name: 'Alpha', updated_at: '2026-03-01' }]);
+	state.loadTab('worlds');
+	await vi.waitFor(() => expect(state.lists.worlds.loading).toBe(false));
+	const names = () => state.sortRows('worlds', state.lists.worlds.rows).map((w) => w.name);
+	expect(names()).toEqual(['Alpha', 'Zebra']);
+	state.worldOrder = 'ascending';
+	expect(names()).toEqual(['Zebra', 'Alpha']);
+	expect(get).toHaveBeenCalledTimes(1);
+});
+
 test('Mutual Friends sorts by live activity, breaks online ties by login and keeps hidden rows last', async () => {
 	const hidden = 'usr_00000000-0000-0000-0000-000000000000';
 	const friend = (userId: string, fields: Partial<Friend>): Friend => ({
