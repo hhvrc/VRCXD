@@ -1,7 +1,8 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { api } from '#lib/api/client.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
-import { LogTable } from '#lib/activity/log-table.svelte.js';
+import { ModerationTable } from '#lib/activity/log-table.svelte.js';
+import { FriendLogTable } from '#lib/live/topics/friend-log.svelte.js';
 import { SessionPages } from '#lib/activity/session-pages.svelte.js';
 
 vi.mock('#lib/api/client.js', async (original) => ({
@@ -16,7 +17,7 @@ beforeEach(() => {
 });
 
 const friend = { type: 'Friend', key: 'Friend:1' };
-const table = () => new LogTable<typeof friend>([], 'test', '/friend-log', () => true);
+const table = () => new ModerationTable<typeof friend>([], 'test', () => true);
 
 test('an older log read cannot replace a newer result or finish another account’s load', async () => {
 	const log = table();
@@ -43,40 +44,54 @@ test('an older log read cannot replace a newer result or finish another account�
 	expect(log.loading).toBe(false);
 });
 
-test('a hide suppresses old results and coalesces reads until the delete commits', async () => {
-	const log = table();
-	const reading = Promise.withResolvers<unknown>();
-	const deleting = Promise.withResolvers<void>();
-	get.mockResolvedValueOnce([friend]).mockReturnValueOnce(reading.promise).mockResolvedValueOnce([]);
-	await log.load();
-	const stale = log.load();
-	const hide = log.hide((row) => row.key === friend.key, () => deleting.promise);
-	reading.resolve([friend]);
-	await stale;
-	await log.load();
+const subscription = vi.hoisted(() => ({
+	listener: (_rows: unknown[], _status: string) => {},
+	value: [] as unknown[],
+	status: 'live',
+	release: vi.fn()
+}));
+vi.mock('#lib/api/topics.svelte.js', () => ({
+	subscribeTopic: () => ({ ...subscription, get value() { return subscription.value; },
+		listen: (listener: typeof subscription.listener) => { subscription.listener = listener; }
+	})
+}));
+const hide = vi.hoisted(() => vi.fn());
+vi.mock('#lib/people/friends-api.js', () => ({ hideFriendLogEntry: hide }));
+
+test('a pending hide survives deltas and a failure restores the latest row without a GET', async () => {
+	const log = new FriendLogTable([], 'test', () => true);
+	const stop = log.follow('usr_me');
+	subscription.listener([friend], 'live');
+	const pending = Promise.withResolvers<void>();
+	hide.mockReturnValueOnce(pending.promise);
+	const hiding = log.hide(friend.key);
+	const changed = { ...friend, displayName: 'Updated' };
+	subscription.value = [changed];
+	subscription.listener(subscription.value, 'live');
 	expect(log.rows).toEqual([]);
-	expect(get).toHaveBeenCalledTimes(2);
-	deleting.resolve();
-	await hide;
-	expect(get).toHaveBeenCalledTimes(3);
-	expect(log.rows).toEqual([]);
+	pending.reject(new Error('refused'));
+	await hiding;
+	expect(log.rows).toEqual([changed]);
+	expect(log.error).toContain('refused');
+	expect(get).not.toHaveBeenCalled();
+	stop();
 });
 
-test('a failed hide restores the row, and an old hide cannot affect a new account', async () => {
-	const log = table();
-	get.mockResolvedValueOnce([friend]).mockResolvedValueOnce([friend]).mockResolvedValueOnce([]);
-	await log.load();
-	await log.hide(() => true, async () => { throw new Error('denied'); });
-	expect(log.rows).toEqual([friend]);
-	expect(log.error).toContain('denied');
-	const deleting = Promise.withResolvers<void>();
-	const hide = log.hide(() => true, () => deleting.promise);
-	vrchatAuth.ownerUserId = 'usr_other';
-	await log.load();
-	deleting.resolve();
-	await hide;
+test('a previous account’s hide cannot touch a new subscription', async () => {
+	const log = new FriendLogTable([], 'test', () => true);
+	const stop = log.follow('usr_me');
+	subscription.listener([friend], 'live');
+	const pending = Promise.withResolvers<void>();
+	hide.mockReturnValueOnce(pending.promise);
+	const hiding = log.hide(friend.key);
+	stop();
+	const release = log.follow('usr_other');
+	subscription.listener([], 'live');
+	pending.reject(new Error('refused'));
+	await hiding;
 	expect(log.rows).toEqual([]);
-	expect(get).toHaveBeenCalledTimes(3);
+	expect(log.error).toBe('');
+	release();
 });
 
 const view = { account: 'usr_me', search: '', from: '', to: '' };

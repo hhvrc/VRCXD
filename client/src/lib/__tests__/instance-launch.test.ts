@@ -6,6 +6,7 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast }));
 
 import { disabledContent } from '../components/instance/instance-info.svelte';
+import { legacyInstanceName } from '../instances/instance-create.js';
 import { parseLocation } from '../instances/location.js';
 import { launchUrl, vrchatLaunchUrl, buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, copyNewInstanceUrl, gameLaunchLink, instanceActionBar, isOpeningInstance, openInGame } from '../instances/instance-launch.svelte.js';
 import { desktop, refreshDesktop } from '../agent/desktop.svelte.js';
@@ -14,6 +15,15 @@ import { vrchatAuth } from '../api/vrchat-auth.svelte.js';
 beforeEach(() => {
 	get.mockReset();
 	closedInstances.clear();
+});
+
+test('upstream #369 custom IDs keep hyphens without admitting extra location tags', () => {
+	const instanceName = legacyInstanceName('Club-42-west');
+	const tag = buildLegacyInstanceTag({ instanceName, userId: 'usr_me', accessType: 'public', region: 'Europe' });
+	expect(tag).toBe('Club-42-west~region(eu)');
+	expect(parseLocation('wrld_test:' + tag).instanceName).toBe('Club-42-west');
+	expect(legacyInstanceName('one-two~private(usr_me):3')).toBe('one-twoprivateusrme3');
+	expect(legacyInstanceName('~: /')).toBe('');
 });
 
 test('upstream #1006 custom instances keep the world and group in website and game links', () => {

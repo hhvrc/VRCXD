@@ -5,9 +5,6 @@ import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 // components do not build its paths themselves (architecture.test.ts). The friend list itself is
 // not here: it comes from the friends topic through sidebarData.
 
-/** The Friend Log's path under the account, for the log table that reads and pages it. */
-export const FRIEND_LOG_PATH = '/friend-log';
-
 const user = (userId: string) => encodeURIComponent(userId);
 
 /** Every current friend with what the Friend List page shows and searches. */
@@ -42,5 +39,5 @@ export function declineFriendRequest(userId: string): Promise<unknown> {
 
 /** Remove a row from the Friend Log view; the history behind it stays on the server. */
 export function hideFriendLogEntry(key: string): Promise<unknown> {
-	return api.delete(ownPath(`${FRIEND_LOG_PATH}/${encodeURIComponent(key)}`));
+	return api.delete(ownPath(`/friend-log/${encodeURIComponent(key)}`));
 }

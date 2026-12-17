@@ -174,6 +174,26 @@ public sealed class QueryCountTests
     private const int MaxFriendsSnapshotTrips = 2;
 
     [Test]
+    public async Task A_friend_log_snapshot_of_300_requests_uses_one_query_per_source()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var db = app.CreateDbContext();
+        db.FriendRequestEvents.AddRange(Enumerable.Range(0, 300).Select(i => new FriendRequestEvent
+        {
+            OwnerUserId = app.AccountId!, TargetUserId = $"usr_log_{i}", DisplayName = $"Friend {i}",
+            Type = "FriendRequest", CreatedAt = app.Time.GetUtcNow(),
+        }));
+        await db.SaveChangesAsync();
+        await using var live = await app.ConnectLiveAsync();
+        TopicSnapshot? snapshot = null;
+        var trips = await app.Sql.CountAsync(async () => snapshot = await live.SubscribeSnapshotAsync(1, FriendLogTopic.TopicName, app.AccountId));
+        await Assert.That(snapshot!.FriendLog.Histories.Count).IsEqualTo(300);
+        // Account, baseline, hidden keys, five sources and historical names.
+        await Assert.That(trips).IsLessThanOrEqualTo(9).Because(app.Sql.Describe());
+    }
+
+    [Test]
     public async Task A_paged_notification_refresh_preloads_senders_and_existing_rows_in_bulk()
     {
         await using var app = await VrcxScenario.StartAsync();

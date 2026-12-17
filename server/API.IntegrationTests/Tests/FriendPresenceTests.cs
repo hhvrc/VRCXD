@@ -309,8 +309,9 @@ public sealed class FriendPresenceTests
         await Assert.That((offline.Kind, offline.PreviousLocation)).IsEqualTo((PresenceKind.Offline, Home));
     }
 
-    [Test]
-    public async Task A_pipeline_reconnect_reads_the_notifications_and_the_friend_list_again()
+    // The feed stopped updating after a dropped connection. Recover changes missed while disconnected.
+    [Test, Regressions.Issue(126)]
+    public async Task Issue_126_a_pipeline_reconnect_reads_the_notifications_and_the_friend_list_again()
     {
         await using var app = await VrcxScenario.StartAsync();
         var alice = app.Vrchat.Friend("usr_presence_alice", "Alice");

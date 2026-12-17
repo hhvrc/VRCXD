@@ -1,3 +1,5 @@
+using Hangfire;
+using Hangfire.Redis.StackExchange;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -7,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Serilog;
 using Serilog.Events;
+using StackExchange.Redis;
 using VRCX.Common.Services.Sessions;
 using VRCX.Common.Services.Sync;
 using VRCX.Testing.FakeVrchat;
@@ -140,6 +143,15 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
             services.ConfigureHttpClientDefaults(client => client.SetHandlerLifetime(Timeout.InfiniteTimeSpan));
             services.AddSingleton<AccountSyncService>();
             services.Replace(ServiceDescriptor.Singleton<IAccountSyncService>(sp => new TrackedAccountSyncService(sp.GetRequiredService<AccountSyncService>(), settings.Syncs)));
+
+            // Hangfire normally resolves JobStorage.Current, which another host can replace and
+            // dispose while this one registers its jobs. Its Redis storage also defaults to database
+            // zero, so even separate connections would contend for the same recurring job locks.
+            services.Replace(ServiceDescriptor.Singleton<JobStorage>(sp =>
+            {
+                var redis = sp.GetRequiredService<IConnectionMultiplexer>();
+                return new RedisStorage(redis, new RedisStorageOptions { Prefix = "vrcx:hangfire:", Db = redis.GetDatabase().Database });
+            }));
 
             // The server's own loops and Hangfire's workers stay off; the web host (Kestrel or
             // the TestServer) must stay.

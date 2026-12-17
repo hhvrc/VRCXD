@@ -13,7 +13,7 @@ const api = `/1/accounts/${ACCOUNT_ID}`;
 const id = (prefix: string, digit: number) => `${prefix}_${String(digit).repeat(8)}-1111-1111-1111-111111111111`;
 
 /** One VRChat favorite group holding the given items, the last one the newest favorite. */
-async function vrchatFavorites(page: Page, type: 'world' | 'avatar', items: { targetId: string; targetName: string; authorName?: string }[]) {
+async function vrchatFavorites(page: Page, type: 'world' | 'avatar', items: { targetId: string; targetName: string; authorName?: string; missing?: boolean; releaseStatus?: string }[]) {
 	const group = { type, name: `${type}s1`, displayName: 'E2E Slot', visibility: 'private' };
 	await page.route(new RegExp(`${api}/favorites\\?type=`), (route) =>
 		route.fulfill({
@@ -40,6 +40,31 @@ async function localGroup(page: Page, name: string) {
 	});
 	return added;
 }
+
+test('upstream #1496 deleted and private favorites reveal and copy their full ID without opening details', async ({ page }) => {
+	const deleted = id('wrld', 1);
+	const hidden = id('wrld', 2);
+	await page.addInitScript(() => {
+		navigator.clipboard.writeText = async (text) => localStorage.setItem('copiedFavorite', text);
+	});
+	await localGroup(page, 'Local Worlds');
+	await vrchatFavorites(page, 'world', [
+		{ targetId: deleted, targetName: deleted, missing: true },
+		{ targetId: hidden, targetName: 'Private World', releaseStatus: 'private' },
+		{ targetId: id('wrld', 3), targetName: 'Public World' }
+	]);
+	await page.goto('/favorite-worlds');
+	const grid = page.locator('[data-favorites-grid]');
+	await expect(grid.getByRole('button', { name: 'Copy ID', exact: true })).toHaveCount(2);
+	for (const [name, target] of [[deleted, deleted], ['Private World', hidden]]) {
+		const copy = grid.getByRole('button').filter({ hasText: name }).getByRole('button', { name: 'Copy ID', exact: true });
+		await copy.hover();
+		await expect(page.locator('[data-slot="tooltip-content"]').filter({ hasText: target }).first()).toBeVisible();
+		await copy.click();
+		await expect.poll(() => page.evaluate(() => localStorage.getItem('copiedFavorite'))).toBe(target);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+	}
+});
 
 // The avatar import's local group list opened but nothing in it could be picked.
 test('upstream #261 #1458 a local group is picked in the avatar import and the avatars go into it', async ({ page }) => {

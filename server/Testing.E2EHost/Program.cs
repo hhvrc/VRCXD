@@ -83,6 +83,16 @@ control.MapPost("/notifications/friend-request", async (string from, string name
     await app.Pipeline.NotificationAsync(app.Vrchat.Notification("friendRequest", sender));
     return Results.NoContent();
 });
+// Leave the shared friend list unchanged while giving the live log both kinds of row.
+control.MapPost("/friend-log/{id}", async (string id) =>
+{
+    var friend = app.Vrchat.User($"usr_e2e_log_{id}", $"E2E Log {id}");
+    app.Time.Advance(TimeSpan.FromSeconds(1));
+    await app.Pipeline.FriendAddAsync(friend);
+    app.Time.Advance(TimeSpan.FromSeconds(1));
+    await app.Pipeline.FriendDeleteAsync(friend);
+    return Results.NoContent();
+});
 control.MapPost("/pipeline", async (JsonObject frame) =>
 {
     await app.Pipeline.SendRawAsync(frame.ToJsonString());

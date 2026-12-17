@@ -114,11 +114,14 @@ describe('game log topic codec', () => {
 
 // The Game Log page's table: REST's rows with the topic's laid over them.
 describe('game log view', () => {
-	test('a row matches the types picked, and with vip only rows of favorites or of no user', () => {
+	// Favorite-only views should retain the room around a favorite's arrivals and departures.
+	test('upstream #1015 #1023 a row matches the types picked, and with vip only rows of favorites or of no user', () => {
 		expect(gameLogRowMatches(row('Event:1', 1), all)).toBe(true);
 		expect(gameLogRowMatches(row('Event:1', 1), { ...all, types: ['Location'] })).toBe(false);
 		expect(gameLogRowMatches(row('OnPlayerJoined:2', 1), { ...all, vip: true })).toBe(false);
 		expect(gameLogRowMatches(row('OnPlayerJoined:2', 1, { isFavorite: true }), { ...all, vip: true })).toBe(true);
+		expect(gameLogRowMatches(row('OnPlayerLeft:4', 1, { isFriend: true }), { ...all, vip: true })).toBe(false);
+		expect(gameLogRowMatches(row('OnPlayerLeft:5', 1, { isFavorite: true }), { ...all, vip: true })).toBe(true);
 		for (const type of ['Location', 'Event', 'StringLoad', 'ImageLoad']) expect(gameLogRowMatches(row(`${type}:3`, 1), { ...all, vip: true })).toBe(true);
 	});
 

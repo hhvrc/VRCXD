@@ -1,3 +1,4 @@
+using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -11,6 +12,27 @@ namespace VRCX.API.IntegrationTests.Tests;
 // singleton of the stopped host alive, so a test run grew by a whole host with each test.
 public sealed class HostDisposalTests
 {
+    [Test]
+    public async Task Recurring_jobs_use_the_scenarios_own_redis_database_and_connection()
+    {
+        await using var first = await VrcxScenario.StartAsync();
+        var jobs = first.Services.GetRequiredService<IRecurringJobManagerV2>();
+        var redis = first.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        const string key = "vrcx:hangfire:recurring-job:FriendSyncJob";
+        await Assert.That(await redis.KeyExistsAsync(key)).IsTrue();
+
+        await using (var second = await VrcxScenario.StartAsync())
+        {
+            var other = second.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+            second.Services.GetRequiredService<IRecurringJobManagerV2>().RemoveIfExists("FriendSyncJob");
+            await Assert.That(await other.KeyExistsAsync(key)).IsFalse();
+            await Assert.That(await redis.KeyExistsAsync(key)).IsTrue();
+        }
+
+        jobs.RemoveIfExists("FriendSyncJob");
+        await Assert.That(await redis.KeyExistsAsync(key)).IsFalse();
+    }
+
     [Test]
     public async Task Stopping_the_host_closes_its_redis_connection()
     {

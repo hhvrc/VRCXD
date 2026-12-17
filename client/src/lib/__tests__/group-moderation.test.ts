@@ -212,7 +212,8 @@ describe('group moderation tables', () => {
 });
 
 describe('group moderation selection', () => {
-	test('every usr_ id in the input is selected', async () => {
+	// Group moderators needed to look up members by ID for bulk actions.
+	test('upstream #773 every usr_ id in the input is selected', async () => {
 		answer({ [`${base}/members/${ALICE}`]: () => member(ALICE, 'Alice'), [`${base}/members/${BOB}`]: () => member(BOB, 'Bob') });
 		await M.selectUserIds(`${ALICE}, and ${BOB}`);
 		expect([...M.selected.keys()].sort()).toEqual([ALICE, BOB].sort());

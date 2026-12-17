@@ -241,6 +241,60 @@ describe('live topics', () => {
 	});
 });
 
+describe('Friend Log', () => {
+	const history = (userId: string, key: string, date = 0) => ({
+		userId, rows: [{ key, type: 'Friend', displayName: userId, createdAt: timestampFromDate(new Date(date)), friendNumber: 7 }]
+	});
+	const snapshot = (ws: FakeSocket, ...histories: ReturnType<typeof history>[]) =>
+		ws.receive({ message: { case: 'topicSnapshot', value: { subId: ws.lastSubId(), rev: 1n, payload: { case: 'friendLog', value: { histories } } } } });
+
+	test('a user history replaces all its rows and a gap or reconnect gets a new snapshot', async () => {
+		const { friendLogTopic } = await import('../live/topics/friend-log.svelte.js');
+		const handle = friendLogTopic('usr_me');
+		let ws = latest();
+		ws.open();
+		ws.hello(['friend_log']);
+		expect(ws.subscribes()[0].topic).toBe('friend_log');
+		snapshot(ws, history('usr_a', 'Friend:1'), history('usr_b', 'Friend:2'), history('usr_c', 'Friend:3', 1));
+		expect(handle.value?.map((r) => r.key)).toEqual(['Friend:3', 'Friend:2', 'Friend:1']);
+		expect(handle.value?.[0]).toMatchObject({ userId: 'usr_c', friendNumber: 7, createdAt: new Date(1).toISOString() });
+		const subId = ws.lastSubId();
+		const payload = { case: 'friendLog' as const, value: { upserts: [history('usr_a', 'Friend:4')], removedUserIds: ['usr_b'] } };
+		ws.receive({ message: { case: 'topicDelta', value: { subId, rev: 2n, payload } } });
+		expect(handle.value?.map((r) => r.key)).toEqual(['Friend:3', 'Friend:4']);
+		ws.receive({ message: { case: 'topicDelta', value: { subId, rev: 4n, payload } } });
+		expect(ws.lastSubId()).not.toBe(subId);
+		snapshot(ws, history('usr_new', 'Friend:5'));
+		expect(handle.value?.map((r) => r.key)).toEqual(['Friend:5']);
+		ws.drop();
+		vi.advanceTimersByTime(1000);
+		ws = latest();
+		ws.open();
+		ws.hello(['friend_log']);
+		snapshot(ws);
+		expect(handle.value).toEqual([]);
+		handle.release();
+	});
+
+	test('the page and widget share a subscription and show a refusal', async () => {
+		const { FriendLogTable } = await import('../live/topics/friend-log.svelte.js');
+		const page = new FriendLogTable([], 'test', () => true);
+		const widget = new FriendLogTable([], 'test', () => true);
+		const stop = page.follow('usr_me');
+		const release = widget.follow('usr_me');
+		const ws = latest();
+		ws.open();
+		ws.hello(['friend_log']);
+		expect(ws.subscribes()).toHaveLength(1);
+		expect(page.loading).toBe(true);
+		ws.receive({ message: { case: 'topicClosed', value: { subId: ws.lastSubId(), reason: TopicCloseReason.UNKNOWN_TOPIC } } });
+		expect(page.closed && widget.closed).toBe(true);
+		expect(page.loading).toBe(false);
+		stop();
+		release();
+	});
+});
+
 describe('live hello', () => {
 	test('announces every hello', () => {
 		const heard = vi.fn();

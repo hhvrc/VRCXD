@@ -384,6 +384,8 @@
 	"view_favorite_private": "Private",
 	"view_favorite_select_avatar_tooltip": "Select Avatar",
 	"view_favorite_login": "Log in to VRChat to see your favorites.",
+	"friend_log_waiting": "Waiting for the live Friend Log…",
+	"friend_log_closed": "The server could not open the Friend Log for this account.",
 	"view_friend_log_filter_placeholder": "Filter",
 	"view_friend_log_search_placeholder": "Search",
 	"view_friend_log_filters_Friend": "New friend",

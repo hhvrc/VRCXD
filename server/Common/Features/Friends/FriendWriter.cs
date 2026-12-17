@@ -17,7 +17,7 @@ namespace VRCX.Common.Features.Friends;
 /// The state kept outside Postgres (a pending offline in Redis) is announced by the code that keeps
 /// it, through <see cref="PresencePendingChanged"/> and <see cref="DeleteMemoAsync"/>.
 /// </summary>
-public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
+public sealed class FriendWriter(VrchatStore store, FriendsTopic topic, FriendLogTopic log)
 {
     /// <summary>friend-add from the pipeline: opens a friendship if none is open. Returns it, or null when one was already open.</summary>
     public Task<Friendship?> AddAsync(VrcxContext db, string accountId, string friendId, DateTimeOffset now, CancellationToken ct) =>
@@ -94,7 +94,11 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
     /// Friendships, users and memos were written without a change tracker (the import of an original
     /// VRCX database): every subscribed account's friend list is read again.
     /// </summary>
-    public void HistoryImported() => topic.AllChanged();
+    public void HistoryImported()
+    {
+        topic.AllChanged();
+        log.AllChanged();
+    }
 
     /// <summary>The user columns a friend row shows (FriendQueries.ListFriendsAsync): a change to only others is not announced.</summary>
     private static readonly HashSet<string> ListedColumns =
@@ -109,6 +113,10 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
     private Action? Collect(VrcxContext db)
     {
         HashSet<string> users = [with(StringComparer.Ordinal)];
+        HashSet<string> history = [with(StringComparer.Ordinal)];
+        HashSet<string> baseline = [with(StringComparer.Ordinal)];
+        var requests = new List<FriendRequestEvent>();
+        var hidden = new List<FriendLogHiddenEntry>();
         var friendships = new List<(string AccountId, string UserId)>();
         // The account's friend list read for the first time: LastFriendSyncAt is set in the same unit
         // of work as the friendships it found (the sync's `initial`).
@@ -120,6 +128,9 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
             {
                 case Friendship f when entry.State is EntityState.Added or EntityState.Deleted
                     || (entry.State == EntityState.Modified && entry.Property(nameof(Friendship.EndedAt)).IsModified):
+                    // Adding or removing a starting date can change which other friends
+                    // the shared first-sync baseline suppresses.
+                    if (entry.State is EntityState.Added or EntityState.Deleted) baseline.Add(f.OwnerUserId);
                     friendships.Add((f.OwnerUserId, f.FriendUserId));
                     if (entry.State == EntityState.Added) added.Add((f.OwnerUserId, f.FriendUserId));
                     break;
@@ -127,7 +138,23 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
                     firstSyncs.Add(a.UserId);
                     break;
                 case User u when entry.State == EntityState.Modified && entry.Properties.Any(p => p.IsModified && ListedColumns.Contains(p.Metadata.Name)):
+                    if (entry.Property(nameof(User.DisplayName)).IsModified) history.Add(u.Id);
                     users.Add(u.Id);
+                    break;
+                case FriendRequestEvent request when entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted:
+                    requests.Add(request);
+                    break;
+                case FriendLogHiddenEntry hide when entry.State == EntityState.Added:
+                    hidden.Add(hide);
+                    break;
+                case FriendLogHiddenEntry restored when entry.State == EntityState.Deleted:
+                    baseline.Add(restored.OwnerUserId);
+                    break;
+                case UserDisplayNameChange name when entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted:
+                    history.Add(name.UserId);
+                    break;
+                case UserTrustChange trust when entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted:
+                    history.Add(trust.UserId);
                     break;
                 case UserMemo m when entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted:
                     users.Add(m.UserId);
@@ -135,7 +162,7 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
             }
         }
         users.UnionWith(db.Presence.ChangedUserIds);
-        if (users.Count == 0 && friendships.Count == 0) return null;
+        if (users.Count == 0 && friendships.Count == 0 && history.Count == 0 && requests.Count == 0 && hidden.Count == 0 && baseline.Count == 0) return null;
         // Before the changes that send them.
         var initial = added.Where(f => firstSyncs.Contains(f.AccountId)).ToList();
         return () =>
@@ -144,7 +171,17 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
                 topic.FriendshipsFoundInitially(group.Key, group.Select(f => f.UserId).Distinct().ToList());
             topic.UsersChanged(users);
             foreach (var group in friendships.GroupBy(f => f.AccountId))
-                topic.FriendshipsChanged(group.Key, group.Select(f => f.UserId).Distinct().ToList());
+            {
+                var ids = group.Select(f => f.UserId).Distinct().ToList();
+                topic.FriendshipsChanged(group.Key, ids);
+                if (!baseline.Contains(group.Key)) log.Changed(group.Key, ids);
+            }
+            foreach (var account in baseline) log.Changed(account, null);
+            foreach (var group in requests.GroupBy(r => r.OwnerUserId))
+                log.Changed(group.Key, group.Select(r => r.TargetUserId).Distinct().ToList());
+            foreach (var group in hidden.GroupBy(h => h.OwnerUserId))
+                log.Hidden(group.Key, group.Select(h => h.EntryKey).ToHashSet(StringComparer.Ordinal));
+            log.HistoryChanged(history);
         };
     }
 

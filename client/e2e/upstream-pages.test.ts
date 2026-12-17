@@ -25,32 +25,30 @@ const dashboardWith = (panel: unknown) => ({
 	VRCX_dashboardConfigs: { dashboards: [{ id: 'e2e', name: 'E2E', icon: 'ri-dashboard-line', rows: [{ direction: 'horizontal', panels: [panel] }] }] }
 });
 
-const logRow = (key: string, type: string, displayName: string) => ({ key, type, createdAt: '2026-01-02T03:04:05Z', userId: `usr_e2e_log_${key}`, displayName });
-
-/** Answers the Friend Log: one new friend and one who unfriended. */
-const friendLog = (page: Page) =>
-	page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/friend-log$`), (route) =>
-		route.fulfill({ json: [logRow('1', 'Friend', 'E2E New Friend'), logRow('2', 'Unfriend', 'E2E Gone Friend')] })
-	);
-
 // A Friend Log panel on a dashboard said No data although the page itself had rows.
 test('upstream #1759 a Friend Log panel on a dashboard shows the log', async ({ page }) => {
 	await settings(page, dashboardWith('friend-log'));
-	await friendLog(page);
+	const reads: string[] = [];
+	page.on('request', (request) => {
+		if (request.method() === 'GET' && request.url().includes('/1/accounts/') && request.url().includes('/friend-log')) reads.push(request.url());
+	});
 	await page.goto('/dashboard/e2e');
-	await expect(page.getByRole('cell', { name: 'E2E New Friend' })).toBeVisible();
-	await expect(page.getByRole('cell', { name: 'E2E Gone Friend' })).toBeVisible();
+	await waitForSidebar(page);
+	await control('/friend-log/dashboard');
+	await expect(page.getByRole('cell', { name: 'E2E Log dashboard' })).toHaveCount(2);
+	expect(reads).toEqual([]);
 });
 
 // Hide Unfriends left the whole Friend Log saying No data.
 test('upstream #1446 Hide Unfriends hides only the unfriended entries', async ({ page }) => {
-	await friendLog(page);
+	await control('/friend-log/filtered');
 	await page.goto('/friend-log');
-	await expect(page.getByRole('cell', { name: 'E2E Gone Friend' })).toBeVisible();
+	const rows = page.getByRole('row').filter({ hasText: 'E2E Log filtered' });
+	await expect(rows).toHaveCount(2);
 	await settings(page, { VRCX_hideUnfriends: true });
 	await page.goto('/friend-log');
-	await expect(page.getByRole('cell', { name: 'E2E New Friend' })).toBeVisible();
-	await expect(page.getByRole('cell', { name: 'E2E Gone Friend' })).toHaveCount(0);
+	await expect(rows).toHaveCount(1);
+	await expect(rows).toContainText('New friend');
 });
 
 // The dashboard's feed ignored the table density every other table follows.

@@ -17,7 +17,7 @@
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER } from '#lib/details.js';
 	import { buildLegacyInstanceTag, canOpenInGame, copyNewInstanceUrl, createInstance, instanceCatalog, instanceDialogs, launchUrl, loadInstanceCategoriesAndVibes, openInGame, loadInstanceChoices, REGIONS, saveInstanceChoices, selfInvite, type CreatedInstance } from '#lib/instances/instance-launch.svelte.js';
-	import { INSTANCE_CATEGORY_ICONS, MAX_INSTANCE_TAGS } from '#lib/instances/instance-create.js';
+	import { INSTANCE_CATEGORY_ICONS, legacyInstanceName, MAX_INSTANCE_TAGS } from '#lib/instances/instance-create.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -105,7 +105,7 @@
 		shortName = '';
 		error = '';
 		notice = '';
-		saved.instanceName = saved.instanceName.replace(/[^A-Za-z0-9]/g, '');
+		saved.instanceName = legacyInstanceName(saved.instanceName);
 		const name = saved.instanceName || String(Math.floor(99999 * Math.random() + 1)).padStart(5, '0');
 		legacyTag = buildLegacyInstanceTag({
 			instanceName: name,

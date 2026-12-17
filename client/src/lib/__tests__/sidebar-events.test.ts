@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import { PresenceChangedSchema, ServerEventSchema, type ServerEvent } from '../gen/vrcx_live_pb.js';
-import { friendLogEventMatters, gameLogEventMatters, planSidebarEvent, type SidebarContext } from '../people/sidebar-events.js';
+import { gameLogEventMatters, planSidebarEvent, type SidebarContext } from '../people/sidebar-events.js';
 
 const ev = (event: ServerEvent['event']): ServerEvent => create(ServerEventSchema, { event });
 const ctx: SidebarContext = { owner: 'usr_me' };
@@ -22,16 +22,11 @@ describe('sidebar event plan', () => {
 		expect(planSidebarEvent(user('usr_stranger', ['status']), ctx)).toEqual({});
 		expect(planSidebarEvent(user('usr_me', ['avatar']), ctx)).toEqual({ me: true });
 		expect(planSidebarEvent(user('usr_me', ['bio']), ctx)).toEqual({});
-		expect(friendLogEventMatters(user('usr_bob', ['bio', 'status']), 'usr_me')).toBe(false);
-		expect(friendLogEventMatters(user('usr_bob', ['avatar', 'trust']), 'usr_me')).toBe(true);
-		expect(friendLogEventMatters(user('usr_former', ['display_name']), 'usr_me')).toBe(true);
 	});
 
 	test('friendships and notifications plan nothing; sessions count only for the signed-in account', () => {
 		const friendship = (owner: string) => ev({ case: 'friendship', value: { $typeName: 'vrcx.live.FriendshipChanged', ownerUserId: owner, friendUserId: 'usr_new', displayName: 'New', isFriend: true, friendNumber: 9, initial: false } });
 		expect(planSidebarEvent(friendship('usr_me'), ctx)).toEqual({});
-		expect(friendLogEventMatters(friendship('usr_me'), 'usr_me')).toBe(true);
-		expect(friendLogEventMatters(friendship('usr_other'), 'usr_me')).toBe(false);
 		const note = (owner: string) => ev({ case: 'notification', value: { $typeName: 'vrcx.live.NotificationReceived', ownerUserId: owner, notificationId: 'n', version: 1, type: 'invite', senderUserId: '', senderDisplayName: '', title: '', message: '' } });
 		expect(planSidebarEvent(note('usr_me'), ctx)).toEqual({});
 		const account = (id: string) => ev({ case: 'account', value: { $typeName: 'vrcx.live.AccountSessionChanged', accountId: id, displayName: '', sessionValid: true, autoLogin: '', autoLoginDelay: 0 } });

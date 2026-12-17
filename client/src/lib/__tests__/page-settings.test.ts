@@ -69,6 +69,18 @@ describe('the page settings keep their keys and stored form', () => {
 		expect([store.get('VRCX_MutualGraphLayoutIterations'), store.get('VRCX_MutualGraphExcludedFriends')]).toEqual(['900', '["usr_a","usr_b"]']);
 	});
 
+	// A status preset needs to restore both the dot and the message.
+	test('upstream #252 social status presets keep each status and its text together', async () => {
+		const { statusPresets } = await import('../settings/status-presets.svelte.js');
+		expect(statusPresets.add('join me', 'Available')).toBe('ok');
+		expect(statusPresets.add('busy', 'Available')).toBe('ok');
+		expect(statusPresets.add('busy', 'Available')).toBe('exists');
+		statusPresets.remove(0);
+		const remaining = [{ status: 'busy', statusDescription: 'Available' }];
+		expect(statusPresets.list).toEqual(remaining);
+		expect(store.get('VRCX_statusPresets')).toBe(JSON.stringify(remaining));
+	});
+
 	test('Instance Activity', () => {
 		let s = instanceChartSettings();
 		expect([s.barWidth.value, s.detail.value, s.solo.value, s.noFriend.value]).toEqual([25, true, true, true]);

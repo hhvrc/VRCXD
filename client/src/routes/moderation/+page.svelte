@@ -18,7 +18,7 @@
 	import { api, ApiError } from '#lib/api/client.js';
 	import { userHref } from '#lib/api/links.js';
 	import type { PlayerModeration } from '#lib/api/types.js';
-	import { LogTable } from '#lib/activity/log-table.svelte.js';
+	import { ModerationTable } from '#lib/activity/log-table.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's Moderation view over the account's player moderations, as the sync mirrors
@@ -33,10 +33,9 @@
 		{ value: 'muteChat', get label() { return m.view_moderation_filters_muteChat(); } },
 		{ value: 'unmuteChat', get label() { return m.view_moderation_filters_unmuteChat(); } }
 	];
-	const table = new LogTable<PlayerModeration>(
+	const table = new ModerationTable<PlayerModeration>(
 		TYPES,
 		'VRCX_playerModerationTableFilters',
-		'/moderations',
 		(row, term) => !term || row.sourceDisplayName.toLowerCase().includes(term) || row.targetDisplayName.toLowerCase().includes(term)
 	);
 

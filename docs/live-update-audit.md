@@ -4,7 +4,7 @@ Source review at `0980ad1e`. These are proposed fixes and regression cases.
 No live account or traffic capture was used. Client paths below start at
 `client/src`, server feature paths at `server/Common/Features`.
 
-Both views use `lib/api/live.svelte.ts` (`watchLive`). Matching events and
+At the time of the review both views used `lib/api/live.svelte.ts` (`watchLive`). Matching events and
 reconnects reset a trailing timer. The default maximum wait in
 `lib/helpers/debounce.ts` is five times the delay. Even under continuous
 traffic the callback runs within 3.75 seconds for Friend Log and five
@@ -13,11 +13,12 @@ timer but does nothing to a GET already in progress.
 
 ## Implementation update
 
-The four refresh fixes below are implemented. Friend Log filters by
-owner and changed fields. Game Log visits with a known account use that
-account, while unscoped visits remain eligible. Friend Log still uses
-REST, so a request or hide in another tab without a watched event can
-still require a reload.
+The four refresh fixes below are implemented. Game Log visits with a
+known account use that account, while unscoped visits remain eligible.
+The Friend Log page and dashboard now share the `friend_log` topic.
+Sent and cancelled requests, hidden rows and historical changes reach
+other tabs on commit. The original GET races and event filters described
+below no longer apply to that view.
 
 ## Fix stale responses and missed updates first
 

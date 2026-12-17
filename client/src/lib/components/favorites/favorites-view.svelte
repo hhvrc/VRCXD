@@ -14,6 +14,7 @@
 	import { nameColour } from '#lib/people/user-colour.js';
 	import { untrack } from 'svelte';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+	import Copy from '@lucide/svelte/icons/copy';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import MoreHorizontal from '@lucide/svelte/icons/ellipsis';
@@ -38,7 +39,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
-	import { copyOrSayFailed, toastError } from '#lib/helpers/feedback.js';
+	import { copyOrSayFailed, copyText, toastError } from '#lib/helpers/feedback.js';
 	import { avatarHref, imageSrc, worldHref } from '#lib/api/links.js';
 	import type { Favorites } from '#lib/api/types.js';
 	import {
@@ -621,6 +622,20 @@
 				{/if}
 			</div>
 		</div>
+		{#if missing || isPrivate}
+			<Tooltip.Root delayDuration={0}>
+				<Tooltip.Trigger
+					class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+					aria-label={m.dialog_user_info_copy_id()}
+					onkeydown={(event) => event.stopPropagation()}
+					onclick={(event) => {
+						event.stopPropagation();
+						void copyText(card.id);
+					}}
+				><Copy class="size-4" /></Tooltip.Trigger>
+				<Tooltip.Content class="max-w-[90vw] break-all">{card.id}</Tooltip.Content>
+			</Tooltip.Root>
+		{/if}
 		{#if editMode && !searching}
 			<span role="presentation" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
 				<Checkbox checked={chosenIds.has(card.id)} onCheckedChange={(v) => (chosen = v ? [...chosen, card.id] : chosen.filter((id) => id !== card.id))} />

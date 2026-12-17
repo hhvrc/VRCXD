@@ -70,3 +70,25 @@ test('renaming an own avatar prompts, refuses an empty name and sends the trimme
 	expect(saves).toEqual([{ name }]);
 	await expect(page.getByText(name).first()).toBeVisible();
 });
+
+test('active and expired queue notifications each have one log deletion without declining', async ({ page }) => {
+	const base = `/1/accounts/${ACCOUNT_ID}/notifications`;
+	const rows = ['active', 'expired'].map((id) => ({
+		id, type: 'group.queueReady', version: 2, message: 'E2E queue ' + id, senderUserId: 'grp_e2e',
+		createdAt: '2000-01-01T00:00:00Z', seen: true, hidden: false,
+		expiresAt: id === 'expired' ? '2000-01-02T00:00:00Z' : null
+	}));
+	await page.route((url) => url.pathname === base, (route) => route.fulfill({ json: { items: rows, totalPages: 1 } }));
+	const actions: string[] = [];
+	await page.route((url) => url.pathname.startsWith(base + '/active'), (route) => {
+		actions.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
+		return route.fulfill({ status: 204 });
+	});
+	await page.goto('/notification');
+	const remove = (id: string) => page.getByRole('main').getByRole('row').filter({ hasText: 'E2E queue ' + id }).getByRole('button', { name: 'Delete log' });
+	await expect(remove('active')).toHaveCount(1);
+	await expect(remove('expired')).toHaveCount(1);
+	await remove('active').click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
+	await expect.poll(() => actions).toEqual(['DELETE ' + base + '/active']);
+});

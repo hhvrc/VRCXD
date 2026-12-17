@@ -304,7 +304,7 @@ public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPend
     /// and every entry at the oldest time in the page, so the next page is the one before that time
     /// and no entry is cut in two pages. Paged in SQL: a page reads only its own rows.
     /// </summary>
-    public async Task<FriendLogEntryResponse[]> FriendLogAsync(string accountId, CancellationToken cancellationToken, int? limit = null, DateTimeOffset? before = null)
+    public async Task<FriendLogEntryResponse[]> FriendLogAsync(string accountId, CancellationToken cancellationToken, int? limit = null, DateTimeOffset? before = null, IReadOnlyCollection<string>? onlyUserIds = null)
     {
         if (limit is <= 0) limit = null;
 
@@ -342,6 +342,7 @@ public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPend
                 .Where(r => !(r.Type == "FriendRequest" && hiddenRequest.Contains(r.Id)) && !(r.Type == "CancelFriendRequest" && hiddenCancel.Contains(r.Id)))
                 .Select(r => new FriendLogRow { Type = r.Type, Id = r.Id, At = r.CreatedAt, UserId = r.TargetUserId, DisplayName = r.DisplayName }),
         ];
+        if (onlyUserIds is not null) sources = sources.Select(q => q.Where(r => onlyUserIds.Contains(r.UserId))).ToArray();
         if (before is { } cutoff) sources = sources.Select(q => q.Where(r => r.At < cutoff)).ToArray();
 
         // A page: the newest limit times of each kind, and of those together the limit-th newest is

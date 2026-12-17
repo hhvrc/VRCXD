@@ -21,3 +21,13 @@ export function mergeNotificationLog(live: Notification[], rest: Notification[],
 	const older = rest.filter((n) => !ids.has(n.id) && ts(n) <= floor);
 	return [...live, ...older].sort((a, b) => ts(b) - ts(a)).slice(0, max);
 }
+
+/** Like the original's table, search within the selected types. Also match the title and raw type. */
+export function filterNotificationLog(rows: Notification[], types: readonly string[], search: string): Notification[] {
+	const term = search.trim().toLowerCase();
+	return rows.filter(
+		(row) =>
+			(types.length === 0 || types.includes(row.type)) &&
+			(!term || [row.senderDisplayName, row.title, row.message, row.type].some((value) => (value ?? '').toLowerCase().includes(term)))
+	);
+}

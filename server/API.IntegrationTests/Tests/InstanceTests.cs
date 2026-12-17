@@ -46,7 +46,7 @@ public sealed class InstanceTests
     }
 
     // Inviting yourself stopped working when VRChat closed instances/{id}/invite; invite/myself/to is the way now.
-    [Test, Regressions.Issue(414), Regressions.Issue(573)]
+    [Test, Regressions.Issue(414), Regressions.Issue(573), Regressions.Issue(380), Regressions.Issue(389)]
     public async Task Issue_414_a_self_invite_uses_the_invite_myself_endpoint_and_not_the_instance_invite()
     {
         await using var app = await VrcxScenario.StartAsync();

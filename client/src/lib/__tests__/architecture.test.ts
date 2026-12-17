@@ -29,7 +29,7 @@ const storeFeatures: StoreFeature[] = [
 		// The friends feature's REST paths (server/API/Controller/Friends), as `friends`, `friend-log`
 		// or `friend-requests` at the start of a path segment. Other features' routes that merely end
 		// in /friends (the hot world's friends, the tools export) are not the feature. Its requests
-		// live in lib/people/friends-api.ts; the list itself comes from the friends topic.
+		// live in lib/people/friends-api.ts; the list and log come from the friends and friend_log topics.
 		name: 'friends',
 		paths: /\/(friends|friend-log|friend-requests)(?=[/'"`?])/g,
 		elsewhere: /(\/tools|hot-worlds\/[^'"`]*)$/

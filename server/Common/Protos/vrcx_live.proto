@@ -331,6 +331,7 @@ message TopicSnapshot {
         CurrentInstanceSnapshot current_instance = 13;
         GameLogSnapshot game_log = 14;
         FeedSnapshot feed = 15;
+        FriendLogSnapshot friend_log = 16;
     }
 }
 
@@ -345,7 +346,35 @@ message TopicDelta {
         CurrentInstanceDelta current_instance = 13;
         GameLogDelta game_log = 14;
         FeedDelta feed = 15;
+        FriendLogDelta friend_log = 16;
     }
+}
+
+// One user's history is replaced together. A name change can also change
+// the names shown on older rows, even after the friendship ended.
+message FriendLogSnapshot {
+    repeated FriendLogHistory histories = 1;
+}
+
+message FriendLogDelta {
+    repeated FriendLogHistory upserts = 1;
+    repeated string removed_user_ids = 2;
+}
+
+message FriendLogHistory {
+    string user_id = 1;
+    repeated FriendLogRow rows = 2;
+}
+
+message FriendLogRow {
+    string key = 1;
+    string type = 2;
+    google.protobuf.Timestamp created_at = 3;
+    string display_name = 4;
+    optional string previous_display_name = 5;
+    optional string trust_level = 6;
+    optional string previous_trust_level = 7;
+    optional int32 friend_number = 8;
 }
 
 enum TopicCloseReason {

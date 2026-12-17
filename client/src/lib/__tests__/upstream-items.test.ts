@@ -57,7 +57,7 @@ describe('upstream #1384 a quick second open in VRChat is ignored', () => {
 describe('upstream #1427 the friend log type filter', () => {
 	const rows = ['Friend', 'Unfriend', 'FriendRequest', 'CancelFriendRequest'].map((type) => ({ type }));
 	const shown = (picked: string[]) => {
-		const table = new LogTable<{ type: string }>([], 'VRCX_friendLogTableFilters', '/friend-log', () => true);
+		const table = new LogTable<{ type: string }>([], 'VRCX_friendLogTableFilters', () => true);
 		table.rows = rows;
 		table.setTypes(picked);
 		return table.shown.map((row) => row.type);

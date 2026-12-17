@@ -4,7 +4,7 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { NotificationEntrySchema } from '../gen/vrcx_live_pb.js';
 import type { Notification } from '../api/types.js';
 import { applyNotificationsDelta, applyNotificationsSnapshot, notificationFromEntry } from '../live/topics/notifications.js';
-import { mergeNotificationLog } from '../notifications/notification-log.js';
+import { filterNotificationLog, mergeNotificationLog } from '../notifications/notification-log.js';
 
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn(async () => ({})));
@@ -184,4 +184,19 @@ describe('notification log merge', () => {
 		const rest = [row('b', 20), row('tie', 20), row('old', 5)];
 		expect(mergeNotificationLog([row('b', 20)], rest, 10).map((n) => n.id).sort()).toEqual(['b', 'old', 'tie']);
 	});
+});
+
+test('notification search stays within the selected types until the picker is cleared', () => {
+	const rows = snapshot(
+		entry('title', 4, { type: 'group.queueReady', title: 'Club News' }),
+		entry('message', 3, { type: 'invite', message: 'Club Invite' }),
+		entry('sender', 2, { type: 'boop', senderDisplayName: 'Club Member' }),
+		entry('response', 1, { type: 'inviteResponse', message: 'Club Reply' })
+	);
+	const ids = (types: string[], text: string) => filterNotificationLog(rows, types, text).map((n) => n.id);
+	expect(ids(['group.queueReady'], '  cLuB ')).toEqual(['title']);
+	expect(ids(['invite'], 'club')).toEqual(['message']);
+	expect(ids([], 'club')).toEqual(['title', 'message', 'sender', 'response']);
+	expect(ids([], 'queueready')).toEqual(['title']);
+	expect(ids(['invite', 'boop'], '   ')).toEqual(['message', 'sender']);
 });

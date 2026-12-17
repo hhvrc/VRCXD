@@ -218,10 +218,10 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
     /// Something the rows show changed (committed) that is not a row's own key, such as the name of
     /// a user rows refer to: in every account, the rows already sent that match are read again.
     /// </summary>
-    protected void ChangedWhere(Func<TRow, bool> matches)
+    protected void ChangedWhere(Func<TRow, bool> matches, string? accountId = null)
     {
         List<Feed> feeds;
-        lock (_gate) feeds = [.. _feeds.Values];
+        lock (_gate) feeds = accountId is null ? [.. _feeds.Values] : _feeds.TryGetValue(accountId, out var own) ? [own] : [];
         foreach (var feed in feeds)
         {
             lock (feed.Marks)

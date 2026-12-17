@@ -209,8 +209,8 @@ public sealed class AgentSettingsPushTests
     }
 
     // The original's "Disable GameLog": the agent stops reading the log, so it is told.
-    [Test]
-    public async Task Turning_the_game_log_off_reaches_the_pc_and_a_reconnect_gets_it_again()
+    [Test, Regressions.Issue(332)]
+    public async Task Issue_332_turning_the_game_log_off_reaches_the_pc_and_a_reconnect_gets_it_again()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();

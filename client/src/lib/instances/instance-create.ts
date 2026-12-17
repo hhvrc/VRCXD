@@ -1,5 +1,8 @@
 // The original's createNewInstance request and the New Instance choices, kept free of the app's state.
 
+// Keep hyphens in custom IDs while excluding separators that would introduce location tags.
+export const legacyInstanceName = (name: string) => name.replace(/[^A-Za-z0-9-]/g, '');
+
 export const REGIONS = [
 	{ value: 'US West', code: 'us' },
 	{ value: 'US East', code: 'use' },

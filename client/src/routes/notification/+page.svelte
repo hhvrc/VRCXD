@@ -38,7 +38,7 @@
 	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
-	import { mergeNotificationLog } from '#lib/notifications/notification-log.js';
+	import { filterNotificationLog, mergeNotificationLog } from '#lib/notifications/notification-log.js';
 	import { acceptNotification, deleteNotification, hideNotification, inviteAndHide, loadNotificationLog, refreshNotifications, respondToNotification } from '#lib/notifications/notifications-api.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 
@@ -71,14 +71,7 @@
 	const currentLocation = $derived(sidebarData.currentLocation);
 	const canSendInvite = $derived(!!currentLocation && desktop.gameRunning && canInvite(currentLocation, account, currentLocation));
 
-	const shown = $derived.by(() => {
-		const term = search.trim().toLowerCase();
-		return rows.filter(
-			(row) =>
-				(types.length === 0 || types.includes(row.type)) &&
-				(!term || [row.senderDisplayName, row.title, row.message, row.type].some((value) => (value ?? '').toLowerCase().includes(term)))
-		);
-	});
+	const shown = $derived(filterNotificationLog(rows, types, search));
 
 	const isGroupId = (id: string | null | undefined) => !!id?.startsWith('grp_');
 	const isExpired = (row: Notification) => isNotificationExpired(row, now);
@@ -313,9 +306,6 @@
 				{/each}
 				{#if showDecline}
 					{@render iconButton(m.view_notification_actions_decline(), () => (shiftKey.held ? hide(row) : (confirming = { get description() { return m.confirm_decline_type({ type: row.type }); }, run: () => hide(row) })), X, shiftKey.held)}
-				{/if}
-				{#if row.type === 'group.queueReady'}
-					{@render iconButton(m.view_notification_actions_delete_log(), () => (shiftKey.held ? removeLog(row) : (confirming = { get description() { return m.confirm_delete_type({ type: row.type }); }, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
 				{/if}
 			</span>
 		{/if}

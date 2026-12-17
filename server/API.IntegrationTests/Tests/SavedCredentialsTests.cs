@@ -88,8 +88,9 @@ public sealed class SavedCredentialsTests
             await Assert.That(await db.SavedCredentials.AnyAsync(c => c.AccountId == me.Id)).IsTrue();
     }
 
-    [Test]
-    public async Task An_expired_session_logs_in_again_with_the_saved_password()
+    // A change of network could invalidate the session and leave the account signed out.
+    [Test, Regressions.Issue(40), Regressions.Issue(117)]
+    public async Task Issue_40_an_expired_session_logs_in_again_with_the_saved_password()
     {
         await using var app = await VrcxScenario.StartAsync();
         var accountId = await LoginSavingAsync(app);
@@ -333,8 +334,9 @@ public sealed class SavedCredentialsTests
         await Assert.That((await AccountJsonAsync(app, accountId)).GetProperty("hasSavedCredentials").GetBoolean()).IsFalse();
     }
 
-    [Test]
-    public async Task The_primary_password_encrypts_saved_passwords_and_is_asked_for()
+    // Saved logins needed a second password before they could be used.
+    [Test, Regressions.Issue(219), Regressions.Pr(226)]
+    public async Task Issue_219_the_primary_password_encrypts_saved_passwords_and_is_asked_for()
     {
         await using var app = await VrcxScenario.StartAsync();
         var accountId = await LoginSavingAsync(app);
@@ -393,8 +395,9 @@ public sealed class SavedCredentialsTests
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = new string('p', 32) }), "32 characters");
     }
 
-    [Test]
-    public async Task Saving_while_the_primary_password_is_on_needs_it()
+    // A new login must keep the same protection as the ones already saved.
+    [Test, Regressions.Pr(227)]
+    public async Task Pr_227_saving_while_the_primary_password_is_on_needs_it()
     {
         await using var app = await VrcxScenario.StartAsync();
         var accountId = await LoginSavingAsync(app);
@@ -448,7 +451,7 @@ public sealed class SavedCredentialsTests
 
     // After the internet dropped for a while, logging in no longer worked. Once the network is back
     // the saved account is logged in again, with nobody doing anything.
-    [Test, Regressions.Issue(1662)]
+    [Test, Regressions.Issue(1662), Regressions.Issue(126)]
     public async Task Issue_1662_after_the_network_drops_the_account_logs_in_again_by_itself()
     {
         await using var app = await VrcxScenario.StartAsync();

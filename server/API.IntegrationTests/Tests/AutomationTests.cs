@@ -72,7 +72,7 @@ public sealed class AutomationTests
     }
 
     // Auto state change set the status from who shares the instance.
-    [Test, Regressions.Pr(590)]
+    [Test, Regressions.Pr(590), Regressions.Issue(934), Regressions.Issue(1014)]
     public async Task Pr_590_status_follows_who_shares_the_instance()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -108,6 +108,12 @@ public sealed class AutomationTests
             await client.PutAsJsonAsync(settings, new { autoStateChangeEnabled = true, autoStateChangeNoFriends = true, autoStateChangeGroups = new[] { "group_0" } });
             app.Vrchat.Json($"users/{Account}", Me("join me"));
             await Assert.That(await Automation(app).UpdateStatusAsync(Account, ct)).IsEqualTo("join me");
+
+            // One friend is company: the account is not its own friend. A custom status
+            // can make the account more accessible with company than it was alone.
+            await client.PutAsJsonAsync(settings, new { autoStateChangeEnabled = true, autoStateChangeNoFriends = true, autoStateChangeAloneStatus = "busy", autoStateChangeCompanyStatus = "ask me" });
+            app.Vrchat.Json($"users/{Account}", Me("ask me"));
+            await Assert.That(await Automation(app).UpdateStatusAsync(Account, ct)).IsEqualTo("ask me");
 
             // Outside the chosen instance types nothing changes.
             await client.PutAsJsonAsync(settings, new { autoStateChangeEnabled = true, autoStateChangeAloneStatus = "ask me", autoStateChangeInstanceTypes = new[] { "invite" } });

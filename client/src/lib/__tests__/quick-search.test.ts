@@ -73,9 +73,10 @@ describe('quick search matching', () => {
 		expect(search('Test').friends).toHaveLength(10);
 	});
 
-	test('own groups are the ones the account owns, the rest are joined groups', async () => {
+	// A partial name should find groups in the search bar.
+	test('upstream #472 own groups are the ones the account owns, the rest are joined groups', async () => {
 		await withIndex({ groups: [item('g1', 'My Group', 'usr_me'), item('g2', 'Other Group', 'usr_other'), item('g3', 'Another My Group', 'usr_me')] });
-		const results = search('Group');
+		const results = search('rouP');
 		expect(results.ownGroups.map((g) => g.id).sort()).toEqual(['g1', 'g3']);
 		expect(results.joinedGroups.map((g) => g.id)).toEqual(['g2']);
 	});

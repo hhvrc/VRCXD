@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import ActionDialogs from '#lib/components/dialogs/action-dialogs.svelte';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
@@ -11,16 +11,14 @@
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { friendLogEventMatters } from '#lib/people/sidebar-events.js';
-	import { FRIEND_LOG_PATH, hideFriendLogEntry } from '#lib/people/friends-api.js';
+	import { FriendLogTable } from '#lib/live/topics/friend-log.svelte.js';
+	import { live } from '#lib/api/live.svelte.js';
 	import { userHref } from '#lib/api/links.js';
 	import type { FriendLogEntry } from '#lib/api/types.js';
-	import { watchLive } from '#lib/api/live.svelte.js';
-	import { LogTable } from '#lib/activity/log-table.svelte.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
-	// The original's Friend Log over GET /1/accounts/{id}/friend-log. Deleting a row hides it from
+	// The original's Friend Log over the account's live history. Deleting a row hides it from
 	// this view on the server; the history behind it stays in the database.
 	const TYPES = [
 		{ value: 'Friend', get label() { return m.view_friend_log_filters_Friend(); } },
@@ -30,26 +28,15 @@
 		{ value: 'DisplayName', get label() { return m.view_friend_log_filters_DisplayName(); } },
 		{ value: 'TrustLevel', get label() { return m.view_friend_log_filters_TrustLevel(); } }
 	];
-	const table = new LogTable<FriendLogEntry>(
+	const table = new FriendLogTable(
 		TYPES,
 		'VRCX_friendLogTableFilters',
-		FRIEND_LOG_PATH,
 		(row, term) => !(tableSettings.hideUnfriends && row.type === 'Unfriend') && (!term || row.displayName.toLowerCase().includes(term))
 	);
 
-	function remove(row: FriendLogEntry) {
-		return table.hide((item) => item.key === row.key, () => hideFriendLogEntry(row.key));
-	}
-
 	$effect(() => {
 		const account = vrchatAuth.ownerUserId;
-		if (!account) return;
-		untrack(table.load);
-		const stop = watchLive((event) => friendLogEventMatters(event, account), table.load, 750);
-		return () => {
-			stop();
-			table.reset();
-		};
+		if (account) return untrack(() => table.follow(account));
 	});
 
 	const columns: Column<FriendLogEntry>[] = [
@@ -87,8 +74,8 @@
 		<LogDeleteButton
 			class="cursor-pointer"
 			label={m.view_notification_actions_delete_log()}
-			remove={() => remove(row)}
-			confirm={() => (table.confirming = { get description() { return m.confirm_delete_log(); }, run: () => remove(row) })}
+			remove={() => table.hide(row.key)}
+			confirm={() => (table.confirming = { get description() { return m.confirm_delete_log(); }, run: () => table.hide(row.key) })}
 		/>
 	</div>
 {/snippet}
@@ -101,6 +88,10 @@
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !vrchatAuth.ownerUserId}
 			<LoginRequired>{m.view_friend_log_login()}</LoginRequired>
+		{:else if table.closed}
+			<p class="m-4 text-sm text-destructive">{m.friend_log_closed()}</p>
+		{:else if table.loading || !live.connected}
+			<p class="m-4 text-sm text-muted-foreground">{m.friend_log_waiting()}</p>
 		{:else}
 			<DataTable
 				rows={table.shown}
@@ -115,7 +106,7 @@
 						<MultiSelect class="w-full flex-1" values={table.types} options={TYPES} placeholder={m.view_my_avatars_filter()} onchange={table.setTypes} />
 						<Input class="ml-2 h-8 flex-[0.4]" placeholder={m.view_favorite_worlds_search()} bind:value={table.search} />
 					</div>
-					{#if table.error}<p class="mt-2 text-sm text-destructive">Couldn't load friend log: {table.error}</p>{/if}
+					{#if table.error}<p class="mt-2 text-sm text-destructive">{table.error}</p>{/if}
 				{/snippet}
 			</DataTable>
 		{/if}

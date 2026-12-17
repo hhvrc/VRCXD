@@ -281,6 +281,8 @@ public static class VrcxServiceHelper
         services.AddSingleton<LiveSocketHandler>();
         // Live topics (docs/live-topics.md): the hub, and one singleton per topic.
         services.AddSingleton<TopicHub>();
+        services.AddSingleton<FriendLogTopic>();
+        services.AddSingleton<ILiveTopic>(sp => sp.GetRequiredService<FriendLogTopic>());
         services.AddSingleton<FriendsTopic>();
         services.AddSingleton<ILiveTopic>(sp => sp.GetRequiredService<FriendsTopic>());
         services.AddSingleton<NotificationsTopic>();

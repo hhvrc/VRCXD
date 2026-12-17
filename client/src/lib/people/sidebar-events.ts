@@ -58,10 +58,3 @@ export function gameLogEventMatters(event: ServerEvent, owner: string | undefine
 	if (e.case === 'gameLog') return !!owner && e.value.accountId === owner;
 	return false;
 }
-
-// Name and trust history can belong to former friends too.
-export function friendLogEventMatters(event: ServerEvent, owner: string): boolean {
-	const e = event.event;
-	if (e.case === 'friendship') return e.value.ownerUserId === owner;
-	return e.case === 'user' && e.value.changed.some((field) => field === 'display_name' || field === 'trust');
-}

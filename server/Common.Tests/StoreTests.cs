@@ -404,7 +404,9 @@ public class StoreTests
         await using (var db = dbs.CreateDbContext()) await NewAccountAsync(db);
         var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance, TimeProvider.System);
         var pending = new InMemoryPendingPresenceQueue();
-        var friends = new VRCX.Common.Features.Friends.FriendWriter(Store, new VRCX.Common.Features.Friends.FriendsTopic(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendsTopic>.Instance));
+        var friends = new VRCX.Common.Features.Friends.FriendWriter(Store,
+            new(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendsTopic>.Instance),
+            new(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendLogTopic>.Instance));
         var debouncer = new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance, Locks);
         var ingestor = new PipelineIngestor(dbs, Store, bus, debouncer, friends, NullLogger<PipelineIngestor>.Instance, TimeProvider.System, new DesktopClients(bus), new InstanceQueues(), new CurrentUserCache(TimeProvider.System), Locks);
 
@@ -469,7 +471,9 @@ public class StoreTests
         }
         var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance, TimeProvider.System);
         var pending = new InMemoryPendingPresenceQueue();
-        var friends = new VRCX.Common.Features.Friends.FriendWriter(Store, new VRCX.Common.Features.Friends.FriendsTopic(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendsTopic>.Instance));
+        var friends = new VRCX.Common.Features.Friends.FriendWriter(Store,
+            new(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendsTopic>.Instance),
+            new(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendLogTopic>.Instance));
         var ingestor = new PipelineIngestor(dbs, Store, bus, new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance, Locks), friends, NullLogger<PipelineIngestor>.Instance, TimeProvider.System, new DesktopClients(bus), new InstanceQueues(), new CurrentUserCache(TimeProvider.System), Locks);
 
         await ingestor.HandleAsync("usr_me", PipelineEvent.Parse("""{"type":"instance-queue-ready","content":"{\"instanceLocation\":\"wrld_q:123~group(grp_q)~groupAccessType(public)\"}"}"""), CancellationToken.None);

@@ -88,12 +88,14 @@ describe('mergeFeed', () => {
 		expect(merged.map((r) => r.key)).toEqual(['GPS:5', 'GPS:4']);
 	});
 
-	test('filters, search, dates and vip apply to the live rows, so those views stay live', () => {
+	// After switching filters, the feed could stay stuck on an earlier selection.
+	test('upstream #1630 filters, search, dates and vip apply to the live rows, so those views stay live', () => {
 		const live = [row('GPS:9', 30, { isFavorite: true }), row('Status:8', 25, { status: 'busy' }), row('GPS:7', 20, { userId: 'usr_x', displayName: 'Xan' })];
 		const rest = [row('GPS:1', 5)];
 		expect(mergeFeed(live, rest, q({ types: ['Status'] }), 10).map((r) => r.key)).toEqual(['Status:8', 'GPS:1']);
 		expect(mergeFeed(live, [], q({ vip: true }), 10).map((r) => r.key)).toEqual(['GPS:9']);
 		expect(mergeFeed(live, [], q({ search: 'xan' }), 10).map((r) => r.key)).toEqual(['GPS:7']);
+		expect(mergeFeed(live, [], all, 10).map((r) => r.key)).toEqual(['GPS:9', 'Status:8', 'GPS:7']);
 		expect(mergeFeed(live, [], q({ from: iso(22), to: iso(28) }), 10).map((r) => r.key)).toEqual(['Status:8']);
 		expect(mergeFeed(live, [], q({ excluded: new Set(['usr_x']) }), 10).map((r) => r.key)).toEqual(['GPS:9', 'Status:8']);
 	});

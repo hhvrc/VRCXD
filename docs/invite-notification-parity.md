@@ -7,8 +7,8 @@ proposed tests. No live VRChat requests were made.
 
 ## Implementation update
 
-Sections 1 through 3 are implemented. The broader page search and the
-shared upstream behavior in section 4 remain unchanged.
+Sections 1 through 3 are implemented. The page keeps the broader search
+described in section 4 and now shows one delete control per queue notice.
 
 ## 1. Separate a sent reply from a failed hide
 
@@ -77,16 +77,16 @@ list the same 25 types in the same order. Both persist
 `VRCX_notificationTableFilters`. The [navigation dot](../client/src/lib/nav/nav-dots.ts#L30)
 checks incoming types separately from the bell's unread count.
 The [original page search](../legacy/src/stores/notification/index.js#L80)
-uses sender and message. The [ported page](../client/src/routes/notification/+page.svelte#L74)
-also matches title and raw type and trims the query. Keep this broader search
-unless strict matching is desired. Test a title-only match, an excluded type
-with matching text, and clearing the type filter.
+uses sender and message. The [ported search](../client/src/lib/notifications/notification-log.ts)
+also matches title and raw type and trims the query.
+[Filter tests](../client/src/lib/__tests__/notifications-topic.test.ts) cover a
+title-only match, an excluded type with matching text and clearing the filter.
 
-Two other behaviors match upstream. An event link opens the group in
+An event link opens the group in
 [both clients](../legacy/src/stores/notification/index.js#L1471), as implemented
 by [linkHref](../client/src/lib/notifications/notification-meta.ts#L144).
-Both [VRCX](../legacy/src/views/Notifications/columns.jsx) and
-[VRCXD](../client/src/routes/notification/+page.svelte#L280) render two delete
-controls for an active incoming `group.queueReady` row. Removing the duplicate
-would be a usability improvement. Test that one log deletion remains available
-after expiry and that deleting the log does not decline the notification.
+[VRCX](../legacy/src/views/Notifications/columns.jsx) shows two delete controls
+for active incoming `group.queueReady` rows. [VRCXD](../client/src/routes/notification/+page.svelte)
+uses the shared log deletion control once, including after expiry. The
+[browser test](../client/e2e/action-dialogs.test.ts) checks that deleting
+the log entry leaves the notification itself alone.

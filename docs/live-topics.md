@@ -52,6 +52,19 @@ committed changes for 250 ms, and sends only rows that differ from the last copy
 announces friendships, listed user fields, presence, pending-offline state and memo changes after
 commit. A feed that fails to read changes closes its subscriptions with `ERROR`.
 
+The `friend_log` topic uses the same unfiltered `FriendQueries.FriendLogAsync`
+as the account's Friend Log endpoint. The page and dashboard search the full
+history locally. A snapshot groups entries by user. Each delta replaces the
+listed users' histories and removes users whose last visible entry disappeared.
+The client merges the groups by descending date and key. A name change can
+affect older entries, and the first name or trust change can add history for
+a baseline friend who has never appeared in the log.
+
+`FriendWriter` announces changes after commit. Requests and hides are scoped
+to the owner. A change that can move the first-sync baseline rereads that
+account's log, and an import refreshes subscribed accounts. Only changed
+histories go over the socket. The topic never calls VRChat.
+
 The `notifications` topic reads `NotificationQueries.Notifications` with hidden rows included, so
 its snapshot is the first page of `GET /1/accounts/{id}/notifications?includeHidden=true`: the
 newest 500, newest first. Older notifications are only on REST, and a row older than those is not
@@ -175,7 +188,8 @@ no case is removed by it. The owner must approve every new topic named here befo
 The plan below is done for steps 1 to 6, and the tables after this section show the state
 before it (kept as the record of what was decided). What changed:
 
-- There are six topics: `feed` joined the five. Its snapshot is the newest 500 rows with a
+- The seventh topic, `friend_log`, replaces the last Friend Log page and dashboard refetches.
+- The `feed` snapshot is the newest 500 rows with a
   `favorite` flag on each; filtered views (search, date, VIP) stay live through that flag.
   The feed page and widget read it, and `live.presence`, `live.present`, `live.events`,
   `live.version` and `feedEventMatters` are gone.
