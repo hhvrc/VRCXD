@@ -1,24 +1,20 @@
 // Closed upstream items nobody has triaged yet. Remove a line with upstream/coverage.py
 // --shrink once its item has a test or a not-applicable.json entry. Lines are only added
 // by --refresh --add-new, for items upstream closed since the last refresh.
-#2 pr Show name color by trust level when display name
 #4 issue Using UUIDv4 instead of random 64 hex-char string for instance nonce
 #10 issue [Feature request] Automatically refresh moderation logs every few seconds or minutes
 #13 issue [Feature request] Show rank changes in friend log
 #14 issue [Feature request] Desktop notifications
 #15 issue [Feature Request] Current avatar author
 #26 issue [Feature request] Notify if a friend is about to join the instance you're currently in
-#27 issue [Feature request] View and edit bios
 #35 issue [Feature Request] Show yourself in worlds
 #40 issue [Suggestion] Remember login details
 #44 issue [Bug / Feature request] Use `[Player] Initialized PlayerAPI "USERNAME" is remote` for player join event
 #45 issue [Feature Request] Show avatar name
 #47 issue [Feature request] Allow saving, loading and swapping locally stored avatar favorite loadouts
 #52 issue Show date in event feed
-#53 issue Show timeline graph of who is in which world with who.
 #56 issue [feature request] account switcher
 #57 issue [feature request] copy image
-#59 issue [feature request] overall timers
 #68 issue Failure to load JSON notifcations
 #79 issue [Feature Request] Get avatar info by clicking on item in Feed
 #80 issue [Feature Request] Export Friend List
@@ -27,10 +23,8 @@
 #94 issue current world no longer shown for logged in user
 #102 pr Hide self from shared feed
 #104 pr notification timeout setting
-#107 issue Missing Credential issues still ongoing. Unable to use VRCX.
 #108 pr Notification position
 #109 issue "Show Avatar Author" User Context Menu is Misnamed
-#114 issue Searching for Avatars and Users gives JSON error
 #115 pr VRCPlus icons
 #117 issue [Feature request] Relog after disconnect
 #119 issue [Feature Request]
@@ -40,35 +34,29 @@
 #126 issue [2020.12.13] VRCX loses websocket connection after awhile
 #128 pr Multi Login
 #131 issue [Feature request] Advanced notification configurations
-#132 issue [Feature request] Separate VIP list by Favorite Groups
 #136 issue [Feature] Windows Notification
 #138 issue Desktop Notifications Bug When Selecting When to Display Them
 #140 issue [Feature Request] I would like to see a Notification filter added.
 #141 issue [Feature Request] Readd lastplatform to online/offline for
-#146 issue [Feature Request] Export all friends discord names
 #147 issue [Feature Request] Detailed friends table
 #150 issue Block: log and options
 #153 issue Friends list doesn't update sometimes
 #162 issue Rnadom freezing/hanging of the application
 #163 issue [Feature Request] Sort by Location
 #164 issue Friend No. is no longer accurate
-#167 issue [Feature Request] bulk friend removal and other features.
 #170 issue Friends constantly switching between online / offline, spams feed
 #173 issue Avatar Image Upload Not Working
 #176 issue [Feature Request] Possible to add VRC+ management menu?
 #178 pr update api stance image
-#179 issue [Feature Request] Use favicons for bio link icons
 #187 issue Refresh option is missing in avatars menu
 #193 issue synchronisation bug in VRCX
 #194 pr fix date grabbing
 #196 issue [Feature Request] Calculate instance player list
 #198 issue [Feature Request] Moderated Notifacation filter
 #202 issue [Feature Request] Windows 'toast' notifications.
-#205 issue [Feature Request] List all your uploaded avatar's IDs
 #207 issue Notifications issue since latest vrcx update
 #209 issue 400 Bad request when using Notifications + Recieving blank incoming notifications
 #213 issue Orange status remains for yourself regardless if you change it
-#214 pr Change getFaviconUrl to DuckDuckGo #179
 #215 pr Limit the type of input
 #219 issue [Feature request] Use a Primary Password to protect stored passwords
 #221 issue vrcx making me look like i am offline
@@ -81,7 +69,6 @@
 #231 issue [Bug] undefined date with empty user in Friend Log
 #233 issue friends going orange no longer displays instance > private
 #235 issue New instance No longer works
-#236 issue Notifications not working anymore. [at least for me they aren't]
 #237 issue Prevent blocking VRChat devs
 #241 issue ui dark theme not affecting tab colors
 #242 issue feature suggestion: have an option to display status and gps together in feed
@@ -93,7 +80,6 @@
 #261 issue In the new update, the function of adding an avatar by id has disappeared
 #267 issue Attack of the Robots
 #268 issue [Feature Request] Have an option to accept join request and invites
-#271 issue Can't see peoples Created Avatars or worlds list anymore!
 #272 issue Import/Export world favorite lists
 #277 issue IP roaming breaks autologin
 #282 issue [Bug Report] Clearing the search results does not clear previous pages
@@ -105,10 +91,8 @@
 #315 issue Add mic resetting to default mic log watcher + notification when it happens
 #317 issue photon id parsing is still broken for me without VRCX companion
 #319 issue [Feature request] Finer control for desktop notifcations
-#324 pr Light/Dark themer added for Winform title bar
 #332 issue World Location
 #333 issue VRC+ Avatar Feed Bug?
-#334 issue sort by update not working properly.
 #338 issue [Feature Request] Capture Udon Exceptions
 #348 issue Previous Instances menu gets you stuck
 #350 issue [Feedback] Possibility of an recent avatars worn list? (Avatar history?)
@@ -129,7 +113,6 @@
 #392 issue Adding in Synced User Notes
 #398 issue World slot display bug
 #403 issue VRCX Discord Rich Presence stuck after closing game
-#405 issue New version scrubbed settings
 #407 issue In the Friends List tab, the unfriend button is off screen
 #410 issue [Feature Request] Export log lists, especially friends
 #411 issue it always logs me out
@@ -139,10 +122,8 @@
 #431 issue Clear Moderations (Block, Show Avatar, Hide Avatar ...)
 #435 issue showAvatar and hideAvatar no longer stored remotely
 #440 issue [Feature Request] Hide Avatar Globally
-#444 issue Icons are lower
 #468 issue [Feature Request] Add a way to change the status colors.
 #472 issue [Feature Request] Add groups to the search bar
-#474 issue 2fa suddenly?
 #475 issue [Feature Request] Group List & More
 #476 issue [Feature Request] Filters & Search on Tabs
 #477 issue [Feature] Local player favorites for non-friends and join notifications for them
@@ -160,7 +141,6 @@
 #600 issue [Feature Request] Would like to be able to log merge events
 #602 issue [Bug] Avatar Image
 #609 issue [Feature Request] See friends location in group instance
-#620 issue [Bug] Discord names no longer detected
 #627 pr feat: Add searching & fullscreen mode to screenshot viewer
 #637 issue [Feature Request] Opt-Out of world/avatar tracking
 #640 issue [Feature Request] auto-invite
@@ -190,7 +170,6 @@
 #822 issue [Feature Request] Add an option to disable the colourblind friendly status indicators.
 #824 issue [Feature Request] Put 2 different launch buttons instead of "Start as Desktop" checkbox
 #831 pr Automatically resize images to fit limits
-#834 pr Allow user to review bulk unfriend list before processing
 #836 pr Add image resizing to LegacyImageUpload
 #866 issue [Bug] Search function doesn't work with banned users
 #885 issue [Feature Request] Group Management Logging Information
@@ -215,20 +194,16 @@
 #1036 issue [Feature Request] Different save location for prints and stickeres
 #1040 issue [Bug] Auto login doesn't work anymore (?)
 #1041 pr Custom save locations for prints & stickers (#1036)
-#1048 pr Refresh the avatar dialog when impostor is deleted
 #1052 issue [Feature Request] Group Log export button
-#1057 pr Add a regenerate impostor button
 #1068 pr Add queue for print downloads and automatic cropping for saved prints
 #1088 pr feat: groupLogsModerationTable data export (#1052)
 #1094 pr feat: groups sidebar collapsible
-#1141 pr feat: Instance Activity Chart
 #1174 issue [Feature Request] Add Webhook Notification for Friend Status Updates
 #1191 pr refactor: launch dialog and new instance dialog
 #1247 issue [Feature Request] Group management & instance sorting.
 #1278 issue [Bug] not tracking friends list
 #1290 issue [Bug] Minor UI typo with favorites
 #1381 issue [Bug] Text-to-Speech (TTS) dropdown menu broken
-#1479 pr Adding keyboard shortcut for direct access + Fixes for Linux clipboard reading
 #1496 issue [Feature Request] Show the whole ID for deleted/private favorites
 #1535 issue [Bug] crash on viewing profile
 #1625 pr OpenAI api add Fetch Models

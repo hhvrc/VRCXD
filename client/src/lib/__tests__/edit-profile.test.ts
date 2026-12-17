@@ -64,7 +64,8 @@ describe('what a save sends', () => {
 		expect(userPatch(data, draft)).toEqual({ status: 'busy', pronouns: 'she/her' });
 	});
 
-	test('the profile fields that changed go to PUT profile, the icon as userIcon and the banner image as bannerCustomUrl', () => {
+	test('upstream #27 the editor reads the bio and links and sends changes with the profile', () => {
+		expect(draftFrom(data)).toMatchObject({ bio: 'Hello', bioLinks: ['https://example.com'] });
 		const draft = { ...draftFrom(data), bio: 'Hi', bioLinks: ['https://example.org'], iconUrl: '', bannerUrl: 'https://example.com/new.png' };
 
 		expect(profilePatch(self, draft)).toEqual({ bio: 'Hi', bioLinks: ['https://example.org'], userIcon: '', bannerCustomUrl: 'https://example.com/new.png' });

@@ -308,7 +308,7 @@ test('upstream #1568 the Mutual Friend Network is searched by name and goes to t
 });
 
 // Bulk unfriend: the confirmation closed and nothing happened.
-test('upstream #1452 bulk unfriend removes every friend selected', async ({ page }) => {
+test('upstream #167 #834 #1452 bulk unfriend removes every friend selected', async ({ page }) => {
 	const removed: string[] = [];
 	// The shared fake keeps its friends: the removals are answered here.
 	await page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/friends/usr_e2e_\\w+$`), async (route) => {
@@ -323,7 +323,12 @@ test('upstream #1452 bulk unfriend removes every friend selected', async ({ page
 	await main.getByRole('switch', { name: 'Bulk Unfriend' }).click();
 	for (const friend of [friends.alice, friends.carol]) await row(friend.name).getByRole('checkbox').click();
 	await main.getByRole('button', { name: 'Bulk Unfriend Selection' }).click();
-	await page.getByRole('dialog', { name: 'Delete 2 friends?' }).getByRole('button', { name: 'Confirm' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Delete 2 friends?' });
+	await expect(dialog).toContainText(friends.alice.name);
+	await expect(dialog).toContainText(friends.carol.name);
+	await expect(dialog).not.toContainText(friends.bob.name);
+	expect(removed).toEqual([]);
+	await dialog.getByRole('button', { name: 'Confirm' }).click();
 
 	await expect(page.getByText('Unfriended 2 friends.')).toBeVisible();
 	expect(removed.sort()).toEqual([friends.alice.id, friends.carol.id]);

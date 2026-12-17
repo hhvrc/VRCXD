@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { nameColour } from '../people/user-colour.js';
 import { appearance } from '../settings/appearance.svelte.js';
 import { languagesOf, avatarInfoImage, friendedInfo, languageClass, sortStatus, trustInfo, userOnlineFor } from '../people/user-display.js';
 import { timeAgo } from '../helpers/format.js';
@@ -10,12 +11,14 @@ test('upstream #361 Ukrainian has a readable language name and flag', () => {
 });
 
 // Custom rank colours should work without editing the stylesheet.
-test('upstream #106 a chosen rank colour applies to that rank alone', () => {
+test('upstream #2 #106 a chosen rank colour applies to that rank alone', () => {
 	const before = appearance.trustColor.value;
 	try {
 		appearance.setTrustColor('known', '#20cade');
 		expect(trustInfo(['system_trust_known']).color).toBe('#20cade');
 		expect(trustInfo([]).color).toBe(before.untrusted);
+		expect(nameColour({ id: 'usr_a', tags: ['system_trust_known'] }, false)).toBe('#20cade');
+		expect(nameColour({ id: 'usr_b', tags: [] }, false)).toBe(before.untrusted);
 	} finally {
 		appearance.trustColor.value = before;
 	}
@@ -127,7 +130,7 @@ describe('upstream #1570 status order', () => {
 describe('online for and offline for', () => {
 	const at = '2024-01-01T12:00:00.000Z';
 
-	test('an online user with a time is Online For that time', () => {
+	test('upstream #59 Online For uses the start of the online session', () => {
 		expect(userOnlineFor('online', at)).toEqual({ online: true, at });
 	});
 

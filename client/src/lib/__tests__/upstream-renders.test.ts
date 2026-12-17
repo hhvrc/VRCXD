@@ -163,7 +163,7 @@ describe('upstream #1096 favorite friends under their favorite group', () => {
 });
 
 // Users wanted the favorites in the friends list grouped by their favorite group, not one global Favorites.
-describe('upstream #763 favorite friends are grouped by their favorite group in the sidebar', () => {
+describe('upstream #132 #763 favorite friends are grouped by their favorite group in the sidebar', () => {
 	beforeEach(sidebarDefaults);
 
 	test('each favorite group, VRChat\'s and local, is its own block; a friend in none is under Online', () => {

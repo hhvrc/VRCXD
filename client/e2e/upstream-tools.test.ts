@@ -54,7 +54,7 @@ test('upstream #1740 pictures dropped onto the gallery are uploaded, to the tab 
 });
 
 // Export Own Avatars gave the header line and nothing under it.
-test('upstream #1800 #1817 Export Own Avatars lists the avatars the account uploaded', async ({ page }) => {
+test('upstream #205 #1800 #1817 Export Own Avatars lists the avatars the account uploaded', async ({ page }) => {
 	await page.goto('/tools');
 	await waitForSidebar(page);
 	await page.getByRole('button', { name: /Export Own Avatars/ }).click();
@@ -63,7 +63,7 @@ test('upstream #1800 #1817 Export Own Avatars lists the avatars the account uplo
 });
 
 // Opening Discord Names answered with an error that nothing on the screen could clear.
-test('upstream #1941 Discord Names lists what statuses and bios say, loading the missing bios on request', async ({ page }) => {
+test('upstream #146 #620 #1941 Discord Names lists what statuses and bios say, loading the missing bios on request', async ({ page }) => {
 	await page.route(/\/tools\/friends$/, async (route) => {
 		const response = await route.fetch();
 		const rows = (await response.json()) as { userId: string; statusDescription?: string; bio?: string | null }[];

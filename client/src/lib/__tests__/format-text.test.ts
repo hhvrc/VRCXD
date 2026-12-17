@@ -54,7 +54,7 @@ describe('replaceBioSymbols', () => {
 });
 
 describe('getFaviconUrl', () => {
-	test('a link gets the favicon of its host', () => {
+	test('upstream #179 #214 only the host of a bio link goes to DuckDuckGo for its favicon', () => {
 		expect(getFaviconUrl('https://example.com')).toBe('https://icons.duckduckgo.com/ip2/example.com.ico');
 		expect(getFaviconUrl('https://sub.example.com:8080/path?q=1#x')).toBe('https://icons.duckduckgo.com/ip2/sub.example.com:8080.ico');
 	});

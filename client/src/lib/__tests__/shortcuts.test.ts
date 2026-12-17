@@ -91,7 +91,7 @@ describe('single keys and the original\'s combinations', () => {
 		expect(idOf(key('k'))).toBeUndefined();
 	});
 
-	test('the original\'s Direct Access key is Ctrl+D, and Cmd+D alone on a Mac', () => {
+	test('upstream #1479 the original\'s Direct Access key is Ctrl+D, and Cmd+D alone on a Mac', () => {
 		expect(idOf(ctrl('d'))).toBe('direct-access');
 		expect(idOf(cmd('d'), { mac: true })).toBe('direct-access');
 		expect(idOf(ctrl('d'), { mac: true })).toBeUndefined();

@@ -256,14 +256,18 @@ describe('actions', () => {
 		expect(toast.success.mock.calls.map((c) => c[0])).toEqual(['Avatar renamed', 'Avatar description changed']);
 	});
 
-	test('the impostor commands create, delete and regenerate', async () => {
+	test('upstream #1048 #1057 deleting and regenerating an impostor refresh the avatar', async () => {
 		const d = await opened();
 		d.createImpostor();
 		await d.actions.confirming!.run();
+		const refreshes = () => calls.filter((c) => c.path === `${base}/details`).length;
+		const beforeDelete = refreshes();
 		d.deleteImpostor();
 		await d.actions.confirming!.run();
+		expect(refreshes()).toBe(beforeDelete + 1);
 		d.regenerateImpostor();
 		await d.actions.confirming!.run();
+		expect(refreshes()).toBe(beforeDelete + 2);
 
 		expect(writes()).toEqual(['POST /impostor', 'DELETE /impostor', 'DELETE /impostor', 'POST /impostor']);
 		expect(toast.success.mock.calls.map((c) => c[0])).toEqual(['Imposter queued for creation', 'Imposter deleted', 'Imposter deleted and queued for creation']);
