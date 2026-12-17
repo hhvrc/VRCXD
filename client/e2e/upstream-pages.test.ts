@@ -111,6 +111,17 @@ async function openActivity(page: Page): Promise<Locator> {
 	return popup;
 }
 
+test('the user activity tab uses the selected language for event counts and peak weekdays', async ({ page }) => {
+	await settings(page, { VRCX_appLanguage: 'ja' });
+	await activity(page);
+	await page.goto('/friend-list');
+	await page.getByRole('main').getByText(friends.alice.name).first().click();
+	const popup = page.getByRole('dialog').filter({ hasText: friends.alice.name });
+	await popup.getByRole('tab', { name: 'アクティビティ' }).click();
+	await expect(popup.getByText('3 個のオンラインイベント')).toBeVisible();
+	await expect(popup.getByText(/^[日月火水木金土]曜日$/)).toBeVisible();
+});
+
 // A refresh flashed the first load's "preparing data" note over the charts, and the exclude-hours
 // setting vanished when it left the overlap with nothing to show.
 test('upstream #1761 refreshing the activity tab keeps its charts, and an empty overlap keeps its settings', async ({ page }) => {

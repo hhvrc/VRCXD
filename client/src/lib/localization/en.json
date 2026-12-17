@@ -1440,6 +1440,8 @@
 	"dialog_user_mutual_friends_sorting_last_active": "Last Active",
 	"dialog_user_mutual_friends_sorting_friend_order": "Friend Order",
 	"dialog_user_activity_header": "Activity",
+	"dialog_user_activity_heatmap_aria": "Online activity heatmap",
+	"dialog_user_activity_overlap_heatmap_aria": "Online overlap heatmap",
 	"dialog_user_activity_load": "Load Activity",
 	"dialog_user_activity_load_hint": "Load activity data from the local database when needed.",
 	"dialog_user_activity_refresh_hint": "Refresh activity data",
