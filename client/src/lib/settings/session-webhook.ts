@@ -28,8 +28,37 @@ export type AccountSessionStatus = {
 	lostReason?: string | null;
 	autoLoginAttempts: number;
 	nextAutoLoginAt?: string | null;
+	failedWebhooks?: number;
 	lastWebhookDelivery?: WebhookDeliveryStatus | null;
 };
+
+export type Destination = AccountWebhook & {
+	id: string;
+	name: string;
+	legacy: boolean;
+	eventKinds?: string[] | null;
+};
+
+export function newDestination(): Destination {
+	return { id: '', name: '', legacy: false, enabled: false, configured: false, url: '', format: 'discord', sessionAlerts: true, feedNotifications: false, eventKinds: null };
+}
+
+export function destinationBody(saved: Destination, draft: Destination) {
+	return {
+		...webhookSaveBody(saved, { ...draft, urlDraft: draft.url }),
+		name: draft.name.trim(),
+		eventKinds: draft.eventKinds ?? null
+	};
+}
+
+export function destinationSummary(row: Destination) {
+	const selected = [];
+	if (row.sessionAlerts) selected.push(m.view_settings_session_webhook_session_alerts());
+	if (row.feedNotifications) selected.push(row.eventKinds == null
+		? m.view_settings_session_webhook_all()
+		: m.view_settings_session_webhook_summary({ count: row.eventKinds.length }));
+	return selected.join(' · ') || m.view_settings_session_webhook_no_messages();
+}
 
 export const WEBHOOK_FORMATS = ['discord', 'plain'] as const;
 

@@ -643,6 +643,35 @@ public sealed class QueryCountTests
         await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(callsBefore);
     }
 
+    [Test]
+    public async Task All_feed_destinations_are_selected_in_one_read()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var calls = app.Vrchat.Calls.Count;
+        for (var i = 0; i < 12; i++)
+            await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync(app.AccountPath("webhooks"),
+                new { name = $"Target {i}", url = $"https://hooks.test/{i}", enabled = true, feedNotifications = true }), "add webhook");
+        await using (var db = app.CreateDbContext())
+        {
+            db.Users.Add(new User { Id = "usr_second", DisplayName = "Second" });
+            db.Accounts.Add(new Account { UserId = "usr_second" });
+            await db.SaveChangesAsync();
+        }
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync("/1/accounts/usr_second/webhooks",
+            new { name = "Second", url = "https://hooks.test/0", enabled = true, feedNotifications = true }), "second account");
+        var service = app.Services.GetRequiredService<Common.Features.Notifications.Webhooks.AccountWebhooks>();
+        var counts = (0, 0);
+        var trips = await app.Sql.CountAsync(async () =>
+        {
+            var selected = await service.CarryingFeedNotificationsAsync([app.AccountId!, "usr_second"], default);
+            counts = (selected[app.AccountId!].Count(), selected["usr_second"].Count());
+        });
+        await Assert.That(trips).IsEqualTo(1);
+        await Assert.That(counts).IsEqualTo((12, 1));
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(calls);
+    }
+
     // Thirteen reads for the batch, a lookup and a write for each of the five pictures a batch may
     // fetch for the PC (NotificationRouter.MaxImagesPerBatch), and the webhook's own row and result.
     private const int MaxNotificationBatchTrips = 28;

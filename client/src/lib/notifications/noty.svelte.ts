@@ -288,10 +288,24 @@ export function show(n: ShownNotification) {
 }
 
 /** The original's Send Test Notification: the server sends one through the account's channels. */
-export async function testNotification() {
+export async function testNotification(confirm: (destinations: string[], send: () => Promise<void>) => void) {
+	const owner = vrchatAuth.ownerUserId;
+	if (!owner) return;
 	try {
-		const result = await api.post<{ channels: Channel[] }>(ownPath('/notification-settings/test'));
-		toast.info(notificationTestResult(result.channels));
+		const path = ownPath('/notification-settings/test');
+		const { destinations, selection } = await api.get<{ destinations: string[]; selection: string }>(path + '-webhooks');
+		if (owner !== vrchatAuth.ownerUserId) return;
+		const send = async () => {
+			if (owner !== vrchatAuth.ownerUserId) return;
+			try {
+				const result = await api.post<{ channels: Channel[] }>(path, null, { selection });
+				if (owner === vrchatAuth.ownerUserId) toast.info(notificationTestResult(result.channels));
+			} catch (err) {
+				toastError(err);
+			}
+		};
+		if (destinations.length) confirm(destinations, send);
+		else await send();
 	} catch (err) {
 		toastError(err);
 	}

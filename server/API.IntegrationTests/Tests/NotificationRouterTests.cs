@@ -506,6 +506,63 @@ public sealed class NotificationRouterTests
     }
 
     [Test]
+    public async Task A_test_previews_the_exact_recipients_and_a_slow_post_does_not_hold_up_the_other()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        await SaveAsync(app, s => Scope(s, "Event", "On", "webhook"));
+        await SaveWebhookAsync(app);
+        var path = app.AccountPath("webhooks");
+        async Task<Guid> AddAsync(string name, string kind)
+        {
+            var response = await app.Api.PostAsJsonAsync(path, new { name, url = $"https://{name}.test/secret", enabled = true,
+                format = "plain", feedNotifications = true, eventKinds = new[] { kind } });
+            await VrcxScenario.EnsureSuccessAsync(response, "create destination");
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        }
+        await AddAsync("private", "invite");
+        var preview = await app.GetJsonAsync(Path(app, "/test-webhooks"));
+        await Assert.That(preview.GetProperty("destinations").GetArrayLength()).IsEqualTo(1);
+        var second = await AddAsync("other", "Event");
+        async Task<string[]> SendAsync(JsonElement plan)
+        {
+            var result = await app.Api.PostAsync(Path(app, "/test?selection=" + plan.GetProperty("selection").GetString()), null);
+            await VrcxScenario.EnsureSuccessAsync(result, "send test");
+            return (await result.Content.ReadFromJsonAsync<RoutedNotification>())!.Channels.ToArray();
+        }
+        await Assert.That((await SendAsync(preview)).Contains("webhook")).IsFalse();
+        preview = await app.GetJsonAsync(Path(app, "/test-webhooks"));
+        await Assert.That(preview.GetProperty("destinations").GetArrayLength()).IsEqualTo(2);
+        await Assert.That(preview.GetRawText()).DoesNotContain("/secret").And.DoesNotContain("private.test");
+        using var release = new ManualResetEventSlim();
+        app.Webhooks.AnswerNext(_ =>
+        {
+            release.Wait(TimeSpan.FromSeconds(20));
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        });
+        try
+        {
+            await Assert.That((await SendAsync(preview)).Count(c => c == "webhook")).IsEqualTo(1);
+            await app.Webhooks.WaitForAsync(r => r.Url.Host == "other.test");
+            await app.Webhooks.WaitForAsync(r => r.Url.Host == "hooks.test");
+            await Assert.That(app.Webhooks.Received.Count).IsEqualTo(2);
+        }
+        finally { release.Set(); }
+
+        var service = app.Services.GetRequiredService<AccountWebhooks>();
+        var old = (await service.CarryingFeedNotificationsAsync([app.AccountId!], default))[app.AccountId!].Single(d => d.Id == second);
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync($"{path}/{second}",
+            new { name = "other", enabled = true, feedNotifications = true, eventKinds = Array.Empty<string>() }), "narrow filters");
+        var message = NotificationWebhookQueue.Message("Me", [new("Event", "Test", "", "", app.Time.GetUtcNow())], 0);
+        await Assert.That(await service.DeliverFeedAsync(old, message, default)).IsNull();
+        var legacy = (await service.CarryingFeedNotificationsAsync([app.AccountId!], default))[app.AccountId!].Single(d => d.Name == "Default");
+        legacy = legacy with { AccountFilters = FeedDestination.Filters(NotificationKinds.Defaults()) };
+        await SaveAsync(app, s => Scope(s, "Event", "Off", "webhook"));
+        await Assert.That(await service.DeliverFeedAsync(legacy, message, default)).IsNull();
+        await Assert.That((await app.GetJsonAsync(Path(app, "/test-webhooks"))).GetProperty("destinations").GetArrayLength()).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task A_queued_notification_cannot_follow_a_webhook_to_another_recipient()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -513,7 +570,7 @@ public sealed class NotificationRouterTests
         await SaveWebhookAsync(app);
         var hooks = app.Services.GetRequiredService<AccountWebhooks>();
         var id = app.AccountId!;
-        async Task<FeedDestination> DestinationAsync() => (await hooks.CarryingFeedNotificationsAsync([id], default))[id];
+        async Task<FeedDestination> DestinationAsync() => (await hooks.CarryingFeedNotificationsAsync([id], default))[id].Single();
         async Task EditAsync(string? url, bool feed = true) => await VrcxScenario.EnsureSuccessAsync(
             await app.Api.PutAsJsonAsync(app.AccountPath("webhook"), new { enabled = true, format = "plain", url, feedNotifications = feed, sessionAlerts = false }), "edit webhook");
         var original = await DestinationAsync();
@@ -584,7 +641,7 @@ public sealed class NotificationRouterTests
         await SaveWebhookAsync(app);
         var queue = app.Services.GetRequiredService<NotificationWebhookQueue>();
         var destination = (await app.Services.GetRequiredService<AccountWebhooks>()
-            .CarryingFeedNotificationsAsync([app.AccountId!], default))[app.AccountId!];
+            .CarryingFeedNotificationsAsync([app.AccountId!], default))[app.AccountId!].Single();
         queue.Spacing = TimeSpan.FromMilliseconds(600);
         var at = app.Time.GetUtcNow();
         QueuedWebhookNotification One(int i) => new("OnPlayerJoined", $"Guest {i}", "has joined", $"Guest {i} has joined", at);

@@ -69,6 +69,14 @@ public sealed partial class AccountSettingsController
     public async Task<IActionResult> SetDoNotDisturb([FromRoute] string accountId, [FromBody] DoNotDisturbRequest body, [FromServices] NotificationSettingsStore store, CancellationToken cancellationToken) =>
         Answer(await store.SetDoNotDisturbAsync(accountId, body, cancellationToken));
 
+    /// <summary>Preview the named and masked recipients of a general notification test.</summary>
+    [HttpGet("{accountId}/notification-settings/test-webhooks")]
+    [ProducesResponseType<NotificationRouter.TestRecipients>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> PreviewTestWebhooks([FromRoute] string accountId, [FromServices] NotificationRouter router, CancellationToken cancellationToken) =>
+        Answer(await router.PreviewTestAsync(accountId, cancellationToken));
+
     /// <summary>
     /// The original's Send Test Notification: one notification through the account's channels as
     /// its settings have them, also while Do Not Disturb is on. The answer names the channels it went to.
@@ -79,6 +87,6 @@ public sealed partial class AccountSettingsController
     [ProducesResponseType<RoutedNotification>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> TestNotification([FromRoute] string accountId, [FromServices] NotificationRouter router, CancellationToken cancellationToken) =>
-        Answer(await router.TestAsync(accountId, cancellationToken));
+    public async Task<IActionResult> TestNotification([FromRoute] string accountId, [FromServices] NotificationRouter router, CancellationToken cancellationToken, [FromQuery] string? selection = null) =>
+        Answer(await router.TestAsync(accountId, cancellationToken, selection));
 }

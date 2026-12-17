@@ -29,7 +29,7 @@ tools page (group lists, calendar, info push, exports, invite messages, reports,
 not here yet say so on their card.
 
 Notifications are decided by the server (`server/README.md`, Notifications), so the PC's toast,
-the overlays, the wrist feed and the webhook work with this client closed. The client edits the
+the overlays, the wrist feed and the [webhooks](../docs/multiple-webhooks.md) work with this client closed. The client edits the
 account's notification settings (Settings, Notifications: a scope per channel and kind of event,
 when each channel shows, Do Not Disturb), shows the toasts and speaks the lines the server sends
 an open tab (`src/lib/notifications/noty.svelte.ts`), and on its first load offers the server the

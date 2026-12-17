@@ -475,7 +475,6 @@ const stillRequesting: Record<string, number> = {
 	'lib/components/layout/vrchat-login-gate.svelte': 11,
 	'lib/components/settings/advanced-tab.svelte': 2,
 	'lib/components/settings/database-cleanup.svelte': 1,
-	'lib/components/settings/session-webhook.svelte': 3,
 	'lib/components/settings/system-tab.svelte': 3,
 	'lib/components/tools/auto-change-status-dialog.svelte': 2,
 	'lib/components/tools/calendar-dialog.svelte': 3,

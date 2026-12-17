@@ -249,7 +249,7 @@ public sealed class Account
     public DateTimeOffset? LastFullSyncAt { get; set; }
 
     public ICollection<Friendship> Friendships { get; set; } = [];
-    public AccountWebhook? Webhook { get; set; }
+    public ICollection<AccountWebhook> Webhooks { get; set; } = [];
 }
 
 /// <summary>
@@ -259,6 +259,11 @@ public sealed class Account
 /// </summary>
 public sealed class AccountWebhook
 {
+    public Guid Id { get; set; }
+    public bool Legacy { get; set; }
+    public string Name { get; set; } = "Default";
+    /// <summary>Null follows every account filter. An empty selection allows no feed events.</summary>
+    public string[]? EventKinds { get; set; }
     public required string AccountId { get; set; }
     public Account Account { get; set; } = null!;
     public bool Enabled { get; set; }

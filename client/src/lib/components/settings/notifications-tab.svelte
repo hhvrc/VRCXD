@@ -2,6 +2,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import Play from '@lucide/svelte/icons/play';
 	import Square from '@lucide/svelte/icons/square';
+	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import FeedFiltersDialog from '#lib/components/settings/feed-filters-dialog.svelte';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
 	import SettingsItem from '#lib/components/settings/settings-item.svelte';
@@ -17,6 +18,21 @@
 	import { DESKTOP_CONDITIONS, DO_NOT_DISTURB_DURATIONS, doNotDisturbChoice, TTS_CONDITIONS, type DoNotDisturbDuration } from '#lib/notifications/noty.js';
 	import { notySettings, testNotification } from '#lib/notifications/noty.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
+
+	let confirming = $state<Confirming>();
+	function askTest() {
+		return testNotification((destinations, send) => {
+			confirming = {
+				title: m.view_settings_notifications_notifications_test_notification(),
+				description: m.view_settings_session_webhook_confirm_test({ destinations: destinations.join(', ') }),
+				confirmText: m.view_settings_session_webhook_test(),
+				run: () => {
+					confirming = undefined;
+					return send();
+				}
+			};
+		});
+	}
 
 	// The settings page's Notifications tab: the filters dialog, the alarm, Do Not Disturb, the
 	// browser's and the PC's toasts, text-to-speech with its test line, and the store checks.
@@ -63,7 +79,7 @@
 			<Button size="sm" variant="outline" onclick={() => (feedFiltersMode = 'noty')}>{m.dialog_shared_feed_filters_notification()}</Button>
 		</SettingsItem>
 		<SettingsItem label={m.view_settings_notifications_notifications_test_notification()} description={m.view_settings_notifications_test_description()}>
-			<Button size="sm" variant="outline" onclick={testNotification}><Play />{m.view_settings_notifications_notifications_test_notification()}</Button>
+			<Button size="sm" variant="outline" onclick={askTest}><Play />{m.view_settings_notifications_notifications_test_notification()}</Button>
 		</SettingsItem>
 	</SettingsGroup>
 	<SettingsGroup title={m.view_settings_notifications_do_not_disturb_header()}>
@@ -131,3 +147,5 @@
 </div>
 
 <FeedFiltersDialog bind:mode={feedFiltersMode} />
+
+<ActionDialogs bind:confirming />

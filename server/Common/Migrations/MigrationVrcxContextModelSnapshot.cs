@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217113629_FavoriteListOrderAndUsernames";
+    public override string LastMigrationId => "20261217143432_MultipleWebhooks";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -146,13 +146,24 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.AccountWebhook", b =>
             {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid")
+                    .HasColumnName("id")
+                    .HasDefaultValueSql("gen_random_uuid()");
+
                 b.Property<string>("AccountId")
+                    .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("account_id");
 
                 b.Property<bool>("Enabled")
                     .HasColumnType("boolean")
                     .HasColumnName("enabled");
+
+                b.Property<string[]>("EventKinds")
+                    .HasColumnType("text[]")
+                    .HasColumnName("event_kinds");
 
                 b.Property<bool>("FeedNotifications")
                     .ValueGeneratedOnAdd()
@@ -181,6 +192,15 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("last_delivery_result");
 
+                b.Property<bool>("Legacy")
+                    .HasColumnType("boolean")
+                    .HasColumnName("legacy");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
                 b.Property<bool>("RecoveryOwed")
                     .HasColumnType("boolean")
                     .HasColumnName("recovery_owed");
@@ -199,8 +219,16 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasColumnType("bytea")
                     .HasColumnName("url_secret");
 
-                b.HasKey("AccountId")
+                b.HasKey("Id")
                     .HasName("account_webhooks_pkey");
+
+                b.HasIndex("AccountId")
+                    .HasDatabaseName("ix_account_webhooks_account");
+
+                b.HasIndex("AccountId", "Legacy")
+                    .IsUnique()
+                    .HasDatabaseName("ux_account_webhooks_legacy")
+                    .HasFilter("legacy");
 
                 b.ToTable("account_webhooks", t =>
                     {
@@ -2622,8 +2650,8 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("VRCX.Common.VrcxDb.AccountWebhook", b =>
             {
                 b.HasOne("VRCX.Common.VrcxDb.Account", "Account")
-                    .WithOne("Webhook")
-                    .HasForeignKey("VRCX.Common.VrcxDb.AccountWebhook", "AccountId")
+                    .WithMany("Webhooks")
+                    .HasForeignKey("AccountId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
                     .HasConstraintName("fk_account_webhooks_account_id");
@@ -3317,7 +3345,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
             {
                 b.Navigation("Friendships");
 
-                b.Navigation("Webhook");
+                b.Navigation("Webhooks");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.Group", b =>

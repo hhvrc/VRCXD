@@ -109,6 +109,9 @@
 							{#if account.session?.lostAt}
 								<div class="text-xs text-destructive">{sessionLostSummary(account.session, formatDate)}</div>
 							{/if}
+							{#if account.session?.failedWebhooks}
+								<div class="text-xs text-destructive">{m.view_settings_session_webhook_failed_count({ count: account.session.failedWebhooks })}</div>
+							{/if}
 							{#if account.session?.lastWebhookDelivery}
 								<div class="text-xs {account.session.lastWebhookDelivery.delivered ? 'text-muted-foreground' : 'text-destructive'}">
 									{webhookDeliveryText(account.session.lastWebhookDelivery, formatDate)}
@@ -129,7 +132,9 @@
 		{/if}
 	</SettingsGroup>
 	{#if vrchatAuth.ownerUserId}
-		<SessionWebhook onsent={load} />
+		{#key vrchatAuth.ownerUserId}
+			<SessionWebhook owner={vrchatAuth.ownerUserId} onsent={load} />
+		{/key}
 	{/if}
 	<!-- The original's System tab: General (version, repository, support), Contributors and
 	     Legal Notice. Its updater and application (startup, tray, GPU, proxy) settings are the

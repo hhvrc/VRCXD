@@ -98,7 +98,7 @@ notification sender) but have never fetched it. Stubs never produce history when
 | `user_memos`, `world_memos`, `avatar_memos`, `avatar_tags`, `avatar_usages` | VRCXD's own local data. |
 | `video_plays`, `portal_spawns`, `sticker_spawns`, `resource_loads` | Game-log facts that are not presence. |
 | `server_runs` | One row per start of the server: `started_at`, a heartbeat every 30 s, `stopped_at` on a clean stop (null after a crash, then the last heartbeat is the end). The only record of when VRCXD was down; the import check reads it. Rows older than 400 days go at start. |
-| `account_webhooks` | One row per account that has a webhook: the address (encrypted with the keys in `VRCX__KEYS__DIR`), its masked form, format, switch, what it carries (session alerts, notifications), and the last delivery. |
+| `account_webhooks` | One row per named destination with its account, optional event filter, address (encrypted with the keys in `VRCX__KEYS__DIR`), its masked form, format, switch, what it carries (session alerts, notifications), and the last delivery. |
 | `game_log_clients` | One row per log-shipping PC: which account plays there, which instance it is in, and how far its log was stored (what a reconnect resumes from). |
 
 Postgres-native enums (`[PgEnum]`, registered through `NpgsqlEnumExtensions`): `user_state`,
@@ -180,7 +180,8 @@ with stable `type` strings (`Login.InvalidCredentials`, `User.NotFound`, …). O
 | `GET /1/accounts/{id}/social/best-time?userIds=`, `/social/users/{userId}/pattern`, `/social/invites`, `/social/friend-changes`, `/social/circles` | When friends are online, invite and profile-change counts per user, and friend circles from the stored mutual links |
 | `GET /1/accounts/{id}/mutuals`, `GET`/`POST`/`DELETE …/mutuals/fetch`, `POST …/mutuals/{userId}/refresh` | The mutual-friend network and its background fetch |
 | `GET`/`PUT /1/accounts/{id}/settings` | The original's app settings (screenshot helper, YouTube key, quit fix, resource loads) |
-| `GET`/`PUT /1/accounts/{id}/webhook`, `POST /1/accounts/{id}/webhook/test` | The account's webhook (below); the address is only ever returned masked |
+| `GET`/`PUT /1/accounts/{id}/webhook`, `POST /1/accounts/{id}/webhooks/{destinationId}/test` | The original destination for older clients |
+| `GET`/`POST /1/accounts/{id}/webhooks`, `PUT`/`DELETE .../webhooks/{destinationId}`, `POST .../webhooks/{destinationId}/test` | Named destinations and individual tests. Addresses are always masked |
 | `GET`/`PUT /1/accounts/{id}/notification-settings`, `POST .../import`, `.../do-not-disturb`, `.../test` | What the account is notified about and where (Notifications, below) |
 | `GET`/`PUT /1/accounts/{id}/status-automation`, `POST /1/accounts/{id}/status-automation/preview` | The status rules (below), and what they would do right now and why |
 | `GET /1/agent/update`, `GET /1/agent/update/{platform}` | The agent build of the server's own version, per platform (`windows-x64`, `linux-x64`): its SHA-256 and signature, and the file (Deploy, Agent updates) |
@@ -201,7 +202,7 @@ tab was open.
   `overlay` (the agent's own SteamVR overlay) and `wrist` (the wrist feed) go to the PC's agent
   over `/1/ws` as `ShowNotification` and `UpdateWristFeed`; `browser` and `tts` go to open pages
   as a `BrowserNotification` event (a toast, a line to speak); `webhook` goes to the account's
-  webhook. The original has one column for everything that pops up and one for the wrist; every
+  eligible webhooks. The original has one column for everything that pops up and one for the wrist; every
   channel but the wrist takes the first one's options and defaults. Speech is decided here but
   spoken by a page: the agent has no speech. `alarm` is the original's third column
   (`sharedFeedFilters.alarm`), Off for every kind by default: an open page plays the notification
@@ -234,7 +235,7 @@ tab was open.
   favorites, moderations, users and the instance once per batch, so a burst of 80 joins costs the
   same round trips as 8 (`QueryCountTests`). It never asks VRChat. At most five notifications of
   a batch get a picture for the PC.
-- **Webhook** (`NotificationWebhookQueue`): per account, posts start at least 3 seconds apart
+- **Webhook** (`NotificationWebhookQueue`): per destination, feed posts start at least 3 seconds apart
   (20 a minute at most, under the roughly 30 a minute a Discord webhook takes); what arrives in
   the meantime goes out as one message of up to 20 lines, and the rest is counted in it
   ("and 60 more") and dropped. A single notification is the event `notification`, several
@@ -251,18 +252,16 @@ tab was open.
 
 ### Webhook
 
-`/1/health` only helps when something polls it. Each account can also have a webhook, set on the
-web client's Settings page (System) or with `PUT /1/accounts/{id}/webhook`
-(`{"enabled": true, "format": "discord" | "plain", "url": "https://...", "sessionAlerts": true,
-"feedNotifications": false}`; a null `url` keeps the saved address, an empty one removes it, and
-the two switches say what the one webhook carries: session alerts are on and notifications off
-until changed). The server posts to it:
+Each account can have several destinations under **Settings → System → Webhooks**.
+Each has its own format, session alerts, feed filters, queue and last result.
+See [multiple webhooks](../docs/multiple-webhooks.md) for the API, example
+configuration, general test confirmation and the original single destination.
 
 | Event | When |
 | --- | --- |
 | `session_lost` | VRChat ended the session and the automatic login did not bring it straight back: it answered anything but success (no answer from VRChat, a two-factor code wanted, the saved password refused, no usable saved password), or it has not answered a minute after the loss. A loss the first automatic login repairs is not reported. Sent once per loss, also across a restart. The text says which case it is and what to do. |
 | `session_recovered` | The account is collected again, by an automatic login or your own. Only sent after a `session_lost` that was delivered; not after a logout. |
-| `test` | The Send test button, or `POST /1/accounts/{id}/webhook/test`. Works with the switch off. |
+| `test` | The Send test button, or `POST /1/accounts/{id}/webhooks/{destinationId}/test`. Works with the switch off. |
 | `notification`, `notifications` | With `feedNotifications` on: what the account's `webhook` column lets through (Notifications, above), one at a time or a burst as one message. |
 
 `discord` sends the JSON a Discord webhook takes (one embed, no mentions). `plain` sends
@@ -283,7 +282,8 @@ receiver's `Retry-After` up to 30 seconds), anything else is not.
 `GET /1/accounts` and the MCP `list_accounts` tool carry a `session` object per account: `lostAt`,
 `lostReason` (`auto_login_failed`, `auto_login_paused`, `needs_two_factor`, `password_refused`,
 `no_saved_password`, `primary_password`), `autoLoginAttempts`, `nextAutoLoginAt` and
-`lastWebhookDelivery` (`at`, `event`, `delivered`, `result`).
+`lastWebhookDelivery` (`at`, `event`, `delivered`, `result`) for the original receiver.
+`failedWebhooks` counts failed last deliveries across all destinations.
 
 ### Status automation
 

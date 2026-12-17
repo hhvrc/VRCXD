@@ -1,74 +1,88 @@
 # Multiple webhooks per account
 
-This is a proposal. The current API still supports one destination per account.
+In **Settings → System → Webhooks**, choose **Add webhook**. Enter a name
+and HTTPS address, choose Discord or Plain JSON, then select what to send.
+New destinations start disabled, with session alerts selected and feed
+notifications off. Save the destination and use **Send test** to check just
+that address. A test works even while delivery is disabled.
 
-## Recommended first version
+For example, send session alerts to an operations channel. For a separate
+friends channel, turn off session alerts, turn on notifications, enable
+**Only send selected event kinds** and select the kinds you want. Check
+the summary above **Save** before enabling delivery.
 
-Give each destination a name, an independent enabled switch, Discord or
-plain JSON format, session alerts, feed notifications, a test button and
-its own last delivery. Start new destinations disabled with feed off. Show
-which messages a destination will receive before enabling it. For example,
-an owner can send session failures to a private operations channel and
-friend notifications to a different receiver.
+## Which events reach each receiver
 
-Keep the existing Webhook column of the notification filters as the
-account-wide ceiling. Let a destination optionally narrow that set by
-event kind. This matters when two receivers both want feed events but
-only one should get private invites. Never let a destination expand the
-account's scopes or bypass Do Not Disturb. A test on a destination sends
-one synthetic message to that destination only. The general notification
-test should identify all selected destinations before sending.
+The Webhook column under **Settings → Notifications → Notification Filters**
+applies first. Each destination can narrow that set. A selected event
+still has to pass the account's scope and Do Not Disturb rules. Leaving
+the selection empty with the limit on blocks all feed events. Turning
+the limit off follows the account filters, including future event kinds.
 
-## Migration and compatibility
+**Send Test Notification** in Notifications uses the Event filters, skips
+Do Not Disturb and leaves the alarm silent. The page lists eligible
+webhooks by name and masked address before sending. If the recipient list
+changes before confirmation, the server skips the webhook channel for
+that test. Other channels still work. The resulting message reports
+which channels were requested. Check each webhook's last result in System
+to see whether the receiver accepted a post.
 
-1. Replace the account-only primary key of `account_webhooks` in
-   `VrcxContext` with a destination ID and index the account foreign key.
-   Retain cascading account deletion. Add a unique partial index allowing
-   one legacy slot per account. Migrate each existing row into that slot
-   in place, preserving its protected bytes, hint, switches, last result
-   and recovery flag. No decryption or second subscription is needed.
-2. Add list, create, edit, remove and test operations under
-   `/1/accounts/{id}/webhooks`. Scope every lookup by both account and
-   destination. Keep the singular routes bound only to the legacy slot.
-   Removing that slot must leave old clients seeing an empty configuration.
-   Never silently promote another recipient to it.
-3. Replace the one-to-one `Account.Webhook` navigation. Keep
-   `AccountQueries`'s existing singular status tied to the legacy slot.
-   Show per-destination results in the settings list and a failure summary
-   for all receivers on the account page. Batch those reads. Update the
-   OpenAPI baseline and the client settings types together.
-4. Reuse address parsing, encryption, masking and send-time address
-   checks. Keep URLs out of logs, queues and API responses. A null URL
-   preserves a saved credential. Replacing it invalidates pending work,
-   clears delivery history and cancels recovery owed to the old recipient.
+Each destination has its own queue and delivery result. Feed posts start
+at least three seconds apart per destination. A burst lists up to 20
+events and counts the rest. Up to eight outbound deliveries run at once.
+Replacing or removing an address discards pending batches. Changing
+either set of feed filters also discards waiting batches with outdated
+filters. A post already in progress can finish at the original receiver.
+Only a receiver that accepted a session loss gets its recovery, including
+after a server restart.
 
-## Delivery and isolation
+## API
 
-- Load eligible destinations for all accounts in one query in
-  `AccountWebhooks.CarryingFeedNotificationsAsync`. Group by account and
-  intersect event kinds in `NotificationRouter` after its existing
-  decision. Count a routed channel once even if it fans out.
-- Key `NotificationWebhookQueue` by account and destination ID. Keep the
-  address revision check from the single-destination implementation.
-  Recheck switches and event eligibility at dispatch, including after a
-  filter edit. Keep the 20-line cap and three-second spacing per receiver.
-  Reject duplicate normalized URLs within one account to prevent duplicate
-  messages. Use bounded concurrency across receivers so retries on one
-  cannot stall the others. Evict idle queues after their spacing expires.
-- Keep the loss grace period and loss claim in `SessionAlerts` per account.
-  Record recovery owed only for each destination and revision that
-  accepted the loss. Claim those same recipients on recovery. Today the
-  receipt and recovery flag are written together for the saved address.
-  Retain the revision checks and add the destination ID to both writes and
-  sends, including in-flight completions.
+All paths below are relative to `/1/accounts/{accountId}`. Responses
+contain masked addresses. A saved address never needs to be sent back.
 
-## Acceptance tests
+| Request | Result |
+| --- | --- |
+| `GET /webhooks` | Destinations, IDs, filters and last results |
+| `POST /webhooks` | Create a named destination |
+| `PUT /webhooks/{id}` | Save this destination's settings |
+| `DELETE /webhooks/{id}` | Remove this destination |
+| `POST /webhooks/{id}/test` | Send one synthetic message only to this receiver |
+| `GET /notification-settings/test-webhooks` | Preview names and masked addresses for the general test |
+| `POST /notification-settings/test?selection={selection}` | Run the general test with the preview's recipient check |
 
-Migrate a configured account and verify exactly one delivery. Exercise
-old clients after adding and deleting destinations. Test cross-account
-access, masked secrets, independent switches, two different formats,
-disjoint feed filters, destination-only tests, replacement during a burst,
-and a slow receiver beside a healthy one. Simulate one failed loss post
-and check that only the successful recipient receives recovery, including
-across a restart. Pin routing query counts across many accounts and
-destinations and verify that fan-out makes no VRChat requests.
+Example creation body for a plain JSON receiver that only accepts
+online and offline events once enabled.
+
+```json
+{
+  "name": "Friends",
+  "url": "https://receiver.example/events",
+  "format": "plain",
+  "enabled": false,
+  "sessionAlerts": false,
+  "feedNotifications": true,
+  "eventKinds": ["Online", "Offline"]
+}
+```
+
+Use a name of 1 to 100 characters. A normalized URL may appear only once
+per account. On update, omit `url` or pass null to retain the credential.
+Include the selected event kinds on every update. Omitting `eventKinds`
+or setting it to null follows all account filters. An empty array blocks
+feed events. Older callers that omit `selection` on the general test
+use the eligible destinations at send time.
+
+## Existing accounts
+
+The MultipleWebhooks migration keeps the previous destination in place
+as **Default**, including its encrypted address, settings, delivery result
+and pending recovery. The singular `/webhook` routes and the account's
+`lastWebhookDelivery` still refer only to this compatibility slot. If it
+is deleted, older clients see no saved destination. Saving through an
+older client can recreate the slot. It never takes over another receiver.
+The account's `failedWebhooks` counts destinations whose last post failed.
+
+To roll back the schema, first remove additional destinations and clear
+any event restrictions on the original one. The migration refuses a
+downgrade that would drop recipients or silently widen their filters.

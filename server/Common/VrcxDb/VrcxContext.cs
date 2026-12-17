@@ -1276,7 +1276,13 @@ public class VrcxContext : DbContext
         {
             entity.ToTable("account_webhooks", t => t.HasCheckConstraint("ck_account_webhooks_format",
                 $"format IN ('{WebhookFormats.Discord}', '{WebhookFormats.Plain}')"));
-            entity.HasKey(x => x.AccountId).HasName("account_webhooks_pkey");
+            entity.HasKey(x => x.Id).HasName("account_webhooks_pkey");
+            entity.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(x => x.Name).HasColumnName("name");
+            entity.Property(x => x.Legacy).HasColumnName("legacy");
+            entity.Property(x => x.EventKinds).HasColumnName("event_kinds");
+            entity.HasIndex(x => x.AccountId).HasDatabaseName("ix_account_webhooks_account");
+            entity.HasIndex(x => new { x.AccountId, x.Legacy }).IsUnique().HasFilter("legacy").HasDatabaseName("ux_account_webhooks_legacy");
 
             entity.Property(x => x.AccountId).HasColumnName("account_id");
             entity.Property(x => x.Enabled).HasColumnName("enabled");
@@ -1292,7 +1298,7 @@ public class VrcxContext : DbContext
             entity.Property(x => x.LastDeliveryOk).HasColumnName("last_delivery_ok");
             entity.Property(x => x.LastDeliveryResult).HasColumnName("last_delivery_result");
 
-            entity.HasOne(x => x.Account).WithOne(a => a.Webhook).HasForeignKey<AccountWebhook>(x => x.AccountId)
+            entity.HasOne(x => x.Account).WithMany(a => a.Webhooks).HasForeignKey(x => x.AccountId)
                 .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_account_webhooks_account_id");
         });
     }

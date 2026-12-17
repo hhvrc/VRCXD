@@ -40,6 +40,98 @@ public sealed class SessionWebhookTests
         return await response.Content.ReadFromJsonAsync<JsonElement>();
     }
 
+    private static async Task<Guid> AddAsync(VrcxScenario app, string account, string url, string format = "plain")
+    {
+        var response = await app.Api.PostAsJsonAsync($"/1/accounts/{account}/webhooks", new { name = "Operations", enabled = true, url, format });
+        await VrcxScenario.EnsureSuccessAsync(response, "add destination");
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        await Assert.That(json.GetRawText()).DoesNotContain(url);
+        return json.GetProperty("id").GetGuid();
+    }
+
+    [Test]
+    public async Task The_previous_schema_upgrades_without_replacing_or_copying_the_receiver()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var account = await LoginAsync(app, save: false);
+        await SaveWebhookAsync(app, account);
+        await TestWebhookAsync(app, account);
+        await using var db = app.CreateDbContext();
+        await db.AccountWebhooks.ExecuteUpdateAsync(s => s.SetProperty(w => w.RecoveryOwed, true));
+        var bytes = (await db.AccountWebhooks.AsNoTracking().SingleAsync()).UrlSecret!;
+        await using var migration = new Common.VrcxDb.MigrationVrcxContext(app.Services.GetRequiredService<Npgsql.NpgsqlDataSource>(), debug: false);
+        var previous = migration.Database.GetMigrations().TakeWhile(m => !m.EndsWith("_MultipleWebhooks", StringComparison.Ordinal)).Last();
+        await migration.Database.MigrateAsync(previous);
+        await migration.Database.MigrateAsync();
+        var upgraded = await db.AccountWebhooks.AsNoTracking().SingleAsync();
+        await Assert.That(upgraded.Legacy && upgraded.Enabled && upgraded.RecoveryOwed).IsTrue();
+        await Assert.That(upgraded.UrlSecret!.SequenceEqual(bytes)).IsTrue();
+        await Assert.That(upgraded.LastDeliveryEvent).IsEqualTo("test");
+        app.Webhooks.Clear();
+        await TestWebhookAsync(app, account);
+        await Assert.That(app.Webhooks.Received.Single().Url.AbsoluteUri).IsEqualTo(Url);
+    }
+
+    [Test]
+    public async Task Named_destinations_are_scoped_masked_unique_and_never_promoted_to_the_legacy_slot()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var account = await LoginAsync(app, save: false);
+        var legacy = await SaveWebhookAsync(app, account);
+        var path = $"/1/accounts/{account}/webhooks";
+        var id = await AddAsync(app, account, "https://ops.test/private-token", "discord");
+        var all = await app.GetJsonAsync(path);
+        await Assert.That(all.GetArrayLength()).IsEqualTo(2);
+        await Assert.That(all.GetRawText()).DoesNotContain("private-token").And.DoesNotContain(Secret);
+        var duplicate = await app.Api.PostAsJsonAsync(path, new { name = "Duplicate", url = "https://OPS.test:443/private-token#ignored" });
+        await Assert.That(duplicate.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        var invalid = await app.Api.PutAsJsonAsync($"{path}/{id}", new { name = "Bad", eventKinds = new[] { "NotAKind" } });
+        await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await using (var db = app.CreateDbContext())
+        {
+            db.Users.Add(new Common.VrcxDb.User { Id = "usr_other", DisplayName = "Other" });
+            db.Accounts.Add(new Common.VrcxDb.Account { UserId = "usr_other" });
+            await db.SaveChangesAsync();
+        }
+        await AddAsync(app, "usr_other", "https://ops.test/private-token");
+        var other = $"/1/accounts/usr_other/webhooks/{id}";
+        await Assert.That((await app.Api.PutAsJsonAsync(other, new { name = "Other" })).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await app.Api.PostAsync(other + "/test", null)).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await app.Api.DeleteAsync(other)).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await app.Api.PostAsync($"{path}/{id}/test", null)).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var sent = app.Webhooks.Received.Single();
+        await Assert.That(sent.Url.Host).IsEqualTo("ops.test");
+        await Assert.That(sent.Json.TryGetProperty("embeds", out _)).IsTrue();
+        await Assert.That((await app.Api.DeleteAsync($"{path}/{legacy.GetProperty("id").GetGuid()}")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await app.GetJsonAsync($"/1/accounts/{account}/webhook")).GetProperty("configured").GetBoolean()).IsFalse();
+        await Assert.That((await app.Api.PostAsync($"/1/accounts/{account}/webhook/test", null)).StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await SaveWebhookAsync(app, account);
+        await Assert.That((await app.GetJsonAsync(path)).GetArrayLength()).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Only_the_receiver_that_accepted_the_loss_gets_the_recovery_after_restart()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var account = await LoginAsync(app, save: true);
+        await SaveWebhookAsync(app, account);
+        await AddAsync(app, account, "https://ops.test/failed");
+        static HttpResponseMessage Reply(ReceivedWebhook r) => new(r.Url.Host == "ops.test" ? HttpStatusCode.BadRequest : HttpStatusCode.NoContent);
+        app.Webhooks.AnswerNext(Reply, Reply);
+        Ladder(app, TimeSpan.FromHours(1));
+        var down = true;
+        ExpireSession(app, r => down ? Down(r) : null);
+        await LoseSessionAsync(app, account);
+        await SessionStatusAsync(app, account, s => Sent(s, SessionAlerts.LostEvent) && s.GetProperty("failedWebhooks").GetInt32() == 1);
+        await app.RestartAsync();
+        down = false;
+        await LoginAsync(app, save: true);
+        var recovered = await app.Webhooks.WaitForEventAsync(SessionAlerts.RecoveredEvent);
+        await Assert.That(recovered.Url.AbsoluteUri).IsEqualTo(Url);
+        await app.Webhooks.AssertNoneAsync(r => r.Url.Host == "ops.test" && r.Event == SessionAlerts.RecoveredEvent, TimeSpan.FromMilliseconds(400));
+        await Assert.That(Count(app, SessionAlerts.LostEvent)).IsEqualTo(2);
+    }
+
     private static async Task<JsonElement> TestWebhookAsync(VrcxScenario app, string accountId)
     {
         var response = await app.Api.PostAsync($"/1/accounts/{accountId}/webhook/test", null);

@@ -34,6 +34,9 @@ public static class AccountError
 
 public static class WebhookError
 {
+    public static VrcxProblem NotFound => new("Webhook.NotFound", "Webhook not found", HttpStatusCode.NotFound);
+    public static VrcxProblem Duplicate => new("Webhook.Duplicate", "This address is already saved for the account", HttpStatusCode.Conflict);
+    public static VrcxProblem InvalidSettings => new("Webhook.InvalidSettings", "Supply a webhook name and valid notification kinds", HttpStatusCode.BadRequest);
     public static VrcxProblem InvalidUrl(string detail) => new("Webhook.InvalidUrl", "The webhook address is not one the server will post to", HttpStatusCode.BadRequest, detail);
     public static VrcxProblem UnknownFormat => new("Webhook.UnknownFormat", "The webhook format must be discord or plain", HttpStatusCode.BadRequest);
     public static VrcxProblem NotConfigured => new("Webhook.NotConfigured", "No webhook address is saved for this account", HttpStatusCode.Conflict);

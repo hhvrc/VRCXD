@@ -3,6 +3,7 @@ import { canEditNotificationTimeout, type NotificationSettings, type Notificatio
 
 // The settings page's writes through notySettings: one field at a time, the wrist feed's fields
 // merged into the rest of them, each saved whole as the server keeps them.
+const plan = vi.hoisted(() => ({ destinations: [] as string[], selection: 'stamp' }));
 const post = vi.hoisted(() => vi.fn());
 const info = vi.hoisted(() => vi.fn());
 vi.mock('svelte-sonner', () => ({ toast: { info } }));
@@ -14,7 +15,7 @@ vi.mock('../api/client.js', async (original) => ({
 	...(await original<typeof import('../api/client.js')>()),
 	api: {
 		post,
-		get: vi.fn(async () => stored.view),
+		get: vi.fn(async (path: string) => path.endsWith('/test-webhooks') ? plan : stored.view),
 		put: vi.fn(async (_path: string, body: unknown) => (puts.push(body), { ...(stored.view as object), settings: body }))
 	}
 }));
@@ -111,9 +112,22 @@ test('the timeout applies to XSOverlay and active SteamVR notifications, not OVR
 
 test('the test button reports the requested channels and explains an empty result', async () => {
 	post.mockResolvedValueOnce({ channels: ['overlay', 'webhook'] }).mockResolvedValueOnce({ channels: [] });
-	await testNotification();
-	expect(post).toHaveBeenCalledWith('/1/accounts/usr_me/notification-settings/test');
+	await testNotification(vi.fn());
+	expect(post).toHaveBeenCalledWith('/1/accounts/usr_me/notification-settings/test', null, { selection: 'stamp' });
 	expect(info).toHaveBeenLastCalledWith('Requested a test notification on SteamVR Overlay, Webhook.');
-	await testNotification();
+	await testNotification(vi.fn());
 	expect(info).toHaveBeenLastCalledWith(expect.stringContaining('No channel was available'));
+});
+
+test('the test waits for confirmation of the named receivers and sends only the previewed selection', async () => {
+	post.mockClear();
+	plan.destinations = ['Friends (hooks.test/...abcd)', 'Events (ops.test/...efgh)'];
+	const ask = vi.fn();
+	await testNotification(ask);
+	expect(ask).toHaveBeenCalledWith(plan.destinations, expect.any(Function));
+	expect(post).not.toHaveBeenCalled();
+	post.mockResolvedValueOnce({ channels: ['webhook'] });
+	await ask.mock.calls[0][1]();
+	expect(post).toHaveBeenCalledWith('/1/accounts/usr_me/notification-settings/test', null, { selection: 'stamp' });
+	plan.destinations = [];
 });

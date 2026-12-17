@@ -218,14 +218,14 @@ public sealed class SessionAlerts(
         {
             Fields = fields,
         };
-        await webhooks.DeliverAsync(accountId, message, WebhookPurpose.SessionLost, cancellationToken);
+        await webhooks.DeliverSessionAsync(accountId, message, WebhookPurpose.SessionLost, cancellationToken);
     }
 
     private async Task SendRecoveredAsync(string accountId, CancellationToken cancellationToken)
     {
         string? name;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken))
-            name = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId && a.Webhook!.RecoveryOwed)
+            name = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId && a.Webhooks.Any(w => w.RecoveryOwed))
                 .Select(a => a.User.DisplayName).FirstOrDefaultAsync(cancellationToken);
         if (name is null) return;
         var message = new WebhookMessage(RecoveredEvent, $"VRCXD is collecting {name} again",
@@ -234,7 +234,7 @@ public sealed class SessionAlerts(
         {
             Fields = [new("Account", name)],
         };
-        await webhooks.DeliverAsync(accountId, message, WebhookPurpose.SessionRecovered, cancellationToken);
+        await webhooks.DeliverSessionAsync(accountId, message, WebhookPurpose.SessionRecovered, cancellationToken);
     }
 
     /// <summary>Why the session is not back and what the owner has to do, in plain words.</summary>

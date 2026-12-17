@@ -7,7 +7,7 @@ public sealed record QueuedWebhookNotification(string Kind, string Title, string
 
 /// <summary>
 /// The notifications on their way to each account's webhook, so a busy instance cannot flood the
-/// receiver. Each account has its own queue and at most one post under way. Posts of one account
+/// receiver. Each destination has its own queue and at most one post under way. Posts to one destination
 /// start at least <see cref="Spacing"/> apart (3 seconds, so 20 a minute at the very most, under
 /// the roughly 30 a minute a Discord webhook takes); everything that arrived in the meantime goes
 /// into the next post as one message of up to <see cref="MaxLines"/> lines, and what is over that
@@ -22,7 +22,7 @@ public sealed class NotificationWebhookQueue(AccountWebhooks webhooks, TimeProvi
     /// <summary>The most notifications one post lists.</summary>
     public const int MaxLines = 20;
 
-    /// <summary>The least time between the starts of two posts of one account.</summary>
+    /// <summary>The least time between the starts of two posts to one destination.</summary>
     /// <remarks>Settable, on the one server, so a test need not wait.</remarks>
     public TimeSpan Spacing { get; set; } = TimeSpan.FromSeconds(3);
 
@@ -35,18 +35,19 @@ public sealed class NotificationWebhookQueue(AccountWebhooks webhooks, TimeProvi
         public DateTimeOffset LastPostAt = DateTimeOffset.MinValue;
     }
 
-    private readonly Dictionary<string, Queue> _queues = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Account, Guid Id), Queue> _queues = [];
 
     /// <summary>Adds the account's notifications of one batch and starts its sender unless one is at work. Never waits for a post.</summary>
     public void Enqueue(FeedDestination destination, string accountName, IReadOnlyCollection<QueuedWebhookNotification> notifications)
     {
-        var accountId = destination.AccountId;
+        var key = (destination.AccountId, destination.Id);
         if (notifications.Count == 0) return;
         lock (_queues)
         {
-            if (!_queues.TryGetValue(accountId, out var queue)) _queues[accountId] = queue = new Queue();
+            if (!_queues.TryGetValue(key, out var queue)) _queues[key] = queue = new Queue();
             // Never combine a previous recipient's lines or overflow count with a new batch.
-            if (queue.Destination != destination)
+            if (queue.Destination?.Revision != destination.Revision || queue.Destination.AccountFilters != destination.AccountFilters ||
+                !AccountWebhooks.SameKinds(queue.Destination.EventKinds, destination.EventKinds))
             {
                 queue.Destination = destination;
                 queue.Waiting.Clear();
@@ -59,11 +60,11 @@ public sealed class NotificationWebhookQueue(AccountWebhooks webhooks, TimeProvi
             }
             if (queue.Sending) return;
             queue.Sending = true;
-            _ = Task.Run(() => SendAsync(accountId, accountName, queue));
+            _ = Task.Run(() => SendAsync(key, accountName, queue));
         }
     }
 
-    private async Task SendAsync(string accountId, string accountName, Queue queue)
+    private async Task SendAsync((string Account, Guid Id) key, string accountName, Queue queue)
     {
         try
         {
@@ -80,7 +81,7 @@ public sealed class NotificationWebhookQueue(AccountWebhooks webhooks, TimeProvi
                 {
                     if (queue.Waiting.Count == 0)
                     {
-                        queue.Sending = false;
+                        _queues.Remove(key);
                         return;
                     }
                     destination = queue.Destination!;
@@ -88,15 +89,16 @@ public sealed class NotificationWebhookQueue(AccountWebhooks webhooks, TimeProvi
                     dropped = queue.Dropped;
                     queue.Waiting.Clear();
                     queue.Dropped = 0;
-                    queue.LastPostAt = time.GetUtcNow();
                 }
-                await webhooks.DeliverFeedAsync(destination, Message(accountName, lines, dropped), CancellationToken.None);
+                // Waiting for a free sender must not consume this destination's spacing.
+                await webhooks.DeliverFeedAsync(destination, Message(accountName, lines, dropped), CancellationToken.None,
+                    () => queue.LastPostAt = time.GetUtcNow());
             }
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Posting the notifications of {AccountId} to its webhook failed", accountId);
-            lock (_queues) queue.Sending = false;
+            logger.LogError(ex, "Posting the notifications of {AccountId} to its webhook failed", key.Account);
+            lock (_queues) _queues.Remove(key);
         }
     }
 

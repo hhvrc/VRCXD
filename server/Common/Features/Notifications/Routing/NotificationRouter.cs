@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Errors;
@@ -166,14 +167,38 @@ public sealed class NotificationRouter : IDisposable
         }
     }
 
+    public sealed record TestRecipients(string[] Destinations, string Selection);
+
+    private NotificationEvent TestEvent() => new() { Kind = "Event", CreatedAt = _time.GetUtcNow(), Data = "Test notification.", Forced = true };
+
+    // Bind the confirmation to the exact saved addresses, including edits that
+    // leave the same masked hint. Only the digest and display labels leave here.
+    private static TestRecipients Recipients(IEnumerable<FeedDestination> destinations)
+    {
+        var selected = destinations.Where(d => d.Accepts("Event")).OrderBy(d => d.Id).ToArray();
+        var selection = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(selected.Select(d => new { d.Id, d.Revision, d.Name })));
+        return new(selected.Select(d => $"{d.Name} ({d.Hint})").ToArray(), Convert.ToHexString(selection));
+    }
+
+    public async Task<Result<TestRecipients>> PreviewTestAsync(string accountId, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var account = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => new { a.NotificationSettings }).SingleOrDefaultAsync(ct);
+        if (account is null) return AccountError.AccountNotFound;
+        var settings = NotificationSettingsStore.Normalize(account.NotificationSettings ?? NotificationKinds.Defaults());
+        var decision = NotificationDecider.Decide(TestEvent(), settings, new NotificationContext { AccountId = accountId, Now = _time.GetUtcNow() });
+        if (!decision.Goes(NotificationChannels.Webhook)) return Recipients([]);
+        return Recipients((await _webhooks.CarryingFeedNotificationsAsync([accountId], ct))[accountId]);
+    }
+
     /// <summary>The original's Send Test Notification: one Event notification through the account's channels, past Do Not Disturb.</summary>
-    public async Task<Result<RoutedNotification>> TestAsync(string accountId, CancellationToken ct)
+    public async Task<Result<RoutedNotification>> TestAsync(string accountId, CancellationToken ct, string? selection = null)
     {
         await _gate.WaitAsync(ct);
         try
         {
-            var test = new NotificationEvent { Kind = "Event", CreatedAt = _time.GetUtcNow(), Data = "Test notification.", Forced = true };
-            var routed = await HandleAsync([], [], (accountId, test), ct);
+            var test = TestEvent();
+            var routed = await HandleAsync([], [], (accountId, test), ct, selection);
             if (routed is null) return AccountError.AccountNotFound;
             return routed.FirstOrDefault() ?? new RoutedNotification(accountId, test.Kind, []);
         }
@@ -188,7 +213,7 @@ public sealed class NotificationRouter : IDisposable
     // instances asks each join about its own.
     private sealed record Candidate(string AccountId, NotificationEvent Event, DateTimeOffset? EnteredAt = null);
 
-    private async Task<List<RoutedNotification>?> HandleAsync(List<ServerEvent> events, HashSet<string> hinted, (string AccountId, NotificationEvent Event)? forced, CancellationToken ct)
+    private async Task<List<RoutedNotification>?> HandleAsync(List<ServerEvent> events, HashSet<string> hinted, (string AccountId, NotificationEvent Event)? forced, CancellationToken ct, string? selection = null)
     {
         // Who set off for another instance since the last pass: read from where presence is kept.
         var travelling = new List<(string UserId, string Destination, DateTimeOffset At)>();
@@ -499,9 +524,9 @@ public sealed class NotificationRouter : IDisposable
         candidates.AddRange(photon.Select(p => new Candidate(p.AccountId, p.Event)));
         if (forced is { } test) candidates.Add(new(test.AccountId, test.Event));
 
-        var carrying = candidates.Count == 0 ? [] : await _webhooks.CarryingFeedNotificationsAsync(accountIds, ct);
+        var carrying = candidates.Count == 0 ? null : await _webhooks.CarryingFeedNotificationsAsync(accountIds, ct);
         var routed = new List<RoutedNotification>();
-        var toWebhook = new Dictionary<string, List<QueuedWebhookNotification>>(StringComparer.Ordinal);
+        var toWebhook = new Dictionary<FeedDestination, List<QueuedWebhookNotification>>();
         var pictured = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var candidate in candidates)
         {
@@ -618,17 +643,28 @@ public sealed class NotificationRouter : IDisposable
                 if (alarm) delivered.Add(NotificationChannels.Alarm);
             }
 
-            if (decision.Goes(NotificationChannels.Webhook) && carrying.ContainsKey(account.Id))
+            if (decision.Goes(NotificationChannels.Webhook) && carrying is not null &&
+                (!e.Forced || selection is null || selection == Recipients(carrying[account.Id]).Selection))
             {
-                if (!toWebhook.TryGetValue(account.Id, out var queued)) toWebhook[account.Id] = queued = [];
-                queued.Add(new QueuedWebhookNotification(e.Kind, message.Title, message.Body, message.Text, e.CreatedAt));
-                delivered.Add(NotificationChannels.Webhook);
+                var selected = false;
+                foreach (var destination in carrying[account.Id])
+                {
+                    if (!destination.Accepts(e.Kind)) continue;
+                    if (!toWebhook.TryGetValue(destination, out var queued)) toWebhook[destination] = queued = [];
+                    queued.Add(new QueuedWebhookNotification(e.Kind, message.Title, message.Body, message.Text, e.CreatedAt));
+                    selected = true;
+                }
+                if (selected) delivered.Add(NotificationChannels.Webhook);
             }
 
             if (delivered.Count > 0) routed.Add(new RoutedNotification(account.Id, e.Kind, delivered));
         }
 
-        foreach (var (accountId, queued) in toWebhook) _webhookQueue.Enqueue(carrying[accountId], accounts[accountId].DisplayName, queued);
+        foreach (var (destination, queued) in toWebhook)
+        {
+            var account = accounts[destination.AccountId];
+            _webhookQueue.Enqueue(destination with { AccountFilters = FeedDestination.Filters(account.Settings) }, account.DisplayName, queued);
+        }
 
         foreach (var account in accounts.Values)
         {

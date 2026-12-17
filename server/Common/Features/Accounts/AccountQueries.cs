@@ -13,7 +13,7 @@ namespace VRCX.Common.Features.Accounts;
 /// <see cref="LostAt"/> is null for a session that is fine and for an account that was logged out.
 /// </summary>
 public sealed record AccountSessionStatus(
-    DateTimeOffset? LostAt, string? LostReason, int AutoLoginAttempts, DateTimeOffset? NextAutoLoginAt, WebhookDeliveryStatus? LastWebhookDelivery);
+    DateTimeOffset? LostAt, string? LostReason, int AutoLoginAttempts, DateTimeOffset? NextAutoLoginAt, WebhookDeliveryStatus? LastWebhookDelivery, int FailedWebhooks);
 
 /// <summary>An account as the account list shows it: its session and sync state, its picture, and whether a password is saved for it.</summary>
 public sealed record AccountDetails(
@@ -54,7 +54,8 @@ public sealed class AccountQueries(VrcxContext db)
                 a.UserId, a.User.DisplayName, a.Username, a.SessionValid, a.ApiEndpoint, a.PipelineEndpoint, a.LoggedInAt, a.LastFriendSyncAt, a.LastFullSyncAt, a.HomeLocation,
                 a.User.IconUrl, a.User.CurrentAvatarThumbnailImageUrl, a.User.CurrentAvatarImageUrl, a.User.IconFrame,
                 a.SessionLostAt, a.SessionLostReason, a.AutoLoginAttempts, a.NextAutoLoginAt,
-                DeliveryAt = a.Webhook!.LastDeliveryAt, DeliveryEvent = a.Webhook!.LastDeliveryEvent, DeliveryOk = (bool?)a.Webhook!.LastDeliveryOk, DeliveryResult = a.Webhook!.LastDeliveryResult,
+                Legacy = a.Webhooks.Where(w => w.Legacy).Select(w => new { w.LastDeliveryAt, w.LastDeliveryEvent, w.LastDeliveryOk, w.LastDeliveryResult }).FirstOrDefault(),
+                Failed = a.Webhooks.Count(w => w.LastDeliveryAt != null && !w.LastDeliveryOk),
             })
             .ToListAsync(cancellationToken);
         var saved = await db.SavedCredentials.AsNoTracking().Select(c => new { c.AccountId, c.Protection }).ToDictionaryAsync(c => c.AccountId, c => c.Protection, cancellationToken);
@@ -63,6 +64,6 @@ public sealed class AccountQueries(VrcxContext db)
             UserImage.Pick(a.IconUrl, a.CurrentAvatarThumbnailImageUrl, a.CurrentAvatarImageUrl), a.IconFrame,
             saved.ContainsKey(a.UserId), saved.GetValueOrDefault(a.UserId) == CredentialProtection.PrimaryPassword,
             new AccountSessionStatus(a.SessionLostAt, a.SessionLostReason, a.AutoLoginAttempts, a.NextAutoLoginAt,
-                AccountWebhooks.LastDelivery(a.DeliveryAt, a.DeliveryEvent, a.DeliveryOk, a.DeliveryResult)))).ToList();
+                AccountWebhooks.LastDelivery(a.Legacy?.LastDeliveryAt, a.Legacy?.LastDeliveryEvent, a.Legacy?.LastDeliveryOk, a.Legacy?.LastDeliveryResult), a.Failed))).ToList();
     }
 }

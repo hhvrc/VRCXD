@@ -1,3 +1,4 @@
+import { destinationBody, newDestination, destinationSummary } from '../settings/session-webhook.js';
 import { describe, expect, test } from 'vitest';
 import {
 	sessionLostReasonText,
@@ -103,4 +104,15 @@ describe('a lost session in the account list', () => {
 
 		expect(text).toBe('Session lost <2026-11-25T12:00:00Z> · no password is saved: log in again');
 	});
+});
+
+test('new destinations start disabled and limited feeds distinguish no kinds from all kinds', () => {
+	const empty = newDestination();
+	expect(empty).toMatchObject({ enabled: false, feedNotifications: false, sessionAlerts: true });
+	const saved = { ...empty, id: 'a', name: 'A', configured: true, url: 'hooks.test/...abcd' };
+	const draft = { ...saved, name: '  Edited  ', feedNotifications: true, eventKinds: [] };
+	expect(destinationBody(saved, draft)).toEqual({ enabled: false, format: 'discord', name: 'Edited', sessionAlerts: true, feedNotifications: true, eventKinds: [] });
+	expect(destinationSummary(draft)).toContain('0 event kinds');
+	expect(destinationBody(saved, { ...draft, eventKinds: null }).eventKinds).toBeNull();
+	expect(destinationBody(saved, { ...draft, url: 'https://hooks.test/replacement', eventKinds: ['invite'] })).toMatchObject({ url: 'https://hooks.test/replacement', eventKinds: ['invite'] });
 });
