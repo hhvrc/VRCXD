@@ -51,8 +51,8 @@ public sealed class AvatarActionsTests
         await Assert.That(details.GetProperty("isBlocked").GetBoolean()).IsFalse();
     }
 
-    [Test]
-    public async Task Blocking_and_unblocking_reach_vrchat()
+    [Test, Regressions.Issue(440)]
+    public async Task Issue_440_blocking_and_unblocking_reach_vrchat()
     {
         await using var app = await VrcxScenario.StartAsync();
         const string avatar = "avtr_block";

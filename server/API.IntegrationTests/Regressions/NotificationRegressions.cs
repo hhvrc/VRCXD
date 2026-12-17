@@ -382,7 +382,7 @@ public sealed class NotificationRegressions
 
     // Invites, invite requests and friend requests showed neither on the wrist feed nor as a VR
     // overlay notification.
-    [Test, Pr(103)]
+    [Test, Pr(103), Issue(757)]
     public async Task Pr_103_invites_invite_requests_and_friend_requests_reach_the_wrist_and_the_overlay()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -406,7 +406,7 @@ public sealed class NotificationRegressions
 
     // Join and leave rows drowned the wrist feed although the overlay had already announced them:
     // each place has its own filter.
-    [Test, Issue(130)]
+    [Test, Issue(130), Issue(131)]
     public async Task Issue_130_joins_and_leaves_can_be_left_off_the_wrist_and_still_notify_the_overlay()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -437,7 +437,7 @@ public sealed class NotificationRegressions
     }
 
     // Desktop notifications could not be had without also running the VR overlay.
-    [Test, Issue(139)]
+    [Test, Issue(139), Issue(14)]
     public async Task Issue_139_desktop_notifications_arrive_with_every_vr_overlay_off()
     {
         await using var app = await VrcxScenario.StartAsync();

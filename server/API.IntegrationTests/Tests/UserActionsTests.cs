@@ -487,12 +487,14 @@ public sealed class UserActionsTests
         await Assert.That(row.GetProperty("sourceUserId").GetString()).IsEqualTo(Account);
     }
 
-    [Test]
-    public async Task An_unknown_moderation_type_is_not_routed()
+    [Test, Regressions.Issue(435)]
+    [Arguments("hideAvatar")]
+    [Arguments("showAvatar")]
+    public async Task Issue_435_local_avatar_visibility_is_not_routed_to_remote_player_moderation(string type)
     {
         await using var app = await VrcxScenario.StartAsync();
         using var client = await LoginAsync(app);
-        var response = await client.PostAsync($"/1/accounts/{Account}/moderations/usr_x/hideAvatar", null);
+        var response = await client.PostAsync($"/1/accounts/{Account}/moderations/usr_x/{type}", null);
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
     }
 

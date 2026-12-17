@@ -252,8 +252,8 @@ mod tests {
     }
 
     #[test]
-    fn ovr_toolkit_gets_wrist_and_hud_messages() {
-        let messages = ovrt_messages(true, true, "VRCX", "Bee is online", &[]);
+    fn upstream_749_751_753_ovr_toolkit_gets_wrist_and_hud_messages() {
+        let messages = ovrt_messages(true, true, "VRCX", "Bee is online", &[1, 2, 3]);
         assert_eq!(messages.len(), 2);
         let wrist: serde_json::Value = serde_json::from_str(&messages[0]).unwrap();
         assert_eq!(wrist["messageType"], "SendWristNotification");
@@ -261,12 +261,18 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(wrist["json"].as_str().unwrap()).unwrap()["body"],
             "VRCX - Bee is online"
         );
+        let hud: serde_json::Value = serde_json::from_str(&messages[1]).unwrap();
+        assert_eq!(hud["messageType"], "SendNotification");
+        let body: serde_json::Value = serde_json::from_str(hud["json"].as_str().unwrap()).unwrap();
+        assert_eq!(body["icon"], base64(&[1, 2, 3]));
+        assert_eq!(body["body"], "Bee is online");
         assert!(ovrt_messages(false, false, "a", "b", &[]).is_empty());
     }
 
     #[test]
-    fn toast_text_is_escaped() {
+    fn upstream_202_toast_text_is_escaped() {
         let xml = toast_xml("A & B", "<it's>", None);
+        assert!(xml.contains("<binding template=\"ToastGeneric\">"));
         assert!(xml.contains("<text>A &amp; B</text><text>&lt;it&apos;s&gt;</text>"));
         assert!(!toast_xml("t", "", None).contains("<text></text>"));
     }

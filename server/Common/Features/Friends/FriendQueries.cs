@@ -309,71 +309,78 @@ public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPend
         if (limit is <= 0) limit = null;
 
         var baseline = await FriendLogBaselineAsync(accountId, cancellationToken);
-        // Hidden keys are "Type:id"; as ids per type they filter in SQL, so a page is counted after them.
-        var hiddenKeys = await db.FriendLogHiddenEntries.AsNoTracking().Where(h => h.OwnerUserId == accountId).Select(h => h.EntryKey).ToListAsync(cancellationToken);
-        long[] Hidden(string type) => hiddenKeys
-            .Select(k => k.Split(':', 2))
-            .Where(k => k.Length == 2 && k[0] == type && long.TryParse(k[1], out _))
-            .Select(k => long.Parse(k[1], System.Globalization.CultureInfo.InvariantCulture)).ToArray();
-        var (hiddenFriend, hiddenUnfriend, hiddenName, hiddenTrust, hiddenRequest, hiddenCancel) =
-            (Hidden("Friend"), Hidden("Unfriend"), Hidden("DisplayName"), Hidden("TrustLevel"), Hidden("FriendRequest"), Hidden("CancelFriendRequest"));
-
+        var hidden = db.FriendLogHiddenEntries.Where(h => h.OwnerUserId == accountId);
         var friendships = db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == accountId);
         // Each kind of entry as SQL, with the rules that decide whether a row is an entry: the
         // baseline's friendships are not, nor a change outside the friendship, nor a veteran toggle.
         IQueryable<FriendLogRow>[] sources =
         [
-            friendships.Where(f => (baseline == null || f.StartedAt != baseline) && !hiddenFriend.Contains(f.Id))
-                .Select(f => new FriendLogRow { Type = "Friend", Id = f.Id, At = f.StartedAt, UserId = f.FriendUserId, FriendNumber = f.FriendNumber, CurrentName = f.Friend.DisplayName }),
-            friendships.Where(f => f.EndedAt != null && !hiddenUnfriend.Contains(f.Id))
-                .Select(f => new FriendLogRow { Type = "Unfriend", Id = f.Id, At = f.EndedAt!.Value, UserId = f.FriendUserId, CurrentName = f.Friend.DisplayName }),
+            friendships.Where(f => baseline == null || f.StartedAt != baseline)
+                .Select(f => new FriendLogRow
+                {
+                    Type = "Friend", Id = f.Id, At = f.StartedAt, UserId = f.FriendUserId,
+                    FriendNumber = f.FriendNumber, CurrentName = f.Friend.DisplayName, DisplayName = null,
+                    PreviousDisplayName = null, TrustLevel = null, PreviousTrustLevel = null,
+                }),
+            friendships.Where(f => f.EndedAt != null)
+                .Select(f => new FriendLogRow
+                {
+                    Type = "Unfriend", Id = f.Id, At = f.EndedAt!.Value, UserId = f.FriendUserId,
+                    FriendNumber = null, CurrentName = f.Friend.DisplayName, DisplayName = null,
+                    PreviousDisplayName = null, TrustLevel = null, PreviousTrustLevel = null,
+                }),
             friendships.SelectMany(f => db.UserDisplayNameChanges.Where(c => c.UserId == f.FriendUserId && c.ChangedAt >= f.StartedAt && (f.EndedAt == null || c.ChangedAt <= f.EndedAt)),
                     (f, c) => new { f, c })
-                .Where(x => !hiddenName.Contains(x.c.Id))
-                .Select(x => new FriendLogRow { Type = "DisplayName", Id = x.c.Id, At = x.c.ChangedAt, UserId = x.f.FriendUserId, FriendNumber = x.f.FriendNumber, DisplayName = x.c.DisplayName, PreviousDisplayName = x.c.PreviousDisplayName }),
+                .Select(x => new FriendLogRow
+                {
+                    Type = "DisplayName", Id = x.c.Id, At = x.c.ChangedAt, UserId = x.f.FriendUserId,
+                    FriendNumber = x.f.FriendNumber, CurrentName = null, DisplayName = x.c.DisplayName,
+                    PreviousDisplayName = x.c.PreviousDisplayName, TrustLevel = null, PreviousTrustLevel = null,
+                }),
             friendships.SelectMany(f => db.UserTrustChanges.Where(c => c.UserId == f.FriendUserId && c.ChangedAt >= f.StartedAt && (f.EndedAt == null || c.ChangedAt <= f.EndedAt)),
                     (f, c) => new { f, c })
                 // The original ignores a friend flipping between Trusted and Veteran: it is a VRChat display setting.
-                .Where(x => !hiddenTrust.Contains(x.c.Id)
-                    && !(x.c.PreviousTrustLevel == "Trusted User" && x.c.TrustLevel == "Veteran User")
+                .Where(x => !(x.c.PreviousTrustLevel == "Trusted User" && x.c.TrustLevel == "Veteran User")
                     && !(x.c.PreviousTrustLevel == "Veteran User" && x.c.TrustLevel == "Trusted User"))
-                .Select(x => new FriendLogRow { Type = "TrustLevel", Id = x.c.Id, At = x.c.ChangedAt, UserId = x.f.FriendUserId, FriendNumber = x.f.FriendNumber, CurrentName = x.f.Friend.DisplayName, TrustLevel = x.c.TrustLevel, PreviousTrustLevel = x.c.PreviousTrustLevel }),
+                .Select(x => new FriendLogRow
+                {
+                    Type = "TrustLevel", Id = x.c.Id, At = x.c.ChangedAt, UserId = x.f.FriendUserId,
+                    FriendNumber = x.f.FriendNumber, CurrentName = x.f.Friend.DisplayName, DisplayName = null,
+                    PreviousDisplayName = null, TrustLevel = x.c.TrustLevel, PreviousTrustLevel = x.c.PreviousTrustLevel,
+                }),
             db.FriendRequestEvents.AsNoTracking().Where(r => r.OwnerUserId == accountId)
-                .Where(r => !(r.Type == "FriendRequest" && hiddenRequest.Contains(r.Id)) && !(r.Type == "CancelFriendRequest" && hiddenCancel.Contains(r.Id)))
-                .Select(r => new FriendLogRow { Type = r.Type, Id = r.Id, At = r.CreatedAt, UserId = r.TargetUserId, DisplayName = r.DisplayName }),
+                .Select(r => new FriendLogRow
+                {
+                    Type = r.Type, Id = r.Id, At = r.CreatedAt, UserId = r.TargetUserId,
+                    FriendNumber = null, CurrentName = null, DisplayName = r.DisplayName,
+                    PreviousDisplayName = null, TrustLevel = null, PreviousTrustLevel = null,
+                }),
         ];
-        if (onlyUserIds is not null) sources = sources.Select(q => q.Where(r => onlyUserIds.Contains(r.UserId))).ToArray();
-        if (before is { } cutoff) sources = sources.Select(q => q.Where(r => r.At < cutoff)).ToArray();
-
-        // A page: the newest limit times of each kind, and of those together the limit-th newest is
-        // the oldest time in the page; then everything from that time on.
+        // UNION ALL keeps the sources in one round trip. Match the composite hidden key
+        // in Postgres so even a one-user delta need not load the account's hidden history.
+        var query = sources.Aggregate((a, b) => a.Concat(b))
+            .Where(r => !hidden.Any(h => h.EntryKey == r.Type + ":" + r.Id.ToString()));
+        if (onlyUserIds is not null) query = query.Where(r => onlyUserIds.Contains(r.UserId));
+        if (before is { } cutoff) query = query.Where(r => r.At < cutoff);
         if (limit is { } pageSize)
         {
-            var times = new List<DateTimeOffset>();
-            foreach (var q in sources)
-                times.AddRange(await q.OrderByDescending(r => r.At).Select(r => r.At).Take(pageSize).ToListAsync(cancellationToken));
-            if (times.Count > pageSize)
-            {
-                var oldest = times.OrderByDescending(t => t).ElementAt(pageSize - 1);
-                sources = sources.Select(q => q.Where(r => r.At >= oldest)).ToArray();
-            }
+            // Include every entry tied with the last one so a timestamp cursor skips none.
+            var oldest = await query.OrderByDescending(r => r.At).Skip(pageSize - 1)
+                .Select(r => (DateTimeOffset?)r.At).FirstOrDefaultAsync(cancellationToken);
+            if (oldest is { } at) query = query.Where(r => r.At >= at);
         }
-        var rows = new List<FriendLogRow>();
-        foreach (var q in sources) rows.AddRange(await q.ToListAsync(cancellationToken));
-
-        // Their name at the time: the name the next change after it replaced, else the current one.
-        var named = rows.Where(r => r.CurrentName is not null).Select(r => r.UserId).Distinct().ToArray();
-        var changesByUser = (await db.UserDisplayNameChanges.AsNoTracking().Where(c => named.Contains(c.UserId)).OrderBy(c => c.ChangedAt).ToListAsync(cancellationToken))
-            .ToLookup(c => c.UserId);
-        string NameAt(string userId, string current, DateTimeOffset at) =>
-            changesByUser[userId].FirstOrDefault(c => c.ChangedAt > at)?.PreviousDisplayName ?? current;
-
-        return rows.Select(r => new FriendLogEntryResponse
+        // The next rename after the event holds the name it replaced. The index on
+        // (user_id, changed_at) lets Postgres find that one name without loading every
+        // rename of every user in the result. A request already has its recorded name.
+        var rows = await query.Select(r => new FriendLogEntryResponse
         {
-            Key = $"{r.Type}:{r.Id}", Type = r.Type, CreatedAt = r.At, UserId = r.UserId,
-            DisplayName = r.CurrentName is { } current ? NameAt(r.UserId, current, r.At) : r.DisplayName!,
+            Key = r.Type + ":" + r.Id.ToString(), Type = r.Type, CreatedAt = r.At, UserId = r.UserId,
+            DisplayName = r.CurrentName == null ? r.DisplayName! :
+                db.UserDisplayNameChanges.Where(c => c.UserId == r.UserId && c.ChangedAt > r.At)
+                    .OrderBy(c => c.ChangedAt).ThenBy(c => c.Id).Select(c => c.PreviousDisplayName).FirstOrDefault() ?? r.CurrentName,
             PreviousDisplayName = r.PreviousDisplayName, TrustLevel = r.TrustLevel, PreviousTrustLevel = r.PreviousTrustLevel, FriendNumber = r.FriendNumber,
-        }).OrderByDescending(e => e.CreatedAt).ThenByDescending(e => e.Key, StringComparer.Ordinal).ToArray();
+        }).ToListAsync(cancellationToken);
+        return rows.OrderByDescending(e => e.CreatedAt).ThenByDescending(e => e.Key, StringComparer.Ordinal).ToArray();
     }
 
     private sealed class FriendLogRow
@@ -398,9 +405,8 @@ public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPend
     private async Task<DateTimeOffset?> FriendLogBaselineAsync(string accountId, CancellationToken cancellationToken)
     {
         var first = await db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == accountId)
-            .GroupBy(f => f.StartedAt).OrderBy(g => g.Key).Select(g => new { g.Key, Count = g.Count() })
-            .FirstOrDefaultAsync(cancellationToken);
-        return first is { Count: > 1 } ? first.Key : null;
+            .OrderBy(f => f.StartedAt).Select(f => f.StartedAt).Take(2).ToListAsync(cancellationToken);
+        return first.Count == 2 && first[0] == first[1] ? first[0] : null;
     }
 
     /// <summary>

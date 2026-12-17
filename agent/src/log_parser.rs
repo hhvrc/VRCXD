@@ -803,7 +803,7 @@ mod tests {
     }
 
     #[test]
-    fn audio_device_change_needs_reconfiguration() {
+    fn upstream_315_audio_device_change_needs_reconfiguration() {
         let mut ctx = LogContext::default();
         let set = |name: &str| {
             format!("2025.01.03 19:11:42 Log        -  [Always] uSpeak: SetInputDevice 0 (2 total) '{name}'")
@@ -1034,7 +1034,7 @@ mod tests {
     }
 
     #[test]
-    fn udon_exceptions_and_filters() {
+    fn upstream_338_udon_exceptions_and_filters() {
         let mut ctx = LogContext::default();
         let cont = "VRC.Udon.VM.UdonVMException: outer ---> VRC.Udon.VM.UdonVMException: inner";
         let (dt, e) = parse_line(&mut ctx, cont, far_past(), far_future()).unwrap();
@@ -1088,7 +1088,7 @@ mod tests {
     // VRChat began ending player lines with the user id, and the ids showed as part of the names:
     // profiles did not open and the players were not counted.
     #[test]
-    fn upstream_967_the_user_id_on_a_player_line_is_not_part_of_the_name() {
+    fn upstream_943_952_967_the_user_id_on_a_player_line_is_not_part_of_the_name() {
         let id = "usr_00000000-0000-4000-8000-000000000967";
         let bee = || player("Bee".into(), id.into());
         let line = |what: &str| format!("2024.10.30 20:00:00 Debug      -  [Behaviour] {what} Bee ({id})");

@@ -14,8 +14,8 @@ public sealed class FriendLogTopicTests
     private const string UserId = "usr_log_friend";
     private static readonly TimeSpan Quiet = FriendLogTopic.DefaultCoalesceWindow * 4;
 
-    [Test]
-    public async Task The_snapshot_matches_rest_and_a_baseline_friends_first_changes_arrive_together()
+    [Test, Regressions.Issue(13)]
+    public async Task Issue_13_the_snapshot_matches_rest_and_a_baseline_friends_first_changes_arrive_together()
     {
         await using var app = await VrcxScenario.StartAsync();
         app.Vrchat.Friend(UserId, "Before");
@@ -45,6 +45,7 @@ public sealed class FriendLogTopicTests
         var changed = delta.FriendLog.Upserts.Single();
         await Assert.That(changed.UserId).IsEqualTo(UserId);
         await Assert.That(changed.Rows.Select(r => r.Type).ToArray()).IsEquivalentTo(new[] { "TrustLevel", "DisplayName" });
+        await Assert.That(changed.Rows[0].TrustLevel).IsEqualTo("User");
         await Assert.That(changed.Rows[0].PreviousTrustLevel).IsEqualTo("Visitor");
         await Assert.That(changed.Rows[1].PreviousDisplayName).IsEqualTo("Before");
         await Assert.That(app.Vrchat.Calls).IsEmpty();

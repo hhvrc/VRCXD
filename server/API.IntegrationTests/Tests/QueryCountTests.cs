@@ -174,7 +174,64 @@ public sealed class QueryCountTests
     private const int MaxFriendsSnapshotTrips = 2;
 
     [Test]
-    public async Task A_friend_log_snapshot_of_300_requests_uses_one_query_per_source()
+    public async Task A_large_friend_log_and_one_changed_history_use_bounded_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var db = app.CreateDbContext();
+        var now = app.Time.GetUtcNow();
+        var owner = app.AccountId!;
+        for (var i = 0; i < 1000; i++)
+        {
+            var id = $"usr_log_{i}";
+            db.Users.Add(new User { Id = id, DisplayName = $"Friend {i}" });
+            db.Friendships.Add(new Friendship
+            {
+                OwnerUserId = owner, FriendUserId = id, FriendNumber = i + 1,
+                StartedAt = now.AddMinutes(-2000 + i), LastConfirmedAt = now,
+            });
+            db.UserDisplayNameChanges.Add(new UserDisplayNameChange
+            {
+                UserId = id, PreviousDisplayName = $"Before {i}", DisplayName = $"Friend {i}", ChangedAt = now.AddMinutes(-1),
+            });
+            for (var j = 0; j < 8; j++)
+                db.FriendRequestEvents.Add(new FriendRequestEvent
+                {
+                    OwnerUserId = owner, TargetUserId = id, DisplayName = $"Before {i}",
+                    Type = j % 2 == 0 ? "FriendRequest" : "CancelFriendRequest", CreatedAt = now.AddDays(-10 + j),
+                });
+        }
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        await using var live = await app.ConnectLiveAsync();
+        TopicSnapshot? snapshot = null;
+        var trips = await app.Sql.CountAsync(async () => snapshot = await live.SubscribeSnapshotAsync(1, FriendLogTopic.TopicName, owner));
+        // Account check, first-sync baseline and the combined history.
+        await Assert.That(trips).IsLessThanOrEqualTo(3).Because(app.Sql.Describe());
+        await Assert.That(snapshot!.FriendLog.Histories.Count).IsEqualTo(1000);
+        await Assert.That(snapshot.FriendLog.Histories.Sum(h => h.Rows.Count)).IsEqualTo(10000);
+
+        TopicDelta? delta = null;
+        trips = await app.Sql.CountAsync(async () =>
+        {
+            db.UserTrustChanges.Add(new UserTrustChange
+            {
+                UserId = "usr_log_0", PreviousTrustLevel = "Visitor", TrustLevel = "User", ChangedAt = now,
+            });
+            await db.SaveChangesAsync();
+            delta = await live.DeltaAsync(1);
+        });
+        // One write, the baseline and the changed user's history.
+        await Assert.That(trips).IsLessThanOrEqualTo(3).Because(app.Sql.Describe());
+        var history = delta!.FriendLog.Upserts.Single();
+        await Assert.That(history.UserId).IsEqualTo("usr_log_0");
+        await Assert.That(history.Rows.Single(r => r.Type == "Friend").DisplayName).IsEqualTo("Before 0");
+        await Assert.That(history.Rows.Single(r => r.Type == "TrustLevel").DisplayName).IsEqualTo("Friend 0");
+        await Assert.That(history.Rows.Count).IsEqualTo(11);
+    }
+
+    [Test]
+    public async Task A_friend_log_snapshot_of_300_requests_reads_the_sources_together()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();
@@ -189,8 +246,7 @@ public sealed class QueryCountTests
         TopicSnapshot? snapshot = null;
         var trips = await app.Sql.CountAsync(async () => snapshot = await live.SubscribeSnapshotAsync(1, FriendLogTopic.TopicName, app.AccountId));
         await Assert.That(snapshot!.FriendLog.Histories.Count).IsEqualTo(300);
-        // Account, baseline, hidden keys, five sources and historical names.
-        await Assert.That(trips).IsLessThanOrEqualTo(9).Because(app.Sql.Describe());
+        await Assert.That(trips).IsLessThanOrEqualTo(3).Because(app.Sql.Describe());
     }
 
     [Test]
