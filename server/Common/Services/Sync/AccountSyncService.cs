@@ -288,14 +288,15 @@ public sealed class AccountSyncService(
         account.SharedConnectionsOptOut = me.HasSharedConnectionsOptOut;
     }
 
-    private async Task<DateTimeOffset?> SyncFriendsCoreAsync(string accountId, CancellationToken ct)
+    private async Task SyncFriendsCoreAsync(string accountId, CancellationToken ct, Action<DateTimeOffset?>? activityRead = null)
     {
         var client = sessions.Require(accountId);
         // The pipeline keeps reporting while the pages are read; what it says after this is newer.
         var fetchStarted = _time.GetUtcNow();
         var me = await client.GetCurrentUserAsync(ct);
+        // The hourly moderation step still needs the profile if a later friend page fails.
+        activityRead?.Invoke(me.LastActivity);
         await SyncFriendPagesAsync(accountId, client, me, fetchStarted, currentUserStored: false, ct);
-        return me.LastActivity;
     }
 
     private async Task SyncFriendPagesAsync(string accountId, VrchatApiClient client, CurrentUser me,
@@ -413,7 +414,7 @@ public sealed class AccountSyncService(
         using var _ = await LockAsync(accountId, ct);
         var client = sessions.Require(accountId);
         DateTimeOffset? lastActivity = null;
-        await Step("friends", async () => lastActivity = await SyncFriendsCoreAsync(accountId, ct));
+        await Step("friends", () => SyncFriendsCoreAsync(accountId, ct, activity => lastActivity = activity));
 
         await Step("groups", async () =>
         {

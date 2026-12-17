@@ -41,6 +41,22 @@ public sealed class VrchatRequestBudgetTests
     }
 
     [Test]
+    public async Task A_failed_friend_page_does_not_skip_hourly_moderations_after_a_recent_profile()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync(sync: false);
+        app.Vrchat.Me!.Json["last_activity"] = app.Time.GetUtcNow().AddMinutes(-5);
+        app.Vrchat.Status("auth/user/friends", HttpStatusCode.ServiceUnavailable);
+        app.Vrchat.ClearRequests();
+
+        await app.Jobs.FullSyncAsync();
+
+        await Assert.That(app.Vrchat.Calls.Count(c => c == "GET auth/user")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user/friends")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user/playermoderations")).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Players_sort_pages_remote_worlds_once_and_local_refresh_returns_counts_without_another_lookup()
     {
         await using var app = await VrcxScenario.StartAsync();

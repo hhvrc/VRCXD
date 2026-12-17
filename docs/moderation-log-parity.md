@@ -8,7 +8,8 @@ below are proposed regression cases. No live account was used.
 
 VRCX refreshes at login and on demand. The hourly update also requires
 `last_activity` within the past hour (`legacy/src/stores/updateLoop.js:73-82`).
-VRCXD now checks the current user already read during that full sync.
+VRCXD checks the profile already read during that full sync. If a later
+friends page fails, the hourly check still uses that profile's activity.
 The database retains omitted fields, so using its last known value could
 mistake absent activity for recent activity. Login and manual refresh
 still work without activity. `VrchatRequestBudgetTests` covers active,
