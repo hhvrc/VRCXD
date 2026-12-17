@@ -34,3 +34,37 @@ for (const [type, prefix] of [['avatar', 'avtr'], ['world', 'wrld'], ['friend', 
 		await expect(last).toBeInViewport();
 	});
 }
+
+test('Players sorts a large local world group without sending IDs or starting an automatic refresh', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
+	const base = `/1/accounts/${ACCOUNT_ID}/favorites`;
+	const groupName = 'World collection';
+	const items = Array.from({ length: 250 }, (_, i) => ({
+		groupName, targetId: `wrld_00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, targetName: `Local world ${i}`
+	}));
+	const queries: string[] = [];
+	const refreshed: string[] = [];
+	await page.route((url) => url.pathname === `${base}/local/groups`, (route) => route.fulfill({ json: [{ name: groupName, count: items.length }] }));
+	await page.route((url) => url.pathname === `${base}/local`, (route) => route.fulfill({ json: items }));
+	await page.route((url) => url.pathname === `${base}/world-occupants`, (route) => {
+		queries.push(new URL(route.request().url()).search);
+		return route.fulfill({ json: { [items[249].targetId]: 42 } });
+	});
+	await page.route((url) => url.pathname === `${base}/local/refresh`, (route) => {
+		refreshed.push(new URL(route.request().url()).searchParams.get('targetId')!);
+		return route.fulfill({ json: { available: true, occupants: 73 } });
+	});
+	await page.goto('/favorite-worlds');
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: /World collection/ }).click();
+	await main.getByRole('combobox').first().click();
+	await page.getByRole('option', { name: 'Players' }).click();
+	const first = main.locator('[data-favorites-grid]').getByText(/^Local world /).first();
+	await expect(first).toHaveText('Local world 249');
+	expect(queries).toEqual(['']);
+	expect(refreshed).toEqual([]);
+	await main.getByRole('button', { name: 'Refresh', exact: true }).click();
+	await expect(first).toHaveText('Local world 0');
+	await main.getByRole('button', { name: 'Cancel Refresh' }).click();
+	expect(refreshed).toEqual([items[0].targetId]);
+});

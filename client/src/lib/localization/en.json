@@ -333,6 +333,7 @@
 	"view_favorite_worlds_search_mode_tag": "Tag",
 	"view_favorite_worlds_vrchat_favorites": "VRChat Favorites",
 	"view_favorite_worlds_local_favorites": "Local Favorites",
+	"view_favorite_worlds_refresh_players": "Refresh Local Favorites to load missing player counts.",
 	"view_favorite_worlds_new_group": "New Group",
 	"view_favorite_worlds_cancel_refresh": "Cancel Refresh",
 	"view_favorite_avatars_search": "Search",

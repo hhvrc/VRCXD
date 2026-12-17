@@ -89,7 +89,7 @@ public sealed class LocalFavoriteResponse
 }
 
 /// <summary>Whether VRChat still has a local favorite that was fetched again.</summary>
-public sealed record LocalFavoriteRefreshResponse(bool Available);
+public sealed record LocalFavoriteRefreshResponse(bool Available, int? Occupants = null);
 
 /// <summary>
 /// The account's favorites as stored: VRChat's, which the full sync mirrors, and the local groups

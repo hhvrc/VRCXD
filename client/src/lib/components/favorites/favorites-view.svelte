@@ -93,18 +93,31 @@
 	const sortByDate = $derived(appearance.sortFavorites.value);
 	// The original's world Players sort: not stored, and the counts are VRChat's current ones (upstream issue 674).
 	let sortPlayers = $state(false);
-	let occupants = $state<Record<string, number>>({});
 
-	async function loadOccupants() {
-		const ids = [...new Set(localFavorites.map((f) => f.targetId))];
-		try {
-			const query = new URLSearchParams();
-			for (const id of ids) query.append('ids', id);
-			occupants = await api.get<Record<string, number>>(`${accountPath(account, '/favorites/world-occupants')}?${query}`);
-		} catch (err) {
-			notice = ApiError.from(err).message;
-		}
-	}
+	// Like FavoritesWorld, use known counts for local worlds. Only an explicit
+	// local refresh walks those IDs, so sorting never sends the collection in a URL.
+	let occupants = $state<Record<string, number>>({});
+	let remoteIds: string[] = [];
+	$effect(() => {
+		void account;
+		occupants = {};
+		remoteIds = [];
+		return cancelLocalRefresh;
+	});
+	$effect(() => {
+		if (!account || !sortPlayers) return;
+		let current = true;
+		api.get<Record<string, number>>(`${base}/world-occupants`).then(
+			(counts) => {
+				if (!current) return;
+				for (const id of remoteIds) delete occupants[id];
+				remoteIds = Object.keys(counts);
+				Object.assign(occupants, counts);
+			},
+			(err) => { if (current) notice = ApiError.from(err).message; }
+		);
+		return () => { current = false; };
+	});
 	let editMode = $state(false);
 	let chosen = $state<string[]>([]);
 	let creating = $state(false);
@@ -281,17 +294,25 @@
 		refreshToken = token;
 		try {
 			const ids = [...new Set(localFavorites.map((f) => f.targetId))];
-			await token.each(ids, (id) => api.post(`${base}/local/refresh?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(id)}`, {}).catch(() => {}), 1000);
+			await token.each(ids, async (id) => {
+				const result = await api.post<{ occupants?: number | null }>(`${base}/local/refresh?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(id)}`, {}).catch(() => undefined);
+				if (token.cancelled || !result || type !== 'world') return;
+				if (result.occupants == null) delete occupants[id];
+				else occupants[id] = result.occupants;
+			}, 1000);
 		} finally {
-			if (refreshToken === token) refreshToken = null;
-			refreshingLocal = false;
+			if (refreshToken === token) {
+				refreshToken = null;
+				refreshingLocal = false;
+			}
 		}
-		await load();
+		if (!token.cancelled) await load();
 	}
 
 	function cancelLocalRefresh() {
 		if (!refreshToken) return;
 		refreshToken.cancel();
+		refreshToken = null;
 		refreshingLocal = false;
 	}
 
@@ -408,7 +429,6 @@
 	function setSort(value: string) {
 		if (value === 'players') {
 			sortPlayers = true;
-			void loadOccupants();
 			return;
 		}
 		sortPlayers = false;
@@ -595,6 +615,7 @@
 					{#if f?.location && f.location !== 'offline'}<Location location={f.location} traveling={f.travelingToLocation ?? undefined} link={false} />{:else}{f?.statusDescription ?? (missing ? card.id : '')}{/if}
 				{:else}
 					{f?.authorName ?? (missing ? card.id : '')}
+					{#if type === 'world' && occupants[card.id] != null} ({occupants[card.id]}){/if}
 					{#if isPrivate}<span class="ml-1 text-destructive">{m.view_favorite_private()}</span>{/if}
 					{#if missing}<span class="ml-1">{m.view_favorite_unavailable_tooltip()}</span>{/if}
 				{/if}
@@ -711,6 +732,9 @@
 								<Button class="rounded-full" size="icon-sm" variant="ghost" aria-label={m.view_profile_refresh_tooltip()} onclick={refreshLocal}><RefreshCcw /></Button>
 							{/if}
 						</div>
+						{#if sortPlayers && !refreshingLocal && localFavorites.some((f) => occupants[f.targetId] == null)}
+							<p class="text-xs text-muted-foreground">{m.view_favorite_worlds_refresh_players()}</p>
+						{/if}
 						{#each localGroups as group (group.name)}
 							<div
 								class={['cursor-pointer rounded-lg border p-2.5 hover:shadow-sm', !hasSearchInput && selected?.kind === 'local' && selected.key === group.name ? 'border-primary bg-muted' : 'hover:bg-muted/50']}

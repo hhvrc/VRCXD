@@ -15,8 +15,16 @@ project only the fields they need.
 
 The mutual graph now reserves the account before reading friends, and
 activity history scans sorted visits in both directions to resolve open
-stays and overlaps. The optional Players sort and batching mutual graph
-writes remain separate follow-ups.
+stays and overlaps. The Players sort now asks for the
+paged VRChat favorite counts without sending local IDs. Local-only counts
+come from the explicit local refresh, one world per second until cancelled.
+The old query parameter remains available to older clients.
+
+Full mutual graph refreshes now save up to 20 friends per transaction.
+The dense graph test in `QueryCountTests` uses 41 friends with 80 mutuals
+each. It allows one read for the friend list and four SQL commands per
+batch. Cancellation saves the answers received so far. A later individual
+refresh takes precedence over a queued answer for the same friend.
 
 ## Favorite Worlds
 

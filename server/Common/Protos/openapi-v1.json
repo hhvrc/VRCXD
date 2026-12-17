@@ -28376,6 +28376,15 @@
         "properties": {
           "available": {
             "type": "boolean"
+          },
+          "occupants": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           }
         },
         "description": "Whether VRChat still has a local favorite that was fetched again."

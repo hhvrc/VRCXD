@@ -19,6 +19,32 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class VrchatRequestBudgetTests
 {
     [Test]
+    public async Task Players_sort_pages_remote_worlds_once_and_local_refresh_returns_counts_without_another_lookup()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        for (var i = 0; i < 51; i++)
+        {
+            app.Vrchat.World($"wrld_busy{i}", "Busy", w => w.Set("occupants", 42));
+            app.Vrchat.Favorite("world", $"wrld_busy{i}", "worlds1");
+        }
+        app.Vrchat.World("wrld_refresh", "Refresh", w => w.Set("occupants", 0));
+        app.Vrchat.ClearRequests();
+
+        var remote = await app.GetJsonAsync(app.AccountPath("favorites/world-occupants"));
+        await Assert.That(remote.GetProperty("wrld_busy50").GetInt32()).IsEqualTo(42);
+        using var refreshed = await app.Api.PostAsync(app.AccountPath("favorites/local/refresh?type=world&targetId=wrld_refresh"), null);
+        refreshed.EnsureSuccessStatusCode();
+        var result = await refreshed.Content.ReadFromJsonAsync<JsonElement>();
+        await Assert.That(result.GetProperty("occupants").GetInt32()).IsEqualTo(0);
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[]
+        {
+            "GET worlds/favorites?n=50&offset=0", "GET worlds/favorites?n=50&offset=50",
+            "GET worlds/wrld_refresh"
+        }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task The_favorites_page_reads_only_limits_and_the_full_picker_keeps_an_ungrouped_favorite()
     {
         await using var app = await VrcxScenario.StartAsync();

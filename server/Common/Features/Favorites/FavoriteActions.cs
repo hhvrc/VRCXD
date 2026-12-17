@@ -144,11 +144,13 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
         runner.ReadAsync(accountId, async client =>
         {
             var now = time.GetUtcNow();
+            int? occupants = null;
             try
             {
                 switch (type)
                 {
                     case FavoriteType.World when await client.GetWorldAsync(targetId, ct) is { } world:
+                        occupants = world.Occupants;
                         await store.UpsertWorldAsync(db, world, now, ct);
                         break;
                     case FavoriteType.Avatar when await client.GetAvatarAsync(targetId, ct) is { } avatar:
@@ -166,7 +168,7 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
                 return new LocalFavoriteRefreshResponse(false);
             }
             await db.SaveChangesAsync(ct);
-            return new LocalFavoriteRefreshResponse(true);
+            return new LocalFavoriteRefreshResponse(true, occupants);
         }, ct);
 
     /// <summary>Takes something out of a local group.</summary>
