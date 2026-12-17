@@ -140,7 +140,9 @@ public sealed class AccountSyncService(
         // were missed the friend list answers for all of them in fewer requests.
         if (cameOnline.Count > ReconcileRefetchLimit)
         {
-            await SyncFriendsCoreAsync(accountId, ct);
+            // As in the original's refreshFriends, use the current user we just read. Reapplying
+            // it after the pages arrive could also undo a newer profile update from the pipeline.
+            await SyncFriendPagesAsync(accountId, client, me, fetchStarted, currentUserStored: true, ct);
             return;
         }
         foreach (var id in cameOnline)
@@ -292,12 +294,18 @@ public sealed class AccountSyncService(
         // The pipeline keeps reporting while the pages are read; what it says after this is newer.
         var fetchStarted = _time.GetUtcNow();
         var me = await client.GetCurrentUserAsync(ct);
+        await SyncFriendPagesAsync(accountId, client, me, fetchStarted, currentUserStored: false, ct);
+    }
+
+    private async Task SyncFriendPagesAsync(string accountId, VrchatApiClient client, CurrentUser me,
+        DateTimeOffset fetchStarted, bool currentUserStored, CancellationToken ct)
+    {
         var friends = await client.GetAllFriendsAsync(ct, (ex, row) =>
             logger.LogWarning(ex, "A friend in {Account}'s friend list did not decode and is left as stored: {Row}", accountId, row.Length > 500 ? row[..500] : row));
         var now = _time.GetUtcNow();
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await store.UpsertCurrentUserAsync(db, me, now, ct);
+        if (!currentUserStored) await store.UpsertCurrentUserAsync(db, me, now, ct);
         var stillFriends = await FindMissedFriendsAsync(db, client, accountId, me, friends, ct);
         VrchatStore.FriendSyncResult diff;
         // The first read of an account's friend list finds every friend "added".
@@ -312,8 +320,11 @@ public sealed class AccountSyncService(
             if (account is not null)
             {
                 account.LastFriendSyncAt = now;
-                await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar, now, ct);
-                ApplyCurrentUser(account, me);
+                if (!currentUserStored)
+                {
+                    await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar, now, ct);
+                    ApplyCurrentUser(account, me);
+                }
             }
             await db.SaveChangesAsync(ct);
         }

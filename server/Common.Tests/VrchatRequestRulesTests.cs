@@ -79,6 +79,68 @@ public class VrchatRequestRulesTests
     }
 
     [Test]
+    public async Task Only_an_inflight_get_younger_than_ten_seconds_is_shared()
+    {
+        var time = new ManualClock();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var backend = new Backend(_ => User(), release.Task);
+        using var client = VrchatApiClient.Create(inner: backend, rates: VrchatRatePolicy.None, time: time);
+
+        var first = client.GetUserAsync("usr_a");
+        time.Advance(TimeSpan.FromSeconds(9));
+        var shared = client.GetUserAsync("usr_a");
+        await Assert.That(backend.Calls).IsEqualTo(1);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var next = client.GetUserAsync("usr_a");
+        var sharedNext = client.GetUserAsync("usr_a");
+        release.SetResult();
+        await Task.WhenAll(first, shared, next, sharedNext);
+
+        await Assert.That(backend.Calls).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task A_second_lookup_while_the_handler_is_starting_joins_the_first_request()
+    {
+        // Start the other lookup inside the handler to reproduce the race before the
+        // first SendAsync returns its task, without depending on thread scheduling.
+        Action? overlap = null;
+        var backend = new Backend(_ =>
+        {
+            var start = overlap;
+            overlap = null;
+            start?.Invoke();
+            return User();
+        });
+        using var client = VrchatApiClient.Create(inner: backend, rates: VrchatRatePolicy.None);
+        Task<VRCX.Vrchat.Models.User?>? second = null;
+        overlap = () => second = client.GetUserAsync("usr_a");
+
+        var first = await client.GetUserAsync("usr_a");
+
+        await Assert.That((await second!)!.Id).IsEqualTo(first!.Id);
+        await Assert.That(backend.Calls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_refusal_after_the_last_waiter_cancelled_still_prevents_a_retry()
+    {
+        var release = new TaskCompletionSource();
+        var backend = new Backend(_ => Status(HttpStatusCode.NotFound), release.Task);
+        using var client = VrchatApiClient.Create(inner: backend, rates: VrchatRatePolicy.None);
+        using var gaveUp = new CancellationTokenSource();
+        var first = client.GetUserAsync("usr_a", gaveUp.Token);
+        gaveUp.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await first);
+        release.SetResult();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (client.FailedGetCount == 0) await Task.Delay(10, timeout.Token);
+        await Assert.That(await client.GetUserAsync("usr_a")).IsNull();
+        await Assert.That(backend.Calls).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task One_asker_giving_up_does_not_take_the_request_from_the_other()
     {
         var release = new TaskCompletionSource();

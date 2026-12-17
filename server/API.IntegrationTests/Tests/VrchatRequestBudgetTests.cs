@@ -418,6 +418,23 @@ public sealed class VrchatRequestBudgetTests
         await Assert.That(app.Vrchat.Calls.Count - before).IsEqualTo(2);
     }
 
+    [Test, Regressions.Pr(899)]
+    public async Task Pr_899_many_missed_friends_cost_one_current_user_read_and_one_page_per_list()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var friends = Enumerable.Range(0, AccountSyncService.ReconcileRefetchLimit + 1)
+            .Select(i => app.Vrchat.Friend($"usr_budget_many{i}", $"Friend {i}")).ToList();
+        await app.LoginAsync();
+        foreach (var friend in friends) friend.OnlineAt("wrld_budget:1~region(eu)");
+        app.Vrchat.ClearRequests();
+
+        await app.Jobs.FriendSyncAsync();
+
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user/friends")).IsEqualTo(2);
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(3);
+    }
+
     // VRChat's lists and its own record of a friend can disagree for as long as they like.
     [Test]
     public async Task A_friend_the_lists_call_online_and_their_record_does_not_is_asked_about_once()

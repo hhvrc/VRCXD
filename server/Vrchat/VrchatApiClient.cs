@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -32,8 +31,9 @@ public sealed class VrchatApiClient : IDisposable
     private readonly TimeProvider _time;
     // Both as the original's request layer keeps them (src/services/request.js): failed GETs by
     // path without the query, GETs under way by the whole URL.
-    private readonly ConcurrentDictionary<string, (DateTimeOffset At, HttpStatusCode Status)> _failedGets = new();
-    private readonly ConcurrentDictionary<string, (DateTimeOffset At, Task<GetAnswer> Answer)> _pendingGets = new();
+    private readonly Lock _getLock = new();
+    private readonly Dictionary<string, (DateTimeOffset At, HttpStatusCode Status)> _failedGets = new();
+    private readonly Dictionary<string, (DateTimeOffset At, Task<GetAnswer> Answer)> _pendingGets = new();
 
     private sealed record GetAnswer(HttpStatusCode Status, byte[] Body);
     private static readonly byte[] RefusedRecently = "{\"error\":{\"message\":\"VRChat refused this less than 15 minutes ago; it was not asked again\"}}"u8.ToArray();
@@ -1273,43 +1273,63 @@ public sealed class VrchatApiClient : IDisposable
     private async Task<GetAnswer> GetAsync(string path, CancellationToken ct)
     {
         var endpoint = path.Split('?')[0];
-        var now = _time.GetUtcNow();
-        if (_failedGets.TryGetValue(endpoint, out var failed))
+        Task<GetAnswer> answer;
+        TaskCompletionSource<GetAnswer>? send = null;
+        lock (_getLock)
         {
-            // The answer VRChat gave stands: a caller that takes "no such thing" for an answer still gets it.
-            if (now - failed.At < FailedGetQuiet) return new GetAnswer(failed.Status, RefusedRecently);
-            _failedGets.TryRemove(endpoint, out _);
-        }
+            var now = _time.GetUtcNow();
+            if (_failedGets.TryGetValue(endpoint, out var failed))
+            {
+                if (now - failed.At < FailedGetQuiet) return new GetAnswer(failed.Status, RefusedRecently);
+                _failedGets.Remove(endpoint);
+            }
 
-        if (!_pendingGets.TryGetValue(path, out var pending) || pending.Answer.IsCompleted || now - pending.At >= PendingGetShare)
-        {
-            // Not the caller's token: the others sharing this request must not lose it when one of them gives up.
-            pending = (now, SendGetAsync(path));
-            _pendingGets[path] = pending;
-            var mine = pending.Answer;
-            _ = mine.ContinueWith(_ => _pendingGets.TryRemove(new KeyValuePair<string, (DateTimeOffset, Task<GetAnswer>)>(path, (now, mine))), TaskScheduler.Default);
+            // Publish the shared task before entering the HTTP handler. Another caller can
+            // arrive on a different thread before SendAsync even returns its first task.
+            if (_pendingGets.TryGetValue(path, out var pending) && !pending.Answer.IsCompleted && now - pending.At < PendingGetShare)
+                answer = pending.Answer;
+            else
+            {
+                send = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                answer = send.Task;
+                _pendingGets[path] = (now, answer);
+            }
         }
-        var answer = await pending.Answer.WaitAsync(ct);
-        if (answer.Status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden && !endpoint.StartsWith("auth/user", StringComparison.Ordinal))
-        {
-            var at = _time.GetUtcNow();
-            // An entry is otherwise only dropped when its own path is asked again, and most are not
-            // (a user or world looked up once): the client of an account lives for weeks. Those
-            // older than the 15 minutes say nothing any more and go when a new one comes.
-            foreach (var old in _failedGets)
-                if (at - old.Value.At >= FailedGetQuiet) _failedGets.TryRemove(old);
-            _failedGets[endpoint] = (at, answer.Status);
-        }
-        return answer;
+        if (send is not null) _ = SendGetAsync(path, endpoint, send);
+        return await answer.WaitAsync(ct);
     }
 
     /// <summary>How many refused GETs are remembered, for tests.</summary>
-    public int FailedGetCount => _failedGets.Count;
+    public int FailedGetCount { get { lock (_getLock) return _failedGets.Count; } }
 
-    private async Task<GetAnswer> SendGetAsync(string path)
+    private async Task SendGetAsync(string path, string endpoint, TaskCompletionSource<GetAnswer> send)
     {
-        using var response = await _http.GetAsync(path, CancellationToken.None);
-        return new GetAnswer(response.StatusCode, await response.Content.ReadAsByteArrayAsync(CancellationToken.None));
+        try
+        {
+            // A refusal still counts if every caller cancelled while awaiting the answer.
+            using var response = await _http.GetAsync(path, CancellationToken.None);
+            var answer = new GetAnswer(response.StatusCode, await response.Content.ReadAsByteArrayAsync(CancellationToken.None));
+            lock (_getLock)
+            {
+                if (answer.Status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden && !endpoint.StartsWith("auth/user", StringComparison.Ordinal))
+                {
+                    var at = _time.GetUtcNow();
+                    // Most lookups are never repeated, so expire old refusals on insertion.
+                    foreach (var old in _failedGets)
+                        if (at - old.Value.At >= FailedGetQuiet) _failedGets.Remove(old.Key);
+                    _failedGets[endpoint] = (at, answer.Status);
+                }
+            }
+            send.SetResult(answer);
+        }
+        catch (OperationCanceledException ex) { send.SetCanceled(ex.CancellationToken); }
+        catch (Exception ex) { send.SetException(ex); }
+        finally
+        {
+            lock (_getLock)
+                if (_pendingGets.TryGetValue(path, out var pending) && pending.Answer == send.Task)
+                    _pendingGets.Remove(path);
+        }
     }
 
     private static T Read<T>(byte[] body) =>
