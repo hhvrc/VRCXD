@@ -13,6 +13,7 @@
 	import { WorldDetails } from '#lib/worlds/world-details.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { onItemChanged } from '#lib/api/live.svelte.js';
+	import PreviousInstanceInfo from '#lib/components/instance/previous-instance-info.svelte';
 	import PreviousInstancesDialog from '#lib/components/instance/previous-instances-dialog.svelte';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
@@ -89,6 +90,7 @@
 	const isHome = $derived(details.isHome);
 	let refreshing = $state(false);
 	let previousOpen = $state(false);
+	let historyLocation = $state<string>();
 	let imageError = $state(false);
 	let activeTab = $state('instances');
 	let tagsOpen = $state(false);
@@ -172,6 +174,7 @@
 		() => owner,
 		() => worldId,
 		(id) => {
+			historyLocation = undefined;
 			details.open(id);
 			activeTab = 'instances';
 			imageError = false;
@@ -388,10 +391,9 @@
 											{:else if L.groupId}
 												<InstanceGroup groupId={L.groupId} />
 											{/if}
-											{#if room.occupants}<span class="shrink-0 text-muted-foreground">({room.occupants})</span>{/if}
 										</div>
 										<InstanceActions location={room.location} shortName={room.shortName} friendIds={new Set(friends.map((f) => f.userId))} />
-										<InstanceInfo class="-order-1 shrink-0 flex-row-reverse" location={room.location} friendCount={room.friends.length} />
+										<InstanceInfo class="-order-1 shrink-0 flex-row-reverse" location={room.location} friendCount={room.friends.length} listedOccupants={room.occupants} showRefresh onhistory={(at) => (historyLocation = at)} />
 									</div>
 									{#if room.friends.length}
 										<InstanceUserList class="mt-0.5">
@@ -433,6 +435,7 @@
 		<WorldAllowedDomainsDialog bind:open={domainsOpen} path={base} urlList={world.urlList ?? []} onsaved={refresh} />
 		<ContentImageUpload bind:this={imageUpload} path={base} imageUrl={world.imageUrl ?? ''} title={m.dialog_change_content_image_world()} onuploaded={refresh} />
 	{/if}
+	<PreviousInstanceInfo bind:location={historyLocation} worldName={world?.name} />
 	<PreviousInstancesDialog bind:open={previousOpen} kind="world" id={worldId} name={world?.name} />
 	<ActionDialogs bind:confirming={actions.confirming} bind:prompting={actions.prompting} busy={actions.busy} />
 

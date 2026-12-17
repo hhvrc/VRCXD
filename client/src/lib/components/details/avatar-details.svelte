@@ -70,7 +70,7 @@
 	const contentTags = $derived(contentTagsOf(tags));
 	const authorTags = $derived(authorTagsText(tags));
 	const isQuestFallback = $derived(tags.some((t) => t.includes('quest')));
-	const hasImpostor = $derived(packages.some((p) => p.variant === 'impostor'));
+	const impostor = $derived(details.impostor);
 	// The original's avatarDialogPlatform: no impostors, and only packages the SDK's Unity can open.
 	const platformLines = $derived(platformText(packages, { sdkUnityVersion: sdkUnityVersion(owner) }));
 
@@ -79,7 +79,6 @@
 		const rating = platformPackage(packages, platform)?.performanceRating || stored;
 		return rating ? (RATINGS[rating] ?? rating) : undefined;
 	}
-	const hasPlatform = (platform: string) => packages.some((p) => p.platform === platform) || !!ratingFor(platform);
 
 	// The original's fileAnalysis: each platform's bundle size, shown on its badge.
 	// The Performance tab is there once VRChat's analysis of some bundle has the avatar's stats.
@@ -116,7 +115,7 @@
 </script>
 
 {#snippet platformBadge(platform: Platform)}
-	{#if hasPlatform(platform)}
+	{#if details.platforms.has(platform)}
 		<PlatformBadge {platform} class="mt-1.5 mr-1.5" notes={[ratingFor(platform), fileAnalysis[platform]?._fileSize]} />
 	{/if}
 {/snippet}
@@ -157,7 +156,12 @@
 							</Badge>
 						{/if}
 						{#if isQuestFallback}<Badge variant="outline" class="mt-1.5 mr-1.5">{m.dialog_avatar_tags_fallback()}</Badge>{/if}
-						{#if hasImpostor}<Badge variant="outline" class="mt-1.5 mr-1.5">{m.dialog_avatar_tags_impostor()}</Badge>{/if}
+						{#if impostor}
+							<Badge variant="outline" class="mt-1.5 mr-1.5">
+								{m.dialog_avatar_tags_impostor()}
+								{#if impostor.impostorizerVersion}<span class="ml-1.5 border-l-[0.8px] border-solid pl-1.5 text-muted-foreground">v{impostor.impostorizerVersion}</span>{/if}
+							</Badge>
+						{/if}
 						{#if avatar.unityPackageUrl}<Badge variant="outline" class="mt-1.5 mr-1.5">{m.dialog_avatar_tags_future_proofing()}</Badge>{/if}
 						{#each contentTags as tag (tag)}
 							<Badge variant="outline" class="mt-1.5 mr-1.5">{contentLabel(tag)}</Badge>
@@ -203,7 +207,7 @@
 										<DropdownMenu.Item onSelect={() => openPackage(avatar?.unityPackageUrl)}><Download class="size-4" /> {m.dialog_avatar_actions_download_package()}</DropdownMenu.Item>
 									{/if}
 									<DropdownMenu.Separator />
-									{#if hasImpostor}
+									{#if impostor}
 										<DropdownMenu.Item
 											onSelect={() => details.regenerateImpostor()}><RefreshCw class="size-4" /> {m.dialog_avatar_actions_regenerate_impostor()}</DropdownMenu.Item
 										>

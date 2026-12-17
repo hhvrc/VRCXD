@@ -67,6 +67,39 @@ beforeEach(() => {
 });
 
 describe('loading', () => {
+	test('live builds supersede stored ratings and only the last impostor supplies its version', async () => {
+		const d = details();
+		server.routes[`${base}/details`] = { avatar: { ...live, performance: { android: 'Good' }, unityPackages: [
+			{ platform: 'android', variant: 'impostor', impostorizerVersion: '1' },
+			{ platform: 'standalonewindows', variant: 'standard' },
+			{ platform: 'android', variant: 'impostor', impostorizerVersion: '2' },
+			{ platform: 'ios', variant: 'security' }
+		] } };
+		await d.load('avtr_1');
+		expect([...d.platforms]).toEqual(['standalonewindows', 'ios']);
+		expect(d.impostor?.impostorizerVersion).toBe('2');
+
+		server.routes[`${base}/details`] = { avatar: { ...live, unityPackages: [
+			{ variant: 'impostor', impostorizerVersion: '1' }, { variant: 'impostor' }
+		] } };
+		await d.load('avtr_1');
+		expect(d.impostor).toBeDefined();
+		expect(d.impostor?.impostorizerVersion).toBeUndefined();
+	});
+
+	test('stored platforms and impostor version yield to an empty live package list', async () => {
+		const d = details();
+		server.routes['/1/avatars/avtr_1'] = { ...stored, platforms: ['ios'], impostorVersion: '3' };
+		server.fails.add(`${base}/details`);
+		await d.load('avtr_1');
+		expect([...d.platforms]).toEqual(['ios']);
+		expect(d.impostor?.impostorizerVersion).toBe('3');
+		server.fails.clear();
+		await d.load('avtr_1');
+		expect(d.platforms.size).toBe(0);
+		expect(d.impostor).toBeUndefined();
+	});
+
 	test('shows VRChat\'s answer over the stored row, with every part loaded', async () => {
 		const d = details();
 		await d.load('avtr_1');
@@ -87,6 +120,7 @@ describe('loading', () => {
 		await d.load('avtr_1');
 
 		expect(d.avatar?.name).toBe('Stored name');
+		expect([...d.platforms]).toEqual(['standalonewindows']);
 		expect(d.parts.live).toBe('failed');
 		expect(d.parts.stored).toBe('loaded');
 		expect(d.liveError).toBe(`${base}/details failed`);

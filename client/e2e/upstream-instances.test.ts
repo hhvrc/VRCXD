@@ -30,6 +30,39 @@ async function worldSays(page: Page, patch: Record<string, unknown>) {
 
 const roomNames = (page: Page) => page.getByRole('main').getByText(/^#(1001|5555|9999)\b/);
 
+test('world rooms refresh individually and offer history only for a recent visit', async ({ page }) => {
+	const other = WORLD + ':9999~region(eu)';
+	const refreshes: string[] = [];
+	const history: string[] = [];
+	await worldSays(page, { instances: [['1001~region(eu)', 3], ['9999~region(eu)', 1]] });
+	await page.route(/\/instances\/live\?/, (route) => {
+		const query = new URL(route.request().url()).searchParams;
+		const location = query.get('location')!;
+		if (query.get('refresh') === 'true') refreshes.push(location);
+		return route.fulfill({ json: {
+			instance: { location, userCount: refreshes.includes(location) ? 9 : 3, capacity: 16 },
+			lastJoinedAt: location === other ? new Date().toISOString() : null
+		} });
+	});
+	await page.route(/\/previous-instances\/players\?/, (route) => {
+		history.push(new URL(route.request().url()).searchParams.get('location')!);
+		return route.fulfill({ json: { players: [], stays: [] } });
+	});
+	await page.goto('/world?id=' + WORLD);
+	const main = page.getByRole('main');
+	const refresh = main.getByRole('button', { name: 'Refresh Instance Info' });
+	await expect(refresh).toHaveCount(2);
+	await refresh.first().click();
+	await expect(main.getByText('9/16', { exact: true })).toHaveCount(1);
+	expect(refreshes).toEqual([ROOM]);
+	expect(history).toEqual([]);
+	const previous = main.getByRole('button', { name: 'Previous Instance Info' });
+	await expect(previous).toHaveCount(1);
+	await previous.click();
+	await expect(page.getByRole('dialog', { name: 'Instance Info' })).toBeVisible();
+	await expect.poll(() => history).toEqual([other]);
+});
+
 // An instance with nothing to report but a queue showed no queue indicator.
 test('upstream #1860 an instance whose only extra is a queue shows its queue size', async ({ page }) => {
 	await instanceSays(page, () => ({ userCount: 4, capacity: 16, queueSize: 7 }));

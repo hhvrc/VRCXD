@@ -40,6 +40,26 @@ test("a world's pop-up shows a coloured badge for each platform it is built for"
 	await expectColouredBadges(page.getByRole('main'), ['PC', 'Android', 'iOS']);
 });
 
+test('an avatar shows its last impostor version without advertising an impostor-only platform', async ({ page }) => {
+	const id = 'avtr_e2e_mine';
+	await page.route(`**/1/accounts/${ACCOUNT_ID}/avatars/${id}/details`, (route) => route.fulfill({ json: {
+		avatar: {
+			id, name: 'Mixed builds', performance: { android: 'Good' },
+			unityPackages: [
+				{ platform: 'standalonewindows', variant: 'standard' },
+				{ platform: 'android', variant: 'impostor', impostorizerVersion: '1' },
+				{ platform: 'android', variant: 'impostor', impostorizerVersion: '2' },
+				{ platform: 'ios', variant: 'security' }
+			]
+		}
+	} }));
+	await page.goto(`/avatar?id=${id}`);
+	const details = page.locator('[data-slot="avatar-details"]');
+	await expect(details.getByText('v2', { exact: true })).toBeVisible();
+	await expectColouredBadges(details, ['PC', 'iOS']);
+	await expect(details.locator('[data-platform="android"]')).toHaveCount(0);
+});
+
 test('My Avatars shows a coloured badge for each platform in its table', async ({ page }) => {
 	await builtForAll(page, new RegExp(`/1/accounts/${ACCOUNT_ID}/avatars(\\?.*)?$`), (item) => {
 		(item.avatar as Record<string, unknown>).platforms = ALL;

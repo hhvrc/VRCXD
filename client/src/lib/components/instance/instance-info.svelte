@@ -38,9 +38,11 @@
 		const key = `${account}|${location}`;
 		const hit = cache.get(key);
 		if (!force && hit && Date.now() - hit.at < 60_000) return hit.promise;
-		const promise = api.get<Live>(accountPath(account, '/instances/live'), force ? { location, refresh: true } : { location }).catch(() => null);
+		const request = api.get<Live>(accountPath(account, '/instances/live'), force ? { location, refresh: true } : { location });
+		// A manual refresh should surface failures while the room keeps its last usable answer.
+		const promise = request.catch(() => null);
 		cache.set(key, { at: Date.now(), promise });
-		return promise;
+		return force ? request : promise;
 	}
 
 	/**
@@ -68,6 +70,7 @@
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import CalendarPlus from '@lucide/svelte/icons/calendar-plus';
+	import History from '@lucide/svelte/icons/history';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Megaphone from '@lucide/svelte/icons/megaphone';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -112,9 +115,11 @@
 		location,
 		friendCount = 0,
 		showRefresh = false,
+		onhistory,
+		listedOccupants,
 		given,
 		class: className = ''
-	}: { location: string; friendCount?: number; showRefresh?: boolean; given?: LiveInstance | null; class?: string } = $props();
+	}: { location: string; friendCount?: number; showRefresh?: boolean; onhistory?: (location: string) => void; listedOccupants?: number; given?: LiveInstance | null; class?: string } = $props();
 
 	let live = $state<Live | null>(null);
 	let confirming = $state<Confirming | undefined>();
@@ -128,7 +133,7 @@
 		live = null;
 		if (!who || !isRealInstance(where)) return;
 		void liveInstanceOf(who, where, given).then((result) => {
-			if (location === where) apply(result);
+			if (location === where && account === who) apply(result);
 		});
 	});
 
@@ -217,7 +222,9 @@
 	const hasMetadata = $derived(!!instance && (!!instance.queueSize || ageGated || instance.roleRestricted === true || !!instance.calendarEntryId || !!train || !!performance));
 
 	async function refresh() {
-		apply(await fetchLiveInstance(account, location, true));
+		const [who, where] = [account, location];
+		const result = await fetchLiveInstance(who, where, true);
+		if (location === where && account === who) apply(result);
 	}
 
 	function closeInstance() {
@@ -267,7 +274,7 @@
 	</Tooltip.Root>
 {/snippet}
 
-{#if instance && (canAnnounce || canLinkCalendar || canRename || (!instance.closedAt && canClose) || showRefresh)}
+{#if instance && (canAnnounce || canLinkCalendar || canRename || (!instance.closedAt && canClose) || showRefresh || (onhistory && lastJoinedAt))}
 	<span class="inline-flex items-center gap-2">
 		{#if canAnnounce}
 			<Button class="size-6 rounded-full text-xs text-muted-foreground hover:text-foreground" size="icon-sm" variant="outline" title={m.dialog_user_info_instance_announcement_tooltip()} aria-label={m.dialog_user_info_instance_announcement_tooltip()} onclick={() => (announceOpen = true)}><Megaphone class="size-4" /></Button>
@@ -281,6 +288,10 @@
 		{#if !instance.closedAt && canClose}
 			<Button class="size-6 rounded-full text-xs text-muted-foreground hover:text-red-500" size="icon-sm" variant="outline" title={m.dialog_user_info_close_instance()} aria-label={m.dialog_user_info_close_instance()} onclick={closeInstance}><Power class="size-4" /></Button>
 		{/if}
+		{#if onhistory && lastJoinedAt}
+			<!-- WorldDialogInstancesTab uses the same week of join history as Last Join. -->
+			<Button class="size-6 rounded-full text-xs text-muted-foreground hover:text-foreground" size="icon" variant="outline" title={m.dialog_previous_instances_info()} aria-label={m.dialog_previous_instances_info()} onclick={() => onhistory?.(location)}><History class="size-4" /></Button>
+		{/if}
 		{#if showRefresh}
 			<Button class="size-6 rounded-full text-xs text-muted-foreground hover:text-foreground" size="icon" variant="outline" title={m.dialog_user_info_refresh_instance_info()} aria-label={m.dialog_user_info_refresh_instance_info()} onclick={() => refresh().catch(toastError)}><RefreshCw class="size-4" /></Button>
 		{/if}
@@ -293,7 +304,7 @@
 				{#snippet child({ props })}
 					<span {...props} class={['flex items-center gap-0.5', instance.hasCapacityForYou === false && 'text-red-500']}>
 						<UsersRound class="size-4" />
-						{#if instance.userCount}<span>{instance.userCount}/{instance.capacity}</span>{/if}
+						{#if instance.userCount != null}<span>{instance.userCount}/{instance.capacity}</span>{:else if listedOccupants}<span>({listedOccupants})</span>{/if}
 					</span>
 				{/snippet}
 			</HoverCard.Trigger>
@@ -397,6 +408,8 @@
 			{/if}
 		{/if}
 	</div>
+{:else if listedOccupants}
+	<span class="shrink-0 text-muted-foreground">({listedOccupants})</span>
 {/if}
 
 <ActionDialogs bind:confirming bind:prompting />

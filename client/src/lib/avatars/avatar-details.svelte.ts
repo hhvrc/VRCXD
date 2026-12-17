@@ -3,6 +3,7 @@ import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
 import { showStoredThenLive } from '#lib/api/stored-then-live.js';
 import type { Avatar } from '#lib/api/types.js';
 import { readFileAnalysis, type FileAnalysis } from '#lib/content/file-analysis.js';
+import { availablePlatforms } from '#lib/details.js';
 import { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
 import { sanitizeEntity } from '#lib/helpers/format.js';
 import { Latest } from '#lib/helpers/latest.js';
@@ -13,7 +14,7 @@ import { userDialog } from '#lib/people/user-dialog.svelte.js';
 // useAvatarDialogCommands). The component renders this. An avatar is read on demand and per item,
 // so it is not a live topic: the server says it changed (onItemChanged) and the dialog loads it again.
 
-export type AvatarPackage = { platform?: string; unityVersion?: string; unitySortNumber?: number; performanceRating?: string; variant?: string; assetUrl?: string };
+export type AvatarPackage = { platform?: string; unityVersion?: string; unitySortNumber?: number; performanceRating?: string; variant?: string; impostorizerVersion?: string | null; assetUrl?: string };
 
 export type LiveAvatar = {
 	id: string;
@@ -30,6 +31,8 @@ export type LiveAvatar = {
 	updated_at?: string | null;
 	styles?: { primary?: string; secondary?: string } | null;
 	unityPackages?: AvatarPackage[];
+	platforms?: string[];
+	impostorVersion?: string | null;
 	performance?: { standalonewindows?: string; android?: string; ios?: string } | null;
 	unityPackageUrl?: string | null;
 	productId?: string | null;
@@ -50,6 +53,19 @@ const noParts = (): AvatarParts => ({ stored: 'absent', live: 'absent', files: '
 export class AvatarDetails {
 	id = $state('');
 	avatar = $state<LiveAvatar | undefined>();
+	// Once the package list arrives, a stale rating cannot make an impostor playable.
+	readonly platforms = $derived.by(() => {
+		const avatar = this.avatar;
+		if (avatar?.unityPackages) return availablePlatforms(avatar.unityPackages);
+		if (avatar?.platforms?.length) return new Set(avatar.platforms);
+		return new Set(Object.entries(avatar?.performance ?? {}).filter(([, rating]) => rating).map(([platform]) => platform));
+	});
+	// As in avatarCoordinator, the last impostor wins even if it has no version.
+	readonly impostor = $derived.by(() => {
+		const avatar = this.avatar;
+		if (avatar?.unityPackages) return avatar.unityPackages.findLast((p) => p.variant === 'impostor');
+		return avatar?.impostorVersion ? { impostorizerVersion: avatar.impostorVersion } : undefined;
+	});
 	isBlocked = $state(false);
 	isCurrent = $state(false);
 	timeSpentMs = $state(0);

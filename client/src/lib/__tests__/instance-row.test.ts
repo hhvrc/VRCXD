@@ -9,7 +9,7 @@ import { appearance } from '../settings/appearance.svelte.js';
 import PersonRow from '../components/details/person-row.svelte';
 import ExploreInstanceCard from '../components/explore/explore-instance-card.svelte';
 import InstanceClosedWarning from '../components/instance/instance-closed-warning.svelte';
-import { liveInstanceOf } from '../components/instance/instance-info.svelte';
+import { fetchLiveInstance, liveInstanceOf } from '../components/instance/instance-info.svelte';
 import InstanceName from '../components/instance/instance-name.svelte';
 import Location from '../components/instance/location.svelte';
 import LocationWorld from '../components/instance/location-world.svelte';
@@ -121,6 +121,16 @@ describe("an instance's info", () => {
 		const given = { location: 'wrld_1:1', userCount: 12, capacity: 40 };
 		expect(await liveInstanceOf('usr_me', 'wrld_1:1', given)).toEqual({ instance: given });
 		expect(get).not.toHaveBeenCalled();
+	});
+
+	test('refresh bypasses the selected room cache and reports failures to the caller', async () => {
+		const location = 'wrld_live:1';
+		const answer = { instance: { userCount: 4 }, lastJoinedAt: '2026-01-01T00:00:00Z' };
+		get.mockResolvedValueOnce(answer).mockRejectedValueOnce(new Error('Unavailable'));
+		expect(await liveInstanceOf('usr_me', location)).toEqual(answer);
+		await expect(fetchLiveInstance('usr_me', location, true)).rejects.toThrow('Unavailable');
+		expect(get).toHaveBeenLastCalledWith('/1/accounts/usr_me/instances/live', { location, refresh: true });
+		expect(get).toHaveBeenCalledTimes(2);
 	});
 
 	test('without one the instance is asked for', async () => {
