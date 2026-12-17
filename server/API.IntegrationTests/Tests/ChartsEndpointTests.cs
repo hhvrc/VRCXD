@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
@@ -11,6 +12,41 @@ namespace VRCX.API.IntegrationTests.Tests;
 // test asks for.
 public sealed class ChartsEndpointTests
 {
+    [Test, Regressions.Issue(1189)]
+    public async Task Issue_1189_activity_bars_stop_at_the_selected_day_even_for_stays_spanning_both_boundaries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var guest = app.Vrchat.Friend("usr_chart_guest", "Guest");
+        await app.LoginAsync();
+        var day = new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero);
+        const string location = "wrld_chart:1";
+        await using (var db = app.CreateDbContext())
+        {
+            db.Worlds.Add(new World { Id = "wrld_chart", Name = "Club", FirstSeenAt = day });
+            db.Instances.Add(new Instance { Location = location, WorldId = "wrld_chart", InstanceId = "1", InstanceName = "1", Type = InstanceAccessType.Public, FirstSeenAt = day });
+            void Stay(string id, int start, int end) => db.InstanceVisits.Add(new InstanceVisit
+            {
+                UserId = id, InstanceLocation = location, JoinedAt = day.AddHours(start),
+                LeftAt = day.AddHours(end), Source = VisitSource.GameLog
+            });
+            Stay(app.AccountId!, -2, 1);
+            Stay(app.AccountId!, 22, 28);
+            Stay(guest.Id, -3, 30);
+            await db.SaveChangesAsync();
+        }
+
+        var activity = await app.GetJsonAsync(app.AccountPath("activity?from=2026-01-02T00:00:00Z&to=2026-01-03T00:00:00Z"));
+        var own = activity.GetProperty("currentUserData");
+        await Assert.That(own.GetArrayLength()).IsEqualTo(2);
+        await Assert.That(own[0].GetProperty("joinedAt").GetDateTimeOffset()).IsEqualTo(day);
+        await Assert.That(own[0].GetProperty("time").GetInt64()).IsEqualTo(3_600_000L);
+        await Assert.That(own[1].GetProperty("leftAt").GetDateTimeOffset()).IsEqualTo(day.AddDays(1));
+        await Assert.That(own[1].GetProperty("time").GetInt64()).IsEqualTo(7_200_000L);
+        var visitor = activity.GetProperty("detailData").GetProperty(location).EnumerateArray()
+            .Single(row => row.GetProperty("userId").GetString() == guest.Id);
+        await Assert.That(visitor.GetProperty("time").GetInt64()).IsEqualTo(86_400_000L);
+    }
+
     [Test]
     public async Task An_unknown_account_answers_account_not_found()
     {

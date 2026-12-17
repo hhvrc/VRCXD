@@ -128,6 +128,7 @@ export function resolveRegion(L: ParsedLocation): string {
 export function regionName(region: string): string {
 	switch (region) {
 		case 'us':
+		case 'usw':
 			return m.dialog_new_instance_region_usw();
 		case 'use':
 			return m.dialog_new_instance_region_use();

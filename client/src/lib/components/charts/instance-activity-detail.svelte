@@ -5,6 +5,8 @@
 	import { onMount, untrack } from 'svelte';
 	import * as echarts from 'echarts';
 	import Location from '#lib/components/instance/location.svelte';
+	import { playerBars } from '#lib/activity/instance-activity.js';
+	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { activityTooltip, clock, isDarkMode, truncateName } from '#lib/activity/charts.js';
 
 	// The original's InstanceActivityDetail.vue: one instance the account was in, every
@@ -53,20 +55,7 @@
 
 	function buildOption(): echarts.EChartsOption | null {
 		if (!entries.length || !startTimeStamp || !endTimeStamp) return null;
-		type Element = { offset: number; time: number; tail: number; entry: DetailEntry };
-		const grouped = new Map<string, Element[]>();
-		const unique: DetailEntry[] = [];
-		for (const entry of entries) {
-			if (!grouped.has(entry.userId)) {
-				grouped.set(entry.userId, []);
-				unique.push(entry);
-			}
-			const elements = grouped.get(entry.userId)!;
-			const last = elements[elements.length - 1];
-			const offset = Math.max(0, elements.length === 0 ? entry.joinTime.getTime() - startTimeStamp : entry.joinTime.getTime() - startTimeStamp - last.tail);
-			const tail = elements.length === 0 ? offset + entry.time : last.tail + offset + entry.time;
-			elements.push({ offset, time: entry.time, tail, entry });
-		}
+		const { grouped, unique } = playerBars(entries, startTimeStamp);
 		usersFirstActivity = unique;
 
 		const maxEntryCount = Math.max(...Array.from(grouped.values()).map((v) => v.length));
@@ -135,7 +124,8 @@
 
 	function draw() {
 		if (!chartEl) return;
-		const height = entries.length * (barWidth + 10) + 200;
+		const option = buildOption();
+		const height = usersFirstActivity.length * (barWidth + 10) + 200;
 		if (!chart) {
 			chart = echarts.init(chartEl, isDarkMode() ? 'dark' : undefined, { height, useDirtyRect: entries.length > 80 });
 			chart.on('click', 'yAxis', (params: unknown) => {
@@ -145,7 +135,6 @@
 			});
 		}
 		chart.resize({ height, animation: { duration: 300 } });
-		const option = buildOption();
 		if (option) {
 			chart.clear();
 			chart.setOption(option, { notMerge: true });
@@ -166,6 +155,17 @@
 			chart?.dispose();
 			chart = null;
 		};
+	});
+
+	$effect(() => {
+		void appearance.isDarkMode;
+		void appearance.dtHour12.value;
+		untrack(() => {
+			if (!chart) return;
+			chart.dispose();
+			chart = null;
+			draw();
+		});
 	});
 
 	$effect(() => {

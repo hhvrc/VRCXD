@@ -6,13 +6,26 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast }));
 
 import { disabledContent } from '../components/instance/instance-info.svelte';
-import { buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, copyNewInstanceUrl, gameLaunchLink, instanceActionBar, isOpeningInstance, openInGame } from '../instances/instance-launch.svelte.js';
+import { parseLocation } from '../instances/location.js';
+import { launchUrl, vrchatLaunchUrl, buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, copyNewInstanceUrl, gameLaunchLink, instanceActionBar, isOpeningInstance, openInGame } from '../instances/instance-launch.svelte.js';
 import { desktop, refreshDesktop } from '../agent/desktop.svelte.js';
 import { vrchatAuth } from '../api/vrchat-auth.svelte.js';
 
 beforeEach(() => {
 	get.mockReset();
 	closedInstances.clear();
+});
+
+test('upstream #1006 custom instances keep the world and group in website and game links', () => {
+	const tag = buildLegacyInstanceTag({ instanceName: 'Club42', userId: 'usr_me', accessType: 'group', groupId: 'grp_club', groupAccessType: 'plus', region: 'Europe' });
+	expect(tag).toBe('Club42~group(grp_club)~groupAccessType(plus)~region(eu)');
+	for (const world of ['wrld_first', 'wrld_second']) {
+		const location = `${world}:${tag}`;
+		const web = new URL(launchUrl(parseLocation(location)));
+		expect(web.searchParams.get('worldId')).toBe(world);
+		expect(web.searchParams.get('instanceId')).toBe(tag);
+		expect(new URL(vrchatLaunchUrl(location)).searchParams.get('id')).toBe(location);
+	}
 });
 
 describe('buildLegacyInstanceTag', () => {

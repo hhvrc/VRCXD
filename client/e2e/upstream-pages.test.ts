@@ -203,6 +203,30 @@ test("upstream #1893 the notification settings' controls hold their longer trans
 	expect(clipped).toEqual([]);
 });
 
+test('upstream #1150 #1144 an empty day still lets you select a recorded date and switch chart themes', async ({ page }) => {
+	await page.clock.setFixedTime(new Date(2026, 5, 15, 12));
+	await page.emulateMedia({ colorScheme: 'light' });
+	const joinedAt = new Date(2026, 5, 12, 12).toISOString();
+	const leftAt = new Date(2026, 5, 12, 13).toISOString();
+	const stay = { id: 1, userId: ACCOUNT_ID, displayName: 'Me', location: 'wrld_club:1', worldName: 'Club', joinedAt, leftAt, time: 3600000 };
+	await page.route(/\/activity\/dates$/, (route) => route.fulfill({ json: [joinedAt] }));
+	await page.route(/\/activity\?/, (route) => {
+		const from = new URL(route.request().url()).searchParams.get('from');
+		const currentUserData = from === new Date(2026, 5, 12).toISOString() ? [stay] : [];
+		return route.fulfill({ json: { currentUserData, detailData: {} } });
+	});
+	await page.goto('/charts-instance');
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: '2026-06-15' }).click();
+	await page.locator('[role="gridcell"][data-value="2026-06-12"]').click();
+	await expect(main.getByText('1h 0s', { exact: true })).toBeVisible();
+	const chart = main.locator('[_echarts_instance_]').first();
+	const original = await chart.getAttribute('_echarts_instance_');
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await expect(chart).not.toHaveAttribute('_echarts_instance_', original!);
+	await expect(chart.locator('canvas').first()).toBeVisible();
+});
+
 // Previous Day on a day nothing was played jumped to the very first day recorded.
 test('upstream #1543 Previous Day from a day without activity goes to the last day that has some', async ({ page }) => {
 	const day = (daysAgo: number) => {

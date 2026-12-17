@@ -189,7 +189,8 @@
 				<Sidebar.Trigger />
 			</header>
 			<Resizable.PaneGroup bind:ref={asideGroup} direction="horizontal" autoSaveId="vrcx-main-layout-right-sidebar" class="min-h-0 flex-1" onLayoutChange={onAsideLayout}>
-				<Resizable.Pane defaultSize={75} order={1}>
+				<!-- A saved sidebar width can exceed the space left beside the navigation on a narrower screen. -->
+				<Resizable.Pane defaultSize={75} minSize={25} order={1}>
 					<main class="h-full min-h-0 overflow-auto p-3">
 						{@render children()}
 					</main>

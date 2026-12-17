@@ -6,6 +6,10 @@ import { parseLocation } from '../instances/location.js';
 const view = (tag: string, options: Parameters<typeof instanceNameView>[1] = {}) => instanceNameView(parseLocation(tag), options);
 
 describe('an instance name', () => {
+	test('upstream #394 the explicit US West region has a flag and a label', () => {
+		expect(view('wrld_1:1~region(usw)')).toMatchObject({ region: 'usw', regionTitle: 'US West' });
+	});
+
 	test('the name and the access type are separate: "#name" and a badge', () => {
 		const v = view('wrld_1:12345~hidden(usr_other)~region(eu)');
 		expect(v).toMatchObject({ name: '12345', title: '#12345', access: 'Friends+', region: 'eu', regionTitle: 'Europe' });

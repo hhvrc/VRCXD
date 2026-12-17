@@ -63,6 +63,31 @@ test('upstream #1458 a local group is picked in the avatar import and the avatar
 	await expect.poll(() => added).toEqual([{ type: 'Avatar', targetId: avatar, group: 'E2E Local Avatars' }]);
 });
 
+// Upstream resolved this by removing the private row with its Delete button.
+test('upstream #1609 a private world can be left out of a bulk world import', async ({ page }) => {
+	const hidden = id('wrld', 8);
+	const visible = id('wrld', 9);
+	const added = await localGroup(page, 'Selected Worlds');
+	await vrchatFavorites(page, 'world', []);
+	for (const [target, name, releaseStatus] of [[hidden, 'Hidden World', 'private'], [visible, 'Visible World', 'public']]) {
+		await page.route((url) => url.pathname === `${api}/worlds/${target}/live`, (route) => route.fulfill({ json: { id: target, name, releaseStatus } }));
+	}
+	await page.goto('/favorite-worlds');
+	await page.getByRole('main').getByRole('button', { name: 'More', exact: true }).click();
+	await page.getByRole('menuitem', { name: 'Import' }).click();
+	const dialog = page.getByRole('dialog', { name: 'World Favorites Import' });
+	await dialog.locator('textarea').fill([hidden, visible].join('\n'));
+	await dialog.getByRole('button', { name: 'Process List' }).click();
+	await expect(dialog.getByRole('cell', { name: 'Visible World' })).toBeVisible();
+	const row = dialog.getByRole('row').filter({ hasText: 'Hidden World' });
+	await expect(row.getByText('Private')).toBeVisible();
+	await row.getByRole('button', { name: 'Delete' }).click();
+	await dialog.getByRole('combobox').nth(1).click();
+	await page.getByRole('option', { name: /Selected Worlds/ }).click();
+	await dialog.getByRole('button', { name: 'Import Worlds' }).click();
+	await expect.poll(() => added).toEqual([{ type: 'World', targetId: visible, group: 'Selected Worlds' }]);
+});
+
 // Edit mode could only move favorites between VRChat's groups, not into a local one.
 test('upstream #1186 favorites chosen in edit mode are copied into a local group', async ({ page }) => {
 	const world = id('wrld', 2);
@@ -83,6 +108,25 @@ test('upstream #1186 favorites chosen in edit mode are copied into a local group
 	await dialog.getByRole('button', { name: 'Import Worlds' }).click();
 
 	await expect.poll(() => added).toEqual([{ type: 'World', targetId: world, group: 'E2E Local Worlds' }]);
+});
+
+test('upstream #1176 edit mode lets a local avatar be selected and cleared', async ({ page }) => {
+	await vrchatFavorites(page, 'avatar', []);
+	const group = 'Local Avatar Group';
+	await page.route((url) => url.pathname === `${api}/favorites/local/groups`, (route) => route.fulfill({ json: [{ name: group, count: 1 }] }));
+	await page.route((url) => url.pathname === `${api}/favorites/local`, (route) =>
+		route.fulfill({ json: [{ targetId: id('avtr', 7), targetName: 'Local Cat', groupName: group }] })
+	);
+	await page.goto('/favorite-avatars');
+	const main = page.getByRole('main');
+	await main.getByText(group, { exact: true }).first().click();
+	await expect(main.getByText('Local Cat')).toBeVisible();
+	await main.getByRole('switch', { name: 'Edit Mode' }).click();
+	const box = main.getByRole('checkbox');
+	await box.click();
+	await expect(box).toBeChecked();
+	await main.getByRole('button', { name: 'Clear', exact: true }).click();
+	await expect(box).not.toBeChecked();
 });
 
 // In edit mode Clear and Copy did nothing on avatars, and their sort could not be changed.

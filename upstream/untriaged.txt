@@ -161,7 +161,6 @@
 #390 issue [Feature Request] Increase Avatar Favoriting Capabilities
 #391 issue "Avatar Privated or Deleted"
 #392 issue Adding in Synced User Notes
-#394 issue Instance API region change for US West
 #398 issue World slot display bug
 #403 issue VRCX Discord Rich Presence stuck after closing game
 #405 issue New version scrubbed settings
@@ -228,9 +227,7 @@
 #773 issue [Feature Request] Add support to VRCX for group moderation
 #786 issue [Feature Request] Define custom perf ranks based on the server side provided avatar stats (and automations based on them (hide avatars))
 #792 issue [Feature Request] Met User Location Stat / Friended User Location Stat
-#796 issue [Bug] Favorite Friends are not grouped on startup if custom groups are selected
 #800 issue [Feature Request] Allow opening "Previous Instance Info" window directly from Game Log
-#802 issue [Bug] Filtering favorites in feed (sometimes) doesn't work with custom favorite groups
 #803 pr Add "Previous Instance Info" button to game log
 #822 issue [Feature Request] Add an option to disable the colourblind friendly status indicators.
 #824 issue [Feature Request] Put 2 different launch buttons instead of "Start as Desktop" checkbox
@@ -252,7 +249,6 @@
 #985 pr Implement automatic sticker saving
 #989 issue [Bug] Half the map changes are not logging. v2024.10.25
 #1004 issue [Feature Request] Discord Webhook Integration for Automatic Photo Backup / Prints & Stickers Saving
-#1006 issue [Bug] Custom Instance ID not working.
 #1014 issue [Feature Request] Extend Auto Status Change functionality
 #1015 issue [Feature Request] Add friend filter to Game Log
 #1019 pr Additional fav world avatar/world export data
@@ -268,12 +264,7 @@
 #1088 pr feat: groupLogsModerationTable data export (#1052)
 #1094 pr feat: groups sidebar collapsible
 #1141 pr feat: Instance Activity Chart
-#1144 pr improve: instance activity chart
-#1147 pr Merge multiple joining of the same player into a single series in the instance activity details chart
-#1150 pr improve: Instance Activity Chart
 #1174 issue [Feature Request] Add Webhook Notification for Friend Status Updates
-#1176 issue [Bug] Enabling edit mode doesn't show check boxes next to Local Favorites
-#1189 issue [Bug] Bars in Charts sometimes end far later than they should
 #1191 pr refactor: launch dialog and new instance dialog
 #1247 issue [Feature Request] Group management & instance sorting.
 #1278 issue [Bug] not tracking friends list
@@ -282,14 +273,11 @@
 #1479 pr Adding keyboard shortcut for direct access + Fixes for Linux clipboard reading
 #1496 issue [Feature Request] Show the whole ID for deleted/private favorites
 #1535 issue [Bug] crash on viewing profile
-#1609 issue [Bug] Can't process bulk world favorite register if world is private
 #1625 pr OpenAI api add Fetch Models
-#1626 issue [Bug] Only able to see friend list
 #1630 issue [Bug]
 #1639 issue [Feature Request] Add back # of mutual friends in Friend Network bubbles
 #1641 issue [Bug] Missing instance user counter in the user page
 #1666 issue [Feature Request] Collapsible side panel
-#1672 issue [Bug] Friends side panel cannot be extended back if the middle panel is extended too far
 #1726 pr fix: settings route now selects the settings cog instead of the feed in the nav
 #1736 pr Location Action Bar Overhaul
 #1762 pr fix dashboard game-log and friend-log

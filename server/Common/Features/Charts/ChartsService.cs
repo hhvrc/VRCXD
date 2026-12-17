@@ -69,10 +69,11 @@ public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory)
     public async Task<InstanceActivity> GetInstanceActivityAsync(string accountId, DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        // Like the original: completed stays that start or end inside the range.
+        // A stay can cover the entire selected day. Both charts use the same intersection
+        // with the requested interval, including when a log was imported after a long gap.
         var own = await db.InstanceVisits.AsNoTracking()
             .Where(v => v.UserId == accountId && v.Source == VisitSource.GameLog && v.LeftAt != null)
-            .Where(v => (v.JoinedAt >= from && v.JoinedAt <= to) || (v.LeftAt >= from && v.LeftAt <= to))
+            .Where(v => v.JoinedAt < to && v.LeftAt > from)
             .OrderBy(v => v.JoinedAt)
             .Select(v => new { v.Id, v.UserId, v.User.DisplayName, v.InstanceLocation, WorldName = v.Instance.World.Name, v.JoinedAt, LeftAt = v.LeftAt!.Value })
             .ToListAsync(ct);
@@ -83,7 +84,7 @@ public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory)
         var detail = locations.Count == 0 ? [] : await db.InstanceVisits.AsNoTracking()
             .Where(v => v.Source == VisitSource.GameLog && v.LeftAt != null && locations.Contains(v.InstanceLocation))
             .SeenBy(db.InstanceVisits, accountId)
-            .Where(v => (v.JoinedAt >= from && v.JoinedAt <= to) || (v.LeftAt >= from && v.LeftAt <= to))
+            .Where(v => v.JoinedAt < to && v.LeftAt > from)
             .OrderBy(v => v.JoinedAt)
             .Select(v => new { v.Id, v.UserId, v.User.DisplayName, v.InstanceLocation, WorldName = v.Instance.World.Name, v.JoinedAt, LeftAt = v.LeftAt!.Value })
             .ToListAsync(ct);
@@ -91,13 +92,18 @@ public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory)
         var friendIds = (await db.Friendships.AsNoTracking().Where(f => f.OwnerUserId == accountId).Select(f => f.FriendUserId).ToListAsync(ct)).ToHashSet();
         var favoriteIds = await FavoriteFriends.IdSetAsync(db, accountId, ct);
 
-        ActivityVisit Map(long id, string userId, string displayName, string location, string worldName, DateTimeOffset joined, DateTimeOffset left) => new()
+        ActivityVisit Map(long id, string userId, string displayName, string location, string worldName, DateTimeOffset joined, DateTimeOffset left)
         {
-            Id = id, UserId = userId, DisplayName = displayName, Location = location, WorldName = worldName,
-            JoinedAt = joined, LeftAt = left, Time = Math.Max(0, (long)(left - joined).TotalMilliseconds),
-            IsFriend = userId == accountId ? null : friendIds.Contains(userId) || favoriteIds.Contains(userId),
-            IsFavorite = userId == accountId ? null : favoriteIds.Contains(userId),
-        };
+            if (joined < from) joined = from;
+            if (left > to) left = to;
+            return new ActivityVisit
+            {
+                Id = id, UserId = userId, DisplayName = displayName, Location = location, WorldName = worldName,
+                JoinedAt = joined, LeftAt = left, Time = Math.Max(0, (long)(left - joined).TotalMilliseconds),
+                IsFriend = userId == accountId ? null : friendIds.Contains(userId) || favoriteIds.Contains(userId),
+                IsFavorite = userId == accountId ? null : favoriteIds.Contains(userId),
+            };
+        }
 
         return new InstanceActivity
         {

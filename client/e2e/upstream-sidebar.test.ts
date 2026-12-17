@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { control, expect, friends, test } from './fixtures';
+import { ACCOUNT_ID, control, expect, friends, test } from './fixtures';
 
 // The friends sidebar on the right: how it is closed, reopened and sized.
 test.beforeEach(async ({ page }) => {
@@ -22,6 +22,50 @@ async function dragShut(page: Page) {
 }
 
 const expandButton = (page: Page) => page.getByRole('button', { name: 'Expand Sidebar' });
+
+test('upstream #1672 a fully collapsed sidebar can be dragged open again', async ({ page }) => {
+	await page.goto('/feed');
+	await expect(online(page)).toBeVisible();
+	await dragShut(page);
+	const handle = await page.locator('[data-pane-resizer]').boundingBox();
+	const y = handle!.y + 120;
+	await page.mouse.move(handle!.x, y);
+	await page.mouse.down();
+	await page.mouse.move(handle!.x - 300, y, { steps: 20 });
+	await page.mouse.up();
+	await expect.poll(() => asideWidth(page)).toBeGreaterThan(200);
+	await expect(online(page)).toBeVisible();
+});
+
+test('upstream #1626 a wide saved friends sidebar leaves the main page usable on a narrower screen', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('VRCX_rightSidebarWidth', '700'));
+	await page.setViewportSize({ width: 820, height: 700 });
+	await page.goto('/feed');
+	await expect(online(page)).toBeVisible();
+	const main = page.locator('[data-pane]').first();
+	await expect.poll(async () => (await main.boundingBox())!.width).toBeGreaterThan(100);
+	await page.locator('a[href="/friends-locations"]').first().click();
+	await expect(page).toHaveURL(/friends-locations$/);
+	await expect.poll(async () => (await main.boundingBox())!.width).toBeGreaterThan(100);
+});
+
+test('upstream #796 the selected favorite group is populated on startup and reload', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('VRCX_sidebarFavoriteGroups', JSON.stringify(['friend:group_1'])));
+	await page.route((url) => url.pathname === `/1/accounts/${ACCOUNT_ID}/favorites` && url.searchParams.get('type') === 'friend', (route) =>
+		route.fulfill({ json: {
+			groups: [{ name: 'group_1', displayName: 'Selected' }, { name: 'group_2', displayName: 'Excluded' }],
+			favorites: ['group_1', 'group_2'].map((groupName) => ({ groupName, targetId: friends.alice.id }))
+		} })
+	);
+	const sidebar = page.locator('[data-pane]').nth(1);
+	await page.goto('/feed');
+	for (const reload of [false, true]) {
+		if (reload) await page.reload();
+		await expect(sidebar.getByRole('button', { name: /^Selected/i })).toBeVisible();
+		await expect(sidebar.getByRole('button', { name: /^Excluded/i })).toHaveCount(0);
+		await expect(sidebar.getByText(friends.alice.name)).toBeVisible();
+	}
+});
 
 // Users saw the sidebar gone with only a drag grip left, and dragging it did not bring it back.
 test('upstream #1923 a friends sidebar dragged shut has a button that opens it again, also after a reload', async ({ page }) => {
