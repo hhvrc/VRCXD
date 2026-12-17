@@ -238,7 +238,6 @@ const stillSwallowed: Record<string, number> = {
 	// Reads that fill in part of a view (a count, a thumbnail, a name, a row of the feed) and
 	// writes that follow from looking (marking seen). The view shows without them. These are the
 	// ones to look at next: some hide a failure the user would want to know about.
-	'lib/components/activity/game-log-sessions.svelte': 1,
 	'lib/components/common/user-context-menu.svelte': 1,
 	'lib/components/dialogs/store-check-dialogs.svelte': 1,
 	'lib/components/favorites/favorite-button.svelte': 1,
@@ -251,7 +250,6 @@ const stillSwallowed: Record<string, number> = {
 	'lib/instances/instance-launch.svelte.ts': 1,
 	'lib/nav/direct-access.svelte.ts': 2,
 	'lib/nav/quick-search.svelte.ts': 1,
-	'lib/notifications/notification-center.svelte.ts': 1,
 	'lib/people/friend-groups.ts': 1,
 	'lib/people/names.svelte.ts': 1,
 	'lib/people/sidebar-data.svelte.ts': 3,
@@ -433,7 +431,6 @@ function ratchetFailures(now: Record<string, number>, listed: Record<string, num
 
 /** REST calls per component and page as they were when the rule came. Lower a count when you move calls into a module; never raise one or add a file. */
 const stillRequesting: Record<string, number> = {
-	'lib/components/activity/game-log-sessions.svelte': 1,
 	'lib/components/common/emoji.svelte': 1,
 	'lib/components/common/user-context-menu.svelte': 1,
 	'lib/components/details/avatar-gallery.svelte': 3,
@@ -473,7 +470,6 @@ const stillRequesting: Record<string, number> = {
 	'lib/components/invite/invite-dialog.svelte': 4,
 	'lib/components/invite/invite-group-dialog.svelte': 1,
 	'lib/components/invite/invite-message-dialog.svelte': 2,
-	'lib/components/invite/invite-response-dialog.svelte': 1,
 	'lib/components/layout/app-sidebar.svelte': 1,
 	'lib/components/layout/server-token-gate.svelte': 1,
 	'lib/components/layout/vrchat-login-gate.svelte': 11,

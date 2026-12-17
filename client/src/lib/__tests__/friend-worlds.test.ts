@@ -8,7 +8,7 @@ const shape = (friends: Friend[], locationOf = located) =>
 	worldGroups(friends, locationOf).map((world) => [world.worldId, world.count, world.instances.map((instance) => [instance.instanceId, instance.members.map((f) => f.userId)])]);
 
 describe('Friends Locations worlds view', () => {
-	test('friends are grouped by world, then by instance, the fullest first', () => {
+	test('upstream #579 friends are grouped by world, then by instance, the fullest first', () => {
 		const friends = [
 			friend('a', 'wrld_small:1'),
 			friend('b', 'wrld_big:7~friends(usr_x)'),
@@ -27,6 +27,13 @@ describe('Friends Locations worlds view', () => {
 				]
 			],
 			['wrld_small', 1, [['wrld_small:1', ['a']]]]
+		]);
+	});
+
+	test('upstream #609 friends in an accessible group instance are listed together', () => {
+		const location = 'wrld_club:1~group(grp_club)~groupAccessType(plus)~region(eu)';
+		expect(shape([friend('a', location), friend('b', location), friend('c', 'private')])).toEqual([
+			['wrld_club', 2, [[location, ['a', 'b']]]]
 		]);
 	});
 

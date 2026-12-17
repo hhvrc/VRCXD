@@ -39,10 +39,10 @@
 <div class="flex min-h-0 flex-1 flex-col gap-3">
 	<div class="flex items-center justify-between">
 		<span class="text-sm font-semibold">
-			{m.dialog_invite_to_group_selected_users()}
+			{m.dialog_group_member_moderation_selected_users()}
 			<span class="ml-1 font-normal text-muted-foreground">{users.length}</span>
 		</span>
-		<Button class="rounded-full" size="icon-sm" variant="ghost" disabled={!users.length} aria-label={m.dialog_world_actions_delete()} onclick={() => M.clearSelection()}>
+		<Button class="rounded-full" size="icon-sm" variant="ghost" disabled={!users.length} aria-label={m.dialog_group_member_moderation_clear_selection()} onclick={() => M.clearSelection()}>
 			<Trash2 />
 		</Button>
 	</div>
@@ -75,7 +75,7 @@
 							</Tooltip.Root>
 						{/if}
 						<span class="flex-1 truncate font-medium">{user.user?.displayName || user.userId}</span>
-						<button type="button" class="inline-flex shrink-0 cursor-pointer items-center text-muted-foreground hover:text-foreground" aria-label={m.dialog_world_actions_delete()} onclick={() => M.toggle(user, false)}>
+						<button type="button" class="inline-flex shrink-0 cursor-pointer items-center text-muted-foreground hover:text-foreground" aria-label={m.dialog_group_member_moderation_remove_user({ name: user.user?.displayName || user.userId })} onclick={() => M.toggle(user, false)}>
 							<X class="size-3.5" />
 						</button>
 					</div>
@@ -89,8 +89,8 @@
 	<Separator />
 
 	<div class="flex flex-col gap-2">
-		<span class="text-sm font-semibold">{m.dialog_group_info_roles()}</span>
-		<MultiSelect values={selectedRoles} options={roleOptions} placeholder={m.dialog_new_instance_role_placeholder()} class="w-full" onchange={(values) => (selectedRoles = values)} />
+		<span class="text-sm font-semibold">{m.dialog_group_member_moderation_roles()}</span>
+		<MultiSelect values={selectedRoles} options={roleOptions} placeholder={m.dialog_group_member_moderation_choose_roles_placeholder()} class="w-full" onchange={(values) => (selectedRoles = values)} />
 		<div class="grid grid-cols-2 gap-2">
 			<Button size="sm" variant="outline" disabled={rolesDisabled} onclick={() => M.addRoles(selectedRoles)}>{m.dialog_group_member_moderation_add_roles()}</Button>
 			<Button size="sm" variant="secondary" disabled={rolesDisabled} onclick={() => M.removeRoles(selectedRoles)}>{m.dialog_group_member_moderation_remove_roles()}</Button>
@@ -101,7 +101,7 @@
 
 	<div class="flex flex-col gap-2">
 		<span class="text-sm font-semibold">{m.dialog_group_member_moderation_notes()}</span>
-		<Textarea bind:value={note} rows={2} class="min-h-0 resize-none text-xs" placeholder={m.dialog_user_info_note_placeholder()} />
+		<Textarea bind:value={note} rows={2} class="min-h-0 resize-none text-xs" placeholder={m.dialog_group_member_moderation_note_placeholder()} />
 		<Button size="sm" variant="outline" disabled={isActionDisabled('group-members-manage')} onclick={() => M.saveNote(note)}>{m.dialog_group_member_moderation_save_note()}</Button>
 	</div>
 
@@ -120,8 +120,8 @@
 		<div class="flex flex-col gap-2 rounded-md border p-2">
 			<div class="flex items-center gap-2 text-sm">
 				<Spinner class="size-4" />
-				<span class="flex-1">Progress: {M.progressCurrent}/{M.progressTotal}</span>
-				<Button size="sm" variant="secondary" onclick={() => M.cancelProgress()}>{m.common_actions_cancel()}</Button>
+				<span class="flex-1">{m.dialog_group_member_moderation_progress()} {M.progressCurrent}/{M.progressTotal}</span>
+				<Button size="sm" variant="secondary" disabled={M.cancelled} onclick={() => M.cancelProgress()}>{m.dialog_group_member_moderation_cancel()}</Button>
 			</div>
 			<Progress value={progressPercent} />
 		</div>

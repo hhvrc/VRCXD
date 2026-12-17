@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Problems;
 using VRCX.Common.Errors;
@@ -9,13 +10,15 @@ using VRCX.Vrchat;
 
 namespace VRCX.Common.Features.Notifications;
 
+public sealed record InviteReply(bool Hidden);
+
 /// <summary>
 /// What the Notifications page does to a notification, done on VRChat with the account's own
 /// session and then recorded here. Nothing removes a row: declining marks it hidden, and deleting
 /// from the log only takes it off the page. A method returns null when it worked, else the problem
 /// to answer with.
 /// </summary>
-public sealed class NotificationActions(VrcxContext db, AccountSessionRunner runner, VrchatStore store, NotificationRefresh refresh, NotificationWriter writer, TimeProvider time)
+public sealed class NotificationActions(VrcxContext db, AccountSessionRunner runner, VrchatStore store, NotificationRefresh refresh, NotificationWriter writer, TimeProvider time, ILogger<NotificationActions> logger)
 {
     /// <summary>
     /// Fetches every notification and ignored friend request from VRChat again. A refresh asked for
@@ -148,26 +151,35 @@ public sealed class NotificationActions(VrcxContext db, AccountSessionRunner run
             }
         }, ct);
 
-    /// <summary>Answers an invite or invite request with a saved message, then hides it.</summary>
-    public Task<VrcxProblem?> SendInviteResponseAsync(string accountId, string notificationId, int responseSlot, CancellationToken ct) =>
-        runner.RunAsync(accountId, async client =>
+    /// <summary>
+    /// As in the original's SendInviteResponseConfirmDialog, a sent response stays sent even
+    /// when hiding the invite fails. The caller can retry the hide alone.
+    /// </summary>
+    public async Task<Result<InviteReply>> SendInviteResponseAsync(string accountId, string notificationId, int responseSlot, Stream? image, CancellationToken ct)
+    {
+        var problem = await runner.RunAsync(accountId, client => image is null
+            ? client.SendInviteResponseAsync(notificationId, responseSlot, ct)
+            : client.SendPhotoAsync($"invite/{Uri.EscapeDataString(notificationId)}/response/photo", new Dictionary<string, object> { ["responseSlot"] = responseSlot, ["rsvp"] = true }, image, ct), ct);
+        if (problem is not null) return problem;
+
+        try
         {
-            await client.SendInviteResponseAsync(notificationId, responseSlot, ct);
-            await client.HideNotificationAsync(notificationId, ct);
+            var hide = await runner.RunAsync(accountId, client => client.HideNotificationAsync(notificationId, ct), ct);
+            if (hide is not null) return new InviteReply(false);
             await store.MarkNotificationAsync(db, accountId, notificationId, seen: null, hidden: true, ct);
             await db.SaveChangesAsync(ct);
-        }, ct);
+            return new InviteReply(true);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not hide an invite after sending its reply");
+            return new InviteReply(false);
+        }
+    }
 
     /// <summary>Takes a notification off the page. The row stays in the database.</summary>
     public async Task<VrcxProblem?> RemoveFromLogAsync(string accountId, string notificationId, CancellationToken ct) =>
         await writer.RemoveFromLogAsync(db, accountId, notificationId, ct) ? null : AccountError.NotificationNotFound;
-
-    /// <summary>A notification was answered on VRChat by something other than this class: the row is hidden here.</summary>
-    public async Task MarkHiddenAsync(string accountId, string notificationId, CancellationToken ct)
-    {
-        await store.MarkNotificationAsync(db, accountId, notificationId, seen: null, hidden: true, ct);
-        await db.SaveChangesAsync(ct);
-    }
 
     /// <summary>
     /// Boops a user. As the original's SendBoopDialog: booping back hides the boops this user sent

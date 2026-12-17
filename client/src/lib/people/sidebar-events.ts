@@ -54,7 +54,14 @@ export function planSidebarEvent(event: ServerEvent, ctx: SidebarContext): Sideb
  */
 export function gameLogEventMatters(event: ServerEvent, owner: string | undefined): boolean {
 	const e = event.event;
-	if (e.case === 'visit') return e.value.source === 'game_log';
+	if (e.case === 'visit') return e.value.source === 'game_log' && (!e.value.accountId || e.value.accountId === owner);
 	if (e.case === 'gameLog') return !!owner && e.value.accountId === owner;
 	return false;
+}
+
+// Name and trust history can belong to former friends too.
+export function friendLogEventMatters(event: ServerEvent, owner: string): boolean {
+	const e = event.event;
+	if (e.case === 'friendship') return e.value.ownerUserId === owner;
+	return e.case === 'user' && e.value.changed.some((field) => field === 'display_name' || field === 'trust');
 }

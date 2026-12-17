@@ -53,6 +53,22 @@ test('upstream #1740 pictures dropped onto the gallery are uploaded, to the tab 
 	await expect(page.getByRole('dialog', { name: 'Upload Sticker' }).locator('img[src^="blob:"]')).toBeVisible();
 });
 
+test('upstream #80 Export Friends List quotes names and keeps one CSV row per friend', async ({ page }) => {
+	await page.route(/\/tools\/friends$/, (route) => route.fulfill({ json: [
+		{ userId: friends.alice.id, displayName: 'A, B', memo: 'line one\nline two' },
+		{ userId: friends.bob.id, displayName: friends.bob.name, memo: null }
+	] }));
+	await page.goto('/tools');
+	await waitForSidebar(page);
+	await page.getByRole('button', { name: /Export Friends List/ }).click();
+	const dialog = page.getByRole('dialog', { name: 'Export Friends List' });
+	await expect(dialog.locator('textarea:visible')).toHaveValue([
+		'UserID,DisplayName,Memo',
+		`${friends.alice.id},"A, B",line one line two`,
+		`${friends.bob.id},${friends.bob.name},`
+	].join('\n'));
+});
+
 // Export Own Avatars gave the header line and nothing under it.
 test('upstream #205 #1800 #1817 Export Own Avatars lists the avatars the account uploaded', async ({ page }) => {
 	await page.goto('/tools');

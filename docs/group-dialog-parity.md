@@ -5,6 +5,12 @@ start in `client/src/lib/`. Upstream paths start in `legacy/src/`, with Vue
 files and composables under `components/dialogs/GroupDialog/`. The cases
 below are proposed tests. This review did not exercise a live account.
 
+## Implementation update
+
+The current instance roster, partial moderation results and localized
+controls below are now implemented. The membership and role safeguards
+remain unchanged.
+
 ## 1. Use the game's friend list in the current group instance
 
 Upstream `stores/instance.js:916–975` uses the game log's friend list when

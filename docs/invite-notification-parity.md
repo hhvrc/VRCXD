@@ -5,6 +5,11 @@ checked-in VRCX client. It covers user actions and list filters. Delivery to
 toasts, overlays and webhooks is outside this review. The cases below are
 proposed tests. No live VRChat requests were made.
 
+## Implementation update
+
+Sections 1 through 3 are implemented. The broader page search and the
+shared upstream behavior in section 4 remain unchanged.
+
 ## 1. Separate a sent reply from a failed hide
 
 VRCX reports a successful reply as soon as the send succeeds. It starts hiding

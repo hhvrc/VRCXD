@@ -45,17 +45,74 @@ export class LogTable<Row extends { type: string }> {
 		storeSetting(this.#filtersKey, value);
 	};
 
+	#account?: string;
+	#session = 0;
+	#request = 0;
+	#hiding = 0;
+	#dirty = false;
+	#hideError = '';
+
+	reset() {
+		this.#session++;
+		this.#request++;
+		this.#account = undefined;
+		this.#hiding = 0;
+		this.#dirty = false;
+		this.#hideError = '';
+		this.rows = [];
+		this.confirming = undefined;
+		this.error = '';
+		this.loading = false;
+	}
+
+	// A read begun before the DELETE commits can still contain the hidden row.
+	// Replay one interrupted read when the last hide finishes.
+	async hide(matches: (row: Row) => boolean, remove: () => Promise<unknown>) {
+		const session = this.#session;
+		const account = this.#account;
+		if (!account || account !== vrchatAuth.ownerUserId) return;
+		this.#request++;
+		this.#dirty ||= this.loading;
+		this.loading = false;
+		this.rows = this.rows.filter((row) => !matches(row));
+		this.confirming = undefined;
+		this.#hiding++;
+		try {
+			await remove();
+		} catch (err) {
+			if (session !== this.#session) return;
+			this.#hideError = ApiError.from(err).message;
+			this.#dirty = true;
+		} finally {
+			if (session === this.#session && --this.#hiding === 0 && this.#dirty) await this.load();
+		}
+	}
+
 	load = async () => {
 		const account = vrchatAuth.ownerUserId;
+		if (account !== this.#account) {
+			this.reset();
+			this.#account = account;
+		}
 		if (!account) return;
+		if (this.#hiding) {
+			this.#dirty = true;
+			return;
+		}
+		this.#dirty = false;
+		const request = ++this.#request;
+		const current = () => request === this.#request && account === vrchatAuth.ownerUserId;
 		this.loading = true;
 		try {
-			this.rows = await api.get<Row[]>(accountPath(account, this.#path));
-			this.error = '';
+			const rows = await api.get<Row[]>(accountPath(account, this.#path));
+			if (!current()) return;
+			this.rows = rows;
+			this.error = this.#hideError;
+			this.#hideError = '';
 		} catch (err) {
-			this.error = ApiError.from(err).message;
+			if (current()) this.error = ApiError.from(err).message;
 		} finally {
-			this.loading = false;
+			if (current()) this.loading = false;
 		}
 	};
 }

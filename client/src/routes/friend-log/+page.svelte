@@ -11,7 +11,7 @@
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { ApiError } from '#lib/api/client.js';
+	import { friendLogEventMatters } from '#lib/people/sidebar-events.js';
 	import { FRIEND_LOG_PATH, hideFriendLogEntry } from '#lib/people/friends-api.js';
 	import { userHref } from '#lib/api/links.js';
 	import type { FriendLogEntry } from '#lib/api/types.js';
@@ -37,21 +37,19 @@
 		(row, term) => !(tableSettings.hideUnfriends && row.type === 'Unfriend') && (!term || row.displayName.toLowerCase().includes(term))
 	);
 
-	async function remove(row: FriendLogEntry) {
-		table.rows = table.rows.filter((r) => r.key !== row.key);
-		table.confirming = undefined;
-		try {
-			await hideFriendLogEntry(row.key);
-		} catch (err) {
-			table.error = ApiError.from(err).message;
-			table.load();
-		}
+	function remove(row: FriendLogEntry) {
+		return table.hide((item) => item.key === row.key, () => hideFriendLogEntry(row.key));
 	}
 
 	$effect(() => {
-		if (!vrchatAuth.ownerUserId) return;
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
 		untrack(table.load);
-		return watchLive(['friendship', 'user'], table.load, 750);
+		const stop = watchLive((event) => friendLogEventMatters(event, account), table.load, 750);
+		return () => {
+			stop();
+			table.reset();
+		};
 	});
 
 	const columns: Column<FriendLogEntry>[] = [

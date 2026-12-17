@@ -28,7 +28,7 @@ describe('buildFriendGroups', () => {
 });
 
 describe('Friends Locations', () => {
-	test('instance blocks need two friends in one real instance, biggest first', () => {
+	test('upstream #163 instance blocks need two friends in one real instance, biggest first', () => {
 		const online = [
 			friend('a', { location: 'wrld_1:1' }),
 			friend('b', { location: 'wrld_1:1' }),

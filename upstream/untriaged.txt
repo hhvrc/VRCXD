@@ -5,7 +5,6 @@
 #10 issue [Feature request] Automatically refresh moderation logs every few seconds or minutes
 #13 issue [Feature request] Show rank changes in friend log
 #14 issue [Feature request] Desktop notifications
-#15 issue [Feature Request] Current avatar author
 #26 issue [Feature request] Notify if a friend is about to join the instance you're currently in
 #35 issue [Feature Request] Show yourself in worlds
 #40 issue [Suggestion] Remember login details
@@ -17,7 +16,6 @@
 #57 issue [feature request] copy image
 #68 issue Failure to load JSON notifcations
 #79 issue [Feature Request] Get avatar info by clicking on item in Feed
-#80 issue [Feature Request] Export Friend List
 #84 pr Remove current user from shared feed
 #88 issue [Feature Request] Desktop Notification
 #94 issue current world no longer shown for logged in user
@@ -25,7 +23,6 @@
 #104 pr notification timeout setting
 #108 pr Notification position
 #109 issue "Show Avatar Author" User Context Menu is Misnamed
-#115 pr VRCPlus icons
 #117 issue [Feature request] Relog after disconnect
 #119 issue [Feature Request]
 #123 issue [Request] Allow us to disable the Icon instead of Avatar Thumbnail
@@ -42,14 +39,10 @@
 #150 issue Block: log and options
 #153 issue Friends list doesn't update sometimes
 #162 issue Rnadom freezing/hanging of the application
-#163 issue [Feature Request] Sort by Location
 #164 issue Friend No. is no longer accurate
 #170 issue Friends constantly switching between online / offline, spams feed
-#173 issue Avatar Image Upload Not Working
 #176 issue [Feature Request] Possible to add VRC+ management menu?
 #178 pr update api stance image
-#187 issue Refresh option is missing in avatars menu
-#193 issue synchronisation bug in VRCX
 #194 pr fix date grabbing
 #196 issue [Feature Request] Calculate instance player list
 #198 issue [Feature Request] Moderated Notifacation filter
@@ -64,7 +57,6 @@
 #226 pr feat: Add primary password #219
 #227 pr Add primary password
 #228 issue [Feature Request] Auto-accept friend requests
-#229 issue [feature request] add regions defaults
 #230 issue [feature request] Change VIP/Fav behavior and other ideas
 #231 issue [Bug] undefined date with empty user in Friend Log
 #233 issue friends going orange no longer displays instance > private
@@ -77,14 +69,10 @@
 #248 issue Ignored Friend Requests feature integration
 #252 issue [Feature Request] Quick Social Status
 #255 issue Feature request: Alert (desktop notification or taskbar flash?) when certain friends log into vrc
-#261 issue In the new update, the function of adding an avatar by id has disappeared
-#267 issue Attack of the Robots
 #268 issue [Feature Request] Have an option to accept join request and invites
-#272 issue Import/Export world favorite lists
 #277 issue IP roaming breaks autologin
 #282 issue [Bug Report] Clearing the search results does not clear previous pages
 #292 issue [Feature Request] Use short link for instance join links
-#296 issue VRCX freezing again while in vr
 #297 issue [Feature request] Add platform indicator in Player List (PC/VR/Q)
 #300 issue Two notifications when a person leaves the instance
 #306 issue Pop-ups lose focus when releasing mouse outside pop-up
@@ -92,11 +80,8 @@
 #317 issue photon id parsing is still broken for me without VRCX companion
 #319 issue [Feature request] Finer control for desktop notifcations
 #332 issue World Location
-#333 issue VRC+ Avatar Feed Bug?
 #338 issue [Feature Request] Capture Udon Exceptions
 #348 issue Previous Instances menu gets you stuck
-#350 issue [Feedback] Possibility of an recent avatars worn list? (Avatar history?)
-#352 issue Problems with avatar not showing in vrchat list after adding as favorite
 #360 issue [Feature Request] Hide specific users on feeds
 #362 issue Player count in instance isnt shown correctly.
 #368 issue No longer getting notifications for Avatar changes ingame same world?
@@ -105,12 +90,9 @@
 #373 issue Add tooltip to "Online For" in User Dialog to display exact online timestamp
 #380 issue self-invite is not working
 #383 issue New Instance-Invite-Invite myself, not workin'
-#385 issue Unable to view avatars of VRC+ members
 #387 pr Replace Osu! emojis with Twemoji
 #389 issue Self inviting no longer fuctional
 #390 issue [Feature Request] Increase Avatar Favoriting Capabilities
-#391 issue "Avatar Privated or Deleted"
-#392 issue Adding in Synced User Notes
 #398 issue World slot display bug
 #403 issue VRCX Discord Rich Presence stuck after closing game
 #407 issue In the Friends List tab, the unfriend button is off screen
@@ -131,16 +113,12 @@
 #479 issue [Feature Request] Workaround VRChat's character mangling
 #480 issue [Feature Request] A seperate toggle for displaying desktop/VR mode on the Discord Presence
 #507 issue [Feature request] Add player info when use camera
-#518 issue [Feature Request] Add Recently used display names to a friend
 #520 issue Cant Change Image
-#555 issue [Feature Request] Batch Operation for Favorites
 #557 issue [Feature Request] LogWatcher.cs: "[Behaviour] OnDisconnected:" and "Restart VRChat on Timeout"
 #565 issue [Feature Request] Ability to see all photos that contain a specific player
 #571 issue [Feature Request] Blacklist certain lobbies
-#579 issue [Feature Request] Friend Locations
 #600 issue [Feature Request] Would like to be able to log merge events
 #602 issue [Bug] Avatar Image
-#609 issue [Feature Request] See friends location in group instance
 #627 pr feat: Add searching & fullscreen mode to screenshot viewer
 #637 issue [Feature Request] Opt-Out of world/avatar tracking
 #640 issue [Feature Request] auto-invite
@@ -149,7 +127,6 @@
 #655 issue [Bug] 401 Unauthorized "Invalid Username/Email or Password" (Even though the credentials are correct)
 #661 issue [Feature Request] Group Member Join/Leave Notification
 #677 pr Update UI to match VRChats Cache Expiry range
-#681 issue [Bug] not changing avatar when cloning or trying to change from avatar list
 #708 issue [Feature Request] It is recommended to add specific friend following function
 #719 issue [Feature Request] Add notification when app is trying to re-log in
 #724 issue Login not possible with too many accounts saved
@@ -175,7 +152,6 @@
 #885 issue [Feature Request] Group Management Logging Information
 #888 pr Enable compression for http requests
 #908 pr Use Avatar thumbnail for previous Avatar in feed.
-#913 pr rework sort, clean up old sort settings, and refactor badly named friend groups
 #923 issue can no longer login
 #925 pr Stickers and Focus view for world
 #934 issue [Feature Request] Allow the "Auto Status Change" feature to be used in the opposite way (Company/Alone), or to customize what it does.
@@ -188,7 +164,6 @@
 #1004 issue [Feature Request] Discord Webhook Integration for Automatic Photo Backup / Prints & Stickers Saving
 #1014 issue [Feature Request] Extend Auto Status Change functionality
 #1015 issue [Feature Request] Add friend filter to Game Log
-#1019 pr Additional fav world avatar/world export data
 #1023 pr feat: add vip friend filter for gamelog page (#1015)
 #1030 issue [Feature Request] Separate functionality by individual VRChat favorites groups instead of just VRCX favorites
 #1036 issue [Feature Request] Different save location for prints and stickeres

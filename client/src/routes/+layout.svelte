@@ -54,7 +54,12 @@
 
 	// Whether the game can be reached is shown across the app, so it stays current for the whole session.
 	$effect(() => {
-		if (!vrchatAuth.ownerUserId || !getServerToken()) return;
+		if (!vrchatAuth.ownerUserId) {
+			// Release the previous account even when nobody signs in next.
+			untrack(() => notificationCenter.start());
+			return;
+		}
+		if (!getServerToken()) return;
 		const disconnect = connectLive();
 		// Before the notifications: they and the wrist overlay tell friends and favorites by this list.
 		untrack(startSidebarLive);

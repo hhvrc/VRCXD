@@ -131,13 +131,13 @@ async function opened(d = details()) {
 }
 
 describe('loading', () => {
-	test('shows the user with every part loaded', async () => {
+	test('upstream #518 shows the user with previous names and every part loaded', async () => {
 		const loaded = vi.fn();
 		const d = details(loaded);
 		await d.load('usr_x');
 
 		expect(d.user?.displayName).toBe('Xena');
-		expect(d.history?.displayNames).toHaveLength(1);
+		expect(d.history?.displayNames).toEqual([{ previousDisplayName: 'Old', changedAt: 'c' }]);
 		expect(d.friend?.friendNumber).toBe(7);
 		expect(d.friendNumbers.get('usr_x')).toBe(7);
 		expect(d.moderations.map((item) => item.type)).toEqual(['mute']);
@@ -357,7 +357,7 @@ describe('commands', () => {
 		expect(d.localAvatar).toBe(0);
 	});
 
-	test('saving the note and memo PUTs what changed and keeps the saved note through the bio symbols', async () => {
+	test('upstream #392 saving the note and memo PUTs what changed and keeps the saved note through the bio symbols', async () => {
 		const d = await opened();
 		d.editNoteAndMemo();
 		expect([d.draftNote, d.draftMemo, d.editingMemo]).toEqual(['a note', 'a memo', true]);

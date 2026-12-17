@@ -56,13 +56,24 @@
 
 	let tab = $state<Category>('friend');
 	let confirming = $state<Confirming | undefined>();
-	let inviteTarget = $state<string | undefined>();
-	let requestTarget = $state<string | undefined>();
+	let inviteTarget = $state<Notification | undefined>();
+	let requestTarget = $state<Notification | undefined>();
 	let boopFor = $state<Notification | undefined>();
 	let boopOpen = $state(false);
 	let error = $state('');
 
 	const account = $derived(vrchatAuth.ownerUserId);
+	$effect(() => {
+		if (!account) return;
+		return () => {
+			confirming = undefined;
+			inviteTarget = undefined;
+			requestTarget = undefined;
+			boopFor = undefined;
+			boopOpen = false;
+			error = '';
+		};
+	});
 	const center = notificationCenter;
 	const location = $derived(sidebarData.currentLocation);
 	const canSendInvite = $derived(!!location && desktop.gameRunning && canInvite(location, account, location));
@@ -80,8 +91,13 @@
 			// The rows are the topic's and already current; read outside the effect, so a notification
 			// arriving while the sheet is open does not switch the tab.
 			tab = untrack(() => (center.unseenIn('friend').length ? 'friend' : center.unseenIn('group').length ? 'group' : center.unseenIn('other').length ? 'other' : 'friend'));
-		} else if (!open && wasOpen) center.flushSeen();
+		} else if (!open && wasOpen) untrack(() => center.flushSeen());
 		wasOpen = open;
+		if (open) {
+			center.now = Date.now();
+			const clock = setInterval(() => (center.now = Date.now()), 1000);
+			return () => clearInterval(clock);
+		}
 	});
 	$effect(() => {
 		if (center.open) center.shown(lists[tab].unseen);
@@ -217,10 +233,10 @@
 						<div class="flex items-center gap-1">
 							{#if !expired}
 								{#if n.type === 'friendRequest'}{@render action(m.view_notification_actions_accept(), () => accept(n), Check)}{/if}
-								{#if n.type === 'invite'}{@render action(m.view_notification_actions_decline_with_message(), () => (inviteTarget = n.id), MessageCircle)}{/if}
+								{#if n.type === 'invite'}{@render action(m.view_notification_actions_decline_with_message(), () => (inviteTarget = n), MessageCircle)}{/if}
 								{#if n.type === 'requestInvite'}
 									{#if canSendInvite}{@render action(m.view_notification_actions_invite(), () => sendInvite(n), Check)}{/if}
-									{@render action(m.view_notification_actions_decline_with_message(), () => (requestTarget = n.id), MessageCircle)}
+									{@render action(m.view_notification_actions_decline_with_message(), () => (requestTarget = n), MessageCircle)}
 								{/if}
 								{#each n.responses ?? [] as response (`${response.text}:${response.type}`)}
 									{@render action(response.text, () => respond(n, response), responseIcon(n, response))}
@@ -266,7 +282,7 @@
 			<div class="flex items-center pr-6"><Sheet.Title>{m.side_panel_notification_center_title()}</Sheet.Title></div>
 		</Sheet.Header>
 		<Tooltip.Provider>
-			<Tabs.Root bind:value={() => tab, (v) => (tab = v as Category)} class="flex min-h-0 flex-1 flex-col">
+			<Tabs.Root bind:value={() => tab, (v) => { if (v !== tab) void center.flushSeen(); tab = v as Category; }} class="flex min-h-0 flex-1 flex-col">
 				<Tabs.List class="mt-2 mr-4 ml-2 grid w-auto grid-cols-3">
 					{#each [['friend', m.side_panel_notification_center_tab_friend()], ['group', m.side_panel_notification_center_tab_group()], ['other', m.side_panel_notification_center_tab_other()]] as [value, label] (value)}
 						<Tabs.Trigger {value}>

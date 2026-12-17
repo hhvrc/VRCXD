@@ -104,15 +104,18 @@ public sealed class NotificationsController(NotificationQueries queries, Notific
         Done(await actions.RespondAsync(accountId, notificationId, body.ResponseType, body.ResponseData, cancellationToken));
 
     /// <summary>Answer an invite or invite request with a saved message, then hide it.</summary>
-    /// <response code="204">Sent</response>
+    /// <response code="200">Sent but hiding failed</response>
+    /// <response code="204">Sent and hidden</response>
     /// <response code="409">No live session</response>
     /// <response code="502">VRChat refused</response>
     [HttpPost("{accountId}/notifications/{notificationId}/invite-response")]
+    [ProducesResponseType<InviteReply>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public async Task<IActionResult> SendInviteResponse([FromRoute] string accountId, [FromRoute] string notificationId, [FromBody] InviteResponseBody body, CancellationToken cancellationToken) =>
-        Done(await actions.SendInviteResponseAsync(accountId, notificationId, body.ResponseSlot, cancellationToken));
+        Answer(await actions.SendInviteResponseAsync(accountId, notificationId, body.ResponseSlot, null, cancellationToken),
+            reply => reply.Hidden ? NoContent() : Ok(reply));
 
     /// <summary>Take a notification off the page. The row stays in the database.</summary>
     /// <response code="204">Removed</response>

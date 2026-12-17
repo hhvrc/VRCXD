@@ -22,7 +22,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { Friend } from '#lib/api/types.js';
 	import { sortInstanceUsers } from '#lib/settings/appearance.svelte.js';
-	import { groupRoomsFor } from '#lib/groups/group-rooms.js';
+	import { groupRoomRosters } from '#lib/groups/group-rooms.js';
 	import { groupEventEdit, splitCalendar, type Group, type GroupEvent, type GroupPost } from '#lib/groups/group-dialog.svelte.js';
 
 	// The original's GroupDialogInfoTab: the group's instances, description, announcement, events and rules.
@@ -57,12 +57,10 @@
 	const announcement = $derived(posts?.[0]);
 	const events = $derived(splitCalendar(calendar));
 
-	const friendsIn = (location: string) => sortInstanceUsers(friends.filter((f) => f.location === location));
-
 	// The original's applyGroupDialogInstances: besides the rooms VRChat lists, any of this group's
 	// instances a friend is in, and the account's own, which lists the account too.
 	const ownLocation = $derived(sidebarData.me?.location ?? '');
-	const shownRooms = $derived(groupRoomsFor(groupId, rooms, friends.map((f) => f.location), ownLocation));
+	const shownRooms = $derived(groupRoomRosters(groupId, rooms, friends, ownLocation, sidebarData.gameInstance));
 </script>
 
 {#snippet eventCards(list: GroupEvent[], height: string)}
@@ -75,23 +73,23 @@
 
 {#if shownRooms.length}
 	<SectionCard title={m.dialog_group_info_instances()} class="{CARD} mb-2.5">
-		{#each shownRooms as room (room.location)}
+		{#each shownRooms as { room, friends: roster, friendIds } (room.location)}
 			<!-- The original's row (upstream c81158dc): the location as plain text, with no pill around it,
 			     then the info, which now holds the closed warning, then the buttons. The info is drawn
 			     before the buttons whichever the markup's order (-order-1). -->
 			<div class="py-1 first:pt-0 last:pb-0">
 				<div class="flex items-center gap-2">
 					<Location location={room.location} hint={room.world?.name ?? ''} excludeGroupName excludeClosedWarning class="-order-2 min-w-0 flex-1 text-sm text-muted-foreground" />
-					<InstanceActions location={room.location} friendIds={new Set(friendsIn(room.location).map((f) => f.userId))} class="text-sm" />
-					<InstanceInfo class="-order-1 shrink-0 flex-row-reverse" location={room.location} friendCount={friendsIn(room.location).length} showRefresh />
+					<InstanceActions location={room.location} {friendIds} class="text-sm" />
+					<InstanceInfo class="-order-1 shrink-0 flex-row-reverse" location={room.location} friendCount={roster.length} showRefresh />
 					{#if room.memberCount}<span class="-order-1 shrink-0 text-sm text-muted-foreground">({room.memberCount})</span>{/if}
 				</div>
-				{#if friendsIn(room.location).length || (sidebarData.me && room.location === ownLocation)}
+				{#if roster.length || (sidebarData.me && room.location === ownLocation)}
 					<InstanceUserList class="mt-0.5 max-h-37.5 overflow-auto">
 						{#if sidebarData.me && room.location === ownLocation}
 							<PersonRow fill userId={sidebarData.me.id} name={sidebarData.me.displayName} image={sidebarData.me.imageUrl} />
 						{/if}
-						{#each friendsIn(room.location) as friend (friend.userId)}
+						{#each sortInstanceUsers(roster) as friend (friend.userId)}
 							<PersonRow fill userId={friend.userId} name={friend.displayName} image={friend.thumbnailImageUrl} {friend} timed />
 						{/each}
 					</InstanceUserList>

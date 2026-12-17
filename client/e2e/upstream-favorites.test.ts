@@ -13,7 +13,7 @@ const api = `/1/accounts/${ACCOUNT_ID}`;
 const id = (prefix: string, digit: number) => `${prefix}_${String(digit).repeat(8)}-1111-1111-1111-111111111111`;
 
 /** One VRChat favorite group holding the given items, the last one the newest favorite. */
-async function vrchatFavorites(page: Page, type: 'world' | 'avatar', items: { targetId: string; targetName: string }[]) {
+async function vrchatFavorites(page: Page, type: 'world' | 'avatar', items: { targetId: string; targetName: string; authorName?: string }[]) {
 	const group = { type, name: `${type}s1`, displayName: 'E2E Slot', visibility: 'private' };
 	await page.route(new RegExp(`${api}/favorites\\?type=`), (route) =>
 		route.fulfill({
@@ -42,7 +42,7 @@ async function localGroup(page: Page, name: string) {
 }
 
 // The avatar import's local group list opened but nothing in it could be picked.
-test('upstream #1458 a local group is picked in the avatar import and the avatars go into it', async ({ page }) => {
+test('upstream #261 #1458 a local group is picked in the avatar import and the avatars go into it', async ({ page }) => {
 	const avatar = id('avtr', 1);
 	const added = await localGroup(page, 'E2E Local Avatars');
 	await page.route(new RegExp(`${api}/avatars/${avatar}/details$`), (route) => route.fulfill({ json: { avatar: { id: avatar, name: 'E2E Imported', authorName: 'Someone', releaseStatus: 'public' } } }));
@@ -63,7 +63,7 @@ test('upstream #1458 a local group is picked in the avatar import and the avatar
 });
 
 // Upstream resolved this by removing the private row with its Delete button.
-test('upstream #1609 a private world can be left out of a bulk world import', async ({ page }) => {
+test('upstream #272 #1609 a private world can be left out of a bulk world import', async ({ page }) => {
 	const hidden = id('wrld', 8);
 	const visible = id('wrld', 9);
 	const added = await localGroup(page, 'Selected Worlds');
@@ -87,26 +87,46 @@ test('upstream #1609 a private world can be left out of a bulk world import', as
 	await expect.poll(() => added).toEqual([{ type: 'World', targetId: visible, group: 'Selected Worlds' }]);
 });
 
-// Edit mode could only move favorites between VRChat's groups, not into a local one.
-test('upstream #1186 favorites chosen in edit mode are copied into a local group', async ({ page }) => {
-	const world = id('wrld', 2);
-	const added = await localGroup(page, 'E2E Local Worlds');
-	await vrchatFavorites(page, 'world', [{ targetId: world, targetName: 'E2E Favorite World' }]);
-	await page.route(new RegExp(`${api}/worlds/${world}/live$`), (route) => route.fulfill({ json: { id: world, name: 'E2E Favorite World' } }));
+test('upstream #272 #1019 export a world list with optional author names for sharing', async ({ page }) => {
+	const world = id('wrld', 7);
+	await localGroup(page, 'Local Worlds');
+	await vrchatFavorites(page, 'world', [{ targetId: world, targetName: 'E2E World', authorName: 'A, B' }]);
 	await page.goto('/favorite-worlds');
 	const main = page.getByRole('main');
-	await expect(main.getByText('E2E Favorite World')).toBeVisible();
+	await expect(main.getByText('E2E World', { exact: true })).toBeVisible();
+	await main.getByRole('button', { name: 'More', exact: true }).click();
+	await page.getByRole('menuitem', { name: 'Export' }).click();
+	const dialog = page.getByRole('dialog', { name: 'World Favorites Export' });
+	const csv = dialog.locator('textarea');
+	await expect(csv).toHaveValue(`${world},E2E World\nID,Name`);
+	await dialog.getByText('Author Name', { exact: true }).click();
+	await expect(csv).toHaveValue(`${world},E2E World,"A, B"\nID,Name,Author Name`);
+});
+
+// Edit mode could only move favorites between VRChat's groups, not into a local one.
+test('upstream #555 #1186 favorites chosen in edit mode are copied into a local group', async ({ page }) => {
+	const worlds = [2, 3].map((n) => ({ targetId: id('wrld', n), targetName: `E2E Favorite World ${n}` }));
+	const added = await localGroup(page, 'E2E Local Worlds');
+	await vrchatFavorites(page, 'world', worlds);
+	for (const { targetId, targetName } of worlds) {
+		await page.route(new RegExp(`${api}/worlds/${targetId}/live$`), (route) => route.fulfill({ json: { id: targetId, name: targetName } }));
+	}
+	await page.goto('/favorite-worlds');
+	const main = page.getByRole('main');
+	await expect(main.getByText('E2E Favorite World 2')).toBeVisible();
 	await main.getByRole('switch', { name: 'Edit Mode' }).click();
-	await main.getByRole('checkbox').click();
+	await expect(main.getByRole('checkbox')).toHaveCount(2);
+	for (const box of await main.getByRole('checkbox').all()) await box.click();
 	await main.getByRole('button', { name: 'Copy', exact: true }).click();
 
 	const dialog = page.getByRole('dialog', { name: 'World Favorites Import' });
-	await expect(dialog.getByRole('cell', { name: 'E2E Favorite World' })).toBeVisible();
+	for (const { targetName } of worlds) await expect(dialog.getByRole('cell', { name: targetName })).toBeVisible();
 	await dialog.getByRole('combobox').nth(1).click();
 	await page.getByRole('option', { name: /E2E Local Worlds/ }).click();
 	await dialog.getByRole('button', { name: 'Import Worlds' }).click();
 
-	await expect.poll(() => added).toEqual([{ type: 'World', targetId: world, group: 'E2E Local Worlds' }]);
+	await expect.poll(() => added).toHaveLength(2);
+	for (const { targetId } of worlds) expect(added).toContainEqual({ type: 'World', targetId, group: 'E2E Local Worlds' });
 });
 
 test('upstream #1176 edit mode lets a local avatar be selected and cleared', async ({ page }) => {
@@ -213,7 +233,7 @@ test('upstream #1322 the avatar Local History is cleared after a confirm', async
 });
 
 // Selecting an avatar from Local History left the whole window blank.
-test('upstream #1304 an avatar is selected from Local History and the page stays', async ({ page }) => {
+test('upstream #350 #1304 an avatar is selected from Local History and the page stays', async ({ page }) => {
 	const errors: Error[] = [];
 	page.on('pageerror', (error) => errors.push(error));
 	const selected: string[] = [];

@@ -7,7 +7,7 @@ vi.mock('#lib/api/client.js', async (actual) => ({ ...(await actual<typeof impor
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 const userDialog = vi.hoisted(() => ({ setLabel: vi.fn(), isOpen: false, openGroupModeration: vi.fn() }));
 vi.mock('#lib/people/user-dialog.svelte.js', () => ({ userDialog }));
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), info: vi.fn(), error: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast }));
 
 import {
@@ -48,6 +48,8 @@ beforeEach(() => {
 	post.mockReset();
 	del.mockReset();
 	toast.error.mockReset();
+	toast.info.mockReset();
+	toast.success.mockReset();
 	userDialog.isOpen = false;
 	userDialog.openGroupModeration.mockReset();
 	M.id = 'grp_1';
@@ -344,9 +346,48 @@ describe('group moderation bulk actions', () => {
 		});
 		await M.ban();
 		expect(seen).toEqual([[1, 3]]);
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(toast.info).toHaveBeenCalledWith('Cancelled. Completed 1 of 3 actions.');
 		expect(post).toHaveBeenCalledTimes(1);
 		expect([M.progressCurrent, M.progressTotal]).toEqual([0, 0]);
 		expect(M.selected.size).toBe(0);
+	});
+
+	test('a self-only selection never announces a ban and a mixed one counts only eligible users', async () => {
+		answer({ [`${base}/bans`]: () => [] });
+		M.toggle(member('usr_me'), true);
+		await M.ban();
+		expect(post).not.toHaveBeenCalled();
+		expect(toast.success).not.toHaveBeenCalled();
+		for (const id of ['usr_me', 'usr_a', 'usr_b']) M.toggle(member(id), true);
+		await M.ban();
+		expect(post).toHaveBeenCalledTimes(2);
+		expect(toast.success).toHaveBeenCalledWith('Group members banned (2)');
+	});
+
+	test('unchanged manager notes and roles do not inflate completion counts', async () => {
+		const unchanged = { ...member('usr_a'), managerNotes: 'same', roleIds: ['role_a'] };
+		M.toggle(unchanged, true);
+		M.toggle(member('usr_b'), true);
+		await M.saveNote('same');
+		expect(toast.success).toHaveBeenCalledWith('Manager notes saved (1)');
+		toast.success.mockReset();
+		M.toggle(unchanged, true);
+		await M.addRoles(['role_a']);
+		M.toggle(unchanged, true);
+		await M.removeRoles(['role_b']);
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(del).not.toHaveBeenCalled();
+	});
+
+	test('a failed action is excluded from the completion count', async () => {
+		answer({ [`${base}/bans`]: () => [] });
+		for (const id of ['usr_a', 'usr_b']) M.toggle(member(id), true);
+		post.mockRejectedValueOnce(new Error('denied'));
+		await M.ban();
+		expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('denied'));
+		expect(toast.info).toHaveBeenCalledWith('Completed 1 of 2 actions.');
+		expect(toast.success).not.toHaveBeenCalled();
 	});
 
 	test('kick and ban each need their own group permission, and the star grants every one', () => {

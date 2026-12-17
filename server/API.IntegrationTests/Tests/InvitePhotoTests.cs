@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using VRCX.Testing;
+using Microsoft.EntityFrameworkCore;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -75,5 +76,28 @@ public sealed class InvitePhotoTests
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await Assert.That(app.Vrchat.Calls).Contains($"POST invite/{notification}/response/photo");
         await Assert.That(app.Vrchat.Calls).Contains($"PUT auth/user/notifications/{notification}/hide");
+    }
+
+    [Test, Arguments(false), Arguments(true)]
+    public async Task A_sent_reply_survives_a_failed_hide(bool photo)
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        using var client = await LoginAsync(app);
+        const string id = "not_partial";
+        var suffix = photo ? "/photo" : "";
+        var send = $"invite/{id}/response{suffix}";
+        var hide = $"auth/user/notifications/{id}/hide";
+        app.Vrchat.Json(send, "{}").Status(hide, HttpStatusCode.Forbidden, "Denied");
+        await using var db = app.CreateDbContext();
+        db.Notifications.Add(new() { Id = id, OwnerUserId = Account, Type = "invite", Version = 1, Message = "Invite", CreatedAt = app.Time.GetUtcNow(), FetchedAt = app.Time.GetUtcNow() });
+        await db.SaveChangesAsync();
+
+        var path = $"/1/accounts/{Account}/notifications/{id}/invite-response{suffix}";
+        var response = photo ? await client.PostAsync(path, Form(("responseSlot", "1"))) : await client.PostAsJsonAsync(path, new { responseSlot = 1 });
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("hidden").GetBoolean()).IsFalse();
+        await Assert.That(app.Vrchat.CountOf("POST", send)).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("PUT", hide)).IsEqualTo(1);
+        await Assert.That(await db.Notifications.Where(n => n.Id == id).Select(n => n.Hidden).SingleAsync()).IsFalse();
     }
 }

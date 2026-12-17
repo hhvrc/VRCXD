@@ -31,7 +31,7 @@ test('upstream #1006 custom instances keep the world and group in website and ga
 describe('buildLegacyInstanceTag', () => {
 	const base = { instanceName: '12345', userId: 'usr_test', accessType: 'public', region: 'US West' };
 
-	test('public instances carry only the region', () => {
+	test('upstream #229 public instances carry only the region', () => {
 		expect(buildLegacyInstanceTag(base)).toBe('12345~region(us)');
 		expect(buildLegacyInstanceTag({ ...base, region: 'US East' })).toBe('12345~region(use)');
 		expect(buildLegacyInstanceTag({ ...base, region: 'Europe' })).toBe('12345~region(eu)');

@@ -11,6 +11,14 @@ traffic the callback runs within 3.75 seconds for Friend Log and five
 seconds for sessions, subject to browser scheduling. Cleanup cancels the
 timer but does nothing to a GET already in progress.
 
+## Implementation update
+
+The four refresh fixes below are implemented. Friend Log filters by
+owner and changed fields. Game Log visits with a known account use that
+account, while unscoped visits remain eligible. Friend Log still uses
+REST, so a request or hide in another tab without a watched event can
+still require a reload.
+
 ## Fix stale responses and missed updates first
 
 1. **Friend Log can restore a hidden row or show the wrong account.**

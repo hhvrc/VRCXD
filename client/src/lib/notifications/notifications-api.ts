@@ -2,7 +2,10 @@ import { accountPath, api, type PagedResult } from '#lib/api/client.js';
 import type { Notification } from '#lib/api/types.js';
 import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { inviteToLocation } from '#lib/people/invites-api.js';
-import type { NotificationResponse } from './notification-meta.js';
+import { toast } from 'svelte-sonner';
+import { m } from '#lib/paraglide/messages.js';
+import { toastError } from '#lib/helpers/feedback.js';
+import { isNotificationExpired, type NotificationResponse } from './notification-meta.js';
 
 // The notifications list as REST serves it, in one place so pages and components do not ask for
 // it themselves (architecture.test.ts). The account's newest notifications are not read here:
@@ -25,7 +28,14 @@ export async function loadNotificationLog(account: string, max: number): Promise
 	return all.slice(0, max);
 }
 
-const notificationPath = (n: Notification, action = '') => ownPath(`/notifications/${encodeURIComponent(n.id)}${action}`);
+function checkActive(n: Notification) {
+	if (isNotificationExpired(n)) throw new Error(m.dialog_info_push_expired());
+}
+
+const notificationPath = (n: Notification, action = '') => {
+	if (action) checkActive(n);
+	return ownPath(`/notifications/${encodeURIComponent(n.id)}${action}`);
+};
 
 /** Accept a friend request. */
 export const acceptNotification = (n: Notification): Promise<unknown> => api.post(notificationPath(n, '/accept'), {});
@@ -49,6 +59,38 @@ export const refreshNotifications = (): Promise<unknown> => api.post(ownPath('/n
  */
 export async function inviteAndHide(n: Notification, location: string | null | undefined): Promise<void> {
 	if (!location || !n.senderUserId) return;
+	const hide = notificationPath(n, '/hide');
 	await inviteToLocation(n.senderUserId, location);
-	await hideNotification(n);
+	try {
+		await api.post(hide, {});
+	} catch {
+		offerHideRetry(n, hide);
+	}
+}
+
+// Keep the original account path even if the account changes while sending.
+function offerHideRetry(n: Notification, hide: string) {
+	toast.warning(m.notification_sent_hide_failed(), {
+		action: {
+			label: m.notification_retry_hide(),
+			onClick: () => {
+				if (!isNotificationExpired(n) && notificationPath(n, '/hide') === hide) void api.post(hide, {}).catch(toastError);
+			}
+		}
+	});
+}
+
+export async function replyToInvite(n: Notification, slot: number, photo: Blob | null) {
+	const path = notificationPath(n, '/invite-response');
+	const hide = notificationPath(n, '/hide');
+	let reply: { hidden: boolean } | undefined;
+	if (photo) {
+		const form = new FormData();
+		form.append('image', photo, 'image.png');
+		form.append('responseSlot', String(slot));
+		reply = await api.upload(`${path}/photo`, form);
+	} else {
+		reply = await api.post(path, { responseSlot: slot });
+	}
+	if (reply?.hidden === false) offerHideRetry(n, hide);
 }

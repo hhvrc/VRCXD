@@ -35,7 +35,7 @@
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
+	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { mergeNotificationLog } from '#lib/notifications/notification-log.js';
@@ -62,8 +62,8 @@
 	const types = $derived(typeFilter.value);
 	let search = $state('');
 	let confirming = $state<Confirming | undefined>();
-	let inviteTarget = $state<string | undefined>();
-	let requestTarget = $state<string | undefined>();
+	let inviteTarget = $state<Notification | undefined>();
+	let requestTarget = $state<Notification | undefined>();
 	let boop = $state<Notification | undefined>();
 	const now = $derived(clock(60000).now);
 
@@ -81,7 +81,7 @@
 	});
 
 	const isGroupId = (id: string | null | undefined) => !!id?.startsWith('grp_');
-	const isExpired = (row: Notification) => row.hidden || (!!row.expiresAt && now >= Date.parse(row.expiresAt));
+	const isExpired = (row: Notification) => isNotificationExpired(row, now);
 
 	function groupLabel(row: Notification): string {
 		const details = detailsOf(row);
@@ -93,27 +93,35 @@
 	}
 
 	async function load() {
-		if (!account) return;
+		const owner = account;
+		if (!owner) return;
 		loading = true;
 		try {
 			// Up to Table Max Entries (Settings > Interface), in the server's pages of at most 500.
-			restRows = await loadNotificationLog(account, appearance.maxTableSize.value);
+			const result = await loadNotificationLog(owner, appearance.maxTableSize.value);
+			if (owner !== account) return;
+			restRows = result;
 			loadError = '';
 		} catch (err) {
-			loadError = ApiError.from(err).message;
+			if (owner === account) loadError = ApiError.from(err).message;
 		} finally {
-			loading = false;
+			if (owner === account) loading = false;
 		}
 	}
 
 	async function act(work: () => Promise<unknown>) {
 		confirming = undefined;
+		const owner = account;
 		try {
 			await work();
 		} catch (err) {
-			loadError = ApiError.from(err).message;
+			if (owner === account) {
+				await load();
+				if (owner === account) loadError = ApiError.from(err).message;
+			}
+			return;
 		}
-		await load();
+		if (owner === account) await load();
 	}
 
 	async function refresh() {
@@ -140,9 +148,18 @@
 	}
 
 	$effect(() => {
-		if (!account) return;
+		const owner = account;
+		confirming = undefined;
+		inviteTarget = undefined;
+		requestTarget = undefined;
+		boop = undefined;
+		restRows = [];
+		loadError = '';
+		if (!owner) return;
 		untrack(() => {
-			load().then(() => notificationCenter.markAllSeen());
+			load().then(() => {
+				if (owner === account && !loadError) void notificationCenter.markAllSeen();
+			});
 		});
 	});
 
@@ -280,11 +297,11 @@
 		{#if row.senderUserId !== account && !isExpired(row)}
 			<span class="inline-flex items-center gap-2">
 				{#if row.type === 'friendRequest'}{@render iconButton(m.view_notification_actions_accept(), () => accept(row), Check)}{/if}
-				{#if row.type === 'invite'}{@render iconButton(m.view_notification_actions_decline_with_message(), () => (inviteTarget = row.id), MessageCircle)}{/if}
+				{#if row.type === 'invite'}{@render iconButton(m.view_notification_actions_decline_with_message(), () => (inviteTarget = row), MessageCircle)}{/if}
 				{#if row.type === 'requestInvite'}
 					<span class="inline-flex items-center">
 						{#if canSendInvite}{@render iconButton(m.view_notification_actions_invite(), () => acceptRequestInvite(row), Check)}{/if}
-						{@render iconButton(m.view_notification_actions_decline_with_message(), () => (requestTarget = row.id), MessageCircle)}
+						{@render iconButton(m.view_notification_actions_decline_with_message(), () => (requestTarget = row), MessageCircle)}
 					</span>
 				{/if}
 				{#each row.responses ?? [] as response (`${response.text}:${response.type}`)}

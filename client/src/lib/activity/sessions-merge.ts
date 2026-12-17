@@ -40,6 +40,7 @@ export function removedKeys(before: GameLogRow[], after: GameLogRow[]): string[]
 
 /** What is loaded without the removed rows, and without what was recorded in a place no stay is left for. */
 export function dropSessionRows(loaded: LoadedSessions, keys: string[]): LoadedSessions {
+	if (!keys.length) return loaded;
 	const gone = new Set(keys);
 	const locations = loaded.locations.filter((row) => !gone.has(row.key));
 	const left = new Set(locations.map((row) => row.location));

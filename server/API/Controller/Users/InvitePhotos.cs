@@ -3,7 +3,7 @@ using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
-using VRCX.Common.Problems;
+using VRCX.Common.Features.Notifications;
 
 namespace VRCX.API.Controller.Users;
 
@@ -69,20 +69,20 @@ public sealed partial class AccountUsersController
         });
 
     /// <summary>Answer an invite or invite request with a saved message and a picture, then hide it.</summary>
-    /// <response code="204">Sent</response>
+    /// <response code="200">Sent but hiding failed</response>
+    /// <response code="204">Sent and hidden</response>
     /// <response code="409">No live session</response>
     /// <response code="502">VRChat refused</response>
     [HttpPost("{accountId}/notifications/{notificationId}/invite-response/photo")]
     [Consumes("multipart/form-data")]
+    [ProducesResponseType<InviteReply>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
-    public Task<IActionResult> SendInviteResponsePhoto([FromRoute] string accountId, [FromRoute] string notificationId, [FromForm] InviteResponsePhotoForm form, CancellationToken cancellationToken) =>
-        RunAsync(accountId, async client =>
-        {
-            await using (var image = form.Image.OpenReadStream())
-                await client.SendPhotoAsync($"invite/{Uri.EscapeDataString(notificationId)}/response/photo", new Dictionary<string, object> { ["responseSlot"] = form.ResponseSlot, ["rsvp"] = true }, image, cancellationToken);
-            await client.HideNotificationAsync(notificationId, cancellationToken);
-            await notificationActions.MarkHiddenAsync(accountId, notificationId, cancellationToken);
-        });
+    public async Task<IActionResult> SendInviteResponsePhoto([FromRoute] string accountId, [FromRoute] string notificationId, [FromForm] InviteResponsePhotoForm form, CancellationToken cancellationToken)
+    {
+        await using var image = form.Image.OpenReadStream();
+        return Answer(await notificationActions.SendInviteResponseAsync(accountId, notificationId, form.ResponseSlot, image, cancellationToken),
+            reply => reply.Hidden ? NoContent() : Ok(reply));
+    }
 }

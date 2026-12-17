@@ -71,6 +71,12 @@ describe('what a save sends', () => {
 		expect(profilePatch(self, draft)).toEqual({ bio: 'Hi', bioLinks: ['https://example.org'], userIcon: '', bannerCustomUrl: 'https://example.com/new.png' });
 	});
 
+	test('upstream #115 changing or clearing the VRC+ icon sends the userIcon field', () => {
+		for (const iconUrl of ['https://example.com/other.png', '']) {
+			expect(profilePatch(self, { ...draftFrom(data), iconUrl })).toEqual({ userIcon: iconUrl });
+		}
+	});
+
 	test('an avatar banner takes along neither the custom image nor the colour', () => {
 		const draft = { ...draftFrom(data), bannerType: 'avatarBanner', bannerColor: '445566', bannerUrl: '' };
 

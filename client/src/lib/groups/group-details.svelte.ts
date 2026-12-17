@@ -40,7 +40,9 @@ export class GroupDetails {
 	id = $state('');
 	group = $state<Group | undefined>();
 	rooms = $state<GroupRoom[]>([]);
-	friends = $state<Friend[]>([]);
+	get friends(): Friend[] {
+		return this.parts.friends === 'loaded' ? sidebarData.friends : [];
+	}
 	joinCount = $state(0);
 	lastVisit = $state<string | undefined>();
 	/** Why nothing could be shown, while there is no group to show. */
@@ -120,15 +122,11 @@ export class GroupDetails {
 		// The friend list only places friends in the group's rooms, so its failure is a note of its own
 		// and the group still shows.
 		const friends = sidebarData.ensureFriends().then(
-			(next) => {
-				if (current()) {
-					this.friends = next;
-					this.parts.friends = 'loaded';
-				}
+			() => {
+				if (current()) this.parts.friends = 'loaded';
 			},
 			(err) => {
 				if (!current()) return;
-				this.friends = [];
 				this.parts.friends = 'failed';
 				this.errors.friends = ApiError.from(err).message;
 			}

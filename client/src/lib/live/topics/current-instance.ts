@@ -158,7 +158,7 @@ export function applyCurrentInstanceDelta(state: CurrentInstance, payload: Topic
 export const currentInstanceCodec: TopicCodec<CurrentInstance> = { snapshot: applyCurrentInstanceSnapshot, delta: applyCurrentInstanceDelta };
 
 /** The game's own instance by the PC's game log and who is in it besides the account: what GET game/instance answered. */
-export type GameInstance = { location: string | null; playerIds: Set<string> };
+export type GameInstance = { location: string | null; playerIds: Set<string>; friendIds?: Set<string> };
 
 /**
  * The sidebar's "Same Instance" input, from the topic. Only a stay a PC game keeps open counts: with
@@ -168,5 +168,11 @@ export type GameInstance = { location: string | null; playerIds: Set<string> };
  */
 export function gameInstanceOf(state: CurrentInstance, owner: string): GameInstance {
 	if (!state.pcGame || !state.location) return { location: null, playerIds: new Set() };
-	return { location: state.location, playerIds: new Set(state.players.map((p) => p.userId).filter((id) => id !== owner)) };
+	const others = state.players.filter((p) => p.userId !== owner);
+	// An empty snapshot cannot disprove presence. A roster with only the account can.
+	return {
+		location: state.location,
+		playerIds: new Set(others.map((p) => p.userId)),
+		friendIds: state.players.length ? new Set(others.filter((p) => p.isFriend).map((p) => p.userId)) : undefined
+	};
 }

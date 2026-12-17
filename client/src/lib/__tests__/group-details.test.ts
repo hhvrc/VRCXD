@@ -36,7 +36,7 @@ const userDialog = vi.hoisted(() => ({ setLabel: vi.fn(), close: vi.fn() }));
 vi.mock('../people/user-dialog.svelte.js', () => ({ userDialog }));
 const friends = vi.hoisted(() => ({ list: [] as unknown[], fail: false }));
 vi.mock('../people/sidebar-data.svelte.js', () => ({
-	sidebarData: { ensureFriends: () => (friends.fail ? Promise.reject(new Error('friends failed')) : Promise.resolve(friends.list)) }
+	sidebarData: { get friends() { return friends.list; }, ensureFriends: () => (friends.fail ? Promise.reject(new Error('friends failed')) : Promise.resolve(friends.list)) }
 }));
 
 const { GroupDetails } = await import('../groups/group-details.svelte.js');
@@ -93,6 +93,8 @@ describe('loading', () => {
 		expect(d.group?.name).toBe('The Group');
 		expect(d.rooms).toHaveLength(1);
 		expect(d.friends).toHaveLength(1);
+		friends.list = [];
+		expect(d.friends).toHaveLength(0);
 		expect(d.joinCount).toBe(4);
 		expect(d.posts?.map((p) => p.id)).toEqual(['grp_p1']);
 		expect(d.calendar.map((e) => e.id)).toEqual(['cal_1']);

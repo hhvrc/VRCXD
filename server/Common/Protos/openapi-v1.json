@@ -1164,6 +1164,26 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteReply"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteReply"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteReply"
+                }
+              }
+            }
+          },
           "204": {
             "description": "No Content"
           },
@@ -7757,6 +7777,26 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteReply"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteReply"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteReply"
+                }
+              }
+            }
+          },
           "204": {
             "description": "No Content"
           },
@@ -27818,6 +27858,17 @@
             "format": "int32"
           },
           "canBeUpdated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "InviteReply": {
+        "required": [
+          "hidden"
+        ],
+        "type": "object",
+        "properties": {
+          "hidden": {
             "type": "boolean"
           }
         }

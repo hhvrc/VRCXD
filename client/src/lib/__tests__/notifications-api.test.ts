@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Notification } from '../api/types.js';
 
+const warning = vi.hoisted(() => vi.fn());
+vi.mock('svelte-sonner', () => ({ toast: { warning } }));
+vi.mock('#lib/helpers/feedback.js', () => ({ toastError: vi.fn() }));
 const calls = vi.hoisted(() => [] as { request: string; body?: unknown }[]);
 vi.mock('../api/client.js', async (original) => ({
 	...(await original<typeof import('../api/client.js')>()),
 	api: {
 		post: vi.fn(async (path: string, body?: unknown) => (calls.push({ request: `POST ${path}`, body }), {})),
+		upload: vi.fn(),
 		delete: vi.fn(async (path: string) => (calls.push({ request: `DELETE ${path}` }), {}))
 	}
 }));
@@ -71,4 +75,34 @@ describe('respond action', () => {
 		expect(respondAction(row({ type: 'boop' }), { type: 'reply', data: '', text: 'Reply', icon: 'reply' })).toEqual({ kind: 'boop' });
 		expect(respondAction(row({ type: 'invite' }), { type: 'reply', data: '', text: 'Reply', icon: 'reply' })).toEqual({ kind: 'respond' });
 	});
+});
+
+const { api } = await import('../api/client.js');
+const { inviteToLocation } = await import('../people/invites-api.js');
+
+test.each(['invite', 'plain', 'photo'])('a successful %s with failed cleanup can retry only the hide', async (type) => {
+	const n = row({ type: 'requestInvite', senderUserId: 'usr_a' });
+	warning.mockClear();
+	if (type === 'invite') {
+		vi.mocked(api.post).mockRejectedValueOnce(new Error('refused'));
+		await notifications.inviteAndHide(n, 'wrld_a:1');
+		expect(calls).toHaveLength(1);
+	} else {
+		vi.mocked(type === 'photo' ? api.upload : api.post).mockResolvedValueOnce({ hidden: false });
+		await notifications.replyToInvite(n, 2, type === 'photo' ? new Blob() : null);
+	}
+	expect(warning).toHaveBeenCalledOnce();
+	calls.length = 0;
+	warning.mock.calls[0][1].action.onClick();
+	expect(calls).toEqual([{ request: 'POST /1/accounts/usr_me/notifications/not_1/hide', body: {} }]);
+});
+
+test('failed sends never hide and expired confirmations send nothing', async () => {
+	const n = row({ type: 'requestInvite', senderUserId: 'usr_a' });
+	vi.mocked(inviteToLocation).mockRejectedValueOnce(new Error('refused'));
+	await expect(notifications.inviteAndHide(n, 'wrld_a:1')).rejects.toThrow('refused');
+	n.expiresAt = new Date(Date.now()).toISOString();
+	await expect(notifications.inviteAndHide(n, 'wrld_a:1')).rejects.toThrow();
+	await expect(notifications.replyToInvite(n, 1, null)).rejects.toThrow();
+	expect(calls).toEqual([]);
 });

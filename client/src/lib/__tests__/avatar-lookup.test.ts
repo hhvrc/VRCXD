@@ -7,7 +7,7 @@ describe('opening the avatar a picture shows', () => {
 		expect(avatarLookupOutcome({ avatarId: 'avtr_1', ownerId: 'usr_me' }, 'usr_other', 'usr_me')).toEqual({ avatarId: 'avtr_1' });
 	});
 
-	test('someone else owning it opens the owner', () => {
+	test('upstream #15 someone else owning it opens the owner', () => {
 		expect(avatarLookupOutcome({ ownerId: 'usr_author' }, 'usr_other', 'usr_me')).toEqual({ ownerId: 'usr_author' });
 	});
 

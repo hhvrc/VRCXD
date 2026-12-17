@@ -180,9 +180,13 @@ describe('current instance topic codec', () => {
 	});
 
 	test("the game's instance is the PC game's stay without the account itself, and nothing for VRChat's own location", () => {
-		const players = [player('usr_me', 0), player('usr_b', 1), player('usr_c', 2)];
+		const players = [player('usr_me', 0, { isFriend: true }), player('usr_b', 1, { isFriend: true }), player('usr_c', 2)];
 		const game = gameInstanceOf(snapshot({ instance: instance(HERE, 0, 'Club', { pcGame: true }), players }), 'usr_me');
 		expect(game.location).toBe(HERE);
+		expect(game.friendIds).toEqual(new Set(['usr_b']));
+		const playing = instance(HERE, 0, 'Club', { pcGame: true });
+		expect(gameInstanceOf(snapshot({ instance: playing, players: [] }), 'usr_me').friendIds).toBeUndefined();
+		expect(gameInstanceOf(snapshot({ instance: playing, players: [players[0]] }), 'usr_me').friendIds).toEqual(new Set());
 		expect([...game.playerIds]).toEqual(['usr_b', 'usr_c']);
 		// Without a PC game the location is VRChat's and the list is the account alone, as GET game/instance had it.
 		const vrchat = gameInstanceOf(snapshot({ instance: instance(HERE, 0, 'Club'), players: [player('usr_me', 0)] }), 'usr_me');

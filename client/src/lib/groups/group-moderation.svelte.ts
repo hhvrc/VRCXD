@@ -181,9 +181,10 @@ const USER_ID = /usr_[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}/g;
 
 type BatchOptions = {
 	action: (user: ModMember, groupId: string) => Promise<unknown>;
-	successMessage: string;
+	successMessage: (input: { count: number }) => string;
 	errorMessage: string;
 	skipSelf?: boolean;
+	needed?: (user: ModMember) => boolean;
 	onComplete?: () => void;
 };
 
@@ -225,6 +226,7 @@ class GroupModeration {
 	memberFilter = $state<MemberFilter>(FILTER_EVERYONE);
 	memberSortOrder = $state<MemberSort>(SORTING_OPTIONS[0]);
 	progressCurrent = $state(0);
+	cancelled = $state(false);
 	progressTotal = $state(0);
 
 	#openRequest = 0;
@@ -557,35 +559,38 @@ class GroupModeration {
 
 	// ── Bulk actions ─────────────────────────────────────────────
 
-	async #runBatch({ action, successMessage, errorMessage, skipSelf = true, onComplete }: BatchOptions) {
-		const users = this.selectedUsers;
+	async #runBatch({ action, successMessage, errorMessage, skipSelf = true, needed, onComplete }: BatchOptions) {
+		if (this.progressTotal) return;
+		const me = vrchatAuth.ownerUserId;
+		const users = this.selectedUsers.filter((user) => (!skipSelf || user.userId !== me) && (!needed || needed(user)));
 		const count = users.length;
 		const groupId = this.id;
-		const me = vrchatAuth.ownerUserId;
 		this.progressTotal = count;
-		let allSuccess = true;
+		let completed = 0;
 		for (let i = 0; i < count; i++) {
-			if (!this.progressTotal) break;
+			if (this.cancelled) break;
 			const user = users[i];
 			this.progressCurrent = i + 1;
-			if (skipSelf && user.userId === me) continue;
 			try {
 				await action(user, groupId);
+				completed++;
 			} catch (err) {
 				console.error(err);
 				toast.error(`${errorMessage}: ${err}`);
-				allSuccess = false;
 			}
 		}
-		if (allSuccess) toast.success(successMessage.replace('{count}', String(count)));
+		if (this.cancelled) toast.info(m.dialog_group_member_moderation_cancelled({ count: completed, total: count }));
+		else if (completed && completed < count) toast.info(m.dialog_group_member_moderation_partial({ count: completed, total: count }));
+		else if (completed) toast.success(successMessage({ count: completed }));
+		this.cancelled = false;
 		this.progressCurrent = 0;
 		this.progressTotal = 0;
 		this.selected.clear();
-		onComplete?.();
+		if (count) onComplete?.();
 	}
 
 	cancelProgress() {
-		this.progressTotal = 0;
+		if (this.progressTotal) this.cancelled = true;
 	}
 
 	#userPath(groupId: string, userId: string, rest = '') {
@@ -595,8 +600,8 @@ class GroupModeration {
 	ban() {
 		return this.#runBatch({
 			action: (user, groupId) => api.post(this.#userPath(groupId, user.userId, '/bans')),
-			successMessage: 'Banned {count} group members',
-			errorMessage: 'Failed to ban group member',
+			successMessage: m.dialog_group_member_moderation_ban_success,
+			errorMessage: m.dialog_group_member_moderation_ban_failed(),
 			onComplete: () => this.getAllGroupBans()
 		});
 	}
@@ -604,8 +609,8 @@ class GroupModeration {
 	unban() {
 		return this.#runBatch({
 			action: (user, groupId) => api.delete(this.#userPath(groupId, user.userId, '/bans')),
-			successMessage: 'Unbanned {count} group members',
-			errorMessage: 'Failed to unban group member',
+			successMessage: m.dialog_group_member_moderation_unban_success,
+			errorMessage: m.dialog_group_member_moderation_unban_failed(),
 			onComplete: () => this.getAllGroupBans()
 		});
 	}
@@ -613,8 +618,8 @@ class GroupModeration {
 	kick() {
 		return this.#runBatch({
 			action: (user, groupId) => api.delete(this.#userPath(groupId, user.userId, '/members')),
-			successMessage: 'Kicked {count} group members',
-			errorMessage: 'Failed to kick group member',
+			successMessage: m.dialog_group_member_moderation_kick_success,
+			errorMessage: m.dialog_group_member_moderation_kick_failed(),
 			// A paused load would go on from an offset the kicked members no longer fill.
 			onComplete: () => this.loadAllGroupMembers({ restart: true })
 		});
@@ -622,12 +627,10 @@ class GroupModeration {
 
 	saveNote(note: string) {
 		return this.#runBatch({
-			action: async (user, groupId) => {
-				if (user.managerNotes === note) return;
-				await api.put(this.#userPath(groupId, user.userId, '/members'), { managerNotes: note });
-			},
-			successMessage: 'Saved notes for {count} group members',
-			errorMessage: 'Failed to set group member note for',
+			needed: (user) => user.managerNotes !== note,
+			action: (user, groupId) => api.put(this.#userPath(groupId, user.userId, '/members'), { managerNotes: note }),
+			successMessage: m.dialog_group_member_moderation_save_note_success,
+			errorMessage: m.dialog_group_member_moderation_save_note_failed(),
 			skipSelf: false
 		});
 	}
@@ -635,41 +638,43 @@ class GroupModeration {
 	addRoles(roleIds: string[]) {
 		const wanted = new Set(roleIds);
 		return this.#runBatch({
+			needed: (user) => roleIds.some((id) => !user.roleIds?.includes(id)),
 			action: async (user, groupId) => {
 				const current = new Set(user.roleIds ?? []);
 				for (const roleId of [...wanted].filter((id) => !current.has(id))) {
 					await api.put(`${this.#userPath(groupId, user.userId, '/members')}/roles/${encodeURIComponent(roleId)}`);
 				}
 			},
-			successMessage: 'Added group member roles',
-			errorMessage: 'Failed to add group member roles'
+			successMessage: m.dialog_group_member_moderation_add_roles_success,
+			errorMessage: m.dialog_group_member_moderation_add_roles_failed()
 		});
 	}
 
 	removeRoles(roleIds: string[]) {
 		const unwanted = new Set(roleIds);
 		return this.#runBatch({
+			needed: (user) => user.roleIds?.some((id) => unwanted.has(id)) ?? false,
 			action: async (user, groupId) => {
 				const current = new Set(user.roleIds ?? []);
 				for (const roleId of [...unwanted].filter((id) => current.has(id))) {
 					await api.delete(`${this.#userPath(groupId, user.userId, '/members')}/roles/${encodeURIComponent(roleId)}`);
 				}
 			},
-			successMessage: 'Roles removed',
-			errorMessage: 'Failed to remove group member roles'
+			successMessage: m.dialog_group_member_moderation_remove_roles_success,
+			errorMessage: m.dialog_group_member_moderation_remove_roles_failed()
 		});
 	}
 
 	deleteSentInvites() {
 		return this.#runBatch({
 			action: (user, groupId) => api.delete(this.#userPath(groupId, user.userId, '/invites')),
-			successMessage: 'Deleted {count} group invites',
-			errorMessage: 'Failed to delete group invites',
+			successMessage: m.dialog_group_member_moderation_delete_invites_success,
+			errorMessage: m.dialog_group_member_moderation_delete_invites_failed(),
 			onComplete: () => this.getAllGroupInvitesAndJoinRequests()
 		});
 	}
 
-	#answer(action: 'accept' | 'reject', block: boolean, successMessage: string, errorMessage: string) {
+	#answer(action: 'accept' | 'reject', block: boolean, successMessage: BatchOptions['successMessage'], errorMessage: string) {
 		return this.#runBatch({
 			action: (user, groupId) => api.put(this.#userPath(groupId, user.userId, '/requests'), block ? { action, block: true } : { action }),
 			successMessage,
@@ -679,22 +684,22 @@ class GroupModeration {
 	}
 
 	acceptJoinRequests() {
-		return this.#answer('accept', false, 'Accepted {count} group join requests', 'Failed to accept group join requests');
+		return this.#answer('accept', false, m.dialog_group_member_moderation_accept_join_requests_success, m.dialog_group_member_moderation_accept_join_requests_failed());
 	}
 
 	rejectJoinRequests() {
-		return this.#answer('reject', false, 'Rejected {count} group join requests', 'Failed to reject group join requests');
+		return this.#answer('reject', false, m.dialog_group_member_moderation_reject_join_requests_success, m.dialog_group_member_moderation_reject_join_requests_failed());
 	}
 
 	blockJoinRequests() {
-		return this.#answer('reject', true, 'Blocked {count} group join requests', 'Failed to block group join requests');
+		return this.#answer('reject', true, m.dialog_group_member_moderation_block_join_requests_success, m.dialog_group_member_moderation_block_join_requests_failed());
 	}
 
 	deleteBlockedRequests() {
 		return this.#runBatch({
 			action: (user, groupId) => api.delete(this.#userPath(groupId, user.userId, '/members')),
-			successMessage: 'Deleted {count} blocked group requests',
-			errorMessage: 'Failed to delete blocked group requests',
+			successMessage: m.dialog_group_member_moderation_delete_blocked_requests_success,
+			errorMessage: m.dialog_group_member_moderation_delete_blocked_requests_failed(),
 			onComplete: () => this.getAllGroupInvitesAndJoinRequests()
 		});
 	}

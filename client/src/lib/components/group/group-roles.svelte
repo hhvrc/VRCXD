@@ -88,7 +88,7 @@
 	const assignable = $derived(permissions.filter((p) => p.name !== '*'));
 	const standardPermissions = $derived(assignable.filter((p) => p.isManagementPermission !== true));
 	const managementPermissions = $derived(assignable.filter((p) => p.isManagementPermission === true));
-	const title = $derived(canManage ? 'Manage Group Roles' : 'Group Roles');
+	const title = $derived(canManage ? m.dialog_group_roles_header() : m.dialog_group_roles_view_header());
 
 	const isOwnerRole = (role: GroupRole) => !!role.permissions?.includes('*');
 	const isMyRole = (role: GroupRole) => myRoleIds.includes(role.id);
