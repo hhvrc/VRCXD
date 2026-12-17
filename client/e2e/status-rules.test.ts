@@ -5,7 +5,9 @@ import { expect, test } from './fixtures';
 // The seeded account is in no instance and no PC is connected, which is what the preview reports.
 test('status rules are added, previewed against the server and saved', async ({ page }) => {
 	const openDialog = async () => {
-		await page.goto('/tools');
+		// The prerendered grid moves when the signed-in friends sidebar mounts.
+		// Wait for its handle before clicking a card on the right.
+		await expect(page.locator('[data-pane-resizer]')).toBeVisible();
 		await page.getByText('Change your status automatically').click();
 		const dialog = page.getByRole('dialog', { name: 'Auto Status & Invites' });
 		await expect(dialog.getByText('Status is decided by')).toBeVisible();
@@ -49,6 +51,7 @@ test('status rules are added, previewed against the server and saved', async ({ 
 	await expect(dialog.getByText('Unsaved changes')).toBeHidden();
 
 	// Stored on the server: a reload shows the rule again, still in rules mode.
+	await page.reload();
 	dialog = await openDialog();
 	context = dialog.getByTestId('status-rules-context');
 	await expect(context.getByText('In an instance').first()).toBeVisible();
