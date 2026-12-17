@@ -140,25 +140,46 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
         return true;
     }
 
+    // At the original's five mutual pages a second, this keeps about four seconds
+    // of single-page answers in memory before making them visible together.
+    private const int BatchSize = 20;
+
+    private sealed record Refresh(string FriendId, DateTimeOffset At, Dictionary<string, string>? Names)
+    {
+        public bool OptedOut => Names is null;
+    }
+
     private async Task RunAsync(string accountId, List<string> friendIds, Job job)
     {
         var ct = job.Cancel.Token;
         try
         {
-            for (var i = 0; i < friendIds.Count; i++)
+            foreach (var batch in friendIds.Chunk(BatchSize))
             {
-                if (ct.IsCancellationRequested) return;
-                try
+                var answers = new List<Refresh>(batch.Length);
+                var interrupted = false;
+                foreach (var friendId in batch)
                 {
-                    await RefreshFriendAsync(accountId, friendIds[i], ct);
+                    try
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        answers.Add(await FetchAsync(accountId, friendId, ct));
+                    }
+                    catch (Exception ex) when (ex is OperationCanceledException or VrchatUnauthorizedException)
+                    {
+                        interrupted = true;
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Mutual friends of {Friend} could not be fetched", friendId);
+                    }
+                    job.Processed++;
                 }
-                catch (OperationCanceledException) { return; }
-                catch (VrchatUnauthorizedException) { return; }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Mutual friends of {Friend} could not be fetched", friendIds[i]);
-                }
-                job.Processed = i + 1;
+                // Cancel stops new requests. Keep the answers already received, including
+                // the partial batch before a lost session or an interrupted page.
+                if (answers.Count > 0) await SaveAsync(accountId, answers, CancellationToken.None);
+                if (interrupted || ct.IsCancellationRequested) return;
             }
             if (!ct.IsCancellationRequested) _completed[accountId] = time.GetUtcNow();
         }
@@ -175,49 +196,73 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
     /// <summary>Fetches one friend's mutuals and replaces their links. 403/404 marks them opted out and keeps old links.</summary>
     public async Task<MutualRefreshResult> RefreshFriendAsync(string accountId, string friendId, CancellationToken ct)
     {
+        var answer = await FetchAsync(accountId, friendId, ct);
+        await SaveAsync(accountId, [answer], ct);
+        return new MutualRefreshResult(!answer.OptedOut, answer.OptedOut);
+    }
+
+    private async Task<Refresh> FetchAsync(string accountId, string friendId, CancellationToken ct)
+    {
         var client = sessions.Require(accountId);
         var now = time.GetUtcNow();
-        IReadOnlyList<string> mutualIds;
         try
         {
-            var mutuals = await client.GetAllMutualFriendsAsync(friendId, ct);
-            mutualIds = mutuals.Select(m => m.Id).Where(id => !string.IsNullOrEmpty(id) && id != EmptyUserId).Distinct().ToList();
-
-            await using var db = await dbFactory.CreateDbContextAsync(ct);
-            // Names for the nodes: mutuals that are not already known get stub rows.
-            var known = (await db.Users.Where(u => mutualIds.Contains(u.Id)).Select(u => u.Id).ToListAsync(ct)).ToHashSet();
-            foreach (var m in mutuals.Where(m => !known.Contains(m.Id) && mutualIds.Contains(m.Id)).DistinctBy(m => m.Id))
-            {
-                db.Users.Add(new User { Id = m.Id, DisplayName = m.DisplayName, IsStub = true, FirstSeenAt = now, UpdatedAt = now });
-                known.Add(m.Id);
-            }
-            await db.SaveChangesAsync(ct);
-
-            await db.MutualFriendLinks.Where(l => l.OwnerUserId == accountId && l.FriendUserId == friendId).ExecuteDeleteAsync(ct);
-            foreach (var id in mutualIds)
-                db.MutualFriendLinks.Add(new MutualFriendLink { OwnerUserId = accountId, FriendUserId = friendId, MutualUserId = id, FetchedAt = now });
-            await UpsertMetaAsync(db, accountId, friendId, now, optedOut: false, ct);
-            await db.SaveChangesAsync(ct);
-            return new MutualRefreshResult(true, false);
+            var names = new Dictionary<string, string>();
+            foreach (var user in await client.GetAllMutualFriendsAsync(friendId, ct))
+                if (!string.IsNullOrEmpty(user.Id) && user.Id != EmptyUserId) names.TryAdd(user.Id, user.DisplayName);
+            return new Refresh(friendId, now, names);
         }
         catch (VrchatApiException ex) when (ex is not VrchatUnauthorizedException && ex.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
         {
-            await using var db = await dbFactory.CreateDbContextAsync(ct);
-            await UpsertMetaAsync(db, accountId, friendId, now, optedOut: true, ct);
-            await db.SaveChangesAsync(ct);
-            return new MutualRefreshResult(false, true);
+            return new Refresh(friendId, now, null);
         }
     }
 
-    private static async Task UpsertMetaAsync(VrcxContext db, string accountId, string friendId, DateTimeOffset now, bool optedOut, CancellationToken ct)
+    private async Task SaveAsync(string accountId, List<Refresh> answers, CancellationToken ct)
     {
-        var meta = await db.MutualGraphMetas.FindAsync([accountId, friendId], ct);
-        if (meta is null)
-            db.MutualGraphMetas.Add(new MutualGraphMeta { OwnerUserId = accountId, FriendUserId = friendId, LastFetchedAt = now, OptedOut = optedOut });
-        else
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
+        // A single-friend refresh may have overtaken an earlier answer waiting in the
+        // batch. Lock the metadata in ID order and replace links only for accepted rows.
+        var accepted = await db.Database.SqlQuery<string>($"""
+            INSERT INTO mutual_graph_meta (owner_user_id, friend_user_id, last_fetched_at, opted_out)
+            SELECT {accountId}, id, at, opted_out
+            FROM unnest({answers.Select(a => a.FriendId).ToArray()}, {answers.Select(a => a.At).ToArray()},
+                        {answers.Select(a => a.OptedOut).ToArray()}) AS m(id, at, opted_out)
+            ORDER BY id
+            ON CONFLICT (owner_user_id, friend_user_id) DO UPDATE SET
+                last_fetched_at = excluded.last_fetched_at, opted_out = excluded.opted_out
+            WHERE mutual_graph_meta.last_fetched_at <= excluded.last_fetched_at
+            RETURNING friend_user_id AS "Value"
+            """).ToListAsync(ct);
+
+        var replace = answers.Where(a => !a.OptedOut && accepted.Contains(a.FriendId)).ToList();
+        var ids = replace.Select(a => a.FriendId).ToArray();
+        if (ids.Length > 0)
+            await db.MutualFriendLinks.Where(l => l.OwnerUserId == accountId && ids.Contains(l.FriendUserId)).ExecuteDeleteAsync(ct);
+
+        // Send arrays so a dense graph costs the same number of commands as a sparse
+        // one. Another account may have discovered the same stub in the meantime.
+        var links = replace.SelectMany(a => a.Names!.Select(m => (a.FriendId, a.At, Id: m.Key, Name: m.Value))).ToArray();
+        if (links.Length > 0)
         {
-            meta.LastFetchedAt = now;
-            meta.OptedOut = optedOut;
+            var users = links.DistinctBy(l => l.Id).ToArray();
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO users (id, display_name, first_seen_at, updated_at, is_stub,
+                    status, trust_level, developer_type, bio_links, tags, current_avatar_tags, badges, age_verified, allow_avatar_copying)
+                SELECT id, name, at, at, true, 'offline', 'Visitor', 'none', ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], '[]', false, false
+                FROM unnest({users.Select(u => u.Id).ToArray()}, {users.Select(u => u.Name).ToArray()},
+                            {users.Select(u => u.At).ToArray()}) AS s(id, name, at)
+                ORDER BY id ON CONFLICT (id) DO NOTHING
+                """, ct);
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO mutual_friend_links (owner_user_id, friend_user_id, mutual_user_id, fetched_at)
+                SELECT {accountId}, friend, mutual, at
+                FROM unnest({links.Select(l => l.FriendId).ToArray()}, {links.Select(l => l.Id).ToArray()},
+                            {links.Select(l => l.At).ToArray()}) AS l(friend, mutual, at)
+                """, ct);
         }
+        await transaction.CommitAsync(ct);
     }
 }

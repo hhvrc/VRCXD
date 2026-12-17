@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using VRCX.Common.Features.Charts;
 using VRCX.Common.Features.Friends;
 using VRCX.Common.Live;
 using VRCX.Common.VrcxDb;
@@ -36,6 +37,34 @@ public sealed class QueryCountTests
     {
         await using var db = app.CreateDbContext();
         await db.Accounts.ExecuteUpdateAsync(s => s.SetProperty(a => a.LastFriendSyncAt, DateTimeOffset.UtcNow.AddHours(-2)));
+    }
+
+    [Test]
+    public async Task A_mutual_graph_saves_dense_links_in_four_commands_per_twenty_friends()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var payload = System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(0, 80)
+            .Select(i => new { id = $"usr_node{i}", displayName = $"Node {i}" }));
+        for (var i = 0; i < 41; i++)
+        {
+            app.Vrchat.Friend($"usr_graph{i}", $"Friend {i}");
+            app.Vrchat.Json($"users/usr_graph{i}/mutuals/friends?n=100&offset=0", payload);
+        }
+        var owner = await app.LoginAsync();
+        var graph = app.Services.GetRequiredService<MutualGraphService>();
+        app.Vrchat.ClearRequests();
+        var trips = await app.Sql.CountAsync(async () =>
+        {
+            await Assert.That(await graph.StartFetchAsync(owner, default)).IsTrue();
+            await VrcxScenario.EventuallyAsync(() => !graph.GetStatus(owner).Running);
+        });
+        await Assert.That(trips).IsLessThanOrEqualTo(1 + 3 * 4).Because(app.Sql.Describe());
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(41);
+        var snapshot = await graph.GetSnapshotAsync(owner, default);
+        await Assert.That(snapshot.Fetch.LastCompletedAt).IsNotNull();
+        await Assert.That(snapshot.Meta.Count).IsEqualTo(41);
+        await Assert.That(snapshot.Friends.Values.All(ids => ids.Count == 80)).IsTrue();
+        await Assert.That(snapshot.Names["usr_node79"]).IsEqualTo("Node 79");
     }
 
     [Test]
