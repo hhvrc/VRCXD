@@ -5,6 +5,8 @@ import type { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { replaceBioSymbols } from '#lib/helpers/format.js';
 import { m } from '#lib/paraglide/messages.js';
+import { friendComparator } from '#lib/people/friend-sort.js';
+import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 import { readSetting } from '#lib/settings/settings-storage.js';
 import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 import { translation } from '#lib/settings/translation.svelte.js';
@@ -129,6 +131,18 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 		if (key === 'inGame') return [...rows].sort((a, b) => compareInGame(this.inGameOrder, a.id, b.id));
 		if (key === 'visibility') return [...rows].sort((a, b) => compareByGroupVisibility({ ...a.groupInfo, name: a.name }, { ...b.groupInfo, name: b.name }));
 		const byName = (a: TabRow, b: TabRow) => a.name.localeCompare(b.name);
+		if (tab === 'mutuals' && key === 'lastActive') {
+			// As in UserDialogMutualFriendsTab, the cached friends supply live activity.
+			// Hidden mutuals share a placeholder id and have no activity to rank.
+			const friends = new Map(sidebarData.friends.map((friend) => [friend.userId, friend]));
+			const compare = friendComparator(['Sort by Last Active']);
+			return [...rows].sort((a, b) => {
+				const left = friends.get(a.id);
+				const right = friends.get(b.id);
+				if (left && right) return compare(left, right);
+				return left ? -1 : right ? 1 : byName(a, b);
+			});
+		}
 		if (key === 'alphabetical' || key === 'name') {
 			const sorted = [...rows].sort(byName);
 			return tab === 'worlds' && this.worldOrder === 'descending' ? sorted.reverse() : sorted;

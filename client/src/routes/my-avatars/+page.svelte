@@ -14,20 +14,17 @@
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
 	import Check from '@lucide/svelte/icons/check';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
-	import Eye from '@lucide/svelte/icons/eye';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import List from '@lucide/svelte/icons/list';
 	import ListFilter from '@lucide/svelte/icons/list-filter';
-	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
-	import Tag from '@lucide/svelte/icons/tag';
-	import UserIcon from '@lucide/svelte/icons/user';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -38,6 +35,10 @@
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import ManageTagsDialog from '#lib/components/avatars/manage-tags-dialog.svelte';
+	import MyAvatarGrid from '#lib/components/avatars/my-avatar-grid.svelte';
+	import MyAvatarActions from '#lib/components/avatars/my-avatar-actions.svelte';
+	import MyAvatarEditor from '#lib/components/avatars/my-avatar-editor.svelte';
+	import { avatarSortKeys, sortAvatars, type AvatarSortKey } from '#lib/avatars/avatar-sort.js';
 	import MyAvatarCard, { type AvatarAction } from '#lib/components/avatars/my-avatar-card.svelte';
 	import { api, ApiError } from '#lib/api/client.js';
 	import type { Avatar, OwnAvatar, OwnAvatarTag } from '#lib/api/types.js';
@@ -48,8 +49,7 @@
 	// The original's MyAvatars.vue over GET /1/accounts/{id}/avatars: grid or table of the
 	// account's own avatars with visibility, platform and tag filters, search, card scale and
 	// spacing, and the per-avatar actions (wear, tags, visibility, rename, description,
-	// impostor). Changing content tags, styles and the image need the avatar dialog and an
-	// upload flow, which this client does not have yet.
+	// impostor and image).
 
 	const PAGE_SIZES = $derived(appearance.tablePageSizes.value);
 	const KEYS = { view: 'VRCX_MyAvatarsViewMode', scale: 'VRCX_MyAvatarsCardScale', spacing: 'VRCX_MyAvatarsCardSpacing' };
@@ -65,17 +65,15 @@
 	let viewMode = $state<'grid' | 'table'>(readSetting(KEYS.view, 'grid'));
 	let cardScale = $state(Math.min(0.9, Math.max(0.3, Number(readSetting(KEYS.scale, '0.6')) || 0.6)));
 	let cardSpacing = $state(Math.min(1.5, Math.max(0.5, Number(readSetting(KEYS.spacing, '1')) || 1)));
-	let gridWidth = $state(0);
+	let editor = $state<MyAvatarEditor>();
 
 	// table
 	// The sort and page size stay across visits under the original's vrcx:table:my-avatars name
 	// (upstream issue 1230); with no saved page size the Table Page Size setting is used.
-	type SortKey = 'name' | 'timeSpent' | 'version' | 'impostor' | 'updated_at' | 'created_at' | 'visibility';
-	const SORT_KEYS: SortKey[] = ['name', 'timeSpent', 'version', 'impostor', 'updated_at', 'created_at', 'visibility'];
 	const TABLE_KEY = 'my-avatars';
 	const savedTable = readTableState(TABLE_KEY);
 	const savedSort = savedTable.sorting?.[0];
-	let sortKey = $state<SortKey>(savedSort && SORT_KEYS.includes(savedSort.id as SortKey) ? (savedSort.id as SortKey) : 'updated_at');
+	let sortKey = $state<AvatarSortKey>(savedSort && avatarSortKeys.includes(savedSort.id as AvatarSortKey) ? (savedSort.id as AvatarSortKey) : 'updated_at');
 	let sortDesc = $state(savedSort ? savedSort.desc : true);
 	$effect(() => {
 		writeTableState(TABLE_KEY, { sorting: [{ id: sortKey, desc: sortDesc }] });
@@ -121,49 +119,8 @@
 		return list;
 	});
 
-	const sorted = $derived.by(() => {
-		const dir = sortDesc ? -1 : 1;
-		const key = (a: OwnAvatar): string | number => {
-			switch (sortKey) {
-				case 'name':
-					return a.avatar.name.toLowerCase();
-				case 'timeSpent':
-					return a.timeSpentMs;
-				case 'version':
-					return a.avatar.version ?? 0;
-				case 'impostor':
-					return a.avatar.impostorVersion ?? '';
-				case 'visibility':
-					return a.avatar.releaseStatus ?? '';
-				case 'created_at':
-					return a.avatar.createdAt ?? '';
-				default:
-					return a.avatar.updatedAt ?? '';
-			}
-		};
-		return [...filtered].sort((x, y) => {
-			const a = key(x);
-			const b = key(y);
-			return (a < b ? -1 : a > b ? 1 : 0) * dir;
-		});
-	});
+	const sorted = $derived(sortAvatars(filtered, sortKey, sortDesc));
 	const pageRows = $derived(sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize));
-
-	// The original's useAvatarCardGrid: columns from the container width, cards stretched to fill it.
-	const gridStyle = $derived.by(() => {
-		const minWidth = 200 * cardScale;
-		const gap = Math.max(4, 12 * cardSpacing);
-		const width = Math.max(gridWidth, 0);
-		const count = filtered.length || 1;
-		const maxColumns = width > 0 ? Math.max(1, Math.floor((width + gap) / (minWidth + gap)) || 1) : 1;
-		const columns = Math.max(1, Math.min(count, maxColumns));
-		let cardWidth = minWidth;
-		if (filtered.length >= maxColumns) {
-			const raw = (width - gap * (columns - 1)) / columns;
-			if (Number.isFinite(raw) && raw > 0) cardWidth = Math.max(minWidth, raw);
-		}
-		return `grid-template-columns: repeat(${columns}, minmax(${Math.round(minWidth)}px, ${Math.round(cardWidth)}px)); gap: ${Math.round(gap)}px`;
-	});
 
 	/** Opening the page reads what the server has; Refresh and edits ask it to fetch from VRChat again. */
 	async function refreshAvatars(fromVrchat = true) {
@@ -256,8 +213,11 @@
 				manageTagsItem = item;
 				manageTagsOpen = true;
 				break;
-			default:
-				message = 'Not available in this client yet.';
+			case 'changeTags':
+			case 'changeStyles':
+			case 'changeImage':
+				editor?.edit(action, item.avatar);
+				break;
 		}
 	}
 
@@ -270,7 +230,8 @@
 		}
 	}
 
-	function toggleSort(key: typeof sortKey, descFirst = false) {
+	function toggleSort(key: AvatarSortKey, descFirst = false) {
+		currentPage = 1;
 		if (sortKey !== key) {
 			sortKey = key;
 			sortDesc = descFirst;
@@ -441,9 +402,11 @@
 									<Table.Head class="sticky top-0 z-10 bg-background text-right"><Button variant="ghost" size="sm" class="-ml-2 h-8 px-2" onclick={() => toggleSort('timeSpent', true)}>{m.dialog_world_info_time_spent()}<ArrowUpDown class="ml-1 h-4 w-4" /></Button></Table.Head>
 									<Table.Head class="sticky top-0 z-10 bg-background text-right"><Button variant="ghost" size="sm" class="-ml-2 h-8 px-2" onclick={() => toggleSort('version', true)}>{m.dialog_world_info_version()}<ArrowUpDown class="ml-1 h-4 w-4" /></Button></Table.Head>
 									<Table.Head class="sticky top-0 z-10 bg-background text-right"><Button variant="ghost" size="sm" class="-ml-2 h-8 px-2" onclick={() => toggleSort('impostor', true)}>{m.dialog_avatar_tags_impostor()}<ArrowUpDown class="ml-1 h-4 w-4" /></Button></Table.Head>
-									<Table.Head class="sticky top-0 z-10 bg-background">{m.dialog_avatar_info_pc_performance()}</Table.Head>
-									<Table.Head class="sticky top-0 z-10 bg-background">{m.dialog_avatar_info_android_performance()}</Table.Head>
-									<Table.Head class="sticky top-0 z-10 bg-background">{m.dialog_avatar_info_ios_performance()}</Table.Head>
+									{#each ([['pcPerf', m.dialog_avatar_info_pc_performance()], ['androidPerf', m.dialog_avatar_info_android_performance()], ['iosPerf', m.dialog_avatar_info_ios_performance()]] as const) as [key, label]}
+										<Table.Head class="sticky top-0 z-10 bg-background" aria-sort={sortKey === key ? sortDesc ? 'descending' : 'ascending' : 'none'}>
+											<Button variant="ghost" size="sm" class="-ml-2 h-8 px-2" onclick={() => toggleSort(key)}>{label}<ArrowUpDown class="ml-1 h-4 w-4" /></Button>
+										</Table.Head>
+									{/each}
 
 									<Table.Head class="sticky top-0 z-10 bg-background">
 										<Button
@@ -470,72 +433,74 @@
 								{#each pageRows as item (item.avatar.id)}
 									{@const a = item.avatar}
 
-									<Table.Row
-										class="cursor-pointer {item.isCurrent ? 'bg-primary/10 hover:bg-primary/15' : ''}"
-									>
-										<Table.Cell>
-											<div class="flex items-center justify-center">
-												<Check
-													class="h-4 w-4 {item.isCurrent ? 'text-primary' : 'invisible'}"
-												/>
-											</div>
-										</Table.Cell>
+									<ContextMenu.Root>
+										<ContextMenu.Trigger>
+											{#snippet child({ props })}
+												<Table.Row
+													{...props}
+													onclick={(event) => {
+														if (!(event.target as Element).closest('button')) handleAction('details', item);
+													}}
+													class="cursor-pointer {item.isCurrent ? 'bg-primary/10 hover:bg-primary/15' : ''}"
+												>
+													<Table.Cell>
+														<div class="flex items-center justify-center">
+															<Check
+																class="h-4 w-4 {item.isCurrent ? 'text-primary' : 'invisible'}"
+															/>
+														</div>
+													</Table.Cell>
 
-										<Table.Cell>
-											{#if a.thumbnailImageUrl}
-												<img src={imageSrc(a.thumbnailImageUrl)} alt="" class="dim-thumbnail rounded-sm object-cover" style="width: 34px; height: 22px" loading="lazy" />
-											{:else}
-												<div class="flex items-center justify-center rounded-sm bg-muted" style="width: 34px; height: 22px"><ImageIcon class="h-3 w-3 text-muted-foreground" /></div>
-											{/if}
-										</Table.Cell>
-										<Table.Cell>{a.name}</Table.Cell>
-										<Table.Cell>
-											{#if item.tags.length}
-												<div class="flex flex-nowrap gap-1 overflow-hidden">
-													{#each item.tags as entry (entry.tag)}<Badge variant="secondary" class="text-xs" style={tagStyle(entry)}>{entry.tag}</Badge>{/each}
-												</div>
-											{/if}
-										</Table.Cell>
-										<Table.Cell>
-											<div class="flex items-center gap-1">
-												{#if isPlatform(a, 'standalonewindows')}<PlatformBadge platform="standalonewindows" iconClass="h-3.5 w-3.5" />{/if}
-												{#if isPlatform(a, 'android')}<PlatformBadge platform="android" iconClass="h-3.5 w-3.5" />{/if}
-												{#if isPlatform(a, 'ios')}<PlatformBadge platform="ios" iconClass="h-3.5 w-3.5" />{/if}
-											</div>
-										</Table.Cell>
-										<Table.Cell><Badge variant="outline">{a.releaseStatus === 'public' ? 'Public' : 'Private'}</Badge></Table.Cell>
-										<Table.Cell class="text-right">{item.timeSpentMs ? timeToText(item.timeSpentMs) : '-'}</Table.Cell>
-										<Table.Cell class="text-right">{a.version ?? '-'}</Table.Cell>
-										<Table.Cell class="text-right">{a.impostorVersion ? `v${a.impostorVersion}` : '-'}</Table.Cell>
-										<Table.Cell>{#if a.performancePc}{a.performancePc}{:else}<span class="text-muted-foreground">-</span>{/if}</Table.Cell>
-										<Table.Cell>{#if a.performanceAndroid}{a.performanceAndroid}{:else}<span class="text-muted-foreground">-</span>{/if}</Table.Cell>
-										<Table.Cell>{#if a.performanceIos}{a.performanceIos}{:else}<span class="text-muted-foreground">-</span>{/if}</Table.Cell>
-										<Table.Cell>{formatDateFilter(a.updatedAt, 'short')}</Table.Cell>
-										<Table.Cell>{formatDateFilter(a.createdAt, 'short')}</Table.Cell>
-										<Table.Cell>
-											<DropdownMenu.Root>
-												<DropdownMenu.Trigger>
-													{#snippet child({ props })}
-														<Button {...props} class="h-6 w-6 rounded-full" size="icon" variant="ghost" aria-label="More actions"><Ellipsis class="h-4 w-4" /></Button>
-													{/snippet}
-												</DropdownMenu.Trigger>
-												<DropdownMenu.Content>
-													<DropdownMenu.Item onSelect={() => handleAction('details', item)}><Eye class="size-4" />{m.dialog_avatar_actions_view_details()}</DropdownMenu.Item>
-													<DropdownMenu.Item disabled={item.isCurrent} onSelect={() => handleAction('wear', item)}><Check class="size-4" />{m.dialog_avatar_actions_select()}</DropdownMenu.Item>
-													<DropdownMenu.Separator />
-													<DropdownMenu.Item onSelect={() => handleAction('manageTags', item)}><Tag class="size-4" />{m.dialog_avatar_actions_manage_tags()}</DropdownMenu.Item>
-													<DropdownMenu.Separator />
-													<DropdownMenu.Item onSelect={() => handleAction(a.releaseStatus === 'public' ? 'makePrivate' : 'makePublic', item)}><UserIcon class="size-4" />{a.releaseStatus === 'public' ? 'Make Private' : 'Make Public'}</DropdownMenu.Item>
-													<DropdownMenu.Item onSelect={() => handleAction('rename', item)}><Pencil class="size-4" />{m.dialog_world_actions_rename()}</DropdownMenu.Item>
-													<DropdownMenu.Item onSelect={() => handleAction('changeDescription', item)}><Pencil class="size-4" />{m.dialog_world_actions_change_description()}</DropdownMenu.Item>
-													<DropdownMenu.Item disabled><Pencil class="size-4" />{m.dialog_avatar_actions_change_content_tags()}</DropdownMenu.Item>
-													<DropdownMenu.Item disabled><Pencil class="size-4" />{m.dialog_avatar_actions_change_styles_author_tags()}</DropdownMenu.Item>
-													<DropdownMenu.Item disabled><ImageIcon class="size-4" />{m.dialog_world_actions_change_image()}</DropdownMenu.Item>
-													<DropdownMenu.Item onSelect={() => handleAction('createImpostor', item)}><RefreshCw class="size-4" />{m.dialog_avatar_actions_create_impostor()}</DropdownMenu.Item>
-												</DropdownMenu.Content>
-											</DropdownMenu.Root>
-										</Table.Cell>
-									</Table.Row>
+													<Table.Cell>
+														{#if a.thumbnailImageUrl}
+															<img src={imageSrc(a.thumbnailImageUrl)} alt="" class="dim-thumbnail rounded-sm object-cover" style="width: 34px; height: 22px" loading="lazy" />
+														{:else}
+															<div class="flex items-center justify-center rounded-sm bg-muted" style="width: 34px; height: 22px"><ImageIcon class="h-3 w-3 text-muted-foreground" /></div>
+														{/if}
+													</Table.Cell>
+													<Table.Cell><button class="cursor-pointer text-left" onclick={() => handleAction('details', item)}>{a.name}</button></Table.Cell>
+													<Table.Cell>
+														{#if item.tags.length}
+															<div class="flex flex-nowrap gap-1 overflow-hidden">
+																{#each item.tags as entry (entry.tag)}<Badge variant="secondary" class="text-xs" style={tagStyle(entry)}>{entry.tag}</Badge>{/each}
+															</div>
+														{/if}
+													</Table.Cell>
+													<Table.Cell>
+														<div class="flex items-center gap-1">
+															{#if isPlatform(a, 'standalonewindows')}<PlatformBadge platform="standalonewindows" iconClass="h-3.5 w-3.5" />{/if}
+															{#if isPlatform(a, 'android')}<PlatformBadge platform="android" iconClass="h-3.5 w-3.5" />{/if}
+															{#if isPlatform(a, 'ios')}<PlatformBadge platform="ios" iconClass="h-3.5 w-3.5" />{/if}
+														</div>
+													</Table.Cell>
+													<Table.Cell><Badge variant="outline">{a.releaseStatus === 'public' ? 'Public' : 'Private'}</Badge></Table.Cell>
+													<Table.Cell class="text-right">{item.timeSpentMs ? timeToText(item.timeSpentMs) : '-'}</Table.Cell>
+													<Table.Cell class="text-right">{a.version ?? '-'}</Table.Cell>
+													<Table.Cell class="text-right">{a.impostorVersion ? `v${a.impostorVersion}` : '-'}</Table.Cell>
+													<Table.Cell>{#if a.performancePc}{a.performancePc}{:else}<span class="text-muted-foreground">-</span>{/if}</Table.Cell>
+													<Table.Cell>{#if a.performanceAndroid}{a.performanceAndroid}{:else}<span class="text-muted-foreground">-</span>{/if}</Table.Cell>
+													<Table.Cell>{#if a.performanceIos}{a.performanceIos}{:else}<span class="text-muted-foreground">-</span>{/if}</Table.Cell>
+													<Table.Cell>{formatDateFilter(a.updatedAt, 'short')}</Table.Cell>
+													<Table.Cell>{formatDateFilter(a.createdAt, 'short')}</Table.Cell>
+													<Table.Cell>
+														<DropdownMenu.Root>
+															<DropdownMenu.Trigger>
+																{#snippet child({ props })}
+																	<Button {...props} class="h-6 w-6 rounded-full" size="icon" variant="ghost" aria-label="More actions"><Ellipsis class="h-4 w-4" /></Button>
+																{/snippet}
+															</DropdownMenu.Trigger>
+															<DropdownMenu.Content>
+																<MyAvatarActions {item} onaction={handleAction} dropdown />
+															</DropdownMenu.Content>
+														</DropdownMenu.Root>
+													</Table.Cell>
+												</Table.Row>
+											{/snippet}
+										</ContextMenu.Trigger>
+										<ContextMenu.Content>
+											<MyAvatarActions {item} onaction={handleAction} />
+										</ContextMenu.Content>
+									</ContextMenu.Root>
 								{:else}
 									<Table.Row>
 										<Table.Cell colspan={15} class="h-24 text-center">
@@ -560,28 +525,22 @@
 					/>
 				</div>
 			{:else}
-				<div class="min-h-0 overflow-auto py-2" bind:clientWidth={gridWidth}>
-					{#if filtered.length}
-						<div class="grid p-1" style={gridStyle}>
-							{#each filtered as item (item.avatar.id)}
-								<MyAvatarCard
-									item={item}
-									cardScale={cardScale}
-									onclick={() => handleWear(item)}
-									onaction={handleAction}
-								/>
-							{/each}
-						</div>
-					{:else if !isLoading}
-						<div class="grid min-h-60 place-items-center text-[15px]">
-							<DataTableEmpty type="nomatch" />
-						</div>
-					{/if}
-				</div>
+				{#if filtered.length}
+					<MyAvatarGrid items={filtered} {cardScale} {cardSpacing}>
+						{#snippet card(item)}
+							<MyAvatarCard {item} {cardScale} onclick={() => handleWear(item)} onaction={handleAction} />
+						{/snippet}
+					</MyAvatarGrid>
+				{:else if !isLoading}
+					<div class="grid min-h-60 place-items-center text-[15px]">
+						<DataTableEmpty type="nomatch" />
+					</div>
+				{/if}
 			{/if}
 			{#if message}<p class="text-xs text-muted-foreground">{message}</p>{/if}
 		</div>
 
+		<MyAvatarEditor bind:this={editor} onsaved={() => refreshAvatars()} />
 		<ManageTagsDialog bind:open={manageTagsOpen} avatarName={manageTagsItem?.avatar.name ?? ''} avatarId={manageTagsItem?.avatar.id ?? ''} initialTags={manageTagsItem?.tags ?? []} onsave={saveTags} />
 
 		<Dialog.Root open={confirm !== null} onOpenChange={(o) => !o && (confirm = null)}>

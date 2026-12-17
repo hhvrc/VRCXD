@@ -35,3 +35,30 @@ for (const start of ['grid', 'table'] as const) {
 		await expect.poll(() => columns(page)).toBeLessThan(wide);
 	});
 }
+
+test('a large avatar collection keeps a bounded number of cards while scrolling, resizing and filtering', async ({ page }) => {
+	await page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/avatars(\\?.*)?$`), async (route) => {
+		const response = await route.fetch();
+		const [mine] = await response.json();
+		const avatars = Array.from({ length: 600 }, (_, i) => ({
+			...mine,
+			avatar: { ...mine.avatar, id: `avtr_large_${i}`, name: `Collection ${i}` },
+			tags: i % 3 === 0 ? [{ tag: 'Costume' }] : []
+		}));
+		await route.fulfill({ response, json: avatars });
+	});
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await page.goto('/my-avatars');
+	const main = page.getByRole('main');
+	const cards = main.locator('.avatar-card-wrapper');
+	await expect(main.getByText('Collection 0', { exact: true })).toBeVisible();
+	expect(await cards.count()).toBeLessThan(150);
+	const grid = main.locator('[data-avatar-grid]');
+	await grid.evaluate((el) => el.scrollTop = el.scrollHeight);
+	await expect(main.getByText('Collection 599', { exact: true })).toBeInViewport();
+	await page.setViewportSize({ width: 900, height: 720 });
+	await expect.poll(() => cards.count()).toBeLessThan(150);
+	await main.getByRole('textbox').fill('Collection 599');
+	await expect(cards).toHaveCount(1);
+	await expect(main.getByText('Collection 599', { exact: true })).toBeInViewport();
+});

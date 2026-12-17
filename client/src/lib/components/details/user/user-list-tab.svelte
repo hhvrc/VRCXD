@@ -39,7 +39,8 @@
 	// UserDialog's sort options. In-Game Order is VRChat's registry on your PC, so only on your own page with the agent.
 	const SORT_OPTIONS: Record<string, { value: string; label: string }[]> = {
 		mutuals: [
-			{ value: 'alphabetical', get label() { return m.dialog_user_groups_sorting_alphabetical(); } },
+			{ value: 'alphabetical', get label() { return m.dialog_user_mutual_friends_sorting_alphabetical(); } },
+			{ value: 'lastActive', get label() { return m.dialog_user_mutual_friends_sorting_last_active(); } },
 			{ value: 'friendOrder', get label() { return m.dialog_user_mutual_friends_sorting_friend_order(); } }
 		],
 		groups: [

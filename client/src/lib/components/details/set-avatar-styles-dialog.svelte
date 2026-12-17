@@ -2,6 +2,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { toastError } from '#lib/helpers/feedback.js';
 	import { api } from '#lib/api/client.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -27,7 +28,7 @@
 	let initialTags: string[] = [];
 	let authorTags = $state('');
 	let available = $state<string[]>([]);
-	let idByName = new Map<string, string>();
+	let idByName = $state.raw<Map<string, string>>();
 
 	$effect(() => {
 		if (open) untrack(show);
@@ -38,6 +39,8 @@
 		secondaryStyle = initialSecondaryStyle = styles?.secondary || '';
 		initialTags = tags;
 		authorTags = initialTags.filter((t) => t.startsWith('author_tag_')).map((t) => t.substring(11)).join(',');
+		available = [];
+		idByName = undefined;
 		getAvatarStyles();
 	}
 
@@ -47,15 +50,19 @@
 			available = list.map((s) => s.styleName);
 			idByName = new Map(list.map((s) => [s.styleName, s.id]));
 		} catch (err) {
-			console.error('Error loading avatar styles:', err);
+			toastError(err);
 		}
 	}
 
 	const arraysMatch = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 	async function save() {
-		const primaryStyleId = idByName.get(primaryStyle) || '';
-		const secondaryStyleId = idByName.get(secondaryStyle) || '';
+		// Empty IDs clear a style. Never send them just because the catalog has not loaded.
+		if (!idByName) return;
+		// An existing style may no longer be in the catalog. Omit that field on
+		// save so changing the author tags does not clear a retired style.
+		const primaryStyleId = primaryStyle ? idByName.get(primaryStyle) : '';
+		const secondaryStyleId = secondaryStyle ? idByName.get(secondaryStyle) : '';
 		const nextTags = initialTags.filter((t) => !t.startsWith('author_tag_'));
 		for (const tag of authorTags.split(',')) {
 			if (!tag.trim()) continue;
@@ -111,7 +118,7 @@
 
 		<Dialog.Footer>
 			<Button variant="secondary" class="mr-2" onclick={() => (open = false)}>{m.dialog_set_avatar_styles_cancel()}</Button>
-			<Button onclick={save}>{m.dialog_set_avatar_styles_save()}</Button>
+			<Button disabled={!idByName} onclick={save}>{m.dialog_set_avatar_styles_save()}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

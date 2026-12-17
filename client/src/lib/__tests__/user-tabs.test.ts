@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Friend } from '../api/types.js';
 
 const get = vi.hoisted(() => vi.fn());
 const send = vi.hoisted(() => ({ put: vi.fn(), post: vi.fn(), delete: vi.fn() }));
 vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('#lib/api/client.js')>()), api: { get, ...send } }));
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
+const sidebarData = vi.hoisted(() => ({ friends: [] as Friend[] }));
+vi.mock('#lib/people/sidebar-data.svelte.js', () => ({ sidebarData }));
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast }));
@@ -33,6 +36,30 @@ const load = async (state: InstanceType<typeof UserTabs>) => {
 beforeEach(() => {
 	get.mockReset();
 	toast.error.mockReset();
+});
+
+test('Mutual Friends sorts by live activity, breaks online ties by login and keeps hidden rows last', async () => {
+	const hidden = 'usr_00000000-0000-0000-0000-000000000000';
+	const friend = (userId: string, fields: Partial<Friend>): Friend => ({
+		userId, displayName: userId, state: 'offline', status: 'offline', friendNumber: 0, friendsSince: '', trustLevel: '', ...fields
+	});
+	sidebarData.friends = [
+		friend('usr_a', { lastActivity: '2026-01-01' }),
+		friend('usr_b', { lastActivity: '2026-01-02' }),
+		friend('usr_c', { state: 'online', onlineFor: '2026-01-04', lastActivity: '2026-01-05', lastLogin: '2026-01-03' }),
+		friend('usr_d', { state: 'online', onlineFor: '2026-01-04', lastActivity: '2026-01-04', lastLogin: '2026-01-04' })
+	];
+	get.mockResolvedValue([hidden, 'usr_a', 'usr_missing', 'usr_b', 'usr_c', 'usr_d', hidden].map((id) => ({ id, displayName: id })));
+	const { state } = tabs('usr_other');
+	state.loadTab('mutuals');
+	await vi.waitFor(() => expect(state.lists.mutuals.loading).toBe(false));
+	state.tabSort.mutuals = 'lastActive';
+	const sorted = () => state.sortRows('mutuals', state.lists.mutuals.rows);
+	expect(sorted().map((row) => row.id)).toEqual(['usr_d', 'usr_c', 'usr_b', 'usr_a', hidden, hidden, 'usr_missing']);
+	expect(sorted().filter((row) => row.id === hidden).every((row) => !row.href)).toBe(true);
+	sidebarData.friends = sidebarData.friends.map((f) => f.userId === 'usr_c' ? { ...f, onlineFor: '2026-01-05' } : f);
+	expect(sorted()[0].id).toBe('usr_c');
+	expect(get).toHaveBeenCalledExactlyOnceWith('/1/accounts/usr_me/users/usr_other/mutuals');
 });
 
 // Another user's Created Avatars showed names with empty pictures for the avatars a remote avatar

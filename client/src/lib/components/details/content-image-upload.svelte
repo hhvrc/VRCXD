@@ -27,10 +27,13 @@
 
 	async function upload(blob: Blob) {
 		try {
+			// The list can start another edit while this image is being resized.
+			const target = path;
+			const original = imageUrl;
 			const form = new FormData();
 			form.append('image', await fitImage(blob, false), 'image.png');
-			form.append('imageUrl', imageUrl);
-			await withTimeout(api.upload(`${path}/image`, form), 30_000, 'Upload timed out');
+			form.append('imageUrl', original);
+			await withTimeout(api.upload(`${target}/image`, form), 30_000, 'Upload timed out');
 			toast.success(m.message_upload_success());
 			onuploaded();
 		} catch (err) {
