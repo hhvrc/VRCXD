@@ -42,9 +42,40 @@ public sealed class OpenApiSnapshotTests
         }
 
         var committed = File.Exists(path) ? (await File.ReadAllTextAsync(path)).ReplaceLineEndings("\n") : "";
+        if (committed == current) return;
+        committed = Comparable(committed);
+        current = Comparable(current);
         if (committed != current)
             Assert.Fail($"{FirstDifference(committed, current)}\nThe OpenAPI document changed. If that is intended, regenerate the snapshot and commit it: from server/, run `{Regenerate}=1 dotnet test --project API.IntegrationTests --treenode-filter \"/*/*/OpenApiSnapshotTests/*\"` (PowerShell: `$env:{Regenerate}=\"1\"; ...`), then check the diff of Common/Protos/openapi-v1.json.");
-        await Assert.That(committed).IsEqualTo(current);
+    }
+
+    // Controller discovery can put paths in different orders on Linux and Windows.
+    // Sort object keys for both the comparison and the failure excerpt, preserving array order.
+    private static string Comparable(string document)
+    {
+        if (document.Length == 0) return document;
+        using var parsed = JsonDocument.Parse(document);
+        return JsonSerializer.Serialize(Ordered(parsed.RootElement), Indented);
+
+        static object Ordered(JsonElement value) => value.ValueKind switch
+        {
+            JsonValueKind.Object => value.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal)
+                .ToDictionary(p => p.Name, p => Ordered(p.Value)),
+            JsonValueKind.Array => value.EnumerateArray().Select(Ordered).ToArray(),
+            _ => value,
+        };
+    }
+
+    [Test]
+    public async Task Route_order_is_immaterial_but_contract_changes_are_detected()
+    {
+        const string committed = """{"paths":{"/1/database/table-sizes":{},"/1/accounts/{accountId}/status-automation":{"get":{"responses":{"200":{}}}}},"tags":["Accounts","Status"]}""";
+        const string reordered = """{"paths":{"/1/accounts/{accountId}/status-automation":{"get":{"responses":{"200":{}}}},"/1/database/table-sizes":{}},"tags":["Accounts","Status"]}""";
+
+        await Assert.That(Comparable(reordered)).IsEqualTo(Comparable(committed));
+        await Assert.That(Comparable(reordered.Replace("200", "404"))).IsNotEqualTo(Comparable(committed));
+        await Assert.That(Comparable(reordered.Replace("table-sizes", "sizes"))).IsNotEqualTo(Comparable(committed));
+        await Assert.That(Comparable(reordered.Replace("\"Accounts\",\"Status\"", "\"Status\",\"Accounts\""))).IsNotEqualTo(Comparable(committed));
     }
 
     /// <summary>Where the two documents first differ, with the lines around it, so a failure on another machine says what changed.</summary>
