@@ -4,7 +4,8 @@ import {
 	cardPadding,
 	compareCards,
 	defaultSelection,
-	gridStyle,
+	favoriteGrid,
+	favoriteWindow,
 	historyCards,
 	localCard,
 	searchCards,
@@ -142,19 +143,19 @@ describe('the group that opens', () => {
 // The original's useFavoritesCardScaling.
 describe('favorite card grid', () => {
 	test('as many 260px columns as fit, stretched once the row is full', () => {
-		expect(gridStyle(1100, 1, 1, 10)).toBe('grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;');
+		expect(favoriteGrid(1100, 1, 1, 10, 'avatar').style).toBe('grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;');
 	});
 
 	test('fewer cards than fit keep their width', () => {
-		expect(gridStyle(1100, 1, 1, 2)).toBe('grid-template-columns: repeat(2, 260px); gap: 12px;');
+		expect(favoriteGrid(1100, 1, 1, 2, 'avatar').style).toBe('grid-template-columns: repeat(2, 260px); gap: 12px;');
 	});
 
 	test('before the width is known there is one column', () => {
-		expect(gridStyle(0, 1, 1, 5)).toBe('grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 12px;');
+		expect(favoriteGrid(0, 1, 1, 5, 'avatar').style).toBe('grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 12px;');
 	});
 
 	test('scale and spacing size the cards, gaps and padding', () => {
-		expect(gridStyle(1100, 1.5, 2, 1)).toBe('grid-template-columns: repeat(1, 390px); gap: 32px;');
+		expect(favoriteGrid(1100, 1.5, 2, 1, 'avatar').style).toBe('grid-template-columns: repeat(1, 390px); gap: 32px;');
 		expect(cardPadding(1, 1)).toBe('padding: 8px 10px; gap: 10px;');
 		expect(cardPadding(0.1, 0.1)).toBe('padding: 4px 4px; gap: 4px;');
 	});
@@ -170,5 +171,29 @@ describe('upstream #1275 searching local world favorites by tag', () => {
 		};
 		expect(searchCards('HORR', 'tag', 'world', lists, byName).map((c) => c.id)).toEqual(['wrld_1']);
 		expect(searchCards('approved', 'tag', 'world', lists, byName)).toEqual([]);
+	});
+});
+
+describe('the virtual favorites grid', () => {
+	test.each(['avatar', 'world', 'friend'] as const)('%s mounts nearby rows and reaches a partial final row', (kind) => {
+		const grid = favoriteGrid(1100, 1, 1, 10001, kind);
+		expect(grid.columns).toBe(4);
+		expect(grid.rowHeight).toBe(kind === 'friend' ? 58 : 66);
+		expect(grid.height).toBe(2501 * grid.stride - 12);
+		const middle = favoriteWindow(grid, 1000 * grid.stride + 1, 600);
+		expect(middle.start).toBe(995 * 4);
+		expect(middle.top).toBe(995 * grid.stride);
+		expect(middle.end - middle.start).toBeLessThan(100);
+		const bottom = favoriteWindow(grid, grid.height, 600);
+		expect(bottom.end).toBe(10001);
+		expect(bottom.top + Math.ceil((bottom.end - bottom.start) / 4) * grid.stride - 12).toBe(grid.height);
+	});
+
+	test('resize, small scales and filtering clamp a stale scroll offset', () => {
+		const grid = favoriteGrid(480, 0.6, 0.5, 1000, 'friend');
+		expect(grid.columns).toBe(3);
+		expect(grid.rowHeight).toBe(42);
+		expect(favoriteWindow(favoriteGrid(480, 0.6, 0.5, 2, 'friend'), 8000, 600)).toEqual({ start: 0, end: 2, top: 0 });
+		expect(favoriteGrid(480, 1, 1, 0, 'world').height).toBe(0);
 	});
 });

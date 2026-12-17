@@ -47,7 +47,8 @@
 		cardPadding as cardPaddingStyle,
 		compareCards,
 		defaultSelection,
-		gridStyle as cardGridStyle,
+		favoriteGrid,
+		favoriteWindow,
 		historyCards,
 		localCard,
 		searchCards,
@@ -151,9 +152,24 @@
 	);
 	const foundCards = $derived(searching ? searchCards(search, searchMode, type, { localFavorites, favorites, friends: sidebarData.friends }, compare) : []);
 	const cards = $derived(searching ? foundCards : activeSlot ? groupCards : historySelected ? avatarHistoryCards : localCards);
-	const allChosen = $derived(cards.length > 0 && cards.every((c) => chosen.includes(c.id)));
+	const chosenIds = $derived(new Set(chosen));
+	const allChosen = $derived(cards.length > 0 && cards.every((c) => chosenIds.has(c.id)));
 	let gridWidth = $state(0);
-	const gridStyle = $derived(cardGridStyle(gridWidth, scale, spacing, cards.length));
+	let gridHeight = $state(0);
+	let gridScroll = $state(0);
+	let viewport = $state<HTMLDivElement>();
+	const grid = $derived(favoriteGrid(gridWidth, scale, spacing, cards.length, type));
+	const visible = $derived(favoriteWindow(grid, gridScroll, gridHeight));
+
+	// A live friend update can replace the cards without changing the user's search or group.
+	$effect(() => {
+		void selected;
+		void search;
+		void searchMode;
+		if (viewport) viewport.scrollTop = 0;
+		gridScroll = 0;
+	});
+
 	const cardPadding = $derived(cardPaddingStyle(scale, spacing));
 
 	async function load() {
@@ -537,7 +553,7 @@
 	{@const known = type === 'friend' ? sidebarData.friends.find((x) => x.userId === card.id) : undefined}
 	<div
 		{...props}
-		class={['flex min-w-0 cursor-pointer items-center rounded-lg border hover:bg-muted', chosen.includes(card.id) && 'border-primary']}
+		class={['flex h-full min-w-0 cursor-pointer items-center rounded-lg border hover:bg-muted', chosenIds.has(card.id) && 'border-primary']}
 		style={cardPadding}
 		role="button"
 		tabindex="0"
@@ -572,7 +588,7 @@
 		</div>
 		{#if editMode && !searching}
 			<span role="presentation" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
-				<Checkbox checked={chosen.includes(card.id)} onCheckedChange={(v) => (chosen = v ? [...chosen, card.id] : chosen.filter((id) => id !== card.id))} />
+				<Checkbox checked={chosenIds.has(card.id)} onCheckedChange={(v) => (chosen = v ? [...chosen, card.id] : chosen.filter((id) => id !== card.id))} />
 			</span>
 		{:else}
 			<DropdownMenu.Root>
@@ -762,12 +778,14 @@
 							<Button size="sm" variant="outline" disabled={!chosen.length} onclick={bulkUnfavorite}>{m.view_favorite_bulk_unfavorite()}</Button>
 						</div>
 					{/if}
-					<div class="min-h-0 flex-1 overflow-auto pr-2" bind:clientWidth={gridWidth}>
+					<div data-favorites-grid class="min-h-0 flex-1 overflow-auto pr-2" bind:this={viewport} bind:clientHeight={gridHeight} onscroll={(event) => gridScroll = event.currentTarget.scrollTop}>
 						{#if !searching && !activeSlot && !historySelected && activeLocal === undefined}
 							{@render empty('No Group Selected')}
 						{:else if cards.length}
-							<div class="grid" style={gridStyle}>
-								{#each cards as card (card.id)}{@render cardView(card)}{/each}
+							<div class="relative" bind:clientWidth={gridWidth} style:height="{grid.height}px">
+								<div class="absolute inset-x-0 grid" style={grid.style} style:top="{visible.top}px" style:grid-auto-rows="{grid.rowHeight}px">
+									{#each cards.slice(visible.start, visible.end) as card (card.id)}{@render cardView(card)}{/each}
+								</div>
 							</div>
 						{:else}
 							{@render empty(searching ? 'No matching records found' : 'No data')}

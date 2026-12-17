@@ -147,15 +147,35 @@ export function defaultSelection(type: FavoriteKind, slots: Slot[], localGroups:
  * The original's useFavoritesCardScaling: as many columns of the scaled card width as fit, stretched
  * to fill the row only once there are enough cards to fill it; padding and gaps follow the scale.
  */
-export function gridStyle(gridWidth: number, scale: number, spacing: number, count: number): string {
+export function favoriteGrid(gridWidth: number, scale: number, spacing: number, count: number, type: FavoriteKind) {
 	const minWidth = 260 * scale;
 	const gap = Math.max(4, (12 + (scale - 1) * 8) * spacing);
 	const maxColumns = gridWidth > 0 ? Math.max(1, Math.floor((gridWidth + gap) / (minWidth + gap)) || 1) : 1;
 	const columns = Math.max(1, Math.min(count || 1, maxColumns));
 	const track = count >= maxColumns ? 'minmax(0, 1fr)' : `${Math.round(minWidth)}px`;
-	return `grid-template-columns: repeat(${columns}, ${track}); gap: ${Math.round(gap)}px;`;
+	const style = `grid-template-columns: repeat(${columns}, ${track}); gap: ${Math.round(gap)}px;`;
+	// The image normally sets the height. At small scales keep room for the
+	// action button and the two lines of text even when the subtitle is empty.
+	const image = (type === 'friend' ? 40 : 48) * scale;
+	const rowHeight = Math.ceil(Math.max(image, 32, 13 * scale * 1.5 + 16)) + 2 * verticalPadding(scale, spacing) + 2;
+	const stride = rowHeight + Math.round(gap);
+	const rows = Math.ceil(count / columns);
+	return { style, count, columns, rowHeight, stride, height: rows ? rows * stride - Math.round(gap) : 0 };
+}
+
+// As on My Avatars, mount five extra rows on either side of the viewport.
+export function favoriteWindow(grid: ReturnType<typeof favoriteGrid>, scrollTop: number, viewport: number) {
+	const { columns, count, stride, height } = grid;
+	const top = Math.max(0, Math.min(scrollTop, height - viewport));
+	const first = Math.max(0, Math.floor(top / stride) - 5);
+	const end = Math.ceil((top + viewport) / stride) + 5;
+	return { start: first * columns, end: Math.min(count, end * columns), top: first * stride };
+}
+
+function verticalPadding(scale: number, spacing: number) {
+	return Math.round(Math.max(4, 8 * scale * spacing));
 }
 
 export function cardPadding(scale: number, spacing: number): string {
-	return `padding: ${Math.round(Math.max(4, 8 * scale * spacing))}px ${Math.round(Math.max(4, 10 * scale * spacing))}px; gap: ${Math.round(Math.max(4, 10 * scale * spacing))}px;`;
+	return `padding: ${verticalPadding(scale, spacing)}px ${Math.round(Math.max(4, 10 * scale * spacing))}px; gap: ${Math.round(Math.max(4, 10 * scale * spacing))}px;`;
 }
