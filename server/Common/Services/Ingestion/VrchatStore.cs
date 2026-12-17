@@ -125,7 +125,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// it through <see cref="ApplyPresenceAsync"/>.
     /// </summary>
     public Task<User> UpsertUserAsync(VrcxContext db, Vrc.User api, DateTimeOffset now, CancellationToken ct) =>
-        ApplyUserAsync(db, api.Id, now, ProfileFields(api) with { Platform = api.Platform }, ct);
+        ApplyUserAsync(db, api.Id, now, ProfileFields(api) with { Platform = api.Platform, Username = api.Username }, ct);
 
     public Task<User> UpsertCurrentUserAsync(VrcxContext db, CurrentUser api, CancellationToken ct) =>
         UpsertCurrentUserAsync(db, api, DateTimeOffset.UtcNow, ct);
@@ -170,6 +170,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     public Task<User> UpsertFriendAsync(VrcxContext db, LimitedUserFriend api, DateTimeOffset now, CancellationToken ct) =>
         ApplyUserAsync(db, api.Id, now, SummaryFields(api) with
         {
+            Username = api.Username,
             Bio = api.Bio,
             BioLinks = api.BioLinks?.ToArray(),
             CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
@@ -258,6 +259,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     private sealed record UserFields
     {
         public required string DisplayName { get; init; }
+        public string? Username { get; init; }
         public string? Bio { get; init; }
         public string[]? BioLinks { get; init; }
         public string? Pronouns { get; init; }
@@ -303,6 +305,8 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         // below counts as a change for it.
         var known = !isNew && !user.IsStub;
 
+        // Only public user and friend responses supply this, never the login name from auth/user.
+        if (!string.IsNullOrWhiteSpace(f.Username)) user.Username = f.Username;
         if (user.DisplayName != f.DisplayName)
         {
             if (known)
@@ -1253,8 +1257,10 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
 
         var existing = await db.Favorites.Where(f => f.OwnerUserId == ownerId).ToDictionaryAsync(f => f.Id, ct);
         await PreloadFavoriteTargetsAsync(db, favorites.Select(f => (VrcxEnums.TryParseFavoriteType(f.Type), f.FavoriteId)), ct);
-        foreach (var f in favorites)
+        // As in favoriteCoordinator, keep the order across pages even for already known IDs.
+        for (var position = 0; position < favorites.Count; position++)
         {
+            var f = favorites[position];
             if (VrcxEnums.TryParseFavoriteType(f.Type) is not { } type)
             {
                 logger.LogWarning("Skipping favorite {Id} of unknown type '{Type}'", f.Id, f.Type);
@@ -1268,6 +1274,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             }
             row.Type = type;
             row.TargetId = f.FavoriteId;
+            row.SortOrder = position;
             row.GroupName = FavoriteGroupName(f);
             row.FetchedAt = now;
         }

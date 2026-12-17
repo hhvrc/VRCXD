@@ -8,6 +8,7 @@ import {
 	favoriteWindow,
 	historyCards,
 	localCard,
+	remainingSelection,
 	searchCards,
 	selectionExists,
 	toCard,
@@ -33,6 +34,13 @@ describe('favorite card sort', () => {
 		expect([card('old', 'a', '2026-01-01'), card('new', 'b', '2026-06-01')].sort(byDate).map((c) => c.id)).toEqual(['new', 'old']);
 	});
 
+	test('date uses VRChat page order, with pending additions newest first', () => {
+		const byDate = compareCards({ sortPlayers: false, sortByDate: true, occupants: {} });
+		const rows = [fav('later', 'A', { sortOrder: 50, createdAt: '2026-03-01' }), fav('first', 'B', { sortOrder: 0, createdAt: '2026-01-01' }),
+			fav('pending', 'C', { sortOrder: null, createdAt: '2026-04-01' }), fav('new', 'D', { createdAt: '2026-05-01' })];
+		expect(rows.map(toCard).sort(byDate).map((c) => c.id)).toEqual(['new', 'pending', 'first', 'later']);
+	});
+
 	test('by players, worlds with no count last (upstream issue 674)', () => {
 		const occupants = { wrld_a: 3, wrld_b: 10 };
 		const cards = [card('wrld_none', 'x'), card('wrld_a', 'y'), card('wrld_b', 'z')];
@@ -48,7 +56,7 @@ describe('favorite cards', () => {
 
 	test('a local favorite that is also a VRChat one uses that favorite', () => {
 		const remote = fav('wrld_1', 'Home');
-		expect(localCard(local('wrld_1', 'Home'), 'world', [remote], [])).toMatchObject({ local: true, favorite: remote });
+		expect(localCard(local('wrld_1', 'Home'), 'world', [remote], [])).toMatchObject({ localGroups: ['Mine'], favorite: remote });
 	});
 
 	test('a local friend shows the sidebar name, status and picture', () => {
@@ -86,10 +94,20 @@ describe('favorite search', () => {
 
 	test('by name or author, each world once, the local one first', () => {
 		const found = searchCards('  SUN ', 'name', 'world', lists, byName);
-		expect(found.map((c) => [c.id, c.local ?? false])).toEqual([
-			['wrld_2', false],
-			['wrld_1', true]
+		expect(found.map((c) => [c.id, c.localGroups])).toEqual([
+			['wrld_1', ['Mine']],
+			['wrld_2', undefined]
 		]);
+	});
+
+	test('local and remote friend usernames are searchable after three characters', () => {
+		const friends = {
+			localFavorites: [local('usr_1', 'Jane', { username: 'Alice1' })],
+			favorites: [fav('usr_2', 'Bob', { username: 'Alice2' })],
+			friends: []
+		};
+		expect(searchCards(' AL ', 'name', 'friend', friends, byName)).toEqual([]);
+		expect(searchCards('LIc', 'name', 'friend', friends, byName).map((x) => x.id)).toEqual(['usr_1', 'usr_2']);
 	});
 
 	test('worlds by author tag', () => {
@@ -112,8 +130,13 @@ describe('upstream #1067 searching avatar favorites lists an avatar once', () =>
 			favorites: [avatar('avtr_1', 'Fox Avatar', 'avatars1'), avatar('avtr_1', 'Fox Avatar', 'avatars2'), avatar('avtr_2', 'Fox Kit', 'avatars1')],
 			friends: []
 		};
+		expect(searchCards('fox', 'name', 'avatar', lists, byName)[0].localGroups).toEqual(['Mine', 'Other']);
 		expect(searchCards('fox', 'name', 'avatar', lists, byName).map((c) => c.id)).toEqual(['avtr_1', 'avtr_2']);
 	});
+});
+
+test('a reload drops stale selections and retains every remaining choice', () => {
+	expect(remainingSelection(['a', 'b', 'c'], [card('d', ''), card('c', ''), card('b', '')])).toEqual(['b', 'c']);
 });
 
 describe('the group that opens', () => {

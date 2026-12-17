@@ -30,6 +30,7 @@ public sealed class FavoriteEndpointTests
             app.Api.PostAsync("/1/accounts/usr_nobody/favorites/refresh", null),
             app.Api.DeleteAsync("/1/accounts/usr_nobody/favorites/usr_x"),
             app.Api.GetAsync("/1/accounts/usr_nobody/favorites/picker?type=friend"),
+            app.Api.GetAsync("/1/accounts/usr_nobody/favorites/slots?type=friend"),
             app.Api.GetAsync("/1/accounts/usr_nobody/favorites/world-occupants"),
             app.Api.PostAsync("/1/accounts/usr_nobody/favorites/local/refresh?type=world&targetId=wrld_x", null),
             app.Api.DeleteAsync("/1/accounts/usr_nobody/favorites/groups/friend/group_0"),

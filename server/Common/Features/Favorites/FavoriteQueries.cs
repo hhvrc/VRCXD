@@ -12,10 +12,12 @@ public sealed class FavoriteResponse
     public required string TargetId { get; init; }
     /// <summary>The user's display name, the world's name or the avatar's name - whatever we have.</summary>
     public required string TargetName { get; init; }
+    public string? Username { get; init; }
     public string? ThumbnailImageUrl { get; init; }
     public string? GroupName { get; init; }
     public string? GroupDisplayName { get; init; }
-    /// <summary>When this server first saw the favorite: the original's sort by date.</summary>
+    /// <summary>The position in VRChat's last full favorites list, absent for a new addition.</summary>
+    public int? SortOrder { get; init; }
     public DateTimeOffset? CreatedAt { get; init; }
     public string? AuthorId { get; init; }
     public string? AuthorName { get; init; }
@@ -75,6 +77,7 @@ public sealed class LocalFavoriteResponse
     public required string GroupName { get; init; }
     public required string TargetId { get; init; }
     public required string TargetName { get; init; }
+    public string? Username { get; init; }
     public string? ThumbnailImageUrl { get; init; }
     /// <summary>For the favorites search, which matches author names and author tags (upstream issue 735).</summary>
     public string? AuthorName { get; init; }
@@ -121,7 +124,8 @@ public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
 
         var rows = await db.Favorites.AsNoTracking()
             .Where(f => f.OwnerUserId == accountId && f.Type == type)
-            .OrderBy(f => f.GroupName).ThenBy(f => f.FirstSeenAt)
+            .OrderBy(f => f.GroupName).ThenBy(f => f.FirstSeenAt).ThenBy(f => f.SortOrder)
+            .Select(f => new { f.Id, f.Type, f.TargetId, f.GroupName, f.FirstSeenAt, f.SortOrder })
             .ToListAsync(cancellationToken);
         var ids = rows.Select(f => f.TargetId).ToList();
 
@@ -140,7 +144,7 @@ public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
                     ThumbnailImageUrl = card?.Thumbnail,
                     GroupName = f.GroupName,
                     GroupDisplayName = f.GroupName is not null ? groupNames.GetValueOrDefault(f.GroupName) : null,
-                    CreatedAt = f.FirstSeenAt,
+                    CreatedAt = f.FirstSeenAt, SortOrder = f.SortOrder, Username = card?.Username,
                     AuthorId = card?.AuthorId, AuthorName = card?.AuthorName, ReleaseStatus = card?.ReleaseStatus, Tags = card?.Tags,
                     Status = card?.Status, StatusDescription = card?.StatusDescription, State = card?.State, Location = card?.Location, TravelingToLocation = card?.Traveling,
                     Missing = card is null,
@@ -150,30 +154,35 @@ public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
     }
 
     private sealed record FavoriteCard(string Name, string? Thumbnail, string? AuthorId = null, string? AuthorName = null, string? ReleaseStatus = null, string[]? Tags = null,
-        string? Status = null, string? StatusDescription = null, string? State = null, string? Location = null, string? Traveling = null);
+        string? Status = null, string? StatusDescription = null, string? State = null, string? Location = null, string? Traveling = null, string? Username = null);
 
     private async Task<Dictionary<string, FavoriteCard>> FavoriteCardsAsync(FavoriteType type, List<string> ids, CancellationToken ct)
     {
         if (type == FavoriteType.World)
             return await db.Worlds.AsNoTracking().Where(w => ids.Contains(w.Id))
-                .ToDictionaryAsync(w => w.Id, w => new FavoriteCard(w.Name, w.ThumbnailImageUrl, w.AuthorId, w.AuthorName, w.ReleaseStatus, w.Tags), ct);
+                .Select(w => new { w.Id, Card = new FavoriteCard(w.Name, w.ThumbnailImageUrl, w.AuthorId, w.AuthorName, w.ReleaseStatus, w.Tags) })
+                .ToDictionaryAsync(x => x.Id, x => x.Card, ct);
         if (type == FavoriteType.Avatar)
             return await db.Avatars.AsNoTracking().Where(a => ids.Contains(a.Id))
-                .ToDictionaryAsync(a => a.Id, a => new FavoriteCard(a.Name, a.ThumbnailImageUrl, a.AuthorId, a.AuthorName, a.ReleaseStatus, a.Tags), ct);
-        var users = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).ToListAsync(ct);
+                .Select(a => new { a.Id, Card = new FavoriteCard(a.Name, a.ThumbnailImageUrl, a.AuthorId, a.AuthorName, a.ReleaseStatus, a.Tags) })
+                .ToDictionaryAsync(x => x.Id, x => x.Card, ct);
+        var users = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id))
+            .Select(u => new { u.Id, u.DisplayName, u.Username, u.IconUrl, u.CurrentAvatarThumbnailImageUrl, u.CurrentAvatarImageUrl, u.Tags, u.Status, u.StatusDescription })
+            .ToListAsync(ct);
         var now = await presence.GetManyAsync(ids, ct);
         return users.ToDictionary(u => u.Id, u =>
         {
             var here = now.GetValueOrDefault(u.Id);
             return new FavoriteCard(u.DisplayName, UserImage.Pick(u.IconUrl, u.CurrentAvatarThumbnailImageUrl, u.CurrentAvatarImageUrl), Tags: u.Tags, Status: u.Status,
-                StatusDescription: u.StatusDescription, State: here is null ? "offline" : VrcxEnums.Name(here.State), Location: here?.Location ?? "offline", Traveling: here?.TravelingToLocation);
+                StatusDescription: u.StatusDescription, State: here is null ? "offline" : VrcxEnums.Name(here.State), Location: here?.Location ?? "offline", Traveling: here?.TravelingToLocation, Username: u.Username);
         });
     }
 
     /// <summary>Whether something is a favorite at all, on VRChat or locally.</summary>
-    public async Task<bool> IsFavoriteAsync(string accountId, string targetId, CancellationToken cancellationToken) =>
-        await db.Favorites.AnyAsync(f => f.OwnerUserId == accountId && f.TargetId == targetId, cancellationToken)
-        || await db.LocalFavorites.AnyAsync(f => f.OwnerUserId == accountId && f.TargetId == targetId, cancellationToken);
+    public Task<bool> IsFavoriteAsync(string accountId, string targetId, CancellationToken cancellationToken) =>
+        db.Favorites.Where(f => f.OwnerUserId == accountId && f.TargetId == targetId).Select(f => f.TargetId)
+            .Concat(db.LocalFavorites.Where(f => f.OwnerUserId == accountId && f.TargetId == targetId).Select(f => f.TargetId))
+            .AnyAsync(cancellationToken);
 
     /// <summary>Everything in the local favorite groups of one kind.</summary>
     public async Task<List<LocalFavoriteResponse>> LocalFavoritesAsync(string accountId, FavoriteType type, CancellationToken cancellationToken)
@@ -181,6 +190,7 @@ public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
         var rows = await db.LocalFavorites.AsNoTracking()
             .Where(f => f.OwnerUserId == accountId && f.Type == type)
             .OrderBy(f => f.GroupName).ThenBy(f => f.CreatedAt)
+            .Select(f => new { f.GroupName, f.TargetId })
             .ToListAsync(cancellationToken);
         var names = await FavoriteTargetsAsync(type, rows.Select(f => f.TargetId).ToList(), cancellationToken);
         return rows.Select(f => new LocalFavoriteResponse
@@ -188,6 +198,7 @@ public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
             GroupName = f.GroupName,
             TargetId = f.TargetId,
             TargetName = names.TryGetValue(f.TargetId, out var n) ? n.Name : f.TargetId,
+            Username = n?.Username,
             ThumbnailImageUrl = n?.Thumbnail,
             AuthorName = n?.AuthorName,
             AuthorId = n?.AuthorId,
@@ -213,12 +224,18 @@ public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
             .OrderBy(g => g.Name, StringComparer.Ordinal).ToList();
     }
 
-    private sealed record FavoriteTarget(string Name, string? Thumbnail, string? AuthorName = null, string[]? Tags = null, string? AuthorId = null, string? ReleaseStatus = null);
+    private sealed record FavoriteTarget(string Name, string? Thumbnail, string? AuthorName = null, string[]? Tags = null, string? AuthorId = null, string? ReleaseStatus = null, string? Username = null);
 
     private async Task<Dictionary<string, FavoriteTarget>> FavoriteTargetsAsync(FavoriteType type, List<string> ids, CancellationToken ct) => type switch
     {
-        FavoriteType.Friend => await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => new FavoriteTarget(u.DisplayName, u.CurrentAvatarThumbnailImageUrl), ct),
-        FavoriteType.World => await db.Worlds.AsNoTracking().Where(w => ids.Contains(w.Id)).ToDictionaryAsync(w => w.Id, w => new FavoriteTarget(w.Name, w.ThumbnailImageUrl, w.AuthorName, w.Tags, w.AuthorId, w.ReleaseStatus), ct),
-        _ => await db.Avatars.AsNoTracking().Where(a => ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, a => new FavoriteTarget(a.Name, a.ThumbnailImageUrl, a.AuthorName, null, a.AuthorId, a.ReleaseStatus), ct),
+        FavoriteType.Friend => await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id))
+            .Select(u => new { u.Id, Card = new FavoriteTarget(u.DisplayName, u.CurrentAvatarThumbnailImageUrl, null, null, null, null, u.Username) })
+            .ToDictionaryAsync(x => x.Id, x => x.Card, ct),
+        FavoriteType.World => await db.Worlds.AsNoTracking().Where(w => ids.Contains(w.Id))
+            .Select(w => new { w.Id, Card = new FavoriteTarget(w.Name, w.ThumbnailImageUrl, w.AuthorName, w.Tags, w.AuthorId, w.ReleaseStatus) })
+            .ToDictionaryAsync(x => x.Id, x => x.Card, ct),
+        _ => await db.Avatars.AsNoTracking().Where(a => ids.Contains(a.Id))
+            .Select(a => new { a.Id, Card = new FavoriteTarget(a.Name, a.ThumbnailImageUrl, a.AuthorName, null, a.AuthorId, a.ReleaseStatus) })
+            .ToDictionaryAsync(x => x.Id, x => x.Card, ct),
     };
 }

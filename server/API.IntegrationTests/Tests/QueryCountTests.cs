@@ -39,6 +39,65 @@ public sealed class QueryCountTests
     }
 
     [Test]
+    public async Task A_hundred_world_favorites_and_their_local_copies_read_only_card_fields_and_group_counts()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        for (var i = 0; i < 100; i++)
+        {
+            app.Vrchat.World($"wrld_card{i}", $"World {i}");
+            app.Vrchat.Favorite("world", $"wrld_card{i}", $"worlds{i / 50 + 1}");
+        }
+        var owner = await app.LoginAsync();
+        await using var db = app.CreateDbContext();
+        for (var i = 0; i < 100; i++)
+            db.LocalFavorites.Add(new LocalFavorite { OwnerUserId = owner, Type = FavoriteType.World, GroupName = "Local", TargetId = $"wrld_card{i}" });
+        await db.SaveChangesAsync();
+        app.Vrchat.ClearRequests();
+
+        var trips = await app.Sql.CountAsync(async () =>
+        {
+            var remote = (await app.GetJsonAsync(app.AccountPath("favorites?type=world"))).GetProperty("favorites");
+            var local = await app.GetJsonAsync(app.AccountPath("favorites/local?type=world"));
+            var groups = await app.GetJsonAsync(app.AccountPath("favorites/local/groups?type=world"));
+            var slots = await app.GetJsonAsync(app.AccountPath("favorites/slots?type=world"));
+            await Assert.That(remote.GetArrayLength()).IsEqualTo(100);
+            await Assert.That(local.GetArrayLength()).IsEqualTo(100);
+            await Assert.That(groups[0].GetProperty("count").GetInt32()).IsEqualTo(100);
+            await Assert.That(slots[0].GetProperty("count").GetInt32()).IsEqualTo(50);
+            foreach (var rows in new[] { remote, local })
+                await Assert.That(rows.EnumerateArray().Single(x => x.GetProperty("targetId").GetString() == "wrld_card99").GetProperty("targetName").GetString()).IsEqualTo("World 99");
+        });
+
+        await Assert.That(trips).IsLessThanOrEqualTo(10).Because(app.Sql.Describe());
+        await Assert.That(app.Sql.Commands.Any(sql => sql.Contains(".description") || sql.Contains(".capacity"))).IsFalse();
+        app.Vrchat.AssertCalled("GET", "auth/user/favoritelimits");
+    }
+
+    [Test]
+    public async Task A_favorite_status_checks_both_lists_in_one_query_for_the_requested_account()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Favorite("world", "wrld_remote", "worlds1");
+        var owner = await app.LoginAsync();
+        await using var db = app.CreateDbContext();
+        db.LocalFavorites.Add(new LocalFavorite { OwnerUserId = owner, Type = FavoriteType.World, GroupName = "Local", TargetId = "wrld_local" });
+        await db.SaveChangesAsync();
+
+        foreach (var (id, expected) in new[] { ("wrld_remote", true), ("wrld_local", true), ("wrld_missing", false) })
+        {
+            foreach (var account in new[] { owner, "usr_other" })
+            {
+                var trips = await app.Sql.CountAsync(async () =>
+                {
+                    var status = await app.GetJsonAsync($"/1/accounts/{account}/favorites/status?targetId={id}");
+                    await Assert.That(status.GetBoolean()).IsEqualTo(account == owner && expected);
+                });
+                await Assert.That(trips).IsEqualTo(1).Because(app.Sql.Describe());
+            }
+        }
+    }
+
+    [Test]
     public async Task A_friend_sync_of_300_friends_takes_a_bounded_number_of_queries()
     {
         await using var app = await VrcxScenario.StartAsync();

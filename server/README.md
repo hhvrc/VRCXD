@@ -83,7 +83,7 @@ notification sender) but have never fetched it. Stubs never produce history when
 
 | Table | What it is |
 | --- | --- |
-| `users` | Every usr_ id ever seen: profile, tags + derived `trust_level`. Current presence is in Redis. Shared by all accounts. |
+| `users` | Every usr_ id ever seen: profile, tags + derived `trust_level`. Public usernames are optional and come from user and friend responses. Current presence is in Redis. Shared by all accounts. |
 | `accounts` | The VRChat accounts logged into this server (FK to `users`), with the cookie jar so restarts resume sessions. The owner side of everything owner-scoped. |
 | `friendships` | account ↔ user over time: `started_at`, `ended_at`, `friend_number`. Unfriending ends the row; re-friending opens a new one. This *is* the friend log. |
 | `user_display_name_changes`, `user_trust_changes`, `user_status_changes`, `user_bio_changes`, `user_avatar_changes` | Written only when a stored value differs from what VRChat just returned. |
@@ -94,7 +94,7 @@ notification sender) but have never fetched it. Stubs never produce history when
 | `instances` | One row per location tag, created when a tag is first seen, filled by `GET instances/…`. FK to world, owner user, group. |
 | `groups`, `group_roles`, `group_members`, `group_member_roles` | Groups, roles, memberships (with `membership_status`, `is_representing`, `left_at`) and roles per membership. |
 | `notifications` | v1 and v2 feeds in one table (`version`), payload as `jsonb`. |
-| `favorites`, `favorite_groups`, `player_moderations`, `user_notes` | VRChat-side per-account lists, synced wholesale. |
+| `favorites`, `favorite_groups`, `player_moderations`, `user_notes` | VRChat-side per-account lists, synced wholesale. Favorites retain their position across pages of the last full list. |
 | `user_memos`, `world_memos`, `avatar_memos`, `avatar_tags`, `avatar_usages` | VRCXD's own local data. |
 | `video_plays`, `portal_spawns`, `sticker_spawns`, `resource_loads` | Game-log facts that are not presence. |
 | `server_runs` | One row per start of the server: `started_at`, a heartbeat every 30 s, `stopped_at` on a clean stop (null after a crash, then the last heartbeat is the end). The only record of when VRCXD was down; the import check reads it. Rows older than 400 days go at start. |
@@ -166,6 +166,7 @@ with stable `type` strings (`Login.InvalidCredentials`, `User.NotFound`, …). O
 | `POST /1/accounts/login`, `POST /1/accounts/login/2fa` | Log a VRChat account in |
 | `GET /1/accounts`, `DELETE /1/accounts/{id}/session`, `POST /1/accounts/{id}/sync` | Accounts, logout, pull everything now |
 | `GET /1/accounts/{id}/friends`, `GET /1/accounts/{id}/friend-log?limit=&before=` | Current friends with presence; friendships over time |
+| `GET /1/accounts/{id}/favorites/slots?type=` | Group names, visibility, counts and capacities without loading the full favorite picker |
 | `GET /1/accounts/{id}/notifications`, `/moderations`, `/favorites?type=`, `/visits` | The per-account lists the sync mirrors, and the account's own game log |
 | `POST`/`DELETE /1/accounts/{id}/friend-requests/{userId}`, `DELETE /1/accounts/{id}/friends/{userId}` | Friend actions on VRChat |
 | `GET /1/users/{id}[?refresh=true&account=]`, `GET /1/users/{id}/history` | A user and everything that changed about them |

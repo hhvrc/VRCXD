@@ -128,6 +128,7 @@ public sealed record CurrentUserPresence
 /// <summary>GET users/{id} - what anyone can see about a user.</summary>
 public sealed record User : VrchatUserProfile
 {
+    public string? Username { get; init; }
     /// <summary>"null" (the string), "incoming", "outgoing" or "completed".</summary>
     public string? FriendRequestStatus { get; init; }
     public string? Note { get; init; }
@@ -185,6 +186,7 @@ public sealed record MutualCounts
 /// <summary>GET auth/user/friends - a friend as the list endpoint returns them (no date joined, no state).</summary>
 public sealed record LimitedUserFriend : VrchatUserSummary
 {
+    public string? Username { get; init; }
     public string? Bio { get; init; }
     public IReadOnlyList<string>? BioLinks { get; init; }
     public string? CurrentAvatarImageUrl { get; init; }

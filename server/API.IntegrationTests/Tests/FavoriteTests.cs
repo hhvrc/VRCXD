@@ -24,6 +24,29 @@ public sealed class FavoriteTests
     }
 
     [Test]
+    public async Task The_second_page_keeps_its_position_and_both_lists_show_the_public_friend_username()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string friend = "usr_last";
+        app.Vrchat.Friend(friend, "Last Friend").Set("username", "public_handle");
+        for (var i = 0; i < 100; i++)
+            app.Vrchat.Favorite("friend", $"usr_favorite{i}", "group_0");
+        app.Vrchat.Favorite("friend", friend, "group_0");
+        await app.LoginAsync();
+        await Assert.That(app.Vrchat.Calls).Contains("GET favorites?n=100&offset=100");
+        app.Vrchat.ClearRequests();
+        (await app.Api.PostAsJsonAsync(app.AccountPath("favorites/local"), new { type = "friend", targetId = friend, group = "Local" })).EnsureSuccessStatusCode();
+
+        var remote = await app.GetJsonAsync(app.AccountPath("favorites?type=friend"));
+        var last = remote.GetProperty("favorites").EnumerateArray().Single(row => row.GetProperty("targetId").GetString() == friend);
+        await Assert.That(last.GetProperty("sortOrder").GetInt32()).IsEqualTo(100);
+        await Assert.That(last.GetProperty("username").GetString()).IsEqualTo("public_handle");
+        var local = await app.GetJsonAsync(app.AccountPath("favorites/local?type=friend"));
+        await Assert.That(local[0].GetProperty("username").GetString()).IsEqualTo("public_handle");
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Adding_shows_in_the_group_count_and_removing_clears_it()
     {
         await using var app = await VrcxScenario.StartAsync();

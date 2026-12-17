@@ -10,7 +10,6 @@
 	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
-	import { goto } from '$app/navigation';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { nameColour } from '#lib/people/user-colour.js';
 	import { untrack } from 'svelte';
@@ -51,6 +50,7 @@
 		favoriteWindow,
 		historyCards,
 		localCard,
+		remainingSelection,
 		searchCards,
 		selectionExists,
 		toCard,
@@ -176,18 +176,21 @@
 		if (!account) return;
 		loading = true;
 		try {
-			const [list, locals, groups] = await Promise.all([
+			const [list, locals, groups, remoteSlots] = await Promise.all([
 				api.get<Favorites>(base, { type: TYPE_ENUM[type] }),
 				api.get<LocalFavorite[]>(`${base}/local`, { type: TYPE_ENUM[type] }),
-				api.get<LocalGroup[]>(`${base}/local/groups`, { type: TYPE_ENUM[type] })
+				api.get<LocalGroup[]>(`${base}/local/groups`, { type: TYPE_ENUM[type] }),
+				api.get<Slot[]>(`${base}/slots`, { type: TYPE_ENUM[type] }).catch(() => undefined)
 			]);
 			favorites = list.favorites as Favorite[];
 			localFavorites = locals;
 			localGroups = groups;
 			if (type === 'avatar') history = await api.get<HistoryEntry[]>(accountPath(account, '/avatar-history')).catch(() => []);
-			const picker = await api.get<{ groups: Slot[] }>(`${base}/picker`, { type: TYPE_ENUM[type], targetId: '' }).catch(() => undefined);
-			slots = picker?.groups ?? list.groups.map((g) => ({ type: g.type, name: g.name, displayName: g.displayName || g.name, capacity: 0, count: list.favorites.filter((f) => f.groupName === g.name).length, visibility: g.visibility }));
-			if (!selectionExists(selected, type, slots, localGroups)) selected = defaultSelection(type, slots, localGroups, history.length);
+			slots = remoteSlots ?? list.groups.map((g) => ({ type: g.type, name: g.name, displayName: g.displayName || g.name, capacity: 0, count: list.favorites.filter((f) => f.groupName === g.name).length, visibility: g.visibility }));
+			if (!selectionExists(selected, type, slots, localGroups)) {
+				selected = defaultSelection(type, slots, localGroups, history.length);
+				chosen = [];
+			} else if (chosen.length) chosen = remainingSelection(chosen, cards);
 		} catch (err) {
 			notice = ApiError.from(err).message;
 		} finally {
@@ -345,29 +348,46 @@
 		selected = { kind: 'local', key: name };
 	}
 
-	const removeOne = (card: Card) =>
-		act(() =>
-			card.local && activeLocal !== undefined
-				? api.delete(`${base}/local`, { type: TYPE_ENUM[type], targetId: card.id, group: activeLocal })
-				: api.delete(`${base}/${encodeURIComponent(card.id)}`)
-		);
+	function editFavorite(card: Card) {
+		editTarget = card.id;
+		editOpen = true;
+	}
+
+	function removeOne(card: Card) {
+		const groups = card.localGroups;
+		if (groups && groups.length !== 1) return editFavorite(card);
+		return act(() => groups
+			? api.delete(`${base}/local`, { type: TYPE_ENUM[type], targetId: card.id, group: groups[0] })
+			: api.delete(`${base}/${encodeURIComponent(card.id)}`));
+	}
 
 	function bulkUnfavorite() {
 		const ids = [...chosen];
 		if (!ids.length) return;
+		const group = activeLocal;
+		const path = base;
+		const kind = TYPE_ENUM[type];
 		confirming = {
 			get title() { return m.confirm_bulk_unfavorite_title({ count: ids.length }); },
 			get description() { return m.confirm_bulk_unfavorite({ count: ids.length }); },
 			destructive: true,
-			run: () =>
-				act(async () => {
-					for (const id of ids) {
-						if (activeLocal !== undefined) await api.delete(`${base}/local`, { type: TYPE_ENUM[type], targetId: id, group: activeLocal });
-						else await api.delete(`${base}/${encodeURIComponent(id)}`);
+			run: () => {
+				confirming = undefined;
+				return act(async () => {
+					const removed = new Set<string>();
+					try {
+						for (const id of ids) {
+							if (group !== undefined) await api.delete(`${path}/local`, { type: kind, targetId: id, group });
+							else await api.delete(`${path}/${encodeURIComponent(id)}`);
+							removed.add(id);
+						}
+						editMode = false;
+					} finally {
+						// A retry must not repeat successful deletions even if the reload also fails.
+						chosen = chosen.filter((id) => !removed.has(id));
 					}
-					chosen = [];
-					editMode = false;
-				})
+				});
+			}
 		};
 	}
 
@@ -471,7 +491,7 @@
 	{#if type === 'world' && !missing}
 		<!-- The original's WorldActionMenuItems on a favorite world. -->
 		<M.Separator />
-		<M.Item onclick={() => goto(worldHref(card.id))}>{m.dialog_new_instance_header()}</M.Item>
+		<M.Item onclick={() => (instanceDialogs.newInstance = { worldId: card.id })}>{m.dialog_new_instance_header()}</M.Item>
 		<M.Item onclick={() => createAndSelfInvite(card.id).catch(toastError)}>{canOpenInGame() ? 'New Instance and Open In-game' : 'New Instance and Self Invite'}</M.Item>
 	{/if}
 	{#if type === 'friend' && f}
@@ -502,7 +522,7 @@
 		{/if}
 	{/if}
 	<!-- The original's canSelectAvatar: local favorites always, else not deleted and not private; never the one worn. -->
-	{#if type === 'avatar' && f && (card.local || card.history || (!f.missing && f.releaseStatus !== 'private'))}
+	{#if type === 'avatar' && f && (card.localGroups || card.history || (!f.missing && f.releaseStatus !== 'private'))}
 		<M.Item
 			disabled={card.history?.isCurrent || (!!sidebarData.me?.currentAvatar && sidebarData.me.currentAvatar === card.id)}
 			onclick={() => (confirming = { get description() { return m.confirm_select_avatar(); }, run: () => act(() => api.post(accountPath(account, `/avatars/${encodeURIComponent(card.id)}/select`), {}), m.message_avatar_selected()) })}
@@ -511,12 +531,9 @@
 	{/if}
 	<M.Separator />
 	<M.Item
-		onclick={() => {
-			editTarget = card.id;
-			editOpen = true;
-		}}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
+		onclick={() => editFavorite(card)}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
 	>
-	{#if !card.history}<M.Item variant="destructive" onclick={() => removeOne(card)}>{card.local ? m.view_favorite_delete_tooltip() : m.view_favorite_unfavorite_tooltip()}</M.Item>{/if}
+	{#if !card.history}<M.Item variant="destructive" onclick={() => removeOne(card)}>{card.localGroups ? m.view_favorite_delete_tooltip() : m.view_favorite_unfavorite_tooltip()}</M.Item>{/if}
 {/snippet}
 
 {#snippet cardView(card: Card)}
@@ -528,12 +545,9 @@
 			{#snippet append(M)}
 				<M.Separator />
 				<M.Item
-					onSelect={() => {
-						editTarget = card.id;
-						editOpen = true;
-					}}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
+					onSelect={() => editFavorite(card)}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
 				>
-				<M.Item variant="destructive" onSelect={() => removeOne(card)}>{card.local ? m.view_favorite_delete_tooltip() : m.view_favorite_unfavorite_tooltip()}</M.Item>
+				<M.Item variant="destructive" onSelect={() => removeOne(card)}>{card.localGroups ? m.view_favorite_delete_tooltip() : m.view_favorite_unfavorite_tooltip()}</M.Item>
 			{/snippet}
 		</UserContextMenu>
 	{:else}

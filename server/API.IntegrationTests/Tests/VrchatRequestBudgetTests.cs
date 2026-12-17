@@ -19,6 +19,26 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class VrchatRequestBudgetTests
 {
     [Test]
+    public async Task The_favorites_page_reads_only_limits_and_the_full_picker_keeps_an_ungrouped_favorite()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Favorite("world", "wrld_ungrouped", "worlds1");
+        await app.LoginAsync();
+        await using var db = app.CreateDbContext();
+        await db.Favorites.Where(f => f.TargetId == "wrld_ungrouped").ExecuteUpdateAsync(s => s.SetProperty(f => f.GroupName, (string?)null));
+        app.Vrchat.ClearRequests();
+
+        var slots = await app.GetJsonAsync(app.AccountPath("favorites/slots?type=world"));
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[] { "GET auth/user/favoritelimits" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        app.Vrchat.ClearRequests();
+
+        var picker = await app.GetJsonAsync(app.AccountPath("favorites/picker?type=world&targetId=wrld_ungrouped"));
+        await Assert.That(picker.GetProperty("groups").GetRawText()).IsEqualTo(slots.GetRawText());
+        await Assert.That(picker.GetProperty("current").GetProperty("displayName").GetString()).IsEqualTo("Favorites");
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[] { "GET auth/user/favoritelimits", "GET auth/user" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task A_known_friend_gaining_an_icon_only_fetches_the_new_image_once()
     {
         await using var app = await VrcxScenario.StartAsync();

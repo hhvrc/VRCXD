@@ -9,6 +9,8 @@ export type FavoriteKind = 'friend' | 'world' | 'avatar';
 
 export type Favorite = Favorites['favorites'][number] & {
 	createdAt?: string | null;
+	sortOrder?: number | null;
+	username?: string | null;
 	authorId?: string | null;
 	authorName?: string | null;
 	releaseStatus?: string | null;
@@ -22,9 +24,9 @@ export type Favorite = Favorites['favorites'][number] & {
 };
 export type Slot = { type: string; name: string; displayName: string; capacity: number; count: number; visibility: string };
 export type LocalGroup = { name: string; count: number };
-export type LocalFavorite = { groupName: string; targetId: string; targetName: string; thumbnailImageUrl?: string | null; authorName?: string | null; authorId?: string | null; releaseStatus?: string | null; tags?: string[] | null };
+export type LocalFavorite = { username?: string | null; groupName: string; targetId: string; targetName: string; thumbnailImageUrl?: string | null; authorName?: string | null; authorId?: string | null; releaseStatus?: string | null; tags?: string[] | null };
 export type HistoryEntry = { id: string; name: string; authorId?: string | null; authorName?: string | null; thumbnailImageUrl?: string | null; lastUsedAt: string; isCurrent: boolean };
-export type Card = { id: string; name: string; image?: string | null; favorite?: Favorite; local?: boolean; history?: HistoryEntry };
+export type Card = { id: string; name: string; image?: string | null; favorite?: Favorite; localGroups?: string[]; history?: HistoryEntry };
 export type Selection = { kind: 'remote' | 'local' | 'history'; key: string };
 
 /** The sidebar's view of a friend, as much of it as a local friend favorite shows. */
@@ -51,7 +53,11 @@ export function compareCards(sort: CardSort) {
 	const players = byPlayers(sort.occupants);
 	return (a: Card, b: Card): number => {
 		if (sort.sortPlayers) return players(a, b);
-		if (sort.sortByDate) return (b.favorite?.createdAt ?? '').localeCompare(a.favorite?.createdAt ?? '');
+		if (sort.sortByDate) {
+			// As in compareByFavoriteSortOrder, new rows missing from the last sync come first.
+			const order = (a.favorite?.sortOrder ?? -1) - (b.favorite?.sortOrder ?? -1);
+			return order || (b.favorite?.createdAt ?? '').localeCompare(a.favorite?.createdAt ?? '');
+		}
 		return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
 	};
 }
@@ -65,7 +71,7 @@ export const toCard = (f: Favorite): Card => ({ id: f.targetId, name: f.targetNa
  */
 export function localCard(f: LocalFavorite, type: FavoriteKind, favorites: Favorite[], friends: FriendSummary[]): Card {
 	const remote = favorites.find((x) => x.targetId === f.targetId);
-	if (remote) return { id: f.targetId, name: f.targetName, image: f.thumbnailImageUrl, local: true, favorite: remote };
+	if (remote) return { id: f.targetId, name: f.targetName, image: f.thumbnailImageUrl, localGroups: [f.groupName], favorite: remote };
 	const friend = type === 'friend' ? friends.find((x) => x.userId === f.targetId) : undefined;
 	const favorite: Favorite = {
 		id: `local:${f.targetId}`,
@@ -84,7 +90,7 @@ export function localCard(f: LocalFavorite, type: FavoriteKind, favorites: Favor
 		travelingToLocation: friend?.travelingToLocation,
 		missing: f.targetName === f.targetId
 	};
-	return { id: f.targetId, name: friend?.displayName ?? f.targetName, image: favorite.thumbnailImageUrl, local: true, favorite };
+	return { id: f.targetId, name: friend?.displayName ?? f.targetName, image: favorite.thumbnailImageUrl, localGroups: [f.groupName], favorite };
 }
 
 /** Local Avatar History as cards, each with its VRChat favorite when there is one. */
@@ -104,23 +110,35 @@ export function searchCards(
 	compare: (a: Card, b: Card) => number
 ): Card[] {
 	const needle = term.trim().toLowerCase();
-	const matches = (name: string, authorName?: string | null, tags?: string[] | null) =>
+	if (needle.length < 3) return [];
+	const matches = ({ targetName, authorName, tags, username }: Favorite | LocalFavorite) =>
 		type === 'world' && mode === 'tag'
 			? (tags ?? []).some((tag) => tag.startsWith('author_tag_') && tag.substring(11).toLowerCase().includes(needle))
-			: name.toLowerCase().includes(needle) || (authorName ?? '').toLowerCase().includes(needle);
-	const seen = new Set<string>();
-	const found: Card[] = [];
+			: targetName.toLowerCase().includes(needle) || ((type === 'friend' ? username : authorName) ?? '').toLowerCase().includes(needle);
+	// Search results collapse duplicate local copies. Keep their groups so Delete
+	// can ask which one to remove, independently of the selected sidebar group.
+	const local = new Map<string, Card>();
 	for (const f of lists.localFavorites) {
-		if (seen.has(f.targetId) || !matches(f.targetName, f.authorName, f.tags)) continue;
-		seen.add(f.targetId);
-		found.push(localCard(f, type, lists.favorites, lists.friends));
+		if (!matches(f)) continue;
+		const existing = local.get(f.targetId);
+		if (existing) existing.localGroups?.push(f.groupName);
+		else local.set(f.targetId, localCard(f, type, lists.favorites, lists.friends));
 	}
+	const remote = new Map<string, Card>();
 	for (const f of lists.favorites) {
-		if (seen.has(f.targetId) || !matches(f.targetName, f.authorName, f.tags)) continue;
-		seen.add(f.targetId);
-		found.push(toCard(f));
+		if (local.has(f.targetId) || remote.has(f.targetId)) continue;
+		if (matches(f)) {
+			remote.set(f.targetId, toCard(f));
+		}
 	}
-	return found.sort(compare);
+	// FavoritesWorld and FavoritesAvatar append the sorted VRChat list after local matches.
+	return [...local.values(), ...[...remote.values()].sort(compare)];
+}
+
+/** As in syncFavoriteSelection, only keep IDs still present in the chosen group. */
+export function remainingSelection(chosen: string[], cards: Card[]): string[] {
+	const present = new Set(cards.map((card) => card.id));
+	return chosen.filter((id) => present.has(id));
 }
 
 /** Whether the chosen group is still there after a load. */

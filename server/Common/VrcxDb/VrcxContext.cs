@@ -229,6 +229,7 @@ public class VrcxContext : DbContext
 
             entity.Property(x => x.Id).HasColumnName("id");
             entity.Property(x => x.DisplayName).HasColumnName("display_name");
+            entity.Property(x => x.Username).HasColumnName("username");
             entity.Property(x => x.Bio).HasColumnName("bio");
             entity.Property(x => x.BioLinks).HasColumnName("bio_links");
             entity.Property(x => x.Pronouns).HasColumnName("pronouns");
@@ -927,6 +928,7 @@ public class VrcxContext : DbContext
             entity.Property(x => x.Type).HasColumnName("type");
             entity.Property(x => x.TargetId).HasColumnName("target_id");
             entity.Property(x => x.GroupName).HasColumnName("group_name");
+            entity.Property(x => x.SortOrder).HasColumnName("sort_order");
             entity.Property(x => x.FirstSeenAt).HasColumnName("first_seen_at");
             entity.Property(x => x.FetchedAt).HasColumnName("fetched_at");
 

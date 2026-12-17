@@ -53,6 +53,14 @@ public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions
     public async Task<IActionResult> GetFavoriteStatus([FromRoute] string accountId, [FromQuery] string targetId, CancellationToken cancellationToken) =>
         Ok(await queries.IsFavoriteAsync(accountId, targetId, cancellationToken));
 
+    /// <summary>The Favorites page's group slots with their current limits and counts.</summary>
+    [HttpGet("{accountId}/favorites/slots")]
+    [ProducesResponseType<List<FavoriteSlotResponse>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> GetFavoriteSlots([FromRoute] string accountId, [FromQuery] FavoriteType type, CancellationToken cancellationToken) =>
+        Answer(await actions.SlotsAsync(accountId, type, cancellationToken));
+
     /// <summary>What the favorite dialog offers for one thing: every group slot with its count, and the local groups.</summary>
     /// <response code="200">The choices</response>
     /// <response code="409">No live session</response>

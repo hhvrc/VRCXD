@@ -23,10 +23,9 @@ async function vrchatFavorites(page: Page, type: 'world' | 'avatar', items: { ta
 			}
 		})
 	);
-	// Only the page's own picker read; the dialog's, which names an item, is the server's.
 	await page.route(
-		(url) => url.pathname === `${api}/favorites/picker` && !url.searchParams.get('targetId'),
-		(route) => route.fulfill({ json: { groups: [{ ...group, capacity: 100, count: items.length }], local: [], isSupporter: true } })
+		(url) => url.pathname === `${api}/favorites/slots`,
+		(route) => route.fulfill({ json: [{ ...group, capacity: 100, count: items.length }] })
 	);
 }
 

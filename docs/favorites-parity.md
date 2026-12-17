@@ -4,6 +4,17 @@ Source review at `0287a756` against the bundled VRCX. The cases below are propos
 regression tests. No live account operations were performed. Client references below
 are relative to `client/src/lib`, upstream references to `legacy/src`.
 
+## Implementation update
+
+The six findings below describe the original review. The fixes retain the local
+groups on search cards, open the group picker for ambiguous deletes, keep only
+failed or unprocessed selections on retry and open New Instance in place.
+The server records the order of each complete favorites list and any public
+username supplied by user or friend responses. Until the next sync, a new
+favorite sorts ahead of known positions. Search shows local matches first.
+See `favorites-actions.test.ts`, `favorite-cards.test.ts`, `FavoriteTests`
+and `StoreTests` for regression coverage.
+
 ## Fix first
 
 1. **Delete from search can remove a VRChat favorite instead of a local copy.**

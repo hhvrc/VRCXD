@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217102411_GameLogVisitIndexes";
+    public override string LastMigrationId => "20261217113629_FavoriteListOrderAndUsernames";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -464,6 +464,10 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("owner_user_id");
+
+                b.Property<int?>("SortOrder")
+                    .HasColumnType("integer")
+                    .HasColumnName("sort_order");
 
                 b.Property<string>("TargetId")
                     .IsRequired()
@@ -2033,6 +2037,10 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                 b.Property<string>("UserIcon")
                     .HasColumnType("text")
                     .HasColumnName("user_icon");
+
+                b.Property<string>("Username")
+                    .HasColumnType("text")
+                    .HasColumnName("username");
 
                 b.HasKey("Id")
                     .HasName("users_pkey");

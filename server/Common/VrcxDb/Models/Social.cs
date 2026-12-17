@@ -51,6 +51,8 @@ public sealed class Favorite
     public required string TargetId { get; set; }
     /// <summary>The favorite group's internal name ("group_0") - FavoriteGroup.Name.</summary>
     public string? GroupName { get; set; }
+    /// <summary>Position in the last complete favorites list. New additions precede it.</summary>
+    public int? SortOrder { get; set; }
     public DateTimeOffset FirstSeenAt { get; set; }
     public DateTimeOffset FetchedAt { get; set; }
 }

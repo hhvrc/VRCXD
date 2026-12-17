@@ -50,6 +50,36 @@ public class StoreTests
         return account;
     }
 
+    [Test]
+    public async Task Favorite_order_tracks_each_full_list_even_when_the_first_seen_times_match()
+    {
+        var dbs = await Postgres.NewDatabaseAsync(Presence);
+        var favorites = Enumerable.Range(0, 102).Select(i => new Vrchat.Models.Favorite
+        {
+            Id = $"fvrt_{i}", Type = "world", FavoriteId = $"wrld_{i}", Tags = ["worlds1"]
+        }).ToList();
+        await using (var db = dbs.CreateDbContext())
+        {
+            await NewAccountAsync(db);
+            await Store.SyncFavoritesAsync(db, "usr_me", [], favorites, T0, CancellationToken.None);
+            await db.SaveChangesAsync();
+        }
+        await using (var db = dbs.CreateDbContext())
+        {
+            await Assert.That((await db.Favorites.SingleAsync(f => f.TargetId == "wrld_100")).SortOrder).IsEqualTo(100);
+            favorites.Reverse();
+            await Store.SyncFavoritesAsync(db, "usr_me", [], favorites, T0.AddHours(1), CancellationToken.None);
+            await Store.UpsertFavoriteAsync(db, "usr_me", favorites[0] with { Id = "fvrt_added", FavoriteId = "wrld_added" }, T0.AddHours(2), CancellationToken.None);
+            await db.SaveChangesAsync();
+        }
+        await using var check = dbs.CreateDbContext();
+        var rows = await check.Favorites.ToDictionaryAsync(f => f.TargetId);
+        await Assert.That(rows["wrld_100"].SortOrder).IsEqualTo(1);
+        await Assert.That(rows["wrld_100"].FirstSeenAt).IsEqualTo(T0);
+        await Assert.That(rows["wrld_0"].SortOrder).IsEqualTo(101);
+        await Assert.That(rows["wrld_added"].SortOrder).IsNull();
+    }
+
     // Every field of the user row, in one line, so a field that went missing or moved shows.
     private static string Row(VrcxDb.User u) => string.Join(" | ",
         u.DisplayName, u.Bio, string.Join(",", u.BioLinks), u.Pronouns, u.Status, u.StatusDescription, string.Join(",", u.Tags), u.TrustLevel,
@@ -77,9 +107,9 @@ public class StoreTests
             "last_login":"2026-10-01T10:00:00.000Z","last_activity":"2026-10-02T11:00:00.000Z","last_mobile":"2026-10-03T12:00:00.000Z",
             "date_joined":"2019-05-04","ageVerificationStatus":"18+","ageVerified":true,"allowAvatarCopying":true,"isFriend":true,"badges":[]
             """;
-        var user = VrchatJson.Deserialize<Vrchat.Models.User>("""{"id":"usr_full","displayName":"Full",""" + full + ""","platform":"android","friendRequestStatus":"completed","note":""}""")!;
-        var me = VrchatJson.Deserialize<CurrentUser>("""{"id":"usr_self","displayName":"Self",""" + full + ""","platform":"android","friends":["usr_full"],"onlineFriends":[]}""")!;
-        var friend = VrchatJson.Deserialize<LimitedUserFriend>("""{"id":"usr_friend","displayName":"Friend",""" + common + """
+        var user = VrchatJson.Deserialize<Vrchat.Models.User>("""{"id":"usr_full","username":"full_public","displayName":"Full",""" + full + ""","platform":"android","friendRequestStatus":"completed","note":""}""")!;
+        var me = VrchatJson.Deserialize<CurrentUser>("""{"id":"usr_self","username":"private_login","displayName":"Self",""" + full + ""","platform":"android","friends":["usr_full"],"onlineFriends":[]}""")!;
+        var friend = VrchatJson.Deserialize<LimitedUserFriend>("""{"id":"usr_friend","username":"friend_public","displayName":"Friend",""" + common + """
             ,"currentAvatarImageUrl":"https://av/img","currentAvatarThumbnailImageUrl":"https://av/thumb","currentAvatarTags":["content_sex"],
             "profilePicOverrideThumbnail":"https://pic/override/thumb","location":"private","platform":"android",
             "last_login":"2026-10-01T10:00:00.000Z","last_activity":"2026-10-02T11:00:00.000Z","last_mobile":"2026-10-03T12:00:00.000Z","isFriend":true}
@@ -100,6 +130,9 @@ public class StoreTests
 
         await using var check = dbs.CreateDbContext();
         var rows = await check.Users.ToDictionaryAsync(u => u.Id);
+        await Assert.That(rows["usr_full"].Username).IsEqualTo("full_public");
+        await Assert.That(rows["usr_friend"].Username).IsEqualTo("friend_public");
+        await Assert.That(rows["usr_self"].Username).IsNull();
         const string shared = "join me | hi there | system_trust_known,language_eng | User | none";
         const string images = "https://pic/override | https://pic/icon | https://pic/shown | https://pic/banner | color | frame_1 | np_1 | pe_1";
         const string times = "2026-10-01T10:00:00.0000000+00:00 | 2026-10-02T11:00:00.0000000+00:00 | 2026-10-03T12:00:00.0000000+00:00";

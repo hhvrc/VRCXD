@@ -14605,6 +14605,73 @@
         }
       }
     },
+    "/1/accounts/{accountId}/favorites/slots": {
+      "get": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "enum": [
+                "Friend",
+                "World",
+                "Avatar"
+              ],
+              "description": "VRChat favorite kinds."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FavoriteSlotResponse"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/accounts/{accountId}/favorites/picker": {
       "get": {
         "tags": [
@@ -23805,6 +23872,12 @@
             "type": "string",
             "description": "The user\u0027s display name, the world\u0027s name or the avatar\u0027s name - whatever we have."
           },
+          "username": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "thumbnailImageUrl": {
             "type": [
               "null",
@@ -23823,12 +23896,21 @@
               "string"
             ]
           },
+          "sortOrder": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "The position in VRChat\u0027s last full favorites list, absent for a new addition.",
+            "format": "int32"
+          },
           "createdAt": {
             "type": [
               "null",
               "string"
             ],
-            "description": "When this server first saw the favorite: the original\u0027s sort by date.",
             "format": "date-time"
           },
           "authorId": {
@@ -28314,6 +28396,12 @@
           },
           "targetName": {
             "type": "string"
+          },
+          "username": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "thumbnailImageUrl": {
             "type": [

@@ -17,48 +17,59 @@ namespace VRCX.Common.Features.Favorites;
 /// </summary>
 public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner, IAccountSyncService sync, VrchatStore store, FavoriteQueries queries, TimeProvider time, VRCX.Common.Features.Feed.FeedWriter feed)
 {
-    /// <summary>What the favorite dialog offers for one thing: every group slot with its count, and the local groups.</summary>
-    public async Task<Result<FavoritePickerResponse>> PickerAsync(string accountId, FavoriteType type, string? targetId, CancellationToken ct)
+    // The Favorites page only needs the slots. Asking for the full picker would repeat
+    // its local group reads and fetch auth/user for a supporter flag the page never uses.
+    public Task<Result<List<FavoriteSlotResponse>>> SlotsAsync(string accountId, FavoriteType type, CancellationToken ct) =>
+        runner.ReadAsync(accountId, client => ReadSlotsAsync(accountId, type, client, ct), ct);
+
+    private async Task<List<FavoriteSlotResponse>> ReadSlotsAsync(string accountId, FavoriteType type, VrchatApiClient client, CancellationToken ct)
     {
-        var stored = await db.FavoriteGroups.AsNoTracking().Where(g => g.OwnerUserId == accountId).ToListAsync(ct);
+        var limits = await client.GetFavoriteLimitsAsync(ct);
+        var groupType = FavoriteTypeName(type);
+        var stored = await db.FavoriteGroups.AsNoTracking()
+            .Where(g => g.OwnerUserId == accountId && (g.Type == groupType || (type == FavoriteType.World && g.Type == "vrcPlusWorld")))
+            .Select(g => new { g.Name, g.DisplayName, g.Visibility })
+            .ToDictionaryAsync(g => g.Name, ct);
         var counts = await db.Favorites.AsNoTracking()
             .Where(f => f.OwnerUserId == accountId && f.Type == type && f.GroupName != null)
             .GroupBy(f => f.GroupName!)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
-        var currentGroup = await db.Favorites.AsNoTracking()
-            .Where(f => f.OwnerUserId == accountId && f.Type == type && f.TargetId == targetId)
-            .Select(f => f.GroupName)
-            .FirstOrDefaultAsync(ct);
-        var isFavorite = await db.Favorites.AnyAsync(f => f.OwnerUserId == accountId && f.Type == type && f.TargetId == targetId, ct);
-        var locals = await queries.LocalGroupsAsync(accountId, type, targetId, ct);
-
-        return await runner.ReadAsync(accountId, async client =>
+        return FavoriteSlots(type, limits).Select(slot =>
         {
-            var limits = await client.GetFavoriteLimitsAsync(ct);
-            var me = await client.GetCurrentUserAsync(ct);
-            var slots = FavoriteSlots(type, limits).Select(slot =>
+            var named = stored.GetValueOrDefault(slot.Name);
+            return new FavoriteSlotResponse
             {
-                var named = stored.FirstOrDefault(g => g.Name == slot.Name);
-                return new FavoriteSlotResponse
-                {
-                    Type = slot.Type,
-                    Name = slot.Name,
-                    DisplayName = string.IsNullOrEmpty(named?.DisplayName) ? slot.DisplayName : named.DisplayName,
-                    Capacity = slot.Capacity,
-                    Count = counts.GetValueOrDefault(slot.Name),
-                    Visibility = named?.Visibility ?? "private",
-                };
-            }).ToList();
+                Type = slot.Type,
+                Name = slot.Name,
+                DisplayName = string.IsNullOrEmpty(named?.DisplayName) ? slot.DisplayName : named.DisplayName,
+                Capacity = slot.Capacity,
+                Count = counts.GetValueOrDefault(slot.Name),
+                Visibility = named?.Visibility ?? "private",
+            };
+        }).ToList();
+    }
+
+    /// <summary>What the favorite dialog offers for one thing: every group slot with its count, and the local groups.</summary>
+    public Task<Result<FavoritePickerResponse>> PickerAsync(string accountId, FavoriteType type, string? targetId, CancellationToken ct) =>
+        runner.ReadAsync(accountId, async client =>
+        {
+            var slots = await ReadSlotsAsync(accountId, type, client, ct);
+            // A favorite with no group is still a favorite. Keep the row distinct from a null group name.
+            var current = string.IsNullOrEmpty(targetId) ? null : await db.Favorites.AsNoTracking()
+                .Where(f => f.OwnerUserId == accountId && f.Type == type && f.TargetId == targetId)
+                .Select(f => new { f.GroupName })
+                .FirstOrDefaultAsync(ct);
+            var me = await client.GetCurrentUserAsync(ct);
             return new FavoritePickerResponse
             {
                 Groups = slots,
-                Current = isFavorite ? slots.FirstOrDefault(s => s.Name == currentGroup) ?? new FavoriteSlotResponse { Type = FavoriteTypeName(type), Name = currentGroup ?? "", DisplayName = currentGroup ?? "Favorites", Capacity = 0, Count = 0 } : null,
-                Local = locals,
+                Current = current is null ? null : slots.FirstOrDefault(s => s.Name == current.GroupName)
+                    ?? new FavoriteSlotResponse { Type = FavoriteTypeName(type), Name = current.GroupName ?? "", DisplayName = current.GroupName ?? "Favorites", Capacity = 0, Count = 0 },
+                Local = await queries.LocalGroupsAsync(accountId, type, targetId, ct),
                 IsSupporter = me.IsSupporter,
             };
         }, ct);
-    }
 
     /// <summary>Adds a favorite to one of VRChat's groups.</summary>
     public Task<VrcxProblem?> AddAsync(string accountId, string type, string targetId, string group, CancellationToken ct) =>

@@ -5,6 +5,19 @@ Postgres 18, Redis 8 and fake VRChat. Counts describe the work per request.
 They exclude login, fixture setup and unrelated sidebar traffic. No production
 latency was measured.
 
+## Implementation update
+
+The figures below are the original baseline. The page now calls
+`favorites/slots` instead of opening the full picker. `QueryCountTests` and
+`VrchatRequestBudgetTests` bound a Favorite Worlds load to ten SQL commands
+and one VRChat read. The membership check uses one command. Card queries
+project only the fields they need.
+
+The mutual graph now reserves the account before reading friends, and
+activity history scans sorted visits in both directions to resolve open
+stays and overlaps. The optional Players sort and batching mutual graph
+writes remain separate follow-ups.
+
 ## Favorite Worlds
 
 To repeat, use `VrcxScenario` to seed 100 worlds as remote favorites in two
