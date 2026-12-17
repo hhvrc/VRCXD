@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, friends, test } from './fixtures';
+import { expect, friends, test, waitForSidebar } from './fixtures';
 
 // A world's instance list and what each instance says about itself. The fake VRChat has one
 // instance with a friend in it; what it cannot say (a queue, a closed instance, a full one) is
@@ -75,6 +75,7 @@ test('upstream #1925 #1392 turning closed instances off in Settings takes them o
 	await expect(roomNames(page)).toHaveCount(2);
 
 	await page.goto('/settings');
+	await waitForSidebar(page);
 	await page.getByRole('tab', { name: 'Interface' }).click();
 	const toggle = page.getByRole('main').locator('label').filter({ hasText: /closed instances/i }).getByRole('switch');
 	await expect(toggle).toBeChecked();

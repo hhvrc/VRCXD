@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 
 // What server/Testing.E2EHost seeds and listens on (see its Program.cs and playwright.config.ts).
 export const API_TOKEN = 'vrcx-scenario-api-token';
@@ -10,6 +10,12 @@ export const friends = {
 	bob: { id: 'usr_e2e_bob', name: 'Bob Example' },
 	carol: { id: 'usr_e2e_carol', name: 'Carol Example' }
 };
+
+// Tools cards and Settings tabs are already visible in the static HTML. The signed-in
+// sidebar mounts after hydration and changes their positions before the first click.
+export async function waitForSidebar(page: Page): Promise<void> {
+	await expect(page.locator('[data-pane-resizer]')).toBeVisible();
+}
 
 /** Pushes something through the host's fake pipeline, as VRChat would. */
 export async function control(path: string): Promise<void> {

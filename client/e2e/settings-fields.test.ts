@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, waitForSidebar } from './fixtures';
 
 // The settings' number field and colour picker (common/number-field.svelte and
 // common/color-picker-button.svelte): each shows its value in a text box the user edits, and the
@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
 	// The first-visit welcome would lie over the page.
 	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
 	await page.goto('/settings');
+	await waitForSidebar(page);
 	await page.getByRole('tab', { name: 'Interface' }).click();
 });
 

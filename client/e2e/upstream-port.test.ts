@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { ACCOUNT_ID, expect, test } from './fixtures';
+import { ACCOUNT_ID, expect, test, waitForSidebar } from './fixtures';
 
 // Changes ported from upstream that only show in a browser.
 
@@ -69,6 +69,7 @@ test('the nav has the original entry height and collapsed width', async ({ page 
 
 test('the notification alarm has its own group, between desktop notifications and text to speech', async ({ page }) => {
 	await page.goto('/settings');
+	await waitForSidebar(page);
 	await page.getByRole('tab', { name: 'Notifications' }).click();
 	const headings = page.getByRole('main').getByRole('heading');
 	await expect(headings.filter({ hasText: 'Text-To-Speech' })).toBeVisible();

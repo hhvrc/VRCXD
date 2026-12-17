@@ -1,4 +1,4 @@
-import { CONTROL_URL, ACCOUNT_ID, control, expect, test } from './fixtures';
+import { CONTROL_URL, ACCOUNT_ID, control, expect, test, waitForSidebar } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 
 // The Emoji Slots editor (Tools, Gallery, Emojis): VRChat's three custom emoji groups, filled by the
@@ -17,6 +17,7 @@ async function registry(): Promise<Record<string, string>> {
 
 async function openSlots(page: Page): Promise<Locator> {
 	await page.goto('/tools/gallery?tab=emojis');
+	await waitForSidebar(page);
 	await page.getByRole('button', { name: 'Emoji Slots' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Emoji Slots' });
 	// The items are there once the inventory was read.

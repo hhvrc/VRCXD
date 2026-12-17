@@ -33,12 +33,15 @@ public sealed class LiveSocketTests
         var started = System.Diagnostics.Process.GetCurrentProcess().StartTime;
         using var first = await ConnectAsync(app);
         var before = (await ReceiveAsync(first)).Hello.UptimeMs;
-        await Task.Delay(50);
+        // The OS timer can wake early. Bound the second hello by the process clock on both sides.
+        await VrcxScenario.EventuallyAsync(() => (DateTime.Now - started).TotalMilliseconds >= before + 50);
+        var lowerBound = (ulong)(DateTime.Now - started).TotalMilliseconds;
         using var second = await ConnectAsync(app);
         var after = (await ReceiveAsync(second)).Hello.UptimeMs;
 
         await Assert.That(before).IsGreaterThan(0ul);
-        await Assert.That(after - before).IsGreaterThanOrEqualTo(50ul);
+        await Assert.That(lowerBound).IsGreaterThanOrEqualTo(before + 50);
+        await Assert.That(after).IsGreaterThanOrEqualTo(lowerBound);
         await Assert.That(after).IsLessThanOrEqualTo((ulong)(DateTime.Now - started).TotalMilliseconds);
     }
 

@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { ACCOUNT_ID, expect, test } from './fixtures';
+import { ACCOUNT_ID, expect, test, waitForSidebar } from './fixtures';
 
 // The group calendar's month grid (Tools, Calendar), on a fixed day: the last of a long month,
 // where adding a month to the date itself would skip the short one after it.
@@ -34,6 +34,7 @@ async function calendar(page: Page): Promise<Locator> {
 		return route.fulfill({ json: { events: found, groups: { grp_e2e_mine: { name: 'E2E Own Group' } } } });
 	});
 	await page.goto('/tools');
+	await waitForSidebar(page);
 	await page.getByRole('main').getByText('Group Events Calendar').click();
 	const dialog = page.getByRole('dialog', { name: 'Group Calendar' });
 	await expect(dialog.getByText('E2E January Event')).toBeVisible();

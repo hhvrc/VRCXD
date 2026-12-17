@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { ACCOUNT_ID, CONTROL_URL, control, expect, friends, test } from './fixtures';
+import { ACCOUNT_ID, CONTROL_URL, control, expect, friends, test, waitForSidebar } from './fixtures';
 
 // The user, avatar and link pop-ups, and what their menus do.
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
@@ -210,6 +210,7 @@ test('upstream #1548 #1558 a bio is translated on the spot, without changing the
 // The primary password was typed in the clear.
 test('upstream #1614 a new primary password is typed masked', async ({ page }) => {
 	await page.goto('/settings');
+	await waitForSidebar(page);
 	await page.getByRole('tab', { name: 'Advanced' }).click();
 	await page.getByRole('main').locator('label').filter({ hasText: /primary password/i }).getByRole('switch').click();
 	const dialog = page.getByRole('dialog').filter({ has: page.locator('input') });
@@ -235,6 +236,7 @@ test('upstream #204 a config.json that is not valid JSON is said to be so', asyn
 		const put = await fetch(`${CONTROL_URL}/desktop/config`, { method: 'PUT', body: '{ "cache_size": 30 "fov": 60 }' });
 		expect(put.status).toBe(204);
 		await page.goto('/tools');
+		await waitForSidebar(page);
 		// The page learns of the PC a moment after the control call; until then the click only says
 		// the tool needs the agent, so it is repeated.
 		await expect(async () => {

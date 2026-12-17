@@ -190,7 +190,7 @@ public sealed class QueryCountTests
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();
-        await using var pc = await app.ConnectDesktopAsync("pc-topic-queries");
+        await using var pc = await app.ConnectDesktopAsync("pc-topic-queries", capabilities: GameLogCapabilities);
         var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds());
         await pc.SendLogAsync(GameLog.Location("wrld_q0:910~region(eu)", "World 0").At(start));
         await using var live = await app.ConnectLiveAsync();
@@ -362,10 +362,10 @@ public sealed class QueryCountTests
 
     private const int MaxGameLogBatchTrips = 12;
 
-    // DiscordPresence.Changed reads settings in the background after each batch. The setup
-    // batch's read can land inside the measured batch even after the desktop received its ack.
+    // DiscordPresence and MediaSaver read settings in the background after game log batches
+    // and sticker spawns. Those reads can land in the next measurement even after the ack.
     private static IEnumerable<Capability> GameLogCapabilities =>
-        System.Enum.GetValues<Capability>().Where(c => c is not (Capability.Unspecified or Capability.Discord));
+        System.Enum.GetValues<Capability>().Where(c => c is not (Capability.Unspecified or Capability.Discord or Capability.SaveMedia));
 
     // Events, portals, stickers and avatar changes have no natural key: a resent batch is told
     // apart by counting the rows stored at the same time, which is read once for the batch's time
@@ -449,7 +449,7 @@ public sealed class QueryCountTests
         foreach (var column in settings["channels"]!.AsObject()) column.Value!["OnPlayerJoined"] = "Everyone";
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsync(app.AccountPath("notification-settings"), System.Net.Http.Json.JsonContent.Create(settings)), "notification settings");
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync(app.AccountPath("webhook"), new { enabled = true, format = "plain", url = "https://hooks.test/in/abcd", feedNotifications = true }), "webhook");
-        await using var pc = await app.ConnectDesktopAsync("pc-notify-queries");
+        await using var pc = await app.ConnectDesktopAsync("pc-notify-queries", capabilities: GameLogCapabilities);
         await pc.GameRunningAsync(true);
         await pc.SendLogAsync(GameLog.Location("wrld_q0:901~region(eu)", "World 0"));
         await app.Jobs.NotificationsAsync();

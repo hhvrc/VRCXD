@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { ACCOUNT_ID, API_TOKEN, control, expect, friends, test } from './fixtures';
+import { ACCOUNT_ID, API_TOKEN, control, expect, friends, test, waitForSidebar } from './fixtures';
 
 // Pages: dashboards, the activity tab, the log tables and lists, the charts and settings.
 test.beforeEach(async ({ page }) => {
@@ -188,6 +188,7 @@ test("upstream #1893 the notification settings' controls hold their longer trans
 	await settings(page, { VRCX_appLanguage: 'ja' });
 	await page.setViewportSize({ width: 1100, height: 720 });
 	await page.goto('/settings');
+	await waitForSidebar(page);
 	await page.getByRole('tab', { name: '通知' }).click();
 	const triggers = page.locator('main main [data-slot="select-trigger"]').filter({ visible: true });
 	await expect(triggers.first()).toBeVisible();
@@ -338,6 +339,7 @@ test('upstream #1746 moving quickly over tooltips leaves none behind', async ({ 
 // gave its controls the pointer outright.
 test('upstream #1585 buttons and tabs show the pointer cursor', async ({ page }) => {
 	await page.goto('/settings');
+	await waitForSidebar(page);
 	const tab = page.getByRole('tab', { name: 'Interface' });
 	await expect(tab).toHaveCSS('cursor', 'pointer');
 	await tab.click();
@@ -412,6 +414,7 @@ const fonts = (page: Page) => page.evaluate(() => getComputedStyle(document.body
 // The font could not be changed.
 test('upstream #1276 a font of your own is set in Settings and kept', async ({ page }) => {
 	await page.goto('/settings');
+	await waitForSidebar(page);
 	await page.getByRole('tab', { name: 'Interface' }).click();
 	await page.getByRole('main').getByRole('button', { name: /Inter/ }).click();
 	await page.getByRole('menuitemcheckbox', { name: 'Custom' }).click();

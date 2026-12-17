@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { ACCOUNT_ID, expect, friends, test } from './fixtures';
+import { ACCOUNT_ID, expect, friends, test, waitForSidebar } from './fixtures';
 
 // The gallery, the export tools, group moderation and the status bar's zoom.
 test.beforeEach(async ({ page }) => {
@@ -56,6 +56,7 @@ test('upstream #1740 pictures dropped onto the gallery are uploaded, to the tab 
 // Export Own Avatars gave the header line and nothing under it.
 test('upstream #1800 #1817 Export Own Avatars lists the avatars the account uploaded', async ({ page }) => {
 	await page.goto('/tools');
+	await waitForSidebar(page);
 	await page.getByRole('button', { name: /Export Own Avatars/ }).click();
 	const dialog = page.getByRole('dialog', { name: 'Export Own Avatars' });
 	await expect(dialog.locator('textarea')).toHaveValue(/^AvatarID,AvatarName\n"?avtr_e2e_mine"?,"?E2E Avatar/);
@@ -77,6 +78,7 @@ test('upstream #1941 Discord Names lists what statuses and bios say, loading the
 		await route.fulfill({ response, json: { ...(await response.json()), bio: 'Discord: bob_e2e' } });
 	});
 	await page.goto('/tools');
+	await waitForSidebar(page);
 	await page.getByRole('button', { name: /Discord Names/ }).click();
 	const dialog = page.getByRole('dialog', { name: 'Discord Names' });
 	await expect(dialog.locator('textarea')).toHaveValue(/alice_e2e/);

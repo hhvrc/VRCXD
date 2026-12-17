@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CONTROL_URL, expect, test } from './fixtures.js';
+import { CONTROL_URL, expect, test, waitForSidebar } from './fixtures.js';
 
 // The review of an original VRCX database against the server, in the Settings page: nothing is
 // written until the import, and an overwrite of what the server holds needs a column and the table's
@@ -30,6 +30,7 @@ test('the review makes an overwrite hard to do by accident and writes nothing be
 
 		await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
 		await page.goto('/settings');
+		await waitForSidebar(page);
 		await page.getByRole('tab', { name: 'Advanced' }).click();
 		await page.locator('input[type=file][accept*=".sqlite3"]').setInputFiles(path);
 		await page.getByRole('button', { name: 'Upload', exact: true }).click();

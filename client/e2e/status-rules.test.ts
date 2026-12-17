@@ -1,13 +1,11 @@
-import { expect, test } from './fixtures';
+import { expect, test, waitForSidebar } from './fixtures';
 
 // The rule editor in the Auto Status dialog (Tools): a rule is added, the server's preview of the
 // unsaved draft says whether it matches right now, and the saved rules are there after a reload.
 // The seeded account is in no instance and no PC is connected, which is what the preview reports.
 test('status rules are added, previewed against the server and saved', async ({ page }) => {
 	const openDialog = async () => {
-		// The prerendered grid moves when the signed-in friends sidebar mounts.
-		// Wait for its handle before clicking a card on the right.
-		await expect(page.locator('[data-pane-resizer]')).toBeVisible();
+		await waitForSidebar(page);
 		await page.getByText('Change your status automatically').click();
 		const dialog = page.getByRole('dialog', { name: 'Auto Status & Invites' });
 		await expect(dialog.getByText('Status is decided by')).toBeVisible();
