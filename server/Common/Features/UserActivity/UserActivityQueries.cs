@@ -107,16 +107,33 @@ public sealed class UserActivityQueries(VrcxContext db)
             .GroupBy(r => (r.Location, r.JoinedAt))
             .Select(g => g.MinBy(r => r.LeftAt ?? DateTimeOffset.MaxValue)!)
             .ToList();
-        // An open stay with a later stay somewhere else was never closed (the desktop app stopped sending);
-        // it ended when that next stay began. Only the latest one may still be running.
-        for (var i = 0; i < gameLog.Count; i++)
+        // Walk backwards so each open stay can use the nearest later visit, or the
+        // nearest one elsewhere if the next visit is another copy at the same location.
+        OwnStay? next = null;
+        OwnStay? elsewhere = null;
+        var cursor = rows.Count - 1;
+        for (var i = gameLog.Count - 1; i >= 0; i--)
         {
             var stay = gameLog[i];
             if (stay.LeftAt is not null) continue;
-            var next = rows.FirstOrDefault(r => r.JoinedAt > stay.JoinedAt && r.Location != stay.Location);
-            if (next is not null) gameLog[i] = stay with { LeftAt = next.JoinedAt };
+            while (cursor >= 0 && rows[cursor].JoinedAt > stay.JoinedAt)
+            {
+                var row = rows[cursor--];
+                if (row.Location != next?.Location) elsewhere = next;
+                next = row;
+            }
+            var departure = next?.Location == stay.Location ? elsewhere : next;
+            if (departure is not null) gameLog[i] = stay with { LeftAt = departure.JoinedAt };
         }
-        bool Covered(OwnStay s) => gameLog.Any(g => g.JoinedAt < (s.LeftAt ?? DateTimeOffset.MaxValue) && s.JoinedAt < (g.LeftAt ?? DateTimeOffset.MaxValue));
+
+        // Both lists are ordered by arrival. A log that ended before this connection
+        // cannot cover a later one, even when the logs themselves overlap.
+        var first = 0;
+        bool Covered(OwnStay stay)
+        {
+            while (first < gameLog.Count && (gameLog[first].LeftAt ?? DateTimeOffset.MaxValue) <= stay.JoinedAt) first++;
+            return first < gameLog.Count && gameLog[first].JoinedAt < (stay.LeftAt ?? DateTimeOffset.MaxValue);
+        }
         var connection = rows.Where(r => r.Source != VisitSource.GameLog && !Covered(r)).DistinctBy(r => (r.Location, r.JoinedAt));
         return [.. gameLog.Concat(connection).OrderBy(s => s.JoinedAt)];
     }

@@ -44,17 +44,16 @@ public sealed record MutualRefreshResult(bool Success, bool OptedOut);
 /// VRChat rate limit; the page polls the status. A friend answering 403/404 has sharing
 /// turned off and keeps whatever links were stored before.
 /// </summary>
-public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory, IAccountSessionManager sessions, ILogger<MutualGraphService> logger)
+public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory, IAccountSessionManager sessions, ILogger<MutualGraphService> logger, TimeProvider time)
 {
     private const string EmptyUserId = "usr_00000000-0000-0000-0000-000000000000";
 
     private sealed class Job
     {
         public CancellationTokenSource Cancel { get; } = new();
-        public int Processed;
-        public int Total;
-        public bool CancelRequested;
-        public Task Task { get; set; } = Task.CompletedTask;
+        public volatile int Processed;
+        public volatile int Total;
+        public volatile bool Running = true;
     }
 
     private readonly ConcurrentDictionary<string, Job> _jobs = new();
@@ -89,11 +88,11 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
     public MutualGraphFetchStatus GetStatus(string accountId)
     {
         _jobs.TryGetValue(accountId, out var job);
-        var running = job is not null && !job.Task.IsCompleted;
+        var running = job is { Running: true };
         return new MutualGraphFetchStatus
         {
             Running = running,
-            CancelRequested = running && job!.CancelRequested,
+            CancelRequested = running && job!.Cancel.IsCancellationRequested,
             Processed = job?.Processed ?? 0,
             Total = job?.Total ?? 0,
             LastCompletedAt = _completed.TryGetValue(accountId, out var at) ? at : null,
@@ -103,19 +102,40 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
     /// <summary>Starts the full fetch for the account. Returns false when one is already running.</summary>
     public async Task<bool> StartFetchAsync(string accountId, CancellationToken ct)
     {
-        if (_jobs.TryGetValue(accountId, out var existing) && !existing.Task.IsCompleted) return false;
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var friendIds = await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).Distinct().ToListAsync(ct);
-        var job = new Job { Total = friendIds.Count };
-        _jobs[accountId] = job;
-        job.Task = Task.Run(() => RunAsync(accountId, friendIds, job), CancellationToken.None);
+        // Reserve the account before loading the friends. Otherwise two tabs can both
+        // start a traversal and only the last one remains reachable by Cancel.
+        var job = new Job();
+        if (_jobs.TryGetValue(accountId, out var previous))
+        {
+            if (previous.Running || !_jobs.TryUpdate(accountId, job, previous)) return false;
+        }
+        else if (!_jobs.TryAdd(accountId, job)) return false;
+
+        List<string> friendIds;
+        try
+        {
+            using var setup = CancellationTokenSource.CreateLinkedTokenSource(ct, job.Cancel.Token);
+            await using var db = await dbFactory.CreateDbContextAsync(setup.Token);
+            friendIds = await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).Distinct().ToListAsync(setup.Token);
+        }
+        catch (OperationCanceledException) when (job.Cancel.IsCancellationRequested)
+        {
+            job.Running = false;
+            return true;
+        }
+        catch
+        {
+            job.Running = false;
+            throw;
+        }
+        job.Total = friendIds.Count;
+        _ = Task.Run(() => RunAsync(accountId, friendIds, job), CancellationToken.None);
         return true;
     }
 
     public bool CancelFetch(string accountId)
     {
-        if (!_jobs.TryGetValue(accountId, out var job) || job.Task.IsCompleted) return false;
-        job.CancelRequested = true;
+        if (!_jobs.TryGetValue(accountId, out var job) || !job.Running) return false;
         job.Cancel.Cancel();
         return true;
     }
@@ -140,11 +160,15 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
                 }
                 job.Processed = i + 1;
             }
-            _completed[accountId] = DateTimeOffset.UtcNow;
+            if (!ct.IsCancellationRequested) _completed[accountId] = time.GetUtcNow();
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex)
         {
             logger.LogError(ex, "Mutual graph fetch for {Account} failed", accountId);
+        }
+        finally
+        {
+            job.Running = false;
         }
     }
 
@@ -152,7 +176,7 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
     public async Task<MutualRefreshResult> RefreshFriendAsync(string accountId, string friendId, CancellationToken ct)
     {
         var client = sessions.Require(accountId);
-        var now = DateTimeOffset.UtcNow;
+        var now = time.GetUtcNow();
         IReadOnlyList<string> mutualIds;
         try
         {
