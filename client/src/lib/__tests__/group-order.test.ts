@@ -71,16 +71,18 @@ describe('the groups tab sorts and sections', () => {
 		expect(canResetGroupOrder('inGame', '')).toBe(false);
 	});
 
-	it('upstream #1310 groups by visibility into Everyone, Friends and Hidden, keeping the sort inside each', () => {
+	it('upstream #663 #1310 groups by visibility into Everyone, Friends and Hidden, keeping the sort inside each', () => {
 		const groups = [
 			{ name: 'h1', memberVisibility: 'hidden' },
 			{ name: 'v2', memberVisibility: 'visible' },
 			{ name: 'v1' },
+			{ name: 'f1', memberVisibility: 'friends' },
 			{ name: 'h2', memberVisibility: 'hidden' }
 		];
 		const sections = visibilitySections(groups, (g) => g);
 		expect(sections.map((s) => [s.visibility, s.items.map((g) => g.name)])).toEqual([
 			['visible', ['v2', 'v1']],
+			['friends', ['f1']],
 			['hidden', ['h1', 'h2']]
 		]);
 	});

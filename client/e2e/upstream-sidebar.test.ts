@@ -68,7 +68,7 @@ test('upstream #796 the selected favorite group is populated on startup and relo
 });
 
 // Users saw the sidebar gone with only a drag grip left, and dragging it did not bring it back.
-test('upstream #1923 a friends sidebar dragged shut has a button that opens it again, also after a reload', async ({ page }) => {
+test('upstream #1666 #1923 a friends sidebar dragged shut has a button that opens it again, also after a reload', async ({ page }) => {
 	await page.goto('/feed');
 	await expect(online(page)).toBeVisible();
 	await expect(expandButton(page)).toHaveCount(0);
@@ -87,7 +87,7 @@ test('upstream #1923 a friends sidebar dragged shut has a button that opens it a
 });
 
 // Users lost the sidebar on every visit to Friends Locations and had to drag it open each time.
-test('upstream #1899 the friends sidebar stays open on Friends Locations', async ({ page }) => {
+test('upstream #1666 #1899 the friends sidebar stays open on Friends Locations', async ({ page }) => {
 	await page.goto('/feed');
 	await expect(online(page)).toBeVisible();
 	await page.locator('a[href="/friends-locations"]').first().click();
@@ -124,15 +124,17 @@ test('upstream #1856 the friends sidebar keeps being closed or open across a pag
 });
 
 // The sidebar grew and shrank with the window instead of keeping its width.
-test('upstream #1636 resizing the window leaves the friends sidebar at the width it was dragged to', async ({ page }) => {
+test('upstream #249 #1636 resizing the window leaves the friends sidebar at the width it was dragged to', async ({ page }) => {
 	await page.setViewportSize({ width: 1400, height: 800 });
 	await page.goto('/feed');
 	await expect(online(page)).toBeVisible();
 	const handle = await page.locator('[data-pane-resizer]').boundingBox();
+	const initialWidth = await asideWidth(page);
 	await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + 200);
 	await page.mouse.down();
 	await page.mouse.move(handle!.x - 80, handle!.y + 200, { steps: 10 });
 	await page.mouse.up();
+	await expect.poll(() => asideWidth(page)).toBeGreaterThan(initialWidth + 50);
 	const dragged = await asideWidth(page);
 
 	for (const width of [1800, 1200, 1400]) {

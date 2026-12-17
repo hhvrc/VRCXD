@@ -149,7 +149,7 @@ describe('group member pager', () => {
 		expect(state.loading).toBe(false);
 	});
 
-	test('upstream #1934 rapid typing asks once, with the loaded members that match added', async () => {
+	test('upstream #527 #1934 rapid typing asks once, with the loaded members that match added', async () => {
 		vi.useFakeTimers();
 		get.mockResolvedValueOnce(page('alice', 2));
 		const { p } = pager();

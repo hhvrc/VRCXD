@@ -7,7 +7,16 @@ test.beforeEach(async ({ page }) => {
 	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
 });
 
-test('upstream #1928 the System theme follows the system preference as it changes', async ({ page }) => {
+// Opening the app on a light system should still honour a saved dark theme.
+test('upstream #6 dark mode overrides a light system preference', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('VRCX_ThemeMode', JSON.stringify('dark')));
+	await page.emulateMedia({ colorScheme: 'light' });
+	await page.goto('/friend-list');
+	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+	await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+});
+
+test('upstream #216 #1928 the System theme follows the system preference as it changes', async ({ page }) => {
 	await page.emulateMedia({ colorScheme: 'dark' });
 	await page.goto('/friend-list');
 	const root = page.locator('html');

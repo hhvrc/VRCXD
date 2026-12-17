@@ -66,7 +66,7 @@ describe('friend sort', () => {
 	});
 
 	// Upstream's rewrite of the sort helpers onto lookup tables kept these behaviours.
-	test('upstream #1949 statuses go join me, online, ask me, busy, and unknown names or statuses decide nothing', () => {
+	test('upstream #254 #1949 statuses go join me, online, ask me, busy, and unknown names or statuses decide nothing', () => {
 		const byStatus = friendComparator(['Sort by Status']);
 		const statuses = ['busy', 'ask me', 'join me', 'active'];
 		const sorted = statuses.map((status) => friend({ status, displayName: 'Same' })).sort(byStatus);

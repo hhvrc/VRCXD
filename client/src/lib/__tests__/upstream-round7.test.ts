@@ -9,6 +9,14 @@ import { languageClass, languagesOf } from '../people/user-display.js';
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
+// Sign language tags were missing from profiles even when spoken languages appeared.
+test('upstream #234 sign languages have a profile entry and a flag', () => {
+	const codes = ['ase', 'bfi', 'dse', 'fsl', 'jsl', 'kvk'];
+	const languages = languagesOf(codes.map((code) => 'language_' + code));
+	expect(languages.map((l) => l.key)).toEqual(codes);
+	expect(languages.map((l) => languageClass(l.key))).toEqual(['us', 'gb', 'nl', 'fr', 'jp', 'kr']);
+});
+
 // Japanese Sign Language was missing from a profile that had it.
 describe('upstream #680 Japanese Sign Language is shown on a profile', () => {
 	test('the language_jsl tag is a language with the Japanese flag', () => {

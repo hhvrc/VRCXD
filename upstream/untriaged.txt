@@ -3,7 +3,6 @@
 // by --refresh --add-new, for items upstream closed since the last refresh.
 #2 pr Show name color by trust level when display name
 #4 issue Using UUIDv4 instead of random 64 hex-char string for instance nonce
-#6 issue [Feature request] Dark theme
 #10 issue [Feature request] Automatically refresh moderation logs every few seconds or minutes
 #13 issue [Feature request] Show rank changes in friend log
 #14 issue [Feature request] Desktop notifications
@@ -12,7 +11,6 @@
 #27 issue [Feature request] View and edit bios
 #33 issue [Feature Request] Filter Private
 #35 issue [Feature Request] Show yourself in worlds
-#38 issue [Feature request] Sort friends by number
 #39 issue [Suggestion] Add sorting options for public avatars, for example show avatars by Last Updated like VRCEX did, instead of only Alphabetically.
 #40 issue [Suggestion] Remember login details
 #44 issue [Bug / Feature request] Use `[Player] Initialized PlayerAPI "USERNAME" is remote` for player join event
@@ -27,7 +25,6 @@
 #57 issue [feature request] copy image
 #59 issue [feature request] overall timers
 #68 issue Failure to load JSON notifcations
-#73 issue [feature request] Sort friends by last login.
 #79 issue [Feature Request] Get avatar info by clicking on item in Feed
 #80 issue [Feature Request] Export Friend List
 #81 issue [Feature request] Go to avatar page by ID
@@ -59,7 +56,6 @@
 #146 issue [Feature Request] Export all friends discord names
 #147 issue [Feature Request] Detailed friends table
 #150 issue Block: log and options
-#151 issue Error that i dont understand
 #153 issue Friends list doesn't update sometimes
 #154 issue App hangs, stops refreshing/reacting to any user input
 #162 issue Rnadom freezing/hanging of the application
@@ -76,7 +72,6 @@
 #194 pr fix date grabbing
 #196 issue [Feature Request] Calculate instance player list
 #198 issue [Feature Request] Moderated Notifacation filter
-#201 issue New update
 #202 issue [Feature Request] Windows 'toast' notifications.
 #205 issue [Feature Request] List all your uploaded avatar's IDs
 #207 issue Notifications issue since latest vrcx update
@@ -84,7 +79,6 @@
 #213 issue Orange status remains for yourself regardless if you change it
 #214 pr Change getFaviconUrl to DuckDuckGo #179
 #215 pr Limit the type of input
-#216 issue [Feature request] Theme sync with system
 #219 issue [Feature request] Use a Primary Password to protect stored passwords
 #221 issue vrcx making me look like i am offline
 #222 pr More language
@@ -96,7 +90,6 @@
 #231 issue [Bug] undefined date with empty user in Friend Log
 #232 issue Legendary User rank issues and a possible suggestion
 #233 issue friends going orange no longer displays instance > private
-#234 issue Sign Languages not shown on VRCX
 #235 issue New instance No longer works
 #236 issue Notifications not working anymore. [at least for me they aren't]
 #237 issue Prevent blocking VRChat devs
@@ -104,21 +97,15 @@
 #241 issue ui dark theme not affecting tab colors
 #242 issue feature suggestion: have an option to display status and gps together in feed
 #243 issue [Feature Request] Auto Download Avatars
-#244 issue [Bug? Feature?] "assetUrl" no longer exists for public avatars
-#245 issue Avatar getting
 #247 issue [Feature Request] Save Filter VIP Only
 #248 issue Ignored Friend Requests feature integration
-#249 issue Adjustable width for userlist sidebar
 #252 issue [Feature Request] Quick Social Status
-#254 issue [Feature Request] Sort "Join Me" (Blue status) to top
 #255 issue Feature request: Alert (desktop notification or taskbar flash?) when certain friends log into vrc
-#258 issue vrc
 #261 issue In the new update, the function of adding an avatar by id has disappeared
 #267 issue Attack of the Robots
 #268 issue [Feature Request] Have an option to accept join request and invites
 #271 issue Can't see peoples Created Avatars or worlds list anymore!
 #272 issue Import/Export world favorite lists
-#276 issue [Feature Request] Add Join Count to Friends List tab
 #277 issue IP roaming breaks autologin
 #279 issue [Feature Request] Set fallback avatar
 #282 issue [Bug Report] Clearing the search results does not clear previous pages
@@ -171,7 +158,6 @@
 #422 issue Friends list doesn't work
 #424 issue [Feature Request] Search Avi by ID in own Remote Avatar Database Providers
 #425 issue [Feature Request] Support legacy user ids
-#430 issue VRCX avatar lookup fail (Solved!)
 #431 issue Clear Moderations (Block, Show Avatar, Hide Avatar ...)
 #435 issue showAvatar and hideAvatar no longer stored remotely
 #440 issue [Feature Request] Hide Avatar Globally
@@ -186,11 +172,9 @@
 #478 issue [Feature Request] Group Owner Link
 #479 issue [Feature Request] Workaround VRChat's character mangling
 #480 issue [Feature Request] A seperate toggle for displaying desktop/VR mode on the Discord Presence
-#501 issue [Feature Request] Sorting friends by Time Together
 #507 issue [Feature request] Add player info when use camera
 #518 issue [Feature Request] Add Recently used display names to a friend
 #520 issue Cant Change Image
-#527 issue [Feature Request] Search box for Group member lists
 #555 issue [Feature Request] Batch Operation for Favorites
 #557 issue [Feature Request] LogWatcher.cs: "[Behaviour] OnDisconnected:" and "Restart VRChat on Timeout"
 #565 issue [Feature Request] Ability to see all photos that contain a specific player
@@ -208,7 +192,6 @@
 #650 issue [Feature Request] Logging own info as the app does for other users
 #655 issue [Bug] 401 Unauthorized "Invalid Username/Email or Password" (Even though the credentials are correct)
 #661 issue [Feature Request] Group Member Join/Leave Notification
-#663 issue [Feature Request] Separate own groups by visibility
 #676 issue unable to detokenize presence data
 #677 pr Update UI to match VRChats Cache Expiry range
 #681 issue [Bug] not changing avatar when cloning or trying to change from avatar list
@@ -277,7 +260,6 @@
 #1630 issue [Bug]
 #1639 issue [Feature Request] Add back # of mutual friends in Friend Network bubbles
 #1641 issue [Bug] Missing instance user counter in the user page
-#1666 issue [Feature Request] Collapsible side panel
 #1726 pr fix: settings route now selects the settings cog instead of the feed in the nav
 #1736 pr Location Action Bar Overhaul
 #1762 pr fix dashboard game-log and friend-log
