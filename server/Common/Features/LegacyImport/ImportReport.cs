@@ -73,7 +73,7 @@ public sealed class ImportReport
             if (c.ClockOffsetMs is { } offset) sb.Append($", clock offset {offset / 1000:0.0}s");
             sb.AppendLine();
             if (c.MatchedByContent > 0) sb.AppendLine($"    {c.MatchedByContent} matched by bio content outside the time tolerance");
-            foreach (var (kind, counts) in c.PresenceByKind)
+            foreach (var (kind, counts) in c.PresenceByKind.Concat(c.NotificationByType))
                 sb.AppendLine($"    {kind}: {counts.Matched} matched, {counts.Differs} differ, {counts.OnlyInFile} only in the file, {counts.OnlyOnServer} only on the server");
             foreach (var column in c.Columns.OrderByDescending(x => x.Value)) sb.AppendLine($"    {column.Key} differs in {column.Value}");
             foreach (var note in c.Notes) sb.AppendLine("    " + note);

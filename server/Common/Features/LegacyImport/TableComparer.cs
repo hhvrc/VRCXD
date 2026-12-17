@@ -124,6 +124,13 @@ public static partial class TableComparer
 
     private static void Flush(CompareSpec spec, TableComparison result, List<Row> file, List<Row> server, TimeSpan window, List<int> offsets, Sampling sampling, Action<DifferingPair>? onDiffering, ServerUptime uptime)
     {
+        if (spec.Target == "notifications")
+        {
+            CompareNotifications(result, file, server, window, sampling, onDiffering, uptime, spec, offsets);
+            file.Clear();
+            server.Clear();
+            return;
+        }
         var bios = spec.Target == "user_bio_changes" && onDiffering is null ? new DelayedBios() : null;
         void Unpaired(Row row, bool onServer)
         {
@@ -170,7 +177,7 @@ public static partial class TableComparer
             values.Add((column.Name, a, b));
             result.Columns[column.Name] = result.Columns.GetValueOrDefault(column.Name) + 1;
         }
-        var kind = PresenceKindCounts(result, f);
+        var kind = CountsFor(result, f);
         if (differing.Count == 0)
         {
             result.Matched++;
@@ -190,7 +197,7 @@ public static partial class TableComparer
             // A partner row (an "active" that closes an original "offline") that found no partner is not a finding.
             if (spec.IgnoreUnpairedServerNote is { } note && row.Note == note) return;
             result.OnlyOnServer++;
-            if (PresenceKindCounts(result, row) is { } kind) kind.OnlyOnServer++;
+            if (CountsFor(result, row) is { } kind) kind.OnlyOnServer++;
             sampling.Server.Keep(spec, null, row);
         }
         else
@@ -200,17 +207,24 @@ public static partial class TableComparer
             if (was == Uptime.Down) result.OnlyInFileWhileDown++;
             else if (was == Uptime.Up) result.OnlyInFileWhileUp++;
             else result.OnlyInFileBeforeRecords++;
-            if (PresenceKindCounts(result, row) is { } kind) kind.OnlyInFile++;
+            if (CountsFor(result, row) is { } kind) kind.OnlyInFile++;
             sampling.File.Keep(spec, row, null, was: was);
         }
     }
 
-    private static PresenceComparisonCounts? PresenceKindCounts(TableComparison result, Row row)
+    private static ComparisonCounts? CountsFor(TableComparison result, Row row)
     {
-        if (result.Target != "presence_events") return null;
-        var kind = row.Group.StartsWith("location:", StringComparison.Ordinal) ? "location" : row.Group;
-        if (!result.PresenceByKind.TryGetValue(kind, out var counts))
-            result.PresenceByKind[kind] = counts = new PresenceComparisonCounts();
+        var breakdown = result.Target switch
+        {
+            "presence_events" => result.PresenceByKind,
+            "notifications" => result.NotificationByType,
+            _ => null,
+        };
+        if (breakdown is null) return null;
+        var kind = result.Target == "notifications" ? row.Values[0] ?? "unknown"
+            : row.Group.StartsWith("location:", StringComparison.Ordinal) ? "location" : row.Group;
+        if (!breakdown.TryGetValue(kind, out var counts))
+            breakdown[kind] = counts = new ComparisonCounts();
         return counts;
     }
 

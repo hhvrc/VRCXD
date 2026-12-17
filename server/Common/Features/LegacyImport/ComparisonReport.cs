@@ -53,12 +53,15 @@ public static class ComparisonReport
             foreach (var note in c.Notes) sb.AppendLine("- " + note);
             if (c.MatchedByContent > 0)
                 sb.AppendLine(CultureInfo.InvariantCulture, $"{c.MatchedByContent} bio changes matched by content outside the time tolerance. These pairs are excluded from the clock offset.");
-            if (c.PresenceByKind.Count > 0)
+            var breakdown = c.Target == "notifications" ? c.NotificationByType : c.PresenceByKind;
+            if (breakdown.Count > 0)
             {
                 sb.AppendLine();
-                sb.AppendLine("| Presence | Matched | Differ | Only in file | Only on server |");
+                sb.AppendLine(c.Target == "notifications"
+                    ? "| Notification type | Matched | Differ | Only in file | Only on server |"
+                    : "| Presence | Matched | Differ | Only in file | Only on server |");
                 sb.AppendLine("| --- | ---: | ---: | ---: | ---: |");
-                foreach (var (kind, counts) in c.PresenceByKind)
+                foreach (var (kind, counts) in breakdown.OrderBy(x => x.Key, StringComparer.Ordinal))
                     sb.AppendLine(CultureInfo.InvariantCulture, $"| {kind} | {counts.Matched} | {counts.Differs} | {counts.OnlyInFile} | {counts.OnlyOnServer} |");
                 sb.AppendLine();
             }

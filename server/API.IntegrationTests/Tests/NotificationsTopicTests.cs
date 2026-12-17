@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using VRCX.Common.Features.Notifications;
 using VRCX.Common.Live;
+using VRCX.Common.Services.Live;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 using VRCX.Testing.FakeVrchat;
@@ -58,6 +59,67 @@ public sealed class NotificationsTopicTests
         await Assert.That(row.Seen).IsFalse();
         await Assert.That(row.Hidden).IsFalse();
         await Assert.That(row.CreatedAt.ToDateTimeOffset()).IsEqualTo(restRow.GetProperty("createdAt").GetDateTimeOffset());
+    }
+
+    [Test]
+    public async Task Repeated_group_reads_compare_the_displayed_names_and_report_a_real_rename_once()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe();
+        var club = app.Vrchat.Group("grp_notice", "Club\u01c3");
+        app.Vrchat.Member(me.Id, club);
+        await app.LoginAsync();
+
+        // A member count change forces a fresh group read even when its name is unchanged.
+        app.Vrchat.ClearRequests();
+        club.Set("memberCount", 12);
+        await app.Jobs.FullSyncAsync();
+        app.Vrchat.AssertCalled("GET", "groups/grp_notice");
+        await Assert.That((await RestAsync(app)).Where(n => n.GetProperty("type").GetString() == "groupChange")).IsEmpty();
+
+        club.Set("name", "New  Club\u01c3");
+        await app.Jobs.FullSyncAsync();
+        club.Set("memberCount", 14);
+        await app.Jobs.FullSyncAsync();
+        var notice = (await RestAsync(app)).Single(n => n.GetProperty("type").GetString() == "groupChange");
+        await Assert.That(notice.GetProperty("message").GetString()).IsEqualTo("Name changed from Club! to New Club!");
+    }
+
+    [Test]
+    public async Task Boop_details_reach_the_page_and_live_topic_without_replacing_v2_data()
+    {
+        var (app, bob, _) = await StartAsync();
+        await using var __ = app;
+        await using var live = await app.ConnectLiveAsync();
+        await live.SubscribeSnapshotAsync(1, "notifications", app.AccountId);
+        var boop = app.Vrchat.NotificationV2("boop", new JsonObject
+        {
+            ["senderUserId"] = bob.Id,
+            ["title"] = "Boop!",
+            ["message"] = "original",
+            ["data"] = new JsonObject { ["emojiId"] = "old", ["source"] = "game" },
+            ["details"] = new JsonObject { ["emojiId"] = "default_wave", ["emojiVersion"] = "2" },
+        });
+        await app.Pipeline.NotificationV2Async(boop);
+        var id = (string)boop["id"]!;
+        var delta = await live.DeltaAsync(1);
+        var entry = delta.Notifications.Upserts.Single(n => n.Id == id);
+        using var details = JsonDocument.Parse(entry.DetailsJson);
+        var rest = (await RestAsync(app)).Single(n => n.GetProperty("id").GetString() == id);
+        await Assert.That(JsonElement.DeepEquals(rest.GetProperty("details"), details.RootElement)).IsTrue();
+        await Assert.That(details.RootElement.GetProperty("emojiId").GetString()).IsEqualTo("default_wave");
+        await Assert.That(details.RootElement.GetProperty("emojiVersion").GetString()).IsEqualTo("2");
+        await Assert.That(details.RootElement.GetProperty("source").GetString()).IsEqualTo("game");
+
+        // A subsequent refresh may omit details, but still carries the original data.
+        boop.Remove("details");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath("notifications/refresh"), null), "refresh");
+        await using var db = app.CreateDbContext();
+        var stored = await db.Notifications.SingleAsync(n => n.Id == id);
+        await Assert.That(stored.Details!.RootElement.GetProperty("emojiId").GetString()).IsEqualTo("old");
+        await Assert.That(stored.V2Details!.RootElement.GetProperty("emojiId").GetString()).IsEqualTo("default_wave");
+        await Assert.That(stored.Message).IsEqualTo("original");
+        await Assert.That(LiveEvents.Notification(stored, bob.DisplayName).Notification.Message).IsEqualTo("Boop! wave");
     }
 
     [Test]

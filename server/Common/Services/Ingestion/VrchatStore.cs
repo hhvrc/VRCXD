@@ -1150,6 +1150,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         row.Link = api.Link;
         row.LinkText = api.LinkText;
         row.Details = ToDocument(api.Data) ?? row.Details;
+        row.V2Details = ToDocument(api.Details) ?? row.V2Details;
         row.Responses = api.Responses is null ? row.Responses : System.Text.Json.JsonSerializer.SerializeToDocument(api.Responses, VrchatJson.Options);
         row.Seen = api.Seen;
         row.UpdatedAt = api.UpdatedAt;

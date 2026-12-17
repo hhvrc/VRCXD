@@ -18,6 +18,44 @@ namespace VRCX.API.IntegrationTests.Tests;
 // GET /me on every sidebar reload, and the user dialog's live tabs on every open.
 public sealed class VrchatRequestBudgetTests
 {
+    [Test]
+    public async Task Login_and_reconnect_page_both_notification_feeds_and_ignored_requests_but_the_hourly_sync_only_checks_recent_rows()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var sender = app.Vrchat.User("usr_budget_invites", "Sender");
+        for (var i = 0; i < 101; i++)
+        {
+            app.Vrchat.Notification("invite", sender);
+            app.Vrchat.NotificationV2("group.announcement");
+            app.Vrchat.IgnoredFriendRequest(app.Vrchat.User($"usr_budget_ignored_{i}", $"Requester {i}"));
+        }
+        string[] Calls() => app.Vrchat.Calls.Where(c => c.StartsWith("GET auth/user/notifications?", StringComparison.Ordinal)
+            || c.StartsWith("GET notifications?", StringComparison.Ordinal)).ToArray();
+        string[] pages =
+        [
+            "GET auth/user/notifications?n=100&offset=0", "GET auth/user/notifications?n=100&offset=100",
+            "GET notifications?n=100&offset=0", "GET notifications?n=100&offset=100",
+            "GET auth/user/notifications?n=100&offset=0&hidden=true", "GET auth/user/notifications?n=100&offset=100&hidden=true",
+        ];
+        // The login already starts a full sync. Skip the scenario's extra manual sync.
+        await app.LoginAsync(sync: false);
+        await Assert.That(Calls()).IsEquivalentTo(pages, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.Notifications.CountAsync()).IsEqualTo(303);
+        await Assert.That(await db.Notifications.CountAsync(n => n.Type == "ignoredFriendRequest" && !n.Hidden)).IsEqualTo(101);
+
+        app.Vrchat.ClearRequests();
+        app.Vrchat.Notification("invite", sender, id: "not_missed");
+        await app.Pipeline.ReconnectedAsync();
+        await Assert.That(Calls()).IsEquivalentTo(pages, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(await db.Notifications.AnyAsync(n => n.Id == "not_missed")).IsTrue();
+
+        app.Vrchat.ClearRequests();
+        await app.Jobs.FullSyncAsync();
+        await Assert.That(Calls()).IsEquivalentTo(new[] { pages[0], pages[2] }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(await db.Notifications.CountAsync(n => n.Type == "ignoredFriendRequest" && !n.Hidden)).IsEqualTo(101);
+    }
+
     private static async Task<JsonElement[]> GroupChangesAsync(VrcxScenario app) =>
         (await app.GetJsonAsync(app.AccountPath("notifications?pageSize=500"))).GetProperty("items").EnumerateArray()
             .Where(n => n.GetProperty("type").GetString() == "groupChange").ToArray();

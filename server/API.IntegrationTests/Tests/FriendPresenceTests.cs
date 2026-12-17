@@ -299,7 +299,7 @@ public sealed class FriendPresenceTests
         await app.Pipeline.ReconnectedAsync();
 
         await Assert.That(app.Vrchat.CountOf("GET", "auth/user/friends")).IsGreaterThan(friendPages);
-        await Assert.That(app.Vrchat.CountOf("GET", "auth/user/notifications")).IsEqualTo(notifications + 1);
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user/notifications")).IsEqualTo(notifications + 2);
         await Assert.That((await PresenceAsync(app, alice.Id)).Location).IsEqualTo(Club);
     }
 

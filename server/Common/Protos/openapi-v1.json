@@ -22861,6 +22861,44 @@
         },
         "description": "One row the check found, in one of its classes. Values are the fields the table compares, as text."
       },
+      "ComparisonCounts": {
+        "type": "object",
+        "properties": {
+          "matched": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "differs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "onlyInFile": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "onlyOnServer": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          }
+        },
+        "description": "Pairs and gaps for one presence kind or notification type."
+      },
       "ConfirmBody": {
         "required": [
           "confirm"
@@ -28845,7 +28883,7 @@
                 "$ref": "#/components/schemas/JsonDocument"
               }
             ],
-            "description": "v1 details or v2 data, as VRChat sent it."
+            "description": "V1 details or V2 data with the separate details fields overlaid."
           },
           "responses": {
             "oneOf": [
@@ -30188,44 +30226,6 @@
             "format": "date-time"
           }
         }
-      },
-      "PresenceComparisonCounts": {
-        "type": "object",
-        "properties": {
-          "matched": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int64"
-          },
-          "differs": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int64"
-          },
-          "onlyInFile": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int64"
-          },
-          "onlyOnServer": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int64"
-          }
-        },
-        "description": "Presence pairs and gaps for one kind, counting an active partner as offline as in the original\u0027s feed."
       },
       "PresenceKind": {
         "enum": [
@@ -32384,7 +32384,13 @@
           "presenceByKind": {
             "type": "object",
             "additionalProperties": {
-              "$ref": "#/components/schemas/PresenceComparisonCounts"
+              "$ref": "#/components/schemas/ComparisonCounts"
+            }
+          },
+          "notificationByType": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ComparisonCounts"
             }
           },
           "differs": {

@@ -185,16 +185,25 @@ public sealed partial class LegacyImporter
             [new("display_name", FilledFromVrchat: true, Db: "ended_display_name")], PairWindow: TimeSpan.FromSeconds(1), Stage: "stage_friend_log", Table: "friendships"),
     ];
 
-    // A notification is the same one when its id is: VRChat gives them out. Time does not enter, so any gap pairs.
-    // The columns a v1 row cannot know (a v1 has no title) are left out; seen and hidden are the importer's own guesses.
-    // Its key is the owner and the id, the table's primary key.
+    // The original's handleNotification leaves self-sent and dotted v1 events and friend
+    // requests out of SQLite. V2 has its own handler and does persist dotted types.
+    private static string NotificationSelect(string source, string key) => $"""
+        SELECT owner_user_id,
+               CASE WHEN type = 'groupChange' THEN 'group:' || coalesce(details->>'groupId', sender_user_id, id)
+                    ELSE 'id:' || id END,
+               created_at,
+               CASE WHEN type = 'boop' AND title <> '' THEN json_build_array(title, coalesce(v2_details->>'emojiId', details->>'emojiId'))::text END,
+               CASE WHEN type <> 'groupChange' THEN {key} END,
+               type, sender_user_id, nullif(message, '')
+        FROM {source}
+        WHERE version <> 1 OR (type NOT IN ('friendRequest', 'ignoredFriendRequest')
+            AND position('.' in type) = 0 AND sender_user_id IS DISTINCT FROM owner_user_id)
+        """;
+
     private static readonly CompareSpec NotificationSpec = new("notifications + notifications_v2", "notifications",
-        """
-        SELECT owner_user_id, id, created_at, NULL::text, NULL::text, type, sender_user_id, nullif(message, '')
-        FROM (SELECT DISTINCT ON (owner_user_id, id) * FROM stage_notifications ORDER BY owner_user_id, id) f
-        """,
-        "SELECT owner_user_id, id, created_at, NULL::text, owner_user_id || chr(31) || id, type, sender_user_id, nullif(message, '') FROM notifications",
-        [new("type"), new("sender_user_id"), new("message")], PairWindow: Always,
+        NotificationSelect("(SELECT DISTINCT ON (owner_user_id, id) * FROM stage_notifications ORDER BY owner_user_id, id) f", "NULL::text"),
+        NotificationSelect("notifications", "owner_user_id || chr(31) || id"),
+        [new("type"), new("sender_user_id"), new("message")],
         Stage: "stage_notifications", Table: "notifications", KeyExpr: "t.owner_user_id || chr(31) || t.id");
 
     private IEnumerable<object?[]> NotificationRows() =>
@@ -285,12 +294,12 @@ public sealed partial class LegacyImporter
     private async Task CompareAsync()
     {
         _uptime = await ServerUptime.ReadAsync(_pg!, _ct);
-        await CompareOneAsync(NotificationColumns, NotificationRows(), NotificationSpec);
+        var live = LiveComparisonWindow.Create(_uptime, FeedObservations(), _options);
+        await CompareOneAsync(NotificationColumns, NotificationRows(), NotificationSpec, live);
         await CompareLocalAsync();
         foreach (var spec in FriendLogSpecs)
             await CompareOneAsync(FriendLogColumns, FriendLogRows(), spec);
         await CompareGameLogAsync();
-        var live = LiveComparisonWindow.Create(_uptime, FeedObservations(), _options);
         _report.Notes.Add(live is null
             ? "Live comparison unavailable. There was no usable overlap between recorded server runs and VRCX feed activity after the end margin."
             : $"Live comparisons estimate VRCX activity within {_options.MatchWindow.TotalSeconds} seconds of any friend feed observation during recorded server uptime. Quiet periods are excluded. Presence follows the server feed rules.");
@@ -380,7 +389,14 @@ public sealed partial class LegacyImporter
         {
             var staged = await pg.StageAsync(spec.Stage!, columns, rows, _ct);
             var result = await TableComparer.CompareAsync(pg, spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct, uptime: _uptime);
-            result.Folded = Math.Max(0, staged - result.FileRows);
+            if (spec == NotificationSpec)
+            {
+                result.Notes.Add("V1 friend requests, dotted types and self-sent notifications are omitted as in VRCX. Group changes use the group, message and match window because each app assigns its own ID.");
+                // Excluded rows are not duplicate copies.
+                var distinct = await pg.QueryAsync("SELECT count(DISTINCT (owner_user_id, id)) FROM stage_notifications", r => r.GetInt64(0), _ct);
+                result.Folded = staged - distinct.Single();
+            }
+            else result.Folded = Math.Max(0, staged - result.FileRows);
             _report.Comparisons.Add(result);
             if (live is not null)
             {

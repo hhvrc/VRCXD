@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Google.Protobuf.WellKnownTypes;
+using VRCX.Common.Features.Notifications;
 using VRCX.Common.Live;
 
 namespace VRCX.Common.Services.Live;
@@ -146,7 +147,7 @@ public static class LiveEvents
         {
             OwnerUserId = n.OwnerUserId, NotificationId = n.Id, Version = Unsigned.Of(n.Version), Type = n.Type,
             SenderUserId = n.SenderUserId ?? "", SenderDisplayName = senderDisplayName ?? n.SenderUsername ?? "",
-            Title = n.Title ?? "", Message = n.Message,
+            Title = n.Title ?? "", Message = NotificationPayload.ForDelivery(n),
         },
     };
 

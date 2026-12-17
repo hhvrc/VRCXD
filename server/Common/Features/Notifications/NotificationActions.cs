@@ -15,59 +15,14 @@ namespace VRCX.Common.Features.Notifications;
 /// from the log only takes it off the page. A method returns null when it worked, else the problem
 /// to answer with.
 /// </summary>
-public sealed class NotificationActions(VrcxContext db, AccountSessionRunner runner, VrchatStore store, NotificationRefreshGate gate, NotificationWriter writer, TimeProvider time)
+public sealed class NotificationActions(VrcxContext db, AccountSessionRunner runner, VrchatStore store, NotificationRefresh refresh, NotificationWriter writer, TimeProvider time)
 {
-    private const int PageSize = 100;
-    private const int Pages = 50;
-
     /// <summary>
     /// Fetches every notification and ignored friend request from VRChat again. A refresh asked for
     /// while one runs, or while the account backs off after a 429, does nothing and still succeeds.
     /// </summary>
     public Task<VrcxProblem?> RefreshAsync(string accountId, CancellationToken ct) =>
-        gate.RunAsync<VrcxProblem?>(accountId, () => runner.RunAsync(accountId, async client =>
-        {
-            try
-            {
-                await FetchAllAsync(client, accountId, ct);
-            }
-            catch (VrchatApiException e) when (e.StatusCode == HttpStatusCode.TooManyRequests)
-            {
-                gate.RateLimited(accountId);
-                throw;
-            }
-        }, ct), () => null, ct);
-
-    private async Task FetchAllAsync(VrchatApiClient client, string accountId, CancellationToken ct)
-    {
-        var now = time.GetUtcNow();
-        var requests = new HashSet<string>();
-        async Task PageAsync<T>(Func<int, Task<IReadOnlyList<T>>> fetch, Func<T, Task> save)
-        {
-            for (var page = 0; page < Pages; page++)
-            {
-                var rows = await fetch(page * PageSize);
-                foreach (var row in rows) await save(row);
-                if (rows.Count < PageSize) break;
-            }
-        }
-
-        await PageAsync(offset => client.GetNotificationsAsync(PageSize, offset, false, ct), async n =>
-        {
-            if (n.Type == "friendRequest") requests.Add(n.Id);
-            await store.UpsertNotificationAsync(db, accountId, n, now, ct);
-        });
-        await PageAsync(offset => client.GetNotificationsV2Async(PageSize, offset, ct), n =>
-            store.UpsertNotificationAsync(db, accountId, n, now, ct));
-        await PageAsync(offset => client.GetNotificationsAsync(PageSize, offset, true, ct), async n =>
-        {
-            requests.Add(n.Id);
-            await store.UpsertNotificationAsync(db, accountId, n with { Type = "ignoredFriendRequest" }, now, ct);
-        });
-        await db.SaveChangesAsync(ct);
-
-        await writer.HideAnsweredRequestsAsync(db, accountId, requests, ct);
-    }
+        runner.RunAsync(accountId, client => refresh.FetchAsync(client, accountId, ct), ct);
 
     /// <summary>How many rows "mark all seen" tells VRChat about before it saves them.</summary>
     private const int SeenPerSave = 10;

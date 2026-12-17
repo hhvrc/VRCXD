@@ -89,10 +89,10 @@ internal sealed class TrackedAccountSyncService(IAccountSyncService inner, SyncT
         await inner.RefreshCurrentUserAsync(accountId, ct);
     }
 
-    public async Task SyncEverythingAsync(string accountId, CancellationToken ct)
+    public async Task SyncEverythingAsync(string accountId, CancellationToken ct, bool periodic = false)
     {
         using var _ = tracker.Begin();
-        await inner.SyncEverythingAsync(accountId, ct);
+        await inner.SyncEverythingAsync(accountId, ct, periodic);
     }
 
     public Task RefetchFriendAsync(string accountId, string userId, CancellationToken ct) => inner.RefetchFriendAsync(accountId, userId, ct);

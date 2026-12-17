@@ -86,6 +86,24 @@ public sealed class QueryCountTests
     private const int MaxFriendsSnapshotTrips = 2;
 
     [Test]
+    public async Task A_paged_notification_refresh_preloads_senders_and_existing_rows_in_bulk()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        for (var i = 0; i < 201; i++)
+            app.Vrchat.Notification("invite", app.Vrchat.User($"usr_q_invite_{i}", $"Sender {i}"));
+
+        var sync = app.Services.GetRequiredService<VRCX.Common.Services.Sync.IAccountSyncService>();
+        Task Refresh() => sync.SyncNotificationsAsync(app.AccountId!, CancellationToken.None);
+        var first = await app.Sql.CountAsync(Refresh);
+        await Assert.That(first).IsLessThanOrEqualTo(15).Because(app.Sql.Describe());
+        var again = await app.Sql.CountAsync(Refresh);
+        await Assert.That(again).IsLessThanOrEqualTo(15).Because(app.Sql.Describe());
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.Notifications.CountAsync()).IsEqualTo(201);
+    }
+
+    [Test]
     public async Task A_notifications_topic_snapshot_of_300_notifications_takes_a_bounded_number_of_queries()
     {
         await using var app = await VrcxScenario.StartAsync();

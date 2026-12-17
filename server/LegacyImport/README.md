@@ -52,13 +52,21 @@ dotnet run --project LegacyImport -- --connection "Host=...;Database=vrcx;Userna
 | `--match-window-seconds N` | How close a feed row and one this server recorded must be to count as the same event. Defaults to 120. |
 
 The JSON and Markdown downloads include a separate live comparison (`liveComparisons`) for
-presence, status, bio and avatar changes. VRCX has no run log. The estimate covers recorded
+notifications, presence, status, bio and avatar changes. VRCX has no run log. The estimate covers recorded
 server uptime within the match tolerance of any VRCX friend feed observation across the
 accounts in the file. Quiet periods are excluded, and the last ten minutes of observations
 are left to settle. Without usable overlap the live list is empty and the report explains why.
 The live presence counts follow the feed's transition rules. The history comparison keeps
 the raw rows for import review. Both show counts by presence kind. Samples prioritize distinct users
 and draw from the full time range, filling spare slots with additional events.
+
+Both reports break notifications down by type. They omit the v1 events VRCX leaves out
+of SQLite (friend requests, ignored requests, dotted types and self-sent messages).
+VRChat IDs pair within an account. Local group changes instead pair once by group and
+normalized message within the match tolerance. An inferred match cannot overwrite a row.
+The comparison accounts for VRChat punctuation and the emoji name VRCX adds to a boop.
+The live estimate uses friend feed activity, since a notification can arrive long after
+its creation time.
 
 How the tool treats the source file and the database:
 

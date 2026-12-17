@@ -36,7 +36,7 @@ public interface IAccountSyncService
     Task RefetchFriendAsync(string accountId, string userId, CancellationToken ct);
     /// <summary>Reads the account's notifications again (the original's refreshNotifications).</summary>
     Task SyncNotificationsAsync(string accountId, CancellationToken ct);
-    Task SyncEverythingAsync(string accountId, CancellationToken ct);
+    Task SyncEverythingAsync(string accountId, CancellationToken ct, bool periodic = false);
     Task<User?> RefreshUserAsync(string accountId, string userId, CancellationToken ct);
     /// <summary>Reads profile/{id}, the source of the bio, and stores it.</summary>
     Task RefreshProfileAsync(string accountId, string userId, CancellationToken ct);
@@ -57,6 +57,7 @@ public sealed class AccountSyncService(
     VrchatStore store,
     ILiveEventBus bus,
     FriendWriter friendWriter,
+    VRCX.Common.Features.Notifications.NotificationRefresh notifications,
     ILogger<AccountSyncService> logger,
     PresenceDebouncer debouncer,
     TimeProvider time,
@@ -395,7 +396,7 @@ public sealed class AccountSyncService(
         return stillMember;
     }
 
-    public async Task SyncEverythingAsync(string accountId, CancellationToken ct)
+    public async Task SyncEverythingAsync(string accountId, CancellationToken ct, bool periodic = false)
     {
         using var _ = await LockAsync(accountId, ct);
         var client = sessions.Require(accountId);
@@ -460,7 +461,7 @@ public sealed class AccountSyncService(
             await db.SaveChangesAsync(ct);
         });
 
-        await Step("notifications", () => SyncNotificationsAsync(accountId, ct));
+        await Step("notifications", () => periodic ? notifications.FetchRecentAsync(client, accountId, ct) : SyncNotificationsAsync(accountId, ct));
 
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
@@ -486,19 +487,8 @@ public sealed class AccountSyncService(
         }
     }
 
-    public async Task SyncNotificationsAsync(string accountId, CancellationToken ct)
-    {
-        var client = sessions.Require(accountId);
-        var v1 = await client.GetNotificationsAsync(100, 0, false, ct);
-        var v2 = await client.GetNotificationsV2Async(100, 0, ct);
-        var now = _time.GetUtcNow();
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await VrchatStore.PreloadNotificationsAsync(db, accountId, v1.Select(n => n.Id).Concat(v2.Select(n => n.Id)), ct);
-        await VrchatStore.PreloadUsersAsync(db, v1.Select(n => n.SenderUserId).Concat(v2.Select(n => n.SenderUserId)), ct);
-        foreach (var n in v1) await store.UpsertNotificationAsync(db, accountId, n, now, ct);
-        foreach (var n in v2) await store.UpsertNotificationAsync(db, accountId, n, now, ct);
-        await db.SaveChangesAsync(ct);
-    }
+    public Task SyncNotificationsAsync(string accountId, CancellationToken ct) =>
+        notifications.FetchAsync(sessions.Require(accountId), accountId, ct);
 
     public async Task<User?> RefreshUserAsync(string accountId, string userId, CancellationToken ct)
     {
@@ -744,15 +734,17 @@ public sealed class AccountSyncService(
     private async Task AddGroupChangesAsync(VrcxContext db, string accountId, GroupBefore old, VRCX.Vrchat.Models.Group full, CancellationToken ct)
     {
         var now = _time.GetUtcNow();
-        void Notice(string message) => db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, full.Id, full.Name, full.IconUrl, message, now));
+        // The original's applyGroup sanitizes the incoming name before comparing it with the cached one.
+        var name = VrchatText.ReplaceBioSymbols(full.Name);
+        void Notice(string message) => db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, full.Id, name, full.IconUrl, message, now));
 
         if (!string.IsNullOrEmpty(old.OwnerUserId) && !string.IsNullOrEmpty(full.OwnerId) && old.OwnerUserId != full.OwnerId)
         {
             var names = await db.Users.Where(u => u.Id == old.OwnerUserId || u.Id == full.OwnerId).ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
             Notice($"Owner changed from {names.GetValueOrDefault(old.OwnerUserId)} to {names.GetValueOrDefault(full.OwnerId)}");
         }
-        if (!string.IsNullOrEmpty(old.Name) && !string.IsNullOrEmpty(full.Name) && old.Name != full.Name)
-            Notice($"Name changed from {old.Name} to {full.Name}");
+        if (!string.IsNullOrEmpty(old.Name) && name.Length > 0 && old.Name != name)
+            Notice($"Name changed from {old.Name} to {name}");
         if (full.MyMember?.RoleIds is { } newRoles && !newRoles.ToHashSet(StringComparer.Ordinal).SetEquals(old.RoleIds))
         {
             var roleIds = old.RoleIds.Concat(newRoles).Distinct().ToList();

@@ -37,6 +37,7 @@ public sealed record NotificationV2
     public string? Link { get; init; }
     public string? LinkText { get; init; }
     public JsonElement? Data { get; init; }
+    public JsonElement? Details { get; init; }
     public IReadOnlyList<NotificationV2Response>? Responses { get; init; }
     public bool Seen { get; init; }
     public bool CanDelete { get; init; }

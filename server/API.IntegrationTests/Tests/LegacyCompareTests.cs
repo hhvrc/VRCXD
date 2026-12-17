@@ -609,7 +609,7 @@ public sealed class LegacyCompareTests
         await Assert.That(presence.PresenceByKind["offline"].OnlyOnServer).IsEqualTo(1);
         await Assert.That(ComparisonReport.ToMarkdown(report)).Contains("| offline | 0 | 0 | 0 | 1 |");
         using var json = JsonDocument.Parse(ComparisonReport.ToJson(report));
-        await Assert.That(json.RootElement.GetProperty("liveComparisons").GetArrayLength()).IsEqualTo(4);
+        await Assert.That(json.RootElement.GetProperty("liveComparisons").GetArrayLength()).IsEqualTo(5);
 
         var status = report.Comparisons.Single(c => c.Target == "user_status_changes");
         await Assert.That(status.OnlyInFile).IsEqualTo(4);
@@ -786,6 +786,59 @@ public sealed class LegacyCompareTests
         var notes = report.Comparisons.Single(c => c.Target == "notifications");
         await Assert.That((notes.Matched, notes.Differs, notes.OnlyInFile, notes.OnlyOnServer)).IsEqualTo((2L, 1L, 1L, 1L));
         await Assert.That(notes.Columns.Keys).IsEquivalentTo(["message"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+    }
+
+    [Test]
+    public async Task Notification_history_and_live_counts_use_the_originals_persisted_types_and_rendered_text()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        string At(int minutes) => Iso(t0.AddMinutes(minutes));
+        await Server(app, $"INSERT INTO server_runs (started_at, last_heartbeat_at, stopped_at) VALUES ('{At(0)}', '{At(150)}', '{At(150)}')");
+        foreach (var minute in new[] { 60, 120 })
+            fixture.Run($"INSERT INTO {prefix}_feed_status (created_at, user_id, display_name, status, previous_status) VALUES ('{At(minute)}', '{Alice}', 'Alice', 'busy', 'active')");
+
+        fixture.Run($"""
+            INSERT INTO {prefix}_notifications (id, created_at, type, sender_user_id, message, expired) VALUES
+                ('local', '{At(60)}', 'groupChange', 'grp_club', 'Role Officer added', 0),
+                ('late', '{At(85)}', 'groupChange', 'grp_club', 'Role Officer removed', 0),
+                ('self', '{At(60)}', 'invite', '{Me}', 'self', 0),
+                ('end', '{At(120)}', 'invite', '{Alice}', 'end', 0)
+            """);
+        fixture.Run($"""
+            INSERT INTO {prefix}_notifications_v2 (id, created_at, type, message) VALUES
+                ('event', '{At(60)}', 'group.event.created', 'Hi!'),
+                ('wave', '{At(60)}', 'boop', 'Hello wave')
+            """);
+        await Server(app, $$"""
+            INSERT INTO notifications (id, owner_user_id, version, type, message, details, title, v2_details, seen, hidden, log_hidden, created_at, fetched_at) VALUES
+                ('synthetic', '{{Me}}', 1, 'groupChange', 'Role Officer added', '{"groupId":"grp_club"}', null, null, true, false, false, '{{At(61)}}', '{{At(61)}}'),
+                ('repeat', '{{Me}}', 1, 'groupChange', 'Role Officer added', '{"groupId":"grp_club"}', null, null, true, false, false, '{{At(62)}}', '{{At(62)}}'),
+                ('other', '{{Me}}', 1, 'groupChange', 'Role Officer added', '{"groupId":"grp_other"}', null, null, true, false, false, '{{At(60)}}', '{{At(60)}}'),
+                ('early', '{{Me}}', 1, 'groupChange', 'Role Officer removed', '{"groupId":"grp_club"}', null, null, true, false, false, '{{At(80)}}', '{{At(80)}}'),
+                ('event', '{{Me}}', 2, 'group.event.created', 'Hiǃ', null, null, null, true, false, false, '{{At(60)}}', '{{At(60)}}'),
+                ('wave', '{{Me}}', 2, 'boop', 'Hello', null, 'Hello', '{"emojiId":"default_wave"}', true, false, false, '{{At(60)}}', '{{At(60)}}'),
+                ('end', '{{Me}}', 1, 'invite', 'end', null, null, null, true, false, false, '{{At(120)}}', '{{At(120)}}')
+            """);
+        foreach (var type in new[] { "friendRequest", "ignoredFriendRequest", "group.announcement" })
+            await Server(app, $"INSERT INTO notifications (id, owner_user_id, version, type, message, seen, hidden, log_hidden, created_at, fetched_at) VALUES ('{type}', '{Me}', 1, '{type}', 'skip', true, false, false, '{At(60)}', '{At(60)}')");
+
+        var report = await CompareAsync(app, fixture.Path);
+        var history = report.Comparisons.Single(c => c.Target == "notifications");
+        var live = report.LiveComparisons.Single(c => c.Target == "notifications");
+        await Assert.That(history.Folded).IsEqualTo(0);
+        await Assert.That((history.Matched, history.Differs, history.OnlyInFile, history.OnlyOnServer)).IsEqualTo((3L, 0L, 1L, 3L));
+        await Assert.That((live.Matched, live.Differs, live.OnlyInFile, live.OnlyOnServer)).IsEqualTo((3L, 0L, 0L, 2L));
+        await Assert.That(live.NotificationByType.Count).IsEqualTo(3);
+        await Assert.That(live.NotificationByType["groupChange"].OnlyOnServer).IsEqualTo(2);
+        await Assert.That(live.NotificationByType["boop"].Matched).IsEqualTo(1);
+        await Assert.That(live.NotificationByType["group.event.created"].Matched).IsEqualTo(1);
+        await Assert.That(ComparisonReport.ToMarkdown(report)).Contains("| groupChange | 1 | 0 | 0 | 2 |");
     }
 
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>

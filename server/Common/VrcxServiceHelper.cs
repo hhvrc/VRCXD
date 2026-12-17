@@ -326,6 +326,7 @@ public static class VrcxServiceHelper
         services.AddScoped<VRCX.Common.Features.Accounts.AccountLogin>();
         services.AddScoped<VRCX.Common.Features.Groups.GroupStore>();
         services.AddSingleton<VRCX.Common.Features.Accounts.AccountSessionRunner>();
+        services.AddSingleton<NotificationRefresh>();
         services.AddSingleton<VRCX.Common.Features.Notifications.NotificationRefreshGate>();
         services.AddScoped<VRCX.Common.Features.Notifications.NotificationQueries>();
         services.AddScoped<VRCX.Common.Features.Notifications.NotificationActions>();
