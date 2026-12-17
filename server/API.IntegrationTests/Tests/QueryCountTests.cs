@@ -396,6 +396,27 @@ public sealed class QueryCountTests
     }
 
     [Test]
+    public async Task Searching_a_page_of_recovered_avatar_names_uses_bounded_queries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await SeedFeedAsync(app, 300);
+        await using (var db = app.CreateDbContext())
+            await db.UserAvatarChanges.Where(c => c.AvatarName == "Historical").ExecuteUpdateAsync(s => s.SetProperty(c => c.AvatarName, (string?)null));
+
+        var calls = app.Vrchat.Calls.Count;
+        var feed = app.Services.GetRequiredService<VRCX.Common.Features.Feed.FeedService>();
+        var query = new VRCX.Common.Features.Feed.FeedQuery { Types = ["Avatar"], Search = "Recovered", Limit = 75 };
+        IReadOnlyList<VRCX.Common.Features.Feed.FeedEntry> rows = [];
+        var trips = await app.Sql.CountAsync(async () => rows = await feed.QueryAsync(app.AccountId!, query, default));
+
+        await Assert.That(rows.Count).IsEqualTo(75);
+        await Assert.That(rows.All(row => row.AvatarName == "Recovered")).IsTrue();
+        await Assert.That(trips).IsLessThanOrEqualTo(4).Because(app.Sql.Describe());
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(calls);
+    }
+
+    [Test]
     public async Task Reading_over_300_feed_rows_by_key_takes_the_queries_of_one_read_not_one_per_row()
     {
         await using var app = await VrcxScenario.StartAsync();

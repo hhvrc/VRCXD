@@ -204,6 +204,34 @@ public sealed class FeedEndpointTests
         await Assert.That(await FindAsync("fox")).IsEquivalentTo(new[] { "Store Fox" });
     }
 
+    [Test]
+    public async Task Avatar_search_uses_the_recovered_name_and_owner_before_the_page_limit()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_feed_wearer", "Alice");
+        await app.LoginAsync();
+        var at = app.Time.GetUtcNow().AddHours(-1);
+        const string image = "https://img.test/fox.png";
+        const string thumb = "https://img.test/cat.png";
+        await using (var db = app.CreateDbContext())
+        {
+            db.Avatars.Add(new Avatar { Id = "avtr_fox", Name = "Forest Fox", AuthorId = alice.Id, ImageUrl = image, FirstSeenAt = at });
+            db.Avatars.Add(new Avatar { Id = "avtr_cat", Name = "Cat", AuthorId = app.AccountId, ThumbnailImageUrl = thumb, FirstSeenAt = at });
+            db.UserAvatarChanges.Add(new UserAvatarChange { UserId = alice.Id, ChangedAt = at, ImageUrl = image, ThumbnailImageUrl = thumb });
+            db.UserAvatarChanges.Add(new UserAvatarChange { UserId = alice.Id, ChangedAt = at.AddMinutes(1), ImageUrl = image, AvatarName = "Historical" });
+            db.UserAvatarChanges.Add(new UserAvatarChange { UserId = alice.Id, ChangedAt = at.AddMinutes(2), ThumbnailImageUrl = thumb });
+            await db.SaveChangesAsync();
+        }
+
+        async Task<string[]> FindAsync(string search, int limit = 50) =>
+            [.. (await app.GetJsonAsync(app.AccountPath($"feed?types=Avatar&search={search}&limit={limit}"))).EnumerateArray().Select(r => r.GetProperty("avatarName").GetString()!)];
+
+        await Assert.That(await FindAsync("FOX", limit: 1)).IsEquivalentTo(new[] { "Forest Fox" });
+        await Assert.That(await FindAsync("private")).IsEquivalentTo(new[] { "Historical", "Forest Fox" });
+        await Assert.That(await FindAsync("public")).IsEquivalentTo(new[] { "Cat" });
+        await Assert.That(await FindAsync("fox")).IsEquivalentTo(new[] { "Forest Fox" });
+    }
+
     // After the PC woke from sleep the Feed showed a friend's entries twice, at twice the table size.
     // What VRChat says again after a reconnect adds no row, and a page is never over its size.
     [Test, Regressions.Issue(1631)]

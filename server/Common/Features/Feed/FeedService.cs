@@ -334,11 +334,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
             }
             if (search.Length > 0)
             {
-                // The original's "public"/"private" words filter own vs other people's avatars.
-                var lower = search.ToLowerInvariant();
-                if (lower.Contains("private")) q = q.Where(c => c.AvatarOwnerId == c.UserId || EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || (c.AvatarName != null && EF.Functions.ILike(c.AvatarName, like, LikePattern.Escape)));
-                else if (lower.Contains("public")) q = q.Where(c => c.AvatarOwnerId != c.UserId || EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || (c.AvatarName != null && EF.Functions.ILike(c.AvatarName, like, LikePattern.Escape)));
-                else q = q.Where(c => EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) || (c.AvatarName != null && EF.Functions.ILike(c.AvatarName, like, LikePattern.Escape)));
+                q = SearchAvatars(db, q, search, like);
             }
             rows.AddRange(await q.OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id).Take(limit)
                 .Select(c => new FeedEntry
@@ -365,6 +361,37 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
         return page;
     }
 
+    private static IQueryable<UserAvatarChange> SearchAvatars(VrcxContext db, IQueryable<UserAvatarChange> changes, string search, string like)
+    {
+        // Resolve missing hints before filtering and paging. Join the URL sets in bulk
+        // rather than scanning the avatar catalogue once per imported change.
+        var missing = changes.Where(c => string.IsNullOrEmpty(c.AvatarOwnerId) || string.IsNullOrEmpty(c.AvatarName));
+        var pictures = missing.Select(c => new { c.Id, c.AvatarOwnerId, Url = c.ImageUrl, Full = true })
+            .Concat(missing.Select(c => new { c.Id, c.AvatarOwnerId, Url = c.ThumbnailImageUrl, Full = false }));
+        var known = db.Avatars.Select(a => new { a.Id, a.AuthorId, Url = a.ImageUrl })
+            .Concat(db.Avatars.Select(a => new { a.Id, a.AuthorId, Url = a.ThumbnailImageUrl }));
+        // As in FillAvatarHintsAsync, prefer the full picture and break ties by avatar ID.
+        var hints = from p in pictures
+                    join a in known on p.Url equals a.Url
+                    where !string.IsNullOrEmpty(p.Url) && (string.IsNullOrEmpty(p.AvatarOwnerId) || p.AvatarOwnerId == a.AuthorId)
+                    group new { p.Full, a.Id } by p.Id into g
+                    select new { Id = g.Key, AvatarId = g.Min(x => x.Full ? x.Id : null) ?? g.Min(x => x.Id) };
+
+        var own = search.Contains("private", StringComparison.OrdinalIgnoreCase);
+        var other = !own && search.Contains("public", StringComparison.OrdinalIgnoreCase);
+        return from c in changes
+               join h in hints on c.Id equals h.Id into matches
+               from h in matches.DefaultIfEmpty()
+               join a in db.Avatars on h.AvatarId equals a.Id into avatars
+               from a in avatars.DefaultIfEmpty()
+               let owner = string.IsNullOrEmpty(c.AvatarOwnerId) ? a.AuthorId : c.AvatarOwnerId
+               let name = string.IsNullOrEmpty(c.AvatarName) ? a.Name : c.AvatarName
+               where (own && owner == c.UserId) || (other && owner != c.UserId) ||
+                   EF.Functions.ILike(c.User.DisplayName, like, LikePattern.Escape) ||
+                   (name != null && EF.Functions.ILike(name, like, LikePattern.Escape))
+               select c;
+    }
+
     // Original feed rows often have only the previous picture. Recover missing hints
     // from known images in one read, without asking VRChat or rewriting historical names.
     private static async Task FillAvatarHintsAsync(VrcxContext db, List<FeedEntry> page, CancellationToken ct)
@@ -382,7 +409,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
 
         var known = await db.Avatars.AsNoTracking()
             .Where(a => urls.Contains(a.ImageUrl!) || urls.Contains(a.ThumbnailImageUrl!))
-            .Select(a => new { a.ImageUrl, a.ThumbnailImageUrl, a.Name, a.AuthorId }).ToListAsync(ct);
+            .OrderBy(a => a.Id).Select(a => new { a.ImageUrl, a.ThumbnailImageUrl, a.Name, a.AuthorId }).ToListAsync(ct);
         var byUrl = known.SelectMany(a => new[] { a.ImageUrl, a.ThumbnailImageUrl }.Select(url => (url, a)))
             .Where(x => !string.IsNullOrEmpty(x.url)).ToLookup(x => x.url!, x => x.a);
         foreach (var row in rows)
