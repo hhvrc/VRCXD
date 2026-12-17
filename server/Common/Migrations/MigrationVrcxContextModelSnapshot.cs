@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261216083904_ServerRuns";
+    public override string LastMigrationId => "20261217102411_GameLogVisitIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1183,7 +1183,14 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id")
                     .HasName("instance_visits_pkey");
 
+                b.HasIndex("JoinedAt");
+
+                b.HasIndex("LeftAt")
+                    .HasFilter("left_at IS NOT NULL");
+
                 b.HasIndex("InstanceLocation", "JoinedAt");
+
+                b.HasIndex("InstanceLocation", "UserId");
 
                 b.HasIndex("UserId", "JoinedAt");
 

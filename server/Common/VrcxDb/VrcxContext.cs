@@ -493,6 +493,11 @@ public class VrcxContext : DbContext
                 .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_instance_visits_instance_location");
             entity.HasIndex(x => new { x.UserId, x.JoinedAt });
             entity.HasIndex(x => new { x.InstanceLocation, x.JoinedAt });
+            // The game log pages by join or leave across all players. GameLogScope.SeenBy
+            // checks the account's stay in that instance before the page limit can apply.
+            entity.HasIndex(x => x.JoinedAt);
+            entity.HasIndex(x => x.LeftAt).HasFilter("left_at IS NOT NULL");
+            entity.HasIndex(x => new { x.InstanceLocation, x.UserId });
             // At most one open visit per user per source.
             entity.HasIndex(x => new { x.UserId, x.Source }).IsUnique().HasFilter("left_at IS NULL");
         });

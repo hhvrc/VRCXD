@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using VRCX.Testing.Desktop;
 using System.Net;
 using System.Text.Json;
@@ -10,6 +11,22 @@ namespace VRCX.API.IntegrationTests.Tests;
 // move; these pin the parts no other test asks for.
 public sealed class GameLogEndpointTests
 {
+    [Test]
+    public async Task Recent_player_joins_and_leaves_have_time_indexes_and_an_account_stay_lookup()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await using var db = app.CreateDbContext();
+        // Both time scans need a cheap way to check GameLogScope.SeenBy for each candidate.
+        // PostgreSQL can otherwise sort the whole history even with a small page limit.
+        var indexes = await db.Database.SqlQueryRaw<string>("""
+            SELECT split_part(indexdef, ' USING ', 2) AS "Value"
+            FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'stored_instance_visits'
+            """).ToListAsync();
+        await Assert.That(indexes).Contains("btree (joined_at)");
+        await Assert.That(indexes).Contains("btree (left_at) WHERE (left_at IS NOT NULL)");
+        await Assert.That(indexes).Contains("btree (instance_location, user_id)");
+    }
+
     [Test]
     public async Task Reads_of_an_unknown_account_answer_account_not_found()
     {
