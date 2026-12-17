@@ -347,7 +347,7 @@ public sealed class QueryCountTests
         await using var app = await VrcxScenario.StartAsync();
         var friends = await SeedFriendsAsync(app, 10);
         await app.LoginAsync();
-        await using var pc = await app.ConnectDesktopAsync("pc-queries");
+        await using var pc = await app.ConnectDesktopAsync("pc-queries", capabilities: GameLogCapabilities);
         await pc.SendLogAsync(GameLog.Location("wrld_q0:900~region(eu)", "World 0"));
         var lines = new List<LogEntry>();
         foreach (var f in friends) lines.Add(GameLog.PlayerJoined(f.DisplayName, f.Id));
@@ -362,6 +362,11 @@ public sealed class QueryCountTests
 
     private const int MaxGameLogBatchTrips = 12;
 
+    // DiscordPresence.Changed reads settings in the background after each batch. The setup
+    // batch's read can land inside the measured batch even after the desktop received its ack.
+    private static IEnumerable<Capability> GameLogCapabilities =>
+        System.Enum.GetValues<Capability>().Where(c => c is not (Capability.Unspecified or Capability.Discord));
+
     // Events, portals, stickers and avatar changes have no natural key: a resent batch is told
     // apart by counting the rows stored at the same time, which is read once for the batch's time
     // span, not once per line.
@@ -370,7 +375,7 @@ public sealed class QueryCountTests
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();
-        await using var pc = await app.ConnectDesktopAsync("pc-spawn-queries");
+        await using var pc = await app.ConnectDesktopAsync("pc-spawn-queries", capabilities: GameLogCapabilities);
         const string here = "wrld_q0:902~region(eu)";
         var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds());
         await pc.SendLogAsync(GameLog.Location(here, "World 0").At(start), GameLog.AvatarChange("Changer", "Avatar start").At(start));
