@@ -135,6 +135,26 @@ public class VrchatLocationTests
         await Assert.That(State("wrld_a:7~group(grp_a)~groupAccessType(members)")).IsEqualTo("Group #7 (VR)");
     }
 
+    [Test, Issue(920)]
+    public async Task Issue_920_members_only_groups_hide_world_party_and_join_details_on_discord()
+    {
+        var settings = new AccountSettings { DiscordActive = true, DiscordHideInvite = true, DiscordJoinButton = true };
+        var now = DateTimeOffset.UtcNow;
+        var group = Presence("wrld_a:7~group(grp_a)~groupAccessType(members)", "The Club");
+        var hidden = DiscordPresenceService.Build(group, settings, now);
+        await Assert.That((hidden.Details, hidden.State, hidden.LargeImageKey)).IsEqualTo(("Private World", "", "vrchat"));
+        await Assert.That((hidden.DetailsUrl, hidden.ButtonUrl, hidden.PartyId)).IsEqualTo(("", "", ""));
+        await Assert.That((hidden.PartySize, hidden.PartyMax)).IsEqualTo((0u, 0u));
+
+        foreach (var access in new[] { "plus", "public" })
+        {
+            var visible = DiscordPresenceService.Build(Presence($"wrld_a:7~group(grp_a)~groupAccessType({access})", "The Club"), settings, now);
+            await Assert.That(visible.Details).IsEqualTo("The Black Cat");
+            await Assert.That(visible.State).Contains("The Club");
+            await Assert.That(visible.PartySize).IsEqualTo(3u);
+        }
+    }
+
     [Test]
     public async Task Discord_hides_an_invite_instance_when_asked_to()
     {

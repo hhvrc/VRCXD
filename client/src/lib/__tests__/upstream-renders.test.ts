@@ -326,3 +326,32 @@ describe('upstream #1419 a group’s instances keep their order', () => {
 		expect(order([two, one])).toEqual(order([one, two]));
 	});
 });
+
+test('upstream #1312 OVR Toolkit has one wrist switch and one HUD switch across the settings tabs', () => {
+	const body = html(VrTab, {}) + html(NotificationsTab, {});
+	for (const label of [
+		m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_wrist_notifications(),
+		m.view_settings_notifications_notifications_steamvr_notifications_ovrtoolkit_hud_notifications()
+	]) expect(body.split(`aria-label="${label}"`)).toHaveLength(2);
+});
+
+test('upstream #1139 the verified badge labels only explicit adult verification as 18+', async () => {
+	const model = await import('../people/user-details.svelte.js');
+	const { default: Profile } = await import('../components/details/user-details.svelte');
+	const details = new model.UserDetails(() => 'usr_me');
+	const constructor = vi.spyOn(model, 'UserDetails').mockImplementation(function () { return details; });
+	try {
+		for (const status of ['verified', '18+']) {
+			details.user = {
+				id: 'usr_a', displayName: 'Alice', state: 'offline', status: 'offline', tags: [], bioLinks: [],
+				trustLevel: '', developerType: '', ageVerified: true, ageVerificationStatus: status,
+				allowAvatarCopying: false, isStub: false, firstSeenAt: '', updatedAt: ''
+			};
+			const body = html(Profile, { userId: 'usr_a' });
+			expect(body).toContain(m.dialog_user_tags_age_verified());
+			expect(body.includes('18+')).toBe(status === '18+');
+		}
+	} finally {
+		constructor.mockRestore();
+	}
+});

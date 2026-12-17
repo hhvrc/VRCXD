@@ -141,8 +141,6 @@
 #337 issue System Trust
 #338 issue [Feature Request] Capture Udon Exceptions
 #339 issue [Report] Veteran and Legend ranks gone in 2022.1.2p4 build 1194?
-#346 issue [Bug] Adjusting sort by date in Moderation resets sort by date in Notifications and vice versa
-#347 issue [Bug] Unable to sort by Last Activity in Friend's List tab
 #348 issue Previous Instances menu gets you stuck
 #350 issue [Feedback] Possibility of an recent avatars worn list? (Avatar history?)
 #352 issue Problems with avatar not showing in vrchat list after adding as favorite
@@ -198,7 +196,6 @@
 #557 issue [Feature Request] LogWatcher.cs: "[Behaviour] OnDisconnected:" and "Restart VRChat on Timeout"
 #565 issue [Feature Request] Ability to see all photos that contain a specific player
 #571 issue [Feature Request] Blacklist certain lobbies
-#576 issue [Bug] Groups
 #579 issue [Feature Request] Friend Locations
 #600 issue [Feature Request] Would like to be able to log merge events
 #602 issue [Bug] Avatar Image
@@ -219,7 +216,6 @@
 #708 issue [Feature Request] It is recommended to add specific friend following function
 #719 issue [Feature Request] Add notification when app is trying to re-log in
 #724 issue Login not possible with too many accounts saved
-#728 issue [Bug] Screenshot Metadata Loading Issue
 #736 issue [Feature Request] webhook
 #737 issue invite users group
 #749 issue [Feature Request] OVR Toolkit notification support
@@ -238,32 +234,23 @@
 #803 pr Add "Previous Instance Info" button to game log
 #822 issue [Feature Request] Add an option to disable the colourblind friendly status indicators.
 #824 issue [Feature Request] Put 2 different launch buttons instead of "Start as Desktop" checkbox
-#830 issue [Bug] WebSocket error
 #831 pr Automatically resize images to fit limits
 #834 pr Allow user to review bulk unfriend list before processing
 #836 pr Add image resizing to LegacyImageUpload
-#842 issue [Bug] Screenshot Metadata Drag and drop not working as intended
-#843 pr Fix ScreenshotMetadata drag drop
 #866 issue [Bug] Search function doesn't work with banned users
 #885 issue [Feature Request] Group Management Logging Information
 #888 pr Enable compression for http requests
 #908 pr Use Avatar thumbnail for previous Avatar in feed.
 #913 pr rework sort, clean up old sort settings, and refactor badly named friend groups
-#920 issue [Bug] Discord Rich Presence shows Group Instances as public when they should be hidden & private
 #923 issue can no longer login
-#924 issue [Bug] Friend log not loading, 'Friended' not loading on all friends
 #925 pr Stickers and Focus view for world
-#926 issue [Bug] Overlay Notification doesn't appear unless XSOverlay Notification is enabled?
 #934 issue [Feature Request] Allow the "Auto Status Change" feature to be used in the opposite way (Company/Alone), or to customize what it does.
 #943 pr Add UserId parsing on player joined or left
 #945 issue [Feature Request] Show Local Collections in Move context menu
 #952 pr Fix parsing of User ID in VRChat open beta.
-#956 issue [Bug] player list couldn't loaded any data
 #960 issue [Feature Request] Request for the addition of a token-based login feature.
-#975 issue [Bug] Friend log is spammed with name changes from friends switching between VRC account and non-vrc account
 #985 pr Implement automatic sticker saving
 #989 issue [Bug] Half the map changes are not logging. v2024.10.25
-#993 issue [Bug] friends list not loading
 #1004 issue [Feature Request] Discord Webhook Integration for Automatic Photo Backup / Prints & Stickers Saving
 #1006 issue [Bug] Custom Instance ID not working.
 #1014 issue [Feature Request] Extend Auto Status Change functionality
@@ -280,7 +267,6 @@
 #1068 pr Add queue for print downloads and automatic cropping for saved prints
 #1088 pr feat: groupLogsModerationTable data export (#1052)
 #1094 pr feat: groups sidebar collapsible
-#1139 issue [Bug] VRCX incorrectly shows verified users as 18+
 #1141 pr feat: Instance Activity Chart
 #1144 pr improve: instance activity chart
 #1147 pr Merge multiple joining of the same player into a single series in the instance activity details chart
@@ -292,7 +278,6 @@
 #1247 issue [Feature Request] Group management & instance sorting.
 #1278 issue [Bug] not tracking friends list
 #1290 issue [Bug] Minor UI typo with favorites
-#1312 issue [Bug] Duplicate toggle "OVR Toolkit Wrist Notifications"
 #1381 issue [Bug] Text-to-Speech (TTS) dropdown menu broken
 #1479 pr Adding keyboard shortcut for direct access + Fixes for Linux clipboard reading
 #1496 issue [Feature Request] Show the whole ID for deleted/private favorites

@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, waitForSidebar } from './fixtures';
 
 // The Screenshot Manager's folder (Tools, Screenshot Metadata; upstream 3db59411 and 0dfb3344) on
 // the browser's own file handles. The folder picker cannot be driven, so it is replaced by one that
@@ -22,6 +22,7 @@ test.beforeEach(async ({ page }) => {
 			(await navigator.storage.getDirectory()).getDirectoryHandle('VRChat', { create: true });
 	});
 	await page.goto('/tools/screenshot-metadata');
+	await waitForSidebar(page);
 	// Written in order, so the last of each kind is its newest.
 	await page.evaluate(
 		async ({ photos, broken }) => {
@@ -109,8 +110,21 @@ test('the folder is remembered, and the newest photo opens on the next visit', a
 	await expect(main.getByText(base(PHOTOS[3]), { exact: true })).toBeVisible();
 });
 
+test('upstream #728 Last Screenshot finishes when the selected folder has no photos', async ({ page }) => {
+	await page.evaluate(async () => {
+		const root = await navigator.storage.getDirectory();
+		await root.removeEntry('VRChat', { recursive: true });
+		const folder = await root.getDirectoryHandle('VRChat', { create: true });
+		await folder.getDirectoryHandle('2026-12', { create: true });
+	});
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: 'Last Screenshot' }).click();
+	await expect(page.getByText('No images found', { exact: true })).toBeVisible();
+	await expect(main.getByRole('button', { name: 'Last Screenshot' })).toBeEnabled();
+});
+
 // Looking at a picture's metadata meant browsing for the file every time.
-test('upstream #490 #536 a picture dropped on the page is shown with its world, author and players', async ({ page }) => {
+test('upstream #490 #536 #842 a picture dropped on the page is shown with its world, author and players', async ({ page }) => {
 	const main = page.getByRole('main');
 	const data = await page.evaluateHandle(async () => {
 		const canvas = document.createElement('canvas');

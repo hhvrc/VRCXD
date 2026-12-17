@@ -466,6 +466,29 @@ public sealed class NotificationRegressions
         await Assert.That(pc.Received.Any(m => m.Action?.UpdateWristFeed is not null)).IsFalse();
     }
 
+    [Test, Issue(926)]
+    public async Task Issue_926_steamvr_overlay_works_with_xsoverlay_disabled()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await using var pc = await PlayingPcAsync(app);
+        await SaveNotificationSettingsAsync(app, s =>
+        {
+            s["channels"]!["overlay"]!["Online"] = "Friends";
+            s["channels"]!["xsOverlay"]!["Online"] = "Friends";
+            s["overlayToast"] = "Always";
+            s["overlayNotifications"] = true;
+            s["xsNotifications"] = false;
+        });
+
+        await app.Pipeline.FriendOnlineAsync(alice, Lounge);
+        await RouteAsync(app, pc);
+
+        var shown = Shown(pc).Single(n => n.SteamvrOverlay);
+        await Assert.That(shown.Xsoverlay).IsFalse();
+        await Assert.That(shown.Title).Contains("Alice");
+    }
+
     // The original's Linux build labels the XSOverlay switch "WayVR Notifications" and sends the
     // same message to the same port; OVR Toolkit has no Linux build.
     [Test, Pr(1635)]
