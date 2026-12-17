@@ -246,7 +246,8 @@
 							{/snippet}
 						</HoverCard.Trigger>
 						{#if vrchatStatus.hasIssue}
-							<HoverCard.Content side="top" align="start" sideOffset={4} class="w-[280px] px-3 py-2.5">
+							<!-- A status update can open this card over a dialog. Escape belongs to the dialog first. -->
+							<HoverCard.Content escapeKeydownBehavior="defer-otherwise-close" side="top" align="start" sideOffset={4} class="w-[280px] px-3 py-2.5">
 								<div class="mb-1.5 flex items-center gap-1.5">
 									<span class="inline-block size-2 shrink-0 rounded-full {dot}"></span>
 									<span class="text-xs font-semibold text-foreground">{m.status_bar_servers_issue()}</span>

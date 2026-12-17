@@ -9,6 +9,13 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("a user's banner opens full size in front of the user's pop-up", async ({ page }) => {
+	// Hold the automatic status card until the viewer opens so it would take Escape first.
+	let showIssue!: () => void;
+	const issue = new Promise<void>((resolve) => (showIssue = resolve));
+	await page.route('**/1/vrchat-status', async (route) => {
+		await issue;
+		await route.fulfill({ json: { status: 'Test outage', indicator: 'major', summary: '', hasIssue: true } });
+	});
 	await page.goto('/friend-list');
 	await page.locator('main').getByText(friends.alice.name).first().click();
 	const popup = page.getByRole('dialog').filter({ hasText: friends.alice.name });
@@ -22,6 +29,8 @@ test("a user's banner opens full size in front of the user's pop-up", async ({ p
 	await expect(viewer).toBeVisible();
 	// Playwright clicks only what is on top at that point: behind the pop-up this would time out.
 	await viewer.getByRole('button', { name: 'Zoom in' }).click({ timeout: 5000 });
+	showIssue();
+	await expect(page.getByText('Test outage', { exact: true })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(viewer).toBeHidden();
 	await expect(popup).toBeVisible();
