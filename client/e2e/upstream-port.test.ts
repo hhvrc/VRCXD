@@ -90,10 +90,12 @@ async function ownWorld(page: Page) {
 				saves.push(request.postDataJSON());
 				return route.fulfill({ json: {} });
 			}
-			const response = await route.fetch();
-			const body = (await response.json()) as Record<string, unknown> | null;
-			if (!body) return route.fulfill({ response });
-			return route.fulfill({ response, json: { ...body, authorId: ACCOUNT_ID, tags: ['author_tag_cozy', 'ai_assets'], aiDisclosure: 'Textures by a model' } });
+			// Saving immediately refreshes the world. Answer both reads directly so
+			// teardown cannot dispose a route.fetch response while JSON is being read.
+			return route.fulfill({ json: {
+				id: 'wrld_e2e_lobby', name: 'E2E Lobby', authorId: ACCOUNT_ID,
+				tags: ['author_tag_cozy', 'ai_assets'], aiDisclosure: 'Textures by a model'
+			} });
 		}
 	);
 	return saves;
