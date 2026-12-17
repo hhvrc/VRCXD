@@ -19,6 +19,28 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class VrchatRequestBudgetTests
 {
     [Test]
+    public async Task Only_hourly_player_moderations_require_activity_in_the_last_hour()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string path = "auth/user/playermoderations";
+        await app.LoginAsync(sync: false);
+        app.Vrchat.AssertCalled("GET", path);
+
+        foreach (int? minutes in new int?[] { 59, null, 60, 61 })
+        {
+            app.Vrchat.Me!.Json["last_activity"] = minutes is int age ? app.Time.GetUtcNow().AddMinutes(-age) : null;
+            app.Vrchat.ClearRequests();
+            await app.Jobs.FullSyncAsync();
+            await Assert.That(app.Vrchat.Calls.Count(c => c == "GET auth/user")).IsEqualTo(1);
+            await Assert.That(app.Vrchat.Calls.Count(c => c == "GET " + path)).IsEqualTo(minutes == 59 ? 1 : 0);
+        }
+
+        app.Vrchat.ClearRequests();
+        (await app.Api.PostAsync(app.AccountPath("moderations/refresh"), null)).EnsureSuccessStatusCode();
+        app.Vrchat.AssertCalled("GET", path);
+    }
+
+    [Test]
     public async Task Players_sort_pages_remote_worlds_once_and_local_refresh_returns_counts_without_another_lookup()
     {
         await using var app = await VrcxScenario.StartAsync();

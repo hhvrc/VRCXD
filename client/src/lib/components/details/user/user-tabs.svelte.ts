@@ -7,7 +7,7 @@ import { replaceBioSymbols } from '#lib/helpers/format.js';
 import { m } from '#lib/paraglide/messages.js';
 import { friendComparator } from '#lib/people/friend-sort.js';
 import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
-import { readSetting } from '#lib/settings/settings-storage.js';
+import { avatarProviders } from '#lib/content/avatar-providers.js';
 import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 import { translation } from '#lib/settings/translation.svelte.js';
 import { toast } from 'svelte-sonner';
@@ -23,7 +23,6 @@ export type FavoriteWorlds = { name: string; visibility: string; worlds: { id: s
 type AvatarRow = { id: string; name: string; thumbnailImageUrl?: string; imageUrl?: string; releaseStatus?: string; authorId?: string; updatedAt?: string; createdAt?: string; updated_at?: string; created_at?: string };
 
 const HIDDEN_USER = 'usr_00000000-0000-0000-0000-000000000000';
-const REMOTE_PROVIDERS = ['https://api.avtrdb.com/v3/avatar/search/vrcx'];
 
 /** The original's isSoleGroupOwner: leaving a group you alone are in deletes it. */
 export const soleOwner = (g?: RepresentedGroup) => !!g && g.ownerId === vrchatAuth.ownerUserId && g.memberCount <= 1;
@@ -248,15 +247,13 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 			const stored = await api.get<AvatarRow[]>(`${base}/avatars`);
 			const seen = new Set(stored.map((a) => a.id));
 			const rows = stored.map((a) => row(a));
-			if (readSetting<boolean>('VRCX_avatarRemoteDatabase', true)) {
-				for (const provider of readSetting<string[]>('VRCX_avatarRemoteDatabaseProviderList', REMOTE_PROVIDERS)) {
-					// Not every provider can look up by author, so a failure only leaves its avatars out, as in the original.
-					const found = await api.get<AvatarRow[]>(`${account}/search/avatars`, { provider, authorId: id }).catch(() => [] as AvatarRow[]);
-					for (const a of found) {
-						if (!a.id || seen.has(a.id) || a.authorId !== id) continue;
-						seen.add(a.id);
-						rows.push(row({ releaseStatus: 'public', ...a }));
-					}
+			for (const provider of avatarProviders()) {
+				// Not every provider can look up by author, so a failure only leaves its avatars out, as in the original.
+				const found = await api.get<AvatarRow[]>(`${account}/search/avatars`, { provider, authorId: id }).catch(() => [] as AvatarRow[]);
+				for (const a of found) {
+					if (!a.id || seen.has(a.id) || a.authorId !== id) continue;
+					seen.add(a.id);
+					rows.push(row({ releaseStatus: 'public', ...a }));
 				}
 			}
 			return rows;

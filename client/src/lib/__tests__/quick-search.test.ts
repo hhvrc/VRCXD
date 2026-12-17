@@ -9,7 +9,7 @@ vi.mock('../api/vrchat-auth.svelte', () => {
 });
 vi.mock('../api/client', async () => ({ api: { get }, accountPath: (await import('./helpers/mocks.js')).accountPath }));
 
-const { quickSearch } = await import('../nav/quick-search.svelte');
+const { quickSearch, affectsQuickSearch } = await import('../nav/quick-search.svelte');
 type QuickFriend = import('../nav/quick-search.svelte').QuickFriend;
 type QuickItem = import('../nav/quick-search.svelte').QuickItem;
 
@@ -34,6 +34,29 @@ describe('quick search matching', () => {
 		auth.ownerUserId = 'usr_me';
 		quickSearch.clear();
 		get.mockReset();
+	});
+
+	test('a late response cannot replace the latest search or restore a cleared index', async () => {
+		const old = Promise.withResolvers<Index>();
+		get.mockReturnValueOnce(old.promise);
+		const first = quickSearch.load();
+		await withIndex({ friends: [friend('new', 'Alice')] });
+		old.resolve(emptyIndex);
+		await first;
+		expect(search('Alice').friends[0].id).toBe('new');
+		const pending = withIndex({ friends: [friend('old', 'Alice')] });
+		quickSearch.clear();
+		await pending;
+		expect(search('Alice').friends).toEqual([]);
+	});
+
+	test('filters other accounts and status updates without losing avatar or name changes', () => {
+		const matters = (kind: string, value: object) => affectsQuickSearch({ event: { case: kind, value } } as Parameters<typeof affectsQuickSearch>[0]);
+		expect(matters('friendship', { ownerUserId: 'usr_other' })).toBe(false);
+		expect(matters('friendship', { ownerUserId: 'usr_me' })).toBe(true);
+		expect(matters('user', { changed: ['trust', 'status'] })).toBe(false);
+		expect(matters('user', { changed: ['status', 'avatar'] })).toBe(true);
+		expect(matters('user', { changed: ['display_name'] })).toBe(true);
 	});
 
 	test('names match as a substring, any case, with spaces in the query ignored', async () => {

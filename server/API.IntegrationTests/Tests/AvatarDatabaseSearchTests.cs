@@ -83,4 +83,20 @@ public sealed class AvatarDatabaseSearchTests
         await Assert.That((await bad.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("type").GetString()).IsEqualTo("Search.BadProvider");
         await Assert.That(database.Requests.Count).IsEqualTo(1);
     }
+
+    [Test]
+    public async Task A_file_lookup_reads_a_single_object_and_ignores_search_lists()
+    {
+        var (app, database) = await StartAsync();
+        await using var _ = app;
+        database.Body = """{"id":"avtr_hit","imageUrl":"https://img.test/file_example/1"}""";
+        var path = app.AccountPath("search/avatars?provider=https://avatars.test/&fileId=file_example");
+
+        var result = await app.GetJsonAsync(path);
+
+        await Assert.That(database.Requests.Single().RequestUri!.Query).IsEqualTo("?fileId=file_example");
+        await Assert.That(result.EnumerateArray().Single().GetProperty("id").GetString()).IsEqualTo("avtr_hit");
+        database.Body = """[{"id":"avtr_wrong"}]""";
+        await Assert.That((await app.GetJsonAsync(path)).GetArrayLength()).IsEqualTo(0);
+    }
 }

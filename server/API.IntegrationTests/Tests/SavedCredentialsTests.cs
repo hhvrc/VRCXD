@@ -59,6 +59,23 @@ public sealed class SavedCredentialsTests
         await Assert.That(store.Open((await store.FindAsync(accountId, CancellationToken.None))!, null)).IsEqualTo(Password);
     }
 
+    // Punctuation in a valid password appeared to cause a 401 during login.
+    [Test, Regressions.Issue(655)]
+    public async Task Issue_655_punctuation_in_the_password_is_escaped_once_for_vrchat()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe();
+        string? credentials = null;
+        ExpireSession(app, request =>
+        {
+            credentials = request.Message.Headers.Authorization!.Parameter;
+            return null;
+        });
+        var response = await app.Api.PostAsJsonAsync("/1/accounts/login", new { username = "tester", password = "@synthetic&pass" });
+        await VrcxScenario.EnsureSuccessAsync(response, "login");
+        await Assert.That(credentials).IsEqualTo(Convert.ToBase64String("tester:%40synthetic%26pass"u8));
+    }
+
     [Test]
     public async Task Without_save_credentials_no_password_is_kept()
     {
@@ -71,8 +88,9 @@ public sealed class SavedCredentialsTests
         await Assert.That((await AccountJsonAsync(app, me.Id)).GetProperty("hasSavedCredentials").GetBoolean()).IsFalse();
     }
 
-    [Test]
-    public async Task Two_factor_login_saves_the_password_once_the_code_verifies()
+    // The code must finish login even after the browser clears the password field.
+    [Test, Regressions.Issue(923)]
+    public async Task Issue_923_two_factor_login_saves_the_password_once_the_code_verifies()
     {
         await using var app = await VrcxScenario.StartAsync();
         var me = app.Vrchat.SetMe();
@@ -253,8 +271,9 @@ public sealed class SavedCredentialsTests
         await Assert.That(logins).IsEqualTo(after);
     }
 
-    [Test]
-    public async Task A_session_lost_before_a_restart_is_still_logged_in_again_after_it()
+    // A restart should not mean entering saved credentials again.
+    [Test, Regressions.Issue(1040)]
+    public async Task Issue_1040_a_session_lost_before_a_restart_is_still_logged_in_again_after_it()
     {
         await using var app = await VrcxScenario.StartAsync();
         var accountId = await LoginSavingAsync(app);

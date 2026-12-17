@@ -7,36 +7,27 @@ below are proposed regression cases. No live account was used.
 ## 1. Match the activity gate on periodic player refresh
 
 VRCX refreshes at login and on demand. The hourly update also requires
-`last_activity` within the past hour (`legacy/src/stores/updateLoop.js:73–82`).
-`legacy/src/coordinators/moderationCoordinator.js` skips overlapping loads
-and refreshes the player and avatar lists together.
-
-VRCXD starts a full sync at login (`server/Common/Features/Accounts/AccountLogin.cs`).
-`server/API/Jobs/FullSyncJob.cs` runs at minute seven every hour for every
-live account. In `server/Common/Services/Sync/AccountSyncService.cs:453–459`
-the player moderation step has no activity gate. Avatar moderations are
-read separately when opening an avatar (`server/API/Controller/Avatars/AvatarActions.cs:59`).
-
-Check the freshness of stored account activity before gating the periodic
-player step. Keep login and manual refresh available. Pin active, inactive,
-missing and exactly one-hour-old activity in `VrchatRequestBudgetTests`.
-Do not add a polling timer or extra avatar calls to the page.
+`last_activity` within the past hour (`legacy/src/stores/updateLoop.js:73-82`).
+VRCXD now checks the current user already read during that full sync.
+The database retains omitted fields, so using its last known value could
+mistake absent activity for recent activity. Login and manual refresh
+still work without activity. `VrchatRequestBudgetTests` covers active,
+inactive, missing and one-hour-old activity.
 
 ## 2. Keep an open player table and profile cache current
 
-The original's `legacy/src/stores/moderation.js` updates the same rows the
-page renders. `client/src/routes/moderation/+page.svelte` loads on account
-change, refreshes manually and handles its own deletions. A background
-sync or a block from another tab can leave this table stale. The separate
-one-minute cache in `client/src/lib/people/player-moderations.ts` also
-accepts a late GET after `forgetPlayerModerations()` invalidates it.
+Moderation writes invalidate the shared profile cache and notify open
+tables in the same browser using BroadcastChannel. Only an account ID
+crosses tabs. The table reads the stored server list on changes, focus
+and reconnect. Clear and individual delete use the server's updated
+mirror, leaving the VRChat list request to explicit refresh. Late reads
+cannot refill an invalidated cache, and a stale action cannot refresh or
+report errors on another account. See `log-refresh.test.ts`.
 
-Guard cache writes by the active request. For live updates, seek approval
-for a shared moderation topic using `ModerationQueries.ModerationsAsync`.
-Cover sync, block, unblock, clear-by-type and account switches. Check a
-delayed response after invalidation and verify that a second tab updates
-without asking VRChat. Manual refresh and clear should stay tied to the
-account that started them, including errors and follow-up reads.
+A continuously focused tab still needs manual refresh to see background
+syncs or edits from another browser before it refocuses or reconnects.
+Immediate delivery across devices would require an approved moderation
+topic using `ModerationQueries.ModerationsAsync`. No polling was added.
 
 ## 3. Preserve filters and test the group CSV
 

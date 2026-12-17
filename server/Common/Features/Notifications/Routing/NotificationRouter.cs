@@ -618,7 +618,7 @@ public sealed class NotificationRouter : IDisposable
                 if (alarm) delivered.Add(NotificationChannels.Alarm);
             }
 
-            if (decision.Goes(NotificationChannels.Webhook) && carrying.Contains(account.Id))
+            if (decision.Goes(NotificationChannels.Webhook) && carrying.ContainsKey(account.Id))
             {
                 if (!toWebhook.TryGetValue(account.Id, out var queued)) toWebhook[account.Id] = queued = [];
                 queued.Add(new QueuedWebhookNotification(e.Kind, message.Title, message.Body, message.Text, e.CreatedAt));
@@ -628,7 +628,7 @@ public sealed class NotificationRouter : IDisposable
             if (delivered.Count > 0) routed.Add(new RoutedNotification(account.Id, e.Kind, delivered));
         }
 
-        foreach (var (accountId, queued) in toWebhook) _webhookQueue.Enqueue(accountId, accounts[accountId].DisplayName, queued);
+        foreach (var (accountId, queued) in toWebhook) _webhookQueue.Enqueue(carrying[accountId], accounts[accountId].DisplayName, queued);
 
         foreach (var account in accounts.Values)
         {

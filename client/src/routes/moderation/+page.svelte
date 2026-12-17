@@ -1,6 +1,6 @@
 <script lang="ts">
 	import RefreshButton from '#lib/components/common/refresh-button.svelte';
-	import { forgetPlayerModerations } from '#lib/people/player-moderations.js';
+	import { onModerationChange } from '#lib/people/player-moderations.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -15,11 +15,11 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { api, ApiError } from '#lib/api/client.js';
+	import { onReconnect } from '#lib/api/live.svelte.js';
 	import { userHref } from '#lib/api/links.js';
 	import type { PlayerModeration } from '#lib/api/types.js';
 	import { ModerationTable } from '#lib/activity/log-table.svelte.js';
-	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
+	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's Moderation view over the account's player moderations, as the sync mirrors
 	// them. Removing one goes to VRChat first, like the original.
@@ -39,51 +39,27 @@
 		(row, term) => !term || row.sourceDisplayName.toLowerCase().includes(term) || row.targetDisplayName.toLowerCase().includes(term)
 	);
 
-	async function refresh() {
-		table.loading = true;
-		try {
-			await api.post(ownPath('/moderations/refresh'));
-			forgetPlayerModerations();
-			await table.load();
-		} catch (err) {
-			table.error = ApiError.from(err).message;
-			table.loading = false;
-		}
-	}
-
-	async function remove(row: PlayerModeration) {
-		table.confirming = undefined;
-		try {
-			await api.delete(ownPath(`/moderations/${encodeURIComponent(row.targetUserId)}/${row.type}`));
-			forgetPlayerModerations();
-			table.rows = table.rows.filter((r) => r.id !== row.id);
-			table.error = '';
-		} catch (err) {
-			table.error = ApiError.from(err).message;
-		}
+	function remove(row: PlayerModeration) {
+		return table.change(row.sourceUserId, `${encodeURIComponent(row.targetUserId)}/${row.type}`);
 	}
 
 	function clearType(type: string) {
+		const owner = vrchatAuth.ownerUserId;
 		table.confirming = {
 			get title() { return m.view_moderation_clear_confirm_title(); },
-			description: `WARNING: This will remove all "${type}" moderations from your account and cannot be undone. Continue?`,
-			confirmText: 'Clear All',
+			description: m.view_moderation_clear_confirm_description({ type }),
+			confirmText: m.view_moderation_clear_all(),
 			destructive: true,
-			run: async () => {
-				table.confirming = undefined;
-				try {
-					await api.delete(ownPath(`/moderations/${type}`));
-					await refresh();
-				} catch (err) {
-					table.error = ApiError.from(err).message;
-				}
-			}
+			run: () => table.change(owner, type)
 		};
 	}
 
 	$effect(() => {
-		if (vrchatAuth.ownerUserId) untrack(table.load);
+		vrchatAuth.ownerUserId;
+		untrack(table.load);
 	});
+	$effect(() => onModerationChange(table.load));
+	$effect(() => onReconnect(table.load));
 
 	const columns: Column<PlayerModeration>[] = [
 		{ id: 'spacer', size: 20, minSize: 0, maxSize: 20 },
@@ -124,6 +100,8 @@
 	{/if}
 {/snippet}
 
+<svelte:window onfocus={table.load} />
+
 <svelte:head>
 	<title>Moderation · VRCXD</title>
 </svelte:head>
@@ -134,8 +112,8 @@
 			<LoginRequired>{m.view_moderation_login()}</LoginRequired>
 		{:else}
 			<div class="mb-4 flex items-center">
-				<MultiSelect class="w-full flex-1" values={table.types} options={TYPES} placeholder={m.view_my_avatars_filter()} onchange={table.setTypes} />
-				<Input class="mx-2.5 h-8 w-37.5 flex-[0.4]" placeholder={m.view_favorite_worlds_search()} bind:value={table.search} />
+				<MultiSelect class="w-full flex-1" values={table.types} options={TYPES} placeholder={m.view_moderation_filter_placeholder()} onchange={table.setTypes} />
+				<Input class="mx-2.5 h-8 w-37.5 flex-[0.4]" placeholder={m.view_moderation_search_placeholder()} bind:value={table.search} />
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger disabled={table.loading}>
 						{#snippet child({ props })}
@@ -150,7 +128,7 @@
 						{/each}
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
-				<RefreshButton label={m.dialog_note_export_refresh()} hint="tooltip" loading={table.loading} onclick={refresh} />
+				<RefreshButton label={m.view_moderation_refresh_tooltip()} hint="tooltip" loading={table.loading} onclick={() => table.change(vrchatAuth.ownerUserId)} />
 			</div>
 			{#if table.error}<p class="mb-2 text-sm text-destructive">{table.error}</p>{/if}
 			<DataTable

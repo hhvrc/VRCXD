@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using VRCX.Common.Features.Notifications.Routing;
+using VRCX.Common.Features.Notifications.Webhooks;
 using VRCX.Common.Live;
 using VRCX.Testing;
 using VRCX.Testing.Desktop;
@@ -505,21 +506,94 @@ public sealed class NotificationRouterTests
     }
 
     [Test]
+    public async Task A_queued_notification_cannot_follow_a_webhook_to_another_recipient()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        await SaveWebhookAsync(app);
+        var hooks = app.Services.GetRequiredService<AccountWebhooks>();
+        var id = app.AccountId!;
+        async Task<FeedDestination> DestinationAsync() => (await hooks.CarryingFeedNotificationsAsync([id], default))[id];
+        async Task EditAsync(string? url, bool feed = true) => await VrcxScenario.EnsureSuccessAsync(
+            await app.Api.PutAsJsonAsync(app.AccountPath("webhook"), new { enabled = true, format = "plain", url, feedNotifications = feed, sessionAlerts = false }), "edit webhook");
+        var original = await DestinationAsync();
+        var invite = new QueuedWebhookNotification("invite", "Private invite", "old recipient", "private", app.Time.GetUtcNow());
+        var message = NotificationWebhookQueue.Message("Me", [invite], 0);
+        await EditAsync(null);
+        await Assert.That(await DestinationAsync()).IsEqualTo(original);
+        await EditAsync(null, feed: false);
+        await Assert.That(await hooks.DeliverFeedAsync(original, message, default)).IsNull();
+        await EditAsync("");
+        await Assert.That(await hooks.DeliverFeedAsync(original, message, default)).IsNull();
+
+        // Same masked host and path prefix, different receiver. A dequeued batch must
+        // still be checked even when no later enqueue has superseded it.
+        var replacement = WebhookUrl.Replace("notify-token-AbCd", "replacement");
+        await EditAsync(replacement);
+        await Assert.That(await hooks.DeliverFeedAsync(original, message, default)).IsNull();
+        await Assert.That(app.Webhooks.Received.Count).IsEqualTo(0);
+
+        var queue = app.Services.GetRequiredService<NotificationWebhookQueue>();
+        queue.Spacing = TimeSpan.FromMilliseconds(500);
+        var current = await DestinationAsync();
+        var fresh = new QueuedWebhookNotification("Online", "Online", "new recipient", "online", app.Time.GetUtcNow());
+        queue.Enqueue(original, "Me", Enumerable.Repeat(invite, NotificationWebhookQueue.MaxLines + 1).ToArray());
+        queue.Enqueue(current, "Me", [fresh]);
+        var post = await app.Webhooks.WaitForEventAsync(NotificationWebhookQueue.SingleEvent);
+        await Assert.That(post.Url.AbsoluteUri).IsEqualTo(replacement);
+        await Assert.That(post.Json.GetProperty("title").GetString()).IsEqualTo("Online");
+        await Assert.That(app.Webhooks.Received.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_test_reports_only_requested_channels_and_sends_the_saved_steamvr_timeout()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        async Task<string[]> TestAsync()
+        {
+            var response = await app.Api.PostAsync(Path(app, "/test"), null);
+            await VrcxScenario.EnsureSuccessAsync(response, "test notification");
+            return (await response.Content.ReadFromJsonAsync<RoutedNotification>())!.Channels.ToArray();
+        }
+
+        await SaveAsync(app, s => Scope(s, "Event", "Off"));
+        await Assert.That(await TestAsync()).IsEmpty();
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "Event", "On", "overlay", "webhook");
+            s["notificationTimeout"] = 5000;
+            s["xsNotifications"] = false;
+        });
+        await Assert.That(await TestAsync()).IsEmpty();
+        await SaveWebhookAsync(app);
+        await Assert.That(await TestAsync()).IsEquivalentTo(new[] { "webhook" });
+        await app.Webhooks.WaitForEventAsync(NotificationWebhookQueue.SingleEvent);
+        await using var pc = await ConnectPcAsync(app);
+        await RouteAsync(app, pc);
+        await Assert.That(await TestAsync()).IsEquivalentTo(new[] { "webhook", "overlay" });
+        var shown = await pc.NextNotificationAsync();
+        await Assert.That((shown.SteamvrOverlay, shown.Xsoverlay, shown.Timeout)).IsEqualTo((true, false, 5u));
+    }
+
+    [Test]
     public async Task Posts_to_a_webhook_are_spaced_and_what_arrives_meanwhile_is_coalesced()
     {
         await using var app = await VrcxScenario.StartAsync();
         await LoginAsync(app);
         await SaveWebhookAsync(app);
         var queue = app.Services.GetRequiredService<NotificationWebhookQueue>();
+        var destination = (await app.Services.GetRequiredService<AccountWebhooks>()
+            .CarryingFeedNotificationsAsync([app.AccountId!], default))[app.AccountId!];
         queue.Spacing = TimeSpan.FromMilliseconds(600);
         var at = app.Time.GetUtcNow();
         QueuedWebhookNotification One(int i) => new("OnPlayerJoined", $"Guest {i}", "has joined", $"Guest {i} has joined", at);
 
-        queue.Enqueue(app.AccountId!, "Me", [One(0)]);
+        queue.Enqueue(destination, "Me", [One(0)]);
         var first = await app.Webhooks.WaitForEventAsync(NotificationWebhookQueue.SingleEvent);
         // Three more while the spacing holds the next post back: they leave together.
-        queue.Enqueue(app.AccountId!, "Me", [One(1)]);
-        queue.Enqueue(app.AccountId!, "Me", [One(2), One(3)]);
+        queue.Enqueue(destination, "Me", [One(1)]);
+        queue.Enqueue(destination, "Me", [One(2), One(3)]);
         var second = await app.Webhooks.WaitForEventAsync(NotificationWebhookQueue.CoalescedEvent);
 
         await Assert.That(second.Json.GetProperty("text").GetString()).IsEqualTo("Guest 1 has joined\nGuest 2 has joined\nGuest 3 has joined");

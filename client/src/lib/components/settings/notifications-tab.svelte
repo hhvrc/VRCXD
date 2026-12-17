@@ -62,7 +62,7 @@
 		<SettingsItem label={m.dialog_shared_feed_filters_notification()} description={m.view_settings_notifications_notifications_notification_filter_description()}>
 			<Button size="sm" variant="outline" onclick={() => (feedFiltersMode = 'noty')}>{m.dialog_shared_feed_filters_notification()}</Button>
 		</SettingsItem>
-		<SettingsItem label={m.view_settings_notifications_notifications_test_notification()}>
+		<SettingsItem label={m.view_settings_notifications_notifications_test_notification()} description={m.view_settings_notifications_test_description()}>
 			<Button size="sm" variant="outline" onclick={testNotification}><Play />{m.view_settings_notifications_notifications_test_notification()}</Button>
 		</SettingsItem>
 	</SettingsGroup>

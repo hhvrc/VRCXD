@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { debounce } from '#lib/helpers/debounce.js';
 	import { EMPTY_STATE } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { goto } from '$app/navigation';
@@ -13,10 +12,10 @@
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { avatarHref, groupHref, imageSrc, worldHref } from '#lib/api/links.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { onLiveEvent } from '#lib/api/live.svelte.js';
+	import { watchLive } from '#lib/api/live.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { nameColour } from '#lib/people/user-colour.js';
-	import { quickSearch, type QuickItem } from '#lib/nav/quick-search.svelte.js';
+	import { affectsQuickSearch, quickSearch, type QuickItem } from '#lib/nav/quick-search.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -51,16 +50,7 @@
 			untrack(() => (quickSearch.query = ''));
 			return;
 		}
-		const reload = debounce(() => quickSearch.open && quickSearch.load(), { wait: 200 });
-		const unsubscribe = onLiveEvent((event) => {
-			const kind = event.event.case;
-			if (kind !== 'friendship' && kind !== 'user' && kind !== 'content') return;
-			reload();
-		});
-		return () => {
-			reload.cancel();
-			unsubscribe();
-		};
+		return watchLive(affectsQuickSearch, () => quickSearch.open && quickSearch.load(), 200, 1000);
 	});
 
 	let shownFor = vrchatAuth.ownerUserId;

@@ -10,6 +10,7 @@ import { m } from '#lib/paraglide/messages.js';
 import { AlarmPlayer, browserAlarmAudio, browserAlarmChime, browserAlarmSoundStore } from '#lib/notifications/alarm-sound.js';
 import {
 	browserNotificationSettings,
+	notificationTestResult,
 	presentation,
 	type Channel,
 	type DoNotDisturbDuration,
@@ -289,7 +290,8 @@ export function show(n: ShownNotification) {
 /** The original's Send Test Notification: the server sends one through the account's channels. */
 export async function testNotification() {
 	try {
-		await api.post<unknown>(ownPath('/notification-settings/test'));
+		const result = await api.post<{ channels: Channel[] }>(ownPath('/notification-settings/test'));
+		toast.info(notificationTestResult(result.channels));
 	} catch (err) {
 		toastError(err);
 	}

@@ -8,6 +8,12 @@ using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Notifications.Webhooks;
 
+/// <summary>A routing decision for one saved address. Replacing the encrypted address invalidates old batches.</summary>
+public sealed record FeedDestination(string AccountId, string Revision)
+{
+    internal static string Fingerprint(byte[] secret) => Convert.ToHexString(SHA256.HashData(secret));
+}
+
 /// <summary>The last message sent to an account's webhook and what came of it.</summary>
 public sealed record WebhookDeliveryStatus(DateTimeOffset At, string Event, bool Delivered, string Result);
 
@@ -29,7 +35,8 @@ public sealed record AccountWebhookUpdate(bool Enabled, string? Format, string? 
 public enum WebhookPurpose
 {
     /// <summary>A lost session or its return (<c>SessionAlerts</c>).</summary>
-    SessionAlert,
+    SessionLost,
+    SessionRecovered,
     /// <summary>A notification the router let through to the webhook channel.</summary>
     FeedNotification,
 }
@@ -82,18 +89,44 @@ public sealed class AccountWebhooks(
         row.Enabled = update.Enabled;
         if (update.SessionAlerts is { } sessionAlerts) row.SessionAlerts = sessionAlerts;
         if (update.FeedNotifications is { } feedNotifications) row.FeedNotifications = feedNotifications;
-        if (url is not null)
+        var keepAddress = url is not null && row.UrlSecret is not null && SameAddress(row.UrlSecret, url);
+        if (!keepAddress && update.Url is not null && row.UrlSecret is not null)
+        {
+            // A loss post can finish between reading the old address and saving its
+            // replacement. Clear its receipt even if the flag was false when read.
+            row.RecoveryOwed = false;
+            db.Entry(row).Property(w => w.RecoveryOwed).IsModified = true;
+            row.LastDeliveryAt = null;
+            db.Entry(row).Property(w => w.LastDeliveryAt).IsModified = true;
+            row.LastDeliveryEvent = null;
+            row.LastDeliveryOk = false;
+            row.LastDeliveryResult = null;
+        }
+        if (!keepAddress && url is not null)
         {
             row.UrlSecret = _protector.Protect(Encoding.UTF8.GetBytes(url.AbsoluteUri));
             row.UrlHint = WebhookAddressPolicy.Mask(url);
         }
-        else if (update.Url is not null)
+        else if (url is null && update.Url is not null)
         {
             row.UrlSecret = null;
             row.UrlHint = null;
         }
         await db.SaveChangesAsync(cancellationToken);
         return View(row);
+    }
+
+    private bool SameAddress(byte[] secret, Uri url)
+    {
+        try
+        {
+            return Encoding.UTF8.GetString(_protector.Unprotect(secret)) == url.AbsoluteUri;
+        }
+        catch (CryptographicException)
+        {
+            // Saving again after losing the keys must replace the unreadable credential.
+            return false;
+        }
     }
 
     /// <summary>The "send test" button: one message to the saved address, whether or not the switch is on.</summary>
@@ -127,16 +160,20 @@ public sealed class AccountWebhooks(
         DeliverAsync(accountId, message, (WebhookPurpose?)purpose, cancellationToken);
 
     /// <summary>Which of these accounts have a webhook a feed notification would be posted to right now, so the router need not queue one that would be dropped.</summary>
-    public async Task<HashSet<string>> CarryingFeedNotificationsAsync(IReadOnlyCollection<string> accountIds, CancellationToken cancellationToken)
+    public async Task<Dictionary<string, FeedDestination>> CarryingFeedNotificationsAsync(IReadOnlyCollection<string> accountIds, CancellationToken cancellationToken)
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
-        return (await db.AccountWebhooks.AsNoTracking()
+        return await db.AccountWebhooks.AsNoTracking()
             .Where(w => accountIds.Contains(w.AccountId) && w.Enabled && w.FeedNotifications && w.UrlSecret != null)
-            .Select(w => w.AccountId).ToListAsync(cancellationToken)).ToHashSet(StringComparer.Ordinal);
+            .Select(w => new { w.AccountId, w.UrlSecret })
+            .ToDictionaryAsync(w => w.AccountId, w => new FeedDestination(w.AccountId, FeedDestination.Fingerprint(w.UrlSecret!)), StringComparer.Ordinal, cancellationToken);
     }
 
+    public Task<WebhookDeliveryStatus?> DeliverFeedAsync(FeedDestination destination, WebhookMessage message, CancellationToken cancellationToken) =>
+        DeliverAsync(destination.AccountId, message, WebhookPurpose.FeedNotification, cancellationToken, destination.Revision);
+
     /// <summary>A null purpose is the test message, which is sent whatever is switched on.</summary>
-    private async Task<WebhookDeliveryStatus?> DeliverAsync(string accountId, WebhookMessage message, WebhookPurpose? purpose, CancellationToken cancellationToken)
+    private async Task<WebhookDeliveryStatus?> DeliverAsync(string accountId, WebhookMessage message, WebhookPurpose? purpose, CancellationToken cancellationToken, string? revision = null)
     {
         try
         {
@@ -144,11 +181,21 @@ public sealed class AccountWebhooks(
             await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken))
                 row = await db.AccountWebhooks.AsNoTracking().FirstOrDefaultAsync(w => w.AccountId == accountId, cancellationToken);
             if (row?.UrlSecret is null) return null;
+            if (purpose == WebhookPurpose.SessionRecovered)
+            {
+                // Claim the recovery for the same receiver that accepted the loss, even
+                // if it has since been disabled and the recovery should be discarded.
+                if (!row.RecoveryOwed) return null;
+                await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+                if (await db.AccountWebhooks.Where(w => w.AccountId == accountId && w.UrlSecret == row.UrlSecret && w.RecoveryOwed)
+                    .ExecuteUpdateAsync(s => s.SetProperty(w => w.RecoveryOwed, false), cancellationToken) == 0) return null;
+            }
             var carried = purpose switch
             {
                 null => true,
-                WebhookPurpose.SessionAlert => row.Enabled && row.SessionAlerts,
-                _ => row.Enabled && row.FeedNotifications,
+                WebhookPurpose.SessionLost or WebhookPurpose.SessionRecovered => row.Enabled && row.SessionAlerts,
+                WebhookPurpose.FeedNotification => row.Enabled && row.FeedNotifications && revision == FeedDestination.Fingerprint(row.UrlSecret),
+                _ => false,
             };
             if (!carried) return null;
 
@@ -168,7 +215,10 @@ public sealed class AccountWebhooks(
             var status = new WebhookDeliveryStatus(time.GetUtcNow(), message.Event, delivery.Delivered, delivery.Result);
             await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken))
             {
-                await db.AccountWebhooks.Where(w => w.AccountId == accountId).ExecuteUpdateAsync(s => s
+                // A restart after recording a successful loss must not lose the recovery.
+                var owesRecovery = purpose == WebhookPurpose.SessionLost && delivery.Delivered;
+                await db.AccountWebhooks.Where(w => w.AccountId == accountId && w.UrlSecret == row.UrlSecret).ExecuteUpdateAsync(s => s
+                    .SetProperty(w => w.RecoveryOwed, w => owesRecovery || w.RecoveryOwed)
                     .SetProperty(w => w.LastDeliveryAt, status.At)
                     .SetProperty(w => w.LastDeliveryEvent, status.Event)
                     .SetProperty(w => w.LastDeliveryOk, status.Delivered)

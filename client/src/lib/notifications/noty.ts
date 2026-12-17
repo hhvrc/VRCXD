@@ -37,6 +37,21 @@ export const NOTY_CHANNELS: { value: Channel; label: string }[] = [
 	{ value: 'webhook', get label() { return m.view_settings_notifications_channels_webhook(); } }
 ];
 
+// As in the original VrTab, OVR Toolkit does not use the shared timeout.
+export function canEditNotificationTimeout(openVr: boolean | undefined, settings: Pick<NotificationSettings, 'xsNotifications' | 'overlayNotifications'>) {
+	return settings.xsNotifications || (!!openVr && settings.overlayNotifications);
+}
+
+export function notificationTestResult(channels: Channel[]) {
+	if (!channels.length) return m.view_settings_notifications_test_empty();
+	const labels = channels.map((channel) => {
+		if (channel === 'wrist') return m.dialog_shared_feed_filters_wrist();
+		if (channel === 'alarm') return m.dialog_shared_feed_filters_alarm();
+		return NOTY_CHANNELS.find((item) => item.value === channel)?.label ?? channel;
+	});
+	return m.view_settings_notifications_test_requested({ channels: labels.join(', ') });
+}
+
 const VFE: FilterValue[] = ['Off', 'VIP', 'Friends', 'Everyone'];
 const VF: FilterValue[] = ['Off', 'VIP', 'Friends'];
 const ON: FilterValue[] = ['Off', 'On'];

@@ -31,8 +31,8 @@ public sealed class GameLogActionTests
 
     // The original's processScreenshot: the picture gets the author, the world and the players whose
     // stay in the instance is open, for a screenshot logged in the last five minutes.
-    [Test]
-    public async Task A_fresh_screenshot_gets_the_players_in_the_instance_and_an_old_one_nothing()
+    [Test, Regressions.Issue(507)]
+    public async Task Issue_507_a_fresh_screenshot_gets_the_players_in_the_instance_and_an_old_one_nothing()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();

@@ -46,7 +46,7 @@ test('upstream #38 Friend List sorts friend numbers numerically', () => {
 });
 
 // Last login and last activity can disagree.
-test('upstream #73 Friend List sorts by last login separately from activity', () => {
+test('upstream #73 #147 Friend List sorts by last login separately from activity', () => {
 	expectSort('lastLogin',
 		{ friendNumber: 2, lastLogin: '2026-01-01T00:00:00Z', lastActivity: '2026-03-01T00:00:00Z' },
 		{ friendNumber: 1, lastLogin: '2026-02-01T00:00:00Z', lastActivity: '2026-02-01T00:00:00Z' });

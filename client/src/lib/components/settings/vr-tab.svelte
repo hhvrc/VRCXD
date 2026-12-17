@@ -12,7 +12,7 @@
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import type { AccountSettings } from '#lib/api/types.js';
 	import { agentCan, desktop } from '#lib/agent/desktop.svelte.js';
-	import { VR_CONDITIONS } from '#lib/notifications/noty.js';
+	import { canEditNotificationTimeout, VR_CONDITIONS } from '#lib/notifications/noty.js';
 	import { notySettings } from '#lib/notifications/noty.svelte.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 	import { vrOverlayChoice } from '#lib/settings/vr-overlay-choice.js';
@@ -71,7 +71,7 @@
 			</div>
 		</SettingsItem>
 		<SettingsItem label={m.view_settings_notifications_notifications_steamvr_notifications_notification_timeout()}>
-			<Input type="number" class="h-8 w-32" min={0} step={1} disabled={!notySettings.settings.xsNotifications} value={notySettings.settings.notificationTimeout / 1000} onchange={(e) => notySettings.setNotificationTimeout(Number(e.currentTarget.value) || 0)} />
+			<Input type="number" class="h-8 w-32" min={0} step={1} disabled={!canEditNotificationTimeout(settings?.openVr, notySettings.settings)} value={notySettings.settings.notificationTimeout / 1000} onchange={(e) => notySettings.setNotificationTimeout(Number(e.currentTarget.value) || 0)} />
 		</SettingsItem>
 		<SettingsSwitch label={m.view_settings_notifications_notifications_steamvr_notifications_user_images()} description={m.view_settings_notifications_notifications_steamvr_notifications_user_images_description()} checked={notySettings.settings.imageNotifications} onchange={(v) => notySettings.set('imageNotifications', v)} />
 	</SettingsGroup>

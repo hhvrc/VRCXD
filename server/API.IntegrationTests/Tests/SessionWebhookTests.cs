@@ -399,8 +399,9 @@ public sealed class SessionWebhookTests
         await Assert.That(app.Webhooks.Received.Count).IsEqualTo(2);
     }
 
-    [Test]
-    public async Task A_wanted_two_factor_code_and_a_refused_password_are_reported_with_what_to_do()
+    // An unexpected email code should be explained when automatic login needs help.
+    [Test, Regressions.Issue(719)]
+    public async Task Issue_719_a_wanted_two_factor_code_and_a_refused_password_are_reported_with_what_to_do()
     {
         foreach (var (answer, reason, words) in new[]
         {
@@ -597,6 +598,27 @@ public sealed class SessionWebhookTests
         await Assert.That(Absent(status, "lostAt")).IsTrue();
         await Assert.That(Absent(status, "lostReason")).IsTrue();
         await app.Webhooks.AssertNoneAsync(r => r.Event == SessionAlerts.RecoveredEvent, TimeSpan.FromSeconds(1));
+    }
+
+    [Test]
+    public async Task A_replacement_webhook_does_not_inherit_another_receivers_recovery()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginAsync(app, save: true);
+        await SaveWebhookAsync(app, accountId);
+        ExpireSession(app, WantsCode);
+        await LoseSessionAsync(app, accountId);
+        await SessionStatusAsync(app, accountId, s => Sent(s, SessionAlerts.LostEvent));
+        await using var db = app.CreateDbContext();
+        async Task<bool> OwedAsync() => await db.AccountWebhooks.AnyAsync(w => w.AccountId == accountId && w.RecoveryOwed);
+        await Assert.That(await OwedAsync()).IsTrue();
+        await SaveWebhookAsync(app, accountId, url: null);
+        await Assert.That(await OwedAsync()).IsTrue();
+        await SaveWebhookAsync(app, accountId, url: Url);
+        await Assert.That(await OwedAsync()).IsTrue();
+        var saved = await SaveWebhookAsync(app, accountId, url: "https://hooks.test/replacement");
+        await Assert.That(Absent(saved, "lastDelivery")).IsTrue();
+        await Assert.That(await OwedAsync()).IsFalse();
     }
 
     [Test]

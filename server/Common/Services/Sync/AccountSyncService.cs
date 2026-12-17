@@ -288,13 +288,14 @@ public sealed class AccountSyncService(
         account.SharedConnectionsOptOut = me.HasSharedConnectionsOptOut;
     }
 
-    private async Task SyncFriendsCoreAsync(string accountId, CancellationToken ct)
+    private async Task<DateTimeOffset?> SyncFriendsCoreAsync(string accountId, CancellationToken ct)
     {
         var client = sessions.Require(accountId);
         // The pipeline keeps reporting while the pages are read; what it says after this is newer.
         var fetchStarted = _time.GetUtcNow();
         var me = await client.GetCurrentUserAsync(ct);
         await SyncFriendPagesAsync(accountId, client, me, fetchStarted, currentUserStored: false, ct);
+        return me.LastActivity;
     }
 
     private async Task SyncFriendPagesAsync(string accountId, VrchatApiClient client, CurrentUser me,
@@ -411,7 +412,8 @@ public sealed class AccountSyncService(
     {
         using var _ = await LockAsync(accountId, ct);
         var client = sessions.Require(accountId);
-        await Step("friends", () => SyncFriendsCoreAsync(accountId, ct));
+        DateTimeOffset? lastActivity = null;
+        await Step("friends", async () => lastActivity = await SyncFriendsCoreAsync(accountId, ct));
 
         await Step("groups", async () =>
         {
@@ -452,6 +454,9 @@ public sealed class AccountSyncService(
 
         await Step("player moderations", async () =>
         {
+            // The original's updateLoop checks the current user's activity for hourly refreshes.
+            // Use the fresh profile from this sync. The stored profile retains omitted fields.
+            if (periodic && !(lastActivity > _time.GetUtcNow().AddHours(-1))) return;
             var moderations = await client.GetPlayerModerationsAsync(ct);
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             await store.SyncPlayerModerationsAsync(db, accountId, moderations, _time.GetUtcNow(), ct);

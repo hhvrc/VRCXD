@@ -4,6 +4,9 @@ Source audit of `13db0f73`. Client paths start at `client/src` and API paths
 at `server/API/Controller`. The tests below are recommendations. No live
 account was used.
 
+The desktop and Quick Search changes in sections 1 and 2 are implemented.
+The profile cache and location rules remain unchanged.
+
 ## 1. Prevent another account's desktop state from appearing
 
 `routes/+layout.svelte` calls `refreshDesktop` on every desktop event and

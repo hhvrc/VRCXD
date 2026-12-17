@@ -4,6 +4,10 @@ Source review at `13db0f73` against the bundled VRCX. Paths below start at
 `legacy/src`, `client/src` or `server/Common`. The regression cases are
 proposals. No live accounts or remote providers were queried.
 
+The feed now fills gaps from stored avatar images in bulk. Clicking an
+unresolved picture can consult enabled providers. Listing the feed does
+not query providers.
+
 ## 1. Recover missing names on imported rows
 
 An expanded imported change can show the previous picture with “Unknown

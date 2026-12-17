@@ -352,8 +352,9 @@ public sealed class FriendsTopicTests
         await live.DeltaAsync(2, d => d.Friends.Upserts.Any(u => u.UserId == "usr_alice" && u.Location == Elsewhere));
     }
 
-    [Test]
-    public async Task A_reconnect_subscribes_again_and_gets_a_fresh_snapshot()
+    // A missed location change used to take a full reload to appear.
+    [Test, Regressions.Issue(153)]
+    public async Task Issue_153_a_reconnect_subscribes_again_and_gets_a_fresh_snapshot()
     {
         var (app, alice, _) = await StartAsync();
         await using var _ = app;

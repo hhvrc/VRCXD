@@ -42,8 +42,8 @@
 		}
 	});
 
-	const owner = $derived(ownerId ?? resolved?.ownerId);
-	const name = $derived(imageUrl && owner ? (avatarName ?? resolved?.avatarName ?? '') : '');
+	const owner = $derived(ownerId || resolved?.ownerId);
+	const name = $derived(imageUrl ? (avatarName || resolved?.avatarName || '') : '');
 	const isOwn = $derived(!!owner && owner === userId);
 	const tagText = $derived(Array.isArray(tags) ? tags.map((t) => String(t).replace('content_', '')).join(', ') : '');
 
@@ -51,7 +51,11 @@
 		event.stopPropagation();
 		if (!imageUrl) return;
 		try {
-			message = (await openAvatarFromImage(imageUrl, userId)) ?? '';
+			const url = imageUrl;
+			const warning = await openAvatarFromImage(url, userId, owner, (found) => {
+				if (url === imageUrl) resolved = found;
+			});
+			if (url === imageUrl) message = warning ?? '';
 		} catch (err) {
 			message = ApiError.from(err).message;
 		}

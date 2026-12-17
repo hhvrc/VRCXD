@@ -61,8 +61,9 @@ public sealed class InstanceTests
         await Assert.That(app.Vrchat.Calls.Count(c => c.Contains("/invite", StringComparison.Ordinal) && !c.Contains("invite/myself", StringComparison.Ordinal))).IsEqualTo(0);
     }
 
-    [Test]
-    public async Task An_account_instance_is_owned_by_the_account_and_sends_no_group_fields()
+    // Creating a Friends+ instance failed even when public instances worked.
+    [Test, Regressions.Issue(235)]
+    public async Task Issue_235_an_account_instance_is_owned_by_the_account_and_sends_no_group_fields()
     {
         await using var app = await VrcxScenario.StartAsync();
         FakeCreated(app);

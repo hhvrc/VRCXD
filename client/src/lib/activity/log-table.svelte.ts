@@ -1,5 +1,6 @@
 import { accountPath, api, ApiError } from '#lib/api/client.js';
 import type { Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
+import { forgetPlayerModerations } from '#lib/people/player-moderations.js';
 import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -48,6 +49,23 @@ export class ModerationTable<Row extends { type: string }> extends LogTable<Row>
 	#account?: string;
 	#request = 0;
 
+	// The server mirrors successful deletes immediately. Only explicit refresh asks VRChat.
+	change = async (account: string, removePath?: string) => {
+		if (!account || account !== vrchatAuth.ownerUserId) return;
+		const request = ++this.#request;
+		this.confirming = undefined;
+		this.loading = true;
+		try {
+			if (removePath) await api.delete(accountPath(account, `/moderations/${removePath}`));
+			else await api.post(accountPath(account, '/moderations/refresh'));
+			forgetPlayerModerations(account);
+		} catch (err) {
+			if (account === vrchatAuth.ownerUserId && request === this.#request) this.error = ApiError.from(err).message;
+		} finally {
+			if (account === vrchatAuth.ownerUserId && request === this.#request) this.loading = false;
+		}
+	};
+
 	load = async () => {
 		const account = vrchatAuth.ownerUserId;
 		if (account !== this.#account) {
@@ -55,6 +73,8 @@ export class ModerationTable<Row extends { type: string }> extends LogTable<Row>
 			this.confirming = undefined;
 			this.error = '';
 			this.#account = account;
+			this.loading = false;
+			this.#request++;
 		}
 		if (!account) return;
 		const request = ++this.#request;

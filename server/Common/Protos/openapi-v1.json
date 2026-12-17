@@ -6528,6 +6528,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "fileId",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

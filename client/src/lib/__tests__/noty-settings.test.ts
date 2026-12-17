@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import type { NotificationSettings, NotificationSettingsView } from '../notifications/noty.js';
+import { canEditNotificationTimeout, type NotificationSettings, type NotificationSettingsView } from '../notifications/noty.js';
 
 // The settings page's writes through notySettings: one field at a time, the wrist feed's fields
 // merged into the rest of them, each saved whole as the server keeps them.
+const post = vi.hoisted(() => vi.fn());
+const info = vi.hoisted(() => vi.fn());
+vi.mock('svelte-sonner', () => ({ toast: { info } }));
 const puts = vi.hoisted(() => [] as unknown[]);
 const volumes = vi.hoisted(() => [] as number[]);
 const stored = vi.hoisted(() => ({ view: undefined as unknown }));
@@ -10,6 +13,7 @@ vi.mock('$app/env', () => ({ browser: false }));
 vi.mock('../api/client.js', async (original) => ({
 	...(await original<typeof import('../api/client.js')>()),
 	api: {
+		post,
 		get: vi.fn(async () => stored.view),
 		put: vi.fn(async (_path: string, body: unknown) => (puts.push(body), { ...(stored.view as object), settings: body }))
 	}
@@ -26,7 +30,7 @@ vi.mock('../notifications/alarm-sound.js', () => ({
 	browserAlarmSoundStore: {}
 }));
 
-const { notySettings } = await import('../notifications/noty.svelte.js');
+const { notySettings, testNotification } = await import('../notifications/noty.svelte.js');
 
 const wrist = { background: true, hideDevices: false, minimal: false, cpuUsage: false, hideUptime: false, pcUptime: false, hour12: false };
 const settings = { desktopToast: 'Never', overlayToast: 'Game Running', hidePrivateFromFeed: false, wrist } as unknown as NotificationSettings;
@@ -91,4 +95,25 @@ describe('alarm volume slider', () => {
 		expect(volumes).toEqual([40, 30]);
 		expect(puts).toEqual([{ ...settings, notificationAlarmVolume: 30 }]);
 	});
+});
+
+test('the timeout applies to XSOverlay and active SteamVR notifications, not OVR Toolkit alone', async () => {
+	const toolkit = { xsNotifications: false, overlayNotifications: false, ovrtHudNotifications: true };
+	expect(canEditNotificationTimeout(true, toolkit)).toBe(false);
+	expect(canEditNotificationTimeout(false, { ...toolkit, xsNotifications: true })).toBe(true);
+	const steam = { ...toolkit, overlayNotifications: true };
+	expect(canEditNotificationTimeout(false, steam)).toBe(false);
+	expect(canEditNotificationTimeout(true, steam)).toBe(true);
+	notySettings.setNotificationTimeout(5);
+	await settled();
+	expect(puts).toEqual([{ ...settings, notificationTimeout: 5000 }]);
+});
+
+test('the test button reports the requested channels and explains an empty result', async () => {
+	post.mockResolvedValueOnce({ channels: ['overlay', 'webhook'] }).mockResolvedValueOnce({ channels: [] });
+	await testNotification();
+	expect(post).toHaveBeenCalledWith('/1/accounts/usr_me/notification-settings/test');
+	expect(info).toHaveBeenLastCalledWith('Requested a test notification on SteamVR Overlay, Webhook.');
+	await testNotification();
+	expect(info).toHaveBeenLastCalledWith(expect.stringContaining('No channel was available'));
 });

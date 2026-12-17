@@ -448,7 +448,7 @@
 												{/if}
 											{:else if row.type === 'Avatar'}
 												<div class="w-full min-w-0 truncate">
-													<AvatarInfo imageUrl={row.currentAvatarImageUrl} userId={row.userId} ownerId={row.ownerId} avatarName={row.avatarName} />
+													<AvatarInfo imageUrl={row.currentAvatarImageUrl || row.currentAvatarThumbnailImageUrl} userId={row.userId} ownerId={row.ownerId} avatarName={row.avatarName} />
 												</div>
 											{:else if row.type === 'Bio'}
 												<span class="block w-full min-w-0 truncate">{replaceBioSymbols(row.bio)}</span>
@@ -491,7 +491,7 @@
 																		<ViewableImage src={row.previousCurrentAvatarThumbnailImageUrl} full={row.previousCurrentAvatarImageUrl} imageClass="h-30 w-40 rounded" />
 																	<br />
 																	<AvatarInfo
-																		imageUrl={row.previousCurrentAvatarThumbnailImageUrl}
+																		imageUrl={row.previousCurrentAvatarThumbnailImageUrl || row.previousCurrentAvatarImageUrl}
 																		userId={row.userId}
 																		ownerId={row.previousOwnerId}
 																		avatarName={row.previousAvatarName}
@@ -503,7 +503,7 @@
 																{#if row.currentAvatarThumbnailImageUrl}
 																		<ViewableImage src={row.currentAvatarThumbnailImageUrl} full={row.currentAvatarImageUrl} imageClass="h-30 w-40 rounded" />
 																	<br />
-																	<AvatarInfo imageUrl={row.currentAvatarThumbnailImageUrl} userId={row.userId} ownerId={row.ownerId} avatarName={row.avatarName} />
+																	<AvatarInfo imageUrl={row.currentAvatarThumbnailImageUrl || row.currentAvatarImageUrl} userId={row.userId} ownerId={row.ownerId} avatarName={row.avatarName} />
 																{/if}
 															</div>
 														</div>

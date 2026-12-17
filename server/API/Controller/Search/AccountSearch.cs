@@ -211,6 +211,6 @@ public sealed partial class AccountSearchController
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status502BadGateway, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public async Task<IActionResult> SearchRemoteAvatars([FromRoute] string accountId, [FromQuery] string provider, [FromServices] AvatarDatabaseSearch avatarDatabase,
-        CancellationToken cancellationToken, [FromQuery] string? search = null, [FromQuery] string? authorId = null) =>
-        Answer(await avatarDatabase.SearchAsync(provider, search, authorId, cancellationToken));
+        CancellationToken cancellationToken, [FromQuery] string? search = null, [FromQuery] string? authorId = null, [FromQuery] string? fileId = null) =>
+        Answer(await avatarDatabase.SearchAsync(provider, search, authorId, fileId, cancellationToken));
 }

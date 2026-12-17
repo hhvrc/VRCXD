@@ -22,16 +22,17 @@ public sealed class AvatarDatabaseSearch(IHttpClientFactory http, SearchStore se
 
     /// <summary>
     /// The avatars <paramref name="provider"/> finds for a name, or an author's avatars when
-    /// <paramref name="authorId"/> is given. Anything but a JSON array reads as no avatars.
+    /// <paramref name="authorId"/> is given. A file lookup returns one object, exposed as a list like other searches.
     /// </summary>
-    public async Task<Result<JsonElement>> SearchAsync(string provider, string? search, string? authorId, CancellationToken ct)
+    public async Task<Result<JsonElement>> SearchAsync(string provider, string? search, string? authorId, string? fileId, CancellationToken ct)
     {
         if (!Uri.TryCreate(provider, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
             return SearchError.BadProvider;
         var separator = string.IsNullOrEmpty(uri.Query) ? "?" : "&";
         // The original's lookupAvatars: a name search asks for up to 5000; an author's avatars, for the
         // user page's Avatars tab, are asked for by authorId alone.
-        var query = !string.IsNullOrEmpty(authorId) ? $"authorId={Uri.EscapeDataString(authorId)}" : $"search={Uri.EscapeDataString(search ?? "")}&n=5000";
+        var query = !string.IsNullOrEmpty(fileId) ? $"fileId={Uri.EscapeDataString(fileId)}"
+            : !string.IsNullOrEmpty(authorId) ? $"authorId={Uri.EscapeDataString(authorId)}" : $"search={Uri.EscapeDataString(search ?? "")}&n=5000";
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{uri}{separator}{query}");
         request.Headers.Referrer = new Uri("https://vrcx.app");
         request.Headers.TryAddWithoutValidation("VRCX-ID", await searchStore.VrcxIdAsync(ct));
@@ -40,8 +41,11 @@ public sealed class AvatarDatabaseSearch(IHttpClientFactory http, SearchStore se
             using var response = await http.CreateClient(ClientName).SendAsync(request, ct);
             var body = await response.Content.ReadAsStringAsync(ct);
             if (!response.IsSuccessStatusCode) return SearchError.ProviderFailed($"{(int)response.StatusCode} {body[..Math.Min(body.Length, 200)]}");
-            var json = JsonDocument.Parse(body).RootElement;
-            return json.ValueKind == JsonValueKind.Array ? json : JsonDocument.Parse("[]").RootElement;
+            using var parsed = JsonDocument.Parse(body);
+            var json = parsed.RootElement;
+            if (!string.IsNullOrEmpty(fileId))
+                return JsonSerializer.SerializeToElement<JsonElement[]>(json.ValueKind == JsonValueKind.Object ? [json] : []);
+            return json.ValueKind == JsonValueKind.Array ? json.Clone() : JsonSerializer.SerializeToElement(Array.Empty<JsonElement>());
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or TaskCanceledException)
         {

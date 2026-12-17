@@ -35,7 +35,7 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { loadInstanceCategoriesAndVibes } from '#lib/instances/instance-launch.svelte.js';
-	import { desktop, refreshDesktop } from '#lib/agent/desktop.svelte.js';
+	import { clearDesktop, refreshDesktop } from '#lib/agent/desktop.svelte.js';
 	import { connectLive, live, onLiveEvent } from '#lib/api/live.svelte.js';
 	import { startNoty } from '#lib/notifications/noty.svelte.js';
 	import { startSidebarLive } from '#lib/people/sidebar-live.js';
@@ -162,7 +162,7 @@
 	$effect(() => {
 		// Events missed while the socket was down are not replayed.
 		if (live.connected && vrchatAuth.ownerUserId) refreshDesktop();
-		else if (!live.connected) desktop.connected = false;
+		else clearDesktop();
 	});
 </script>
 

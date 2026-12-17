@@ -401,6 +401,7 @@ public sealed class QueryCountTests
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();
         var feedKeys = await SeedFeedAsync(app, 300);
+        var calls = app.Vrchat.Calls.Count;
         var feed = app.Services.GetRequiredService<VRCX.Common.Features.Feed.FeedService>();
 
         IReadOnlyList<VRCX.Common.Features.Feed.FeedEntry>? rows = null;
@@ -408,14 +409,19 @@ public sealed class QueryCountTests
 
         await Assert.That(rows!.Count).IsEqualTo((feedKeys.Count + 2) / 3);
         await Assert.That(rows.Select(r => r.Type).Distinct().Count()).IsEqualTo(4);
+        var previous = rows.First(r => r.Type == "Avatar");
+        await Assert.That(previous.PreviousAvatarName).IsEqualTo("Recovered");
+        await Assert.That(previous.PreviousOwnerId).IsEqualTo(app.AccountId);
+        await Assert.That(previous.AvatarName).IsEqualTo("Historical");
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(calls);
         await Assert.That(trips).IsLessThanOrEqualTo(MaxFeedSnapshotTrips).Because(app.Sql.Describe());
     }
 
     /// <summary>
     /// What GET feed reads: the favorite groups setting, one query for each kind of row (presence,
     /// status, bio, avatar) with the friends inside it, the world and group names of the presence
-    /// rows (two more when rows have a previous place), and which of the rows' users are favorites,
-    /// each once however many rows there are; the account check of the subscription on top. Measured at 7.
+    /// rows (two more when rows have a previous place), which of the rows' users are favorites, and the missing avatar hints,
+    /// each once however many rows there are; the account check of the subscription on top. Measured at 8.
     /// </summary>
     private const int MaxFeedSnapshotTrips = 9;
 
@@ -438,6 +444,7 @@ public sealed class QueryCountTests
         var presence = new List<PresenceEvent>();
         var status = new List<UserStatusChange>();
         var bio = new List<UserBioChange>();
+        db.Avatars.Add(new Avatar { Id = "avtr_known", Name = "Recovered", AuthorId = app.AccountId, ThumbnailImageUrl = "https://img.test/old.png", ImageUrl = "https://img.test/a.png", FirstSeenAt = at });
         var avatar = new List<UserAvatarChange>();
         for (var i = 0; i < friends; i++)
         {
@@ -445,7 +452,7 @@ public sealed class QueryCountTests
             presence.Add(new PresenceEvent { UserId = id, At = at.AddSeconds(i), Kind = PresenceKind.Online, PreviousState = UserState.Offline, Location = "wrld_q_feed:1~region(eu)", InstanceLocation = "wrld_q_feed:1~region(eu)" });
             status.Add(new UserStatusChange { UserId = id, ChangedAt = at.AddSeconds(i + 1000), Status = "busy", PreviousStatus = "active" });
             bio.Add(new UserBioChange { UserId = id, ChangedAt = at.AddSeconds(i + 2000), Bio = "new", PreviousBio = "old" });
-            if (i % 3 == 0) avatar.Add(new UserAvatarChange { UserId = id, ChangedAt = at.AddSeconds(i + 3000), ImageUrl = "https://img.test/a.png" });
+            if (i % 3 == 0) avatar.Add(new UserAvatarChange { UserId = id, ChangedAt = at.AddSeconds(i + 3000), ImageUrl = "https://img.test/a.png", PreviousThumbnailImageUrl = "https://img.test/old.png", AvatarName = "Historical" });
         }
         db.PresenceEvents.AddRange(presence);
         db.UserStatusChanges.AddRange(status);

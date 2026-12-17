@@ -86,8 +86,9 @@ public sealed class CurrentInstanceTopicTests
 
     private static StringContent JsonContent(string json) => new(json, System.Text.Encoding.UTF8, "application/json");
 
-    [Test]
-    public async Task The_hello_lists_the_topic_and_the_snapshot_is_the_player_list_rest_returns()
+    // The account itself belongs in the player list, and each player carries their platform.
+    [Test, Regressions.Issue(35), Regressions.Issue(297)]
+    public async Task Issue_35_the_hello_lists_the_topic_and_the_snapshot_is_the_player_list_rest_returns()
     {
         await using var app = await VrcxScenario.StartAsync();
         var alice = app.Vrchat.Friend("usr_ci_alice", "Alice", u => u.OnlineAt(Here).Status("join me", "dancing"));
@@ -133,8 +134,9 @@ public sealed class CurrentInstanceTopicTests
         await Assert.That(bobRow.Platform).IsEqualTo("android");
     }
 
-    [Test]
-    public async Task The_game_log_entering_an_instance_players_coming_and_going_and_quitting_are_deltas_numbered_one_after_another()
+    // The roster follows game log joins and leaves without a manual refresh.
+    [Test, Regressions.Issue(196)]
+    public async Task Issue_196_the_game_log_entering_an_instance_players_coming_and_going_and_quitting_are_deltas_numbered_one_after_another()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();
@@ -275,8 +277,9 @@ public sealed class CurrentInstanceTopicTests
         await AssertIsRestAsync(Applied(snapshot, live.Deltas(1)), await app.GetJsonAsync(app.AccountPath("player-list")));
     }
 
-    [Test]
-    public async Task Without_a_pc_game_the_accounts_own_location_from_vrchat_is_the_instance()
+    // The current world should still appear when only the account reports its location.
+    [Test, Regressions.Issue(94)]
+    public async Task Issue_94_without_a_pc_game_the_accounts_own_location_from_vrchat_is_the_instance()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();

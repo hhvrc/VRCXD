@@ -29,6 +29,7 @@ public sealed class NotificationWebhookQueue(AccountWebhooks webhooks, TimeProvi
     private sealed class Queue
     {
         public readonly List<QueuedWebhookNotification> Waiting = [];
+        public FeedDestination? Destination;
         public int Dropped;
         public bool Sending;
         public DateTimeOffset LastPostAt = DateTimeOffset.MinValue;
@@ -37,12 +38,20 @@ public sealed class NotificationWebhookQueue(AccountWebhooks webhooks, TimeProvi
     private readonly Dictionary<string, Queue> _queues = new(StringComparer.Ordinal);
 
     /// <summary>Adds the account's notifications of one batch and starts its sender unless one is at work. Never waits for a post.</summary>
-    public void Enqueue(string accountId, string accountName, IReadOnlyCollection<QueuedWebhookNotification> notifications)
+    public void Enqueue(FeedDestination destination, string accountName, IReadOnlyCollection<QueuedWebhookNotification> notifications)
     {
+        var accountId = destination.AccountId;
         if (notifications.Count == 0) return;
         lock (_queues)
         {
             if (!_queues.TryGetValue(accountId, out var queue)) _queues[accountId] = queue = new Queue();
+            // Never combine a previous recipient's lines or overflow count with a new batch.
+            if (queue.Destination != destination)
+            {
+                queue.Destination = destination;
+                queue.Waiting.Clear();
+                queue.Dropped = 0;
+            }
             foreach (var notification in notifications)
             {
                 if (queue.Waiting.Count < MaxLines) queue.Waiting.Add(notification);
@@ -65,6 +74,7 @@ public sealed class NotificationWebhookQueue(AccountWebhooks webhooks, TimeProvi
                 if (wait > TimeSpan.Zero) await Task.Delay(wait);
 
                 List<QueuedWebhookNotification> lines;
+                FeedDestination destination;
                 int dropped;
                 lock (_queues)
                 {
@@ -73,13 +83,14 @@ public sealed class NotificationWebhookQueue(AccountWebhooks webhooks, TimeProvi
                         queue.Sending = false;
                         return;
                     }
+                    destination = queue.Destination!;
                     lines = [.. queue.Waiting];
                     dropped = queue.Dropped;
                     queue.Waiting.Clear();
                     queue.Dropped = 0;
                     queue.LastPostAt = time.GetUtcNow();
                 }
-                await webhooks.DeliverAsync(accountId, Message(accountName, lines, dropped), WebhookPurpose.FeedNotification, CancellationToken.None);
+                await webhooks.DeliverFeedAsync(destination, Message(accountName, lines, dropped), CancellationToken.None);
             }
         }
         catch (Exception ex)

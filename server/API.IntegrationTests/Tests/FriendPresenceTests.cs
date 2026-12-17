@@ -40,8 +40,9 @@ public sealed class FriendPresenceTests
         return app.Pipeline.SendAsync(type, content);
     }
 
-    [Test]
-    public async Task Initial_friend_numbers_follow_the_account_order_and_stay_put_when_that_order_changes()
+    // Sorting the list differently must not renumber friends.
+    [Test, Regressions.Issue(164)]
+    public async Task Issue_164_initial_friend_numbers_follow_the_account_order_and_stay_put_when_that_order_changes()
     {
         await using var app = await VrcxScenario.StartAsync();
         var alice = app.Vrchat.Friend("usr_number_alice", "Alice");

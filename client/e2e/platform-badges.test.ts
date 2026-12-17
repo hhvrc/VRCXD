@@ -70,7 +70,7 @@ test('My Avatars shows a coloured badge for each platform in its table', async (
 	await expectColouredBadges(row, ['PC', 'Android', 'iOS']);
 });
 
-test("a user's pop-up names the platform they are on", async ({ page }) => {
+test("upstream #141 a user's pop-up names the platform they are on", async ({ page }) => {
 	await page.goto('/friend-list');
 	await page.locator('main').getByText(friends.alice.name).first().click();
 	const popup = page.getByRole('dialog').filter({ hasText: friends.alice.name });

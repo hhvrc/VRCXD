@@ -84,19 +84,43 @@ export const desktop = $state<DesktopState>({ ...NO_DESKTOP });
 /** Whether the account's PC is connected and its agent does this. */
 export const agentCan = (capability: AgentCapability): boolean => desktop.connected && desktop.capabilities.includes(capability);
 
+let active: { again: boolean; done: Promise<void> } | undefined;
+let shownFor: string | undefined;
+
+export function clearDesktop() {
+	active = undefined;
+	shownFor = undefined;
+	Object.assign(desktop, NO_DESKTOP);
+}
+
 export async function refreshDesktop(): Promise<void> {
 	const owner = vrchatAuth.ownerUserId;
+	if (!owner || shownFor !== owner) clearDesktop();
 	if (!owner) return;
-	try {
-		Object.assign(desktop, desktopFrom(await api.get<DesktopStatus>(accountPath(owner, '/desktop'))));
-	} catch {
-		// What cannot be asked is not running; the PC's names, folders and last session stay as they were.
-		desktop.connected = false;
-		desktop.gameRunning = false;
-		desktop.steamVrRunning = false;
-		desktop.hmdAfk = false;
-		// As the original's GetVRChatLaunchArguments().catch(() => ''): nothing is shown when it cannot be asked.
-		desktop.lastLaunchArguments = '';
-		desktop.capabilities = [];
+	shownFor = owner;
+	if (active) {
+		active.again = true;
+		return active.done;
 	}
+
+	// Events during a read can describe a newer PC. Share one trailing read and
+	// invalidate the whole chain on disconnect, even for the same owner.
+	const request = { again: false, done: Promise.resolve() };
+	active = request;
+	request.done = (async () => {
+		do {
+			request.again = false;
+			let next: DesktopState;
+			try {
+				next = desktopFrom(await api.get<DesktopStatus>(accountPath(owner, '/desktop')));
+			} catch {
+				next = NO_DESKTOP;
+			}
+			if (active !== request) return;
+			if (vrchatAuth.ownerUserId !== owner) return clearDesktop();
+			if (!request.again) Object.assign(desktop, next);
+		} while (request.again);
+		active = undefined;
+	})();
+	return request.done;
 }

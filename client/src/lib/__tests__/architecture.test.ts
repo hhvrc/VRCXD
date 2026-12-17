@@ -494,7 +494,6 @@ const stillRequesting: Record<string, number> = {
 	'routes/charts-mutual/+page.svelte': 5,
 	'routes/game-log/+page.svelte': 1,
 	'routes/launch/+page.svelte': 2,
-	'routes/moderation/+page.svelte': 3,
 	'routes/my-avatars/+page.svelte': 8,
 	'routes/player-list/+page.svelte': 1,
 	'routes/search/+page.svelte': 6,

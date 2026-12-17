@@ -1,12 +1,13 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { api } from '#lib/api/client.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+import { forgetPlayerModerations, onModerationChange, playerModerations } from '#lib/people/player-moderations.js';
 import { ModerationTable } from '#lib/activity/log-table.svelte.js';
 import { FriendLogTable } from '#lib/live/topics/friend-log.svelte.js';
 import { SessionPages } from '#lib/activity/session-pages.svelte.js';
 
 vi.mock('#lib/api/client.js', async (original) => ({
-	...await original<typeof import('#lib/api/client.js')>(), api: { get: vi.fn() }
+	...await original<typeof import('#lib/api/client.js')>(), api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() }
 }));
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 
@@ -42,6 +43,91 @@ test('an older log read cannot replace a newer result or finish another accountâ
 	current.resolve([]);
 	await next;
 	expect(log.loading).toBe(false);
+});
+
+test('a forgotten profile read cannot repopulate the moderation cache after a change', async () => {
+	const old = Promise.withResolvers<unknown>();
+	get.mockReturnValueOnce(old.promise).mockResolvedValueOnce([friend]);
+	const pending = playerModerations(0);
+	forgetPlayerModerations();
+	await playerModerations();
+	old.resolve([]);
+	await pending;
+	expect(await playerModerations()).toEqual([friend]);
+	expect(get).toHaveBeenCalledTimes(2);
+});
+
+test('refresh, clear and unblock reread stored rows, and only refresh posts to VRChat', async () => {
+	const log = table();
+	const stop = onModerationChange(log.load);
+	try {
+		get.mockResolvedValueOnce([friend]).mockResolvedValueOnce([]).mockResolvedValueOnce([friend]);
+		await log.change('usr_me');
+		expect(log.rows).toEqual([friend]);
+		await log.change('usr_me', 'mute');
+		expect(log.rows).toEqual([]);
+		await log.change('usr_me', 'usr_target/block');
+		expect(log.rows).toEqual([friend]);
+		expect(api.post).toHaveBeenCalledTimes(1);
+		expect(api.delete).toHaveBeenCalledWith('/1/accounts/usr_me/moderations/mute');
+		expect(api.delete).toHaveBeenCalledWith('/1/accounts/usr_me/moderations/usr_target/block');
+		expect(get).toHaveBeenCalledTimes(3);
+	} finally {
+		stop();
+	}
+});
+
+test('a stale confirmation, refresh error and late clear cannot change another account', async () => {
+	const log = table();
+	const stop = onModerationChange(log.load);
+	try {
+		const clear = Promise.withResolvers<void>();
+		const refresh = Promise.withResolvers<void>();
+		vi.mocked(api.delete).mockReturnValueOnce(clear.promise);
+		vi.mocked(api.post).mockReturnValueOnce(refresh.promise);
+		const deleting = log.change('usr_me', 'block');
+		const refreshing = log.change('usr_me');
+		vrchatAuth.ownerUserId = 'usr_other';
+		get.mockResolvedValueOnce([friend]);
+		await log.load();
+		const calls = vi.mocked(api.delete).mock.calls.length;
+		await log.change('usr_me', 'block');
+		expect(api.delete).toHaveBeenCalledTimes(calls);
+		clear.resolve();
+		refresh.reject(new Error('old error'));
+		await Promise.all([deleting, refreshing]);
+		expect(log.error).toBe('');
+		expect(log.rows).toEqual([friend]);
+		expect(get).toHaveBeenCalledTimes(1);
+	} finally {
+		stop();
+	}
+});
+
+test('another tab invalidates the profile cache and open table without a remote refresh', async () => {
+	let message!: (event: { data: string }) => void;
+	const post = vi.fn();
+	class Channel {
+		set onmessage(listener: typeof message) { message = listener; }
+		postMessage = post;
+	}
+	vi.stubGlobal('window', { BroadcastChannel: Channel });
+	const log = table();
+	const stop = onModerationChange(log.load);
+	try {
+		get.mockResolvedValueOnce([]).mockResolvedValueOnce([friend]).mockResolvedValueOnce([friend]);
+		await playerModerations(0);
+		message({ data: 'usr_other' });
+		expect(get).toHaveBeenCalledTimes(1);
+		message({ data: 'usr_me' });
+		expect(await playerModerations()).toEqual([friend]);
+		expect(log.rows).toEqual([friend]);
+		expect(get).toHaveBeenCalledTimes(3);
+		expect(post).not.toHaveBeenCalled();
+	} finally {
+		stop();
+		vi.unstubAllGlobals();
+	}
 });
 
 const subscription = vi.hoisted(() => ({

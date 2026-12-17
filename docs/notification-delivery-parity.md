@@ -4,6 +4,11 @@ Source review of `13db0f73` and the bundled VRCX. The findings and tests
 below are proposals. No live account, headset or webhook was used.
 Server paths below start at `server/Common/Features/Notifications/`.
 
+The three findings below have since been addressed. The queue compares a
+fingerprint of the protected address before sending. Recovery alerts and
+delivery results also stay with their original destination. See
+[multiple webhooks](multiple-webhooks.md) for the proposed extension.
+
 ## 1. Keep queued notifications with their intended webhook
 
 VRCXD adds webhook delivery to the original's notification channels.

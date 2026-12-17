@@ -343,12 +343,16 @@ export class UserDetails {
 	}
 
 	async #setModeration(type: string, on: boolean): Promise<void> {
-		const path = `${accountPath(this.#owner())}/moderations/${encodeURIComponent(this.id)}/${type}`;
+		const owner = this.#owner();
+		const id = this.id;
+		const current = () => owner === this.#owner() && id === this.id;
+		const path = `${accountPath(owner)}/moderations/${encodeURIComponent(id)}/${type}`;
 		if (on) await api.post(path);
 		else await api.delete(path);
-		forgetPlayerModerations();
+		forgetPlayerModerations(owner);
+		if (!current()) return;
 		const mods = await playerModerations();
-		this.moderations = mods.filter((item) => item.targetUserId === this.id);
+		if (current()) this.moderations = mods.filter((item) => item.targetUserId === id);
 	}
 
 	async sendInvite(messageSlot?: number, photo?: Blob | null): Promise<void> {

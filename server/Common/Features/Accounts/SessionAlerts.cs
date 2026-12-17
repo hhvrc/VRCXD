@@ -218,20 +218,15 @@ public sealed class SessionAlerts(
         {
             Fields = fields,
         };
-        if (await webhooks.DeliverAsync(accountId, message, WebhookPurpose.SessionAlert, cancellationToken) is not { Delivered: true }) return;
-        await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken))
-            await db.AccountWebhooks.Where(w => w.AccountId == accountId).ExecuteUpdateAsync(s => s.SetProperty(w => w.RecoveryOwed, true), cancellationToken);
+        await webhooks.DeliverAsync(accountId, message, WebhookPurpose.SessionLost, cancellationToken);
     }
 
     private async Task SendRecoveredAsync(string accountId, CancellationToken cancellationToken)
     {
         string? name;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken))
-        {
-            // Only after a session_lost that arrived: nobody wants "it is back" about a loss they never heard of.
-            if (await db.AccountWebhooks.Where(w => w.AccountId == accountId && w.RecoveryOwed).ExecuteUpdateAsync(s => s.SetProperty(w => w.RecoveryOwed, false), cancellationToken) == 0) return;
-            name = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.User.DisplayName).FirstOrDefaultAsync(cancellationToken);
-        }
+            name = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId && a.Webhook!.RecoveryOwed)
+                .Select(a => a.User.DisplayName).FirstOrDefaultAsync(cancellationToken);
         if (name is null) return;
         var message = new WebhookMessage(RecoveredEvent, $"VRCXD is collecting {name} again",
             $"The VRChat session of {name} is back. Nothing was recorded for this account while it was gone.",
@@ -239,7 +234,7 @@ public sealed class SessionAlerts(
         {
             Fields = [new("Account", name)],
         };
-        await webhooks.DeliverAsync(accountId, message, WebhookPurpose.SessionAlert, cancellationToken);
+        await webhooks.DeliverAsync(accountId, message, WebhookPurpose.SessionRecovered, cancellationToken);
     }
 
     /// <summary>Why the session is not back and what the owner has to do, in plain words.</summary>

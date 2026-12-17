@@ -40,10 +40,10 @@ public sealed class FeedEntry
     public string[]? PreviousBioLinks { get; init; }
 
     // Avatar
-    public string? OwnerId { get; init; }
-    public string? PreviousOwnerId { get; init; }
-    public string? AvatarName { get; init; }
-    public string? PreviousAvatarName { get; init; }
+    public string? OwnerId { get; set; }
+    public string? PreviousOwnerId { get; set; }
+    public string? AvatarName { get; set; }
+    public string? PreviousAvatarName { get; set; }
     public string? CurrentAvatarImageUrl { get; init; }
     public string? CurrentAvatarThumbnailImageUrl { get; init; }
     public string? PreviousCurrentAvatarImageUrl { get; init; }
@@ -361,7 +361,48 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
             var favorites = (await FavoriteFriends.Ids(db, accountId, groups).Where(id => userIds.Contains(id)).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
             foreach (var row in page) row.IsFavorite = favorites.Contains(row.UserId);
         }
+        await FillAvatarHintsAsync(db, page, ct);
         return page;
+    }
+
+    // Original feed rows often have only the previous picture. Recover missing hints
+    // from known images in one read, without asking VRChat or rewriting historical names.
+    private static async Task FillAvatarHintsAsync(VrcxContext db, List<FeedEntry> page, CancellationToken ct)
+    {
+        var rows = page.Where(r => r.Type == "Avatar").ToArray();
+        var urls = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            if (string.IsNullOrEmpty(row.AvatarName) || string.IsNullOrEmpty(row.OwnerId))
+                Add(row.CurrentAvatarImageUrl, row.CurrentAvatarThumbnailImageUrl);
+            if (string.IsNullOrEmpty(row.PreviousAvatarName) || string.IsNullOrEmpty(row.PreviousOwnerId))
+                Add(row.PreviousCurrentAvatarImageUrl, row.PreviousCurrentAvatarThumbnailImageUrl);
+        }
+        if (urls.Count == 0) return;
+
+        var known = await db.Avatars.AsNoTracking()
+            .Where(a => urls.Contains(a.ImageUrl!) || urls.Contains(a.ThumbnailImageUrl!))
+            .Select(a => new { a.ImageUrl, a.ThumbnailImageUrl, a.Name, a.AuthorId }).ToListAsync(ct);
+        var byUrl = known.SelectMany(a => new[] { a.ImageUrl, a.ThumbnailImageUrl }.Select(url => (url, a)))
+            .Where(x => !string.IsNullOrEmpty(x.url)).ToLookup(x => x.url!, x => x.a);
+        foreach (var row in rows)
+        {
+            (row.OwnerId, row.AvatarName) = Fill(row.OwnerId, row.AvatarName, row.CurrentAvatarImageUrl, row.CurrentAvatarThumbnailImageUrl);
+            (row.PreviousOwnerId, row.PreviousAvatarName) = Fill(row.PreviousOwnerId, row.PreviousAvatarName, row.PreviousCurrentAvatarImageUrl, row.PreviousCurrentAvatarThumbnailImageUrl);
+        }
+
+        void Add(string? full, string? thumb)
+        {
+            if (!string.IsNullOrEmpty(full)) urls.Add(full);
+            if (!string.IsNullOrEmpty(thumb)) urls.Add(thumb);
+        }
+
+        (string?, string?) Fill(string? owner, string? name, string? full, string? thumb)
+        {
+            var match = byUrl[full ?? ""].Concat(byUrl[thumb ?? ""]).FirstOrDefault(a => string.IsNullOrEmpty(owner) || owner == a.AuthorId);
+            if (match is null) return (owner, name);
+            return (string.IsNullOrEmpty(owner) ? match.AuthorId : owner, string.IsNullOrEmpty(name) ? match.Name : name);
+        }
     }
 
     private static IQueryable<T> ApplyDates<T>(IQueryable<T> q, System.Linq.Expressions.Expression<Func<T, DateTimeOffset>> at, FeedQuery query)

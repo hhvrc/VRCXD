@@ -433,8 +433,9 @@ public sealed class UserActionsTests
         }
     }
 
-    [Test]
-    public async Task Hiding_an_ignored_friend_request_takes_an_answer_that_is_not_json()
+    // An ignored request must still be dismissible from the notifications list.
+    [Test, Regressions.Issue(248)]
+    public async Task Issue_248_hiding_an_ignored_friend_request_takes_an_answer_that_is_not_json()
     {
         await using var app = await VrcxScenario.StartAsync();
         const string sender = "usr_notify_ignored";

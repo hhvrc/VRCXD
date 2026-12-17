@@ -4,16 +4,12 @@
 #4 issue Using UUIDv4 instead of random 64 hex-char string for instance nonce
 #10 issue [Feature request] Automatically refresh moderation logs every few seconds or minutes
 #26 issue [Feature request] Notify if a friend is about to join the instance you're currently in
-#35 issue [Feature Request] Show yourself in worlds
-#44 issue [Bug / Feature request] Use `[Player] Initialized PlayerAPI "USERNAME" is remote` for player join event
 #45 issue [Feature Request] Show avatar name
 #47 issue [Feature request] Allow saving, loading and swapping locally stored avatar favorite loadouts
 #52 issue Show date in event feed
 #57 issue [feature request] copy image
 #68 issue Failure to load JSON notifcations
-#79 issue [Feature Request] Get avatar info by clicking on item in Feed
 #84 pr Remove current user from shared feed
-#94 issue current world no longer shown for logged in user
 #102 pr Hide self from shared feed
 #104 pr notification timeout setting
 #108 pr Notification position
@@ -23,42 +19,30 @@
 #124 pr VRC Plus icons toggle option
 #125 pr Stuff and things
 #140 issue [Feature Request] I would like to see a Notification filter added.
-#141 issue [Feature Request] Readd lastplatform to online/offline for
-#147 issue [Feature Request] Detailed friends table
 #150 issue Block: log and options
-#153 issue Friends list doesn't update sometimes
-#164 issue Friend No. is no longer accurate
-#176 issue [Feature Request] Possible to add VRC+ management menu?
 #178 pr update api stance image
 #194 pr fix date grabbing
-#196 issue [Feature Request] Calculate instance player list
 #198 issue [Feature Request] Moderated Notifacation filter
 #207 issue Notifications issue since latest vrcx update
 #209 issue 400 Bad request when using Notifications + Recieving blank incoming notifications
 #213 issue Orange status remains for yourself regardless if you change it
 #215 pr Limit the type of input
 #222 pr More language
-#228 issue [Feature Request] Auto-accept friend requests
 #230 issue [feature request] Change VIP/Fav behavior and other ideas
 #231 issue [Bug] undefined date with empty user in Friend Log
 #233 issue friends going orange no longer displays instance > private
-#235 issue New instance No longer works
 #237 issue Prevent blocking VRChat devs
 #241 issue ui dark theme not affecting tab colors
 #242 issue feature suggestion: have an option to display status and gps together in feed
-#243 issue [Feature Request] Auto Download Avatars
 #247 issue [Feature Request] Save Filter VIP Only
-#248 issue Ignored Friend Requests feature integration
 #268 issue [Feature Request] Have an option to accept join request and invites
 #277 issue IP roaming breaks autologin
 #282 issue [Bug Report] Clearing the search results does not clear previous pages
 #292 issue [Feature Request] Use short link for instance join links
-#297 issue [Feature request] Add platform indicator in Player List (PC/VR/Q)
 #300 issue Two notifications when a person leaves the instance
 #306 issue Pop-ups lose focus when releasing mouse outside pop-up
 #317 issue photon id parsing is still broken for me without VRCX companion
 #319 issue [Feature request] Finer control for desktop notifcations
-#348 issue Previous Instances menu gets you stuck
 #360 issue [Feature Request] Hide specific users on feeds
 #362 issue Player count in instance isnt shown correctly.
 #368 issue No longer getting notifications for Avatar changes ingame same world?
@@ -79,24 +63,18 @@
 #477 issue [Feature] Local player favorites for non-friends and join notifications for them
 #479 issue [Feature Request] Workaround VRChat's character mangling
 #480 issue [Feature Request] A seperate toggle for displaying desktop/VR mode on the Discord Presence
-#507 issue [Feature request] Add player info when use camera
 #557 issue [Feature Request] LogWatcher.cs: "[Behaviour] OnDisconnected:" and "Restart VRChat on Timeout"
 #565 issue [Feature Request] Ability to see all photos that contain a specific player
 #571 issue [Feature Request] Blacklist certain lobbies
 #600 issue [Feature Request] Would like to be able to log merge events
 #602 issue [Bug] Avatar Image
 #627 pr feat: Add searching & fullscreen mode to screenshot viewer
-#637 issue [Feature Request] Opt-Out of world/avatar tracking
-#640 issue [Feature Request] auto-invite
 #650 issue [Feature Request] Logging own info as the app does for other users
-#655 issue [Bug] 401 Unauthorized "Invalid Username/Email or Password" (Even though the credentials are correct)
 #661 issue [Feature Request] Group Member Join/Leave Notification
 #677 pr Update UI to match VRChats Cache Expiry range
 #708 issue [Feature Request] It is recommended to add specific friend following function
-#719 issue [Feature Request] Add notification when app is trying to re-log in
 #724 issue Login not possible with too many accounts saved
 #736 issue [Feature Request] webhook
-#737 issue invite users group
 #754 pr fix: Screenshot search is not working when custom path is set
 #786 issue [Feature Request] Define custom perf ranks based on the server side provided avatar stats (and automations based on them (hide avatars))
 #792 issue [Feature Request] Met User Location Stat / Friended User Location Stat
@@ -110,15 +88,12 @@
 #885 issue [Feature Request] Group Management Logging Information
 #888 pr Enable compression for http requests
 #908 pr Use Avatar thumbnail for previous Avatar in feed.
-#923 issue can no longer login
 #925 pr Stickers and Focus view for world
 #945 issue [Feature Request] Show Local Collections in Move context menu
-#960 issue [Feature Request] Request for the addition of a token-based login feature.
 #985 pr Implement automatic sticker saving
 #1004 issue [Feature Request] Discord Webhook Integration for Automatic Photo Backup / Prints & Stickers Saving
 #1030 issue [Feature Request] Separate functionality by individual VRChat favorites groups instead of just VRCX favorites
 #1036 issue [Feature Request] Different save location for prints and stickeres
-#1040 issue [Bug] Auto login doesn't work anymore (?)
 #1041 pr Custom save locations for prints & stickers (#1036)
 #1052 issue [Feature Request] Group Log export button
 #1068 pr Add queue for print downloads and automatic cropping for saved prints
@@ -126,7 +101,6 @@
 #1094 pr feat: groups sidebar collapsible
 #1191 pr refactor: launch dialog and new instance dialog
 #1247 issue [Feature Request] Group management & instance sorting.
-#1278 issue [Bug] not tracking friends list
 #1290 issue [Bug] Minor UI typo with favorites
 #1381 issue [Bug] Text-to-Speech (TTS) dropdown menu broken
 #1535 issue [Bug] crash on viewing profile

@@ -225,7 +225,9 @@ tab was open.
   `desktop`, `xsOverlay`, `ovrToolkit`, `overlay`, `tts`, `browser` and `webhook`. The wrist feed
   and the notification list keep filling. The alarm sounds through a busy status, as the
   original's does, but not while Do Not Disturb is turned on here. The Send Test Notification button
-  (`POST .../notification-settings/test`) shows through it.
+  (`POST .../notification-settings/test`) bypasses Do Not Disturb but still uses the Event
+  filters and never sounds the alarm. Its response lists requested channels. It cannot
+  confirm that a toast appeared or a receiver accepted the message.
 - **Router** (`NotificationRouter`, run by `NotificationRouterService`): hears every event on
   `ILiveEventBus`, which is only written to after a commit, and the presence changes
   `CurrentInstanceWriter` reports. It handles what gathered as one batch and reads friends,
@@ -236,7 +238,10 @@ tab was open.
   (20 a minute at most, under the roughly 30 a minute a Discord webhook takes); what arrives in
   the meantime goes out as one message of up to 20 lines, and the rest is counted in it
   ("and 60 more") and dropped. A single notification is the event `notification`, several
-  `notifications`.
+  `notifications`. The queue checks the saved address again before sending. Removing or
+  replacing the address discards pending notifications and clears the last result and
+  any recovery owed to the previous recipient. A post already in flight can still finish
+  at the original address.
 - **Settings** are a jsonb column on the account, null until it has its own (the original's
   defaults apply). `PUT` refuses an unknown channel, kind, scope or condition
   (`NotificationSettings.Invalid`). `POST .../import` takes what a browser kept in `localStorage`

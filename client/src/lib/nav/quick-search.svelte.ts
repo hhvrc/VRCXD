@@ -1,3 +1,4 @@
+import type { ServerEvent } from '#lib/gen/vrcx_live_pb.js';
 import { accountPath, api } from '#lib/api/client.js';
 import removeConfusables, { removeWhitespace } from '#lib/people/confusables.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -52,17 +53,32 @@ function sortAndLimit<T extends { name: string }>(results: T[], cleanQuery: stri
 	return results.slice(0, LIMIT);
 }
 
+export function affectsQuickSearch({ event }: ServerEvent): boolean {
+	switch (event.case) {
+		case 'friendship': return event.value.ownerUserId === vrchatAuth.ownerUserId;
+		case 'user': return event.value.changed.some((field) => !['status', 'trust', 'bio'].includes(field));
+		case 'content': return true;
+		default: return false;
+	}
+}
+
 class QuickSearch {
+	#request = 0;
 	open = $state(false);
 	query = $state('');
 	#index: { friends: Normalized<QuickFriend>[]; ownAvatars: Normalized<QuickItem>[]; favAvatars: Normalized<QuickItem>[]; ownWorlds: Normalized<QuickItem>[]; favWorlds: Normalized<QuickItem>[]; groups: Normalized<QuickItem>[] } | null = $state.raw(null);
 
 	async load() {
+		const request = ++this.#request;
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
 		const index = await api.get<Index>(accountPath(account, '/quick-search')).catch(() => null);
 		// Dropped when the account changed while it was loading.
-		if (!index || account !== vrchatAuth.ownerUserId) return;
+		if (request !== this.#request || account !== vrchatAuth.ownerUserId) return;
+		if (!index) {
+			this.#index = null;
+			return;
+		}
 		this.#index = {
 			friends: normalize(index.friends),
 			ownAvatars: normalize(index.ownAvatars),
@@ -99,6 +115,7 @@ class QuickSearch {
 	 * goes too, since what one account opened is not the next account's to see.
 	 */
 	clear() {
+		this.#request++;
 		this.#index = null;
 		this.query = '';
 		this.history = [];
