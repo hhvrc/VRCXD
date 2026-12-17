@@ -125,6 +125,9 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
         {
             services.Replace(ServiceDescriptor.Singleton<IVrchatClientFactory>(settings.Vrchat));
             services.Replace(ServiceDescriptor.Singleton<VRCX.Common.Services.Images.IImageFetcher>(settings.Vrchat.Images));
+            services.AddSingleton(_ => new FakeVrchatStatus());
+            services.AddHttpClient(VRCX.Common.Services.VrchatStatus.ClientName)
+                .ConfigurePrimaryHttpMessageHandler(sp => sp.GetRequiredService<FakeVrchatStatus>());
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(settings.Time));
             services.Replace(ServiceDescriptor.Singleton(settings.Time));
             services.ConfigureDbContext<VRCX.Common.VrcxDb.VrcxContext>((_, options) => options.AddInterceptors(settings.Sql));
