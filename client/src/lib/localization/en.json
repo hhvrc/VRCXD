@@ -1086,6 +1086,7 @@
 	"view_settings_advanced_advanced_delete_all_screenshot_metadata_confirm_no": "No",
 	"view_settings_advanced_advanced_remote_database_header": "Remote Avatar Database",
 	"view_settings_advanced_advanced_remote_database_enable": "Enable",
+	"view_settings_advanced_advanced_remote_database_automatic_lookup": "Allow this browser to send avatar file IDs and author IDs through the server to configured search providers when opening an unknown avatar or viewing a user’s Avatars tab. Manual remote searches work separately.",
 	"view_settings_advanced_advanced_remote_database_enable_description": "Enables fetching avatar data from a remote database",
 	"view_settings_advanced_advanced_remote_database_avatar_database_provider": "Avatar Database Provider",
 	"view_settings_advanced_advanced_youtube_api_header": "YouTube API",

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import { AVATAR_REMOTE_DATABASE, remoteAvatarLookupEnabled, setRemoteAvatarLookup } from '#lib/content/avatar-providers.js';
 	import Languages from '@lucide/svelte/icons/languages';
 	import { SUBTEXT_MUTED } from '#lib/details.js';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
@@ -20,7 +21,12 @@
 	const saveSettings = (patch: Partial<AccountSettings>) => accountSettings.save(patch);
 	let vrchatConfigOpen = $state(false);
 	let translationOpen = $state(false);
+	let remoteAvatars = $state(remoteAvatarLookupEnabled());
 </script>
+
+<svelte:window onstorage={(event) => {
+	if (event.key === AVATAR_REMOTE_DATABASE || event.key === null) remoteAvatars = remoteAvatarLookupEnabled();
+}} />
 
 <div class="flex flex-col gap-10 py-2">
 	{#if settings}
@@ -43,6 +49,17 @@
 				<SettingsSwitch label={m.view_settings_discord_presence_discord_presence_display_world_name_as_discord_status()} description={m.view_settings_discord_presence_discord_presence_display_world_name_as_discord_status_tooltip()} checked={settings.discordWorldNameAsDiscordStatus} disabled={!settings.discordActive} onchange={(v) => saveSettings({ discordWorldNameAsDiscordStatus: v })} />
 		</SettingsGroup>
 	{/if}
+	<SettingsGroup title={m.view_settings_advanced_advanced_remote_database_header()}>
+		<SettingsSwitch
+			label={m.view_settings_advanced_advanced_remote_database_enable()}
+			description={m.view_settings_advanced_advanced_remote_database_automatic_lookup()}
+			checked={remoteAvatars}
+			onchange={(enabled) => {
+				setRemoteAvatarLookup(enabled);
+				remoteAvatars = remoteAvatarLookupEnabled();
+			}}
+		/>
+	</SettingsGroup>
 	<SettingsGroup title={m.view_settings_advanced_advanced_translation_api_header()}>
 		<SettingsSwitch label={m.view_settings_advanced_photon_event_hud_enable()} description={m.view_settings_advanced_advanced_translation_api_enable_tooltip()} checked={translation.enabled.value} onchange={(v) => (translation.enabled.value = v)} />
 		<SettingsItem label={m.view_settings_advanced_advanced_translation_api_translation_api_key()}>

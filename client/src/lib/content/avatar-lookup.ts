@@ -24,9 +24,8 @@ type RemoteAvatar = { id?: string; imageUrl?: string; thumbnailImageUrl?: string
 // As in lookupAvatarByImageFileId, try every file endpoint before the more
 // expensive author listings. An unsupported query should not stop the next provider.
 async function remoteAvatar(fileId: string, account: string, ownerId?: string | null): Promise<AvatarLookup | undefined> {
-	const providers = avatarProviders();
 	for (const query of ownerId ? [{ fileId }, { authorId: ownerId }] : [{ fileId }]) {
-		for (const provider of providers) {
+		for (const provider of avatarProviders()) {
 			if (vrchatAuth.ownerUserId !== account) return;
 			try {
 				const rows = await api.get<RemoteAvatar[]>(ownPath('/search/avatars'), { provider, ...query });

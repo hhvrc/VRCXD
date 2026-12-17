@@ -4,9 +4,11 @@ Source review at `13db0f73` against the bundled VRCX. Paths below start at
 `legacy/src`, `client/src` or `server/Common`. The regression cases are
 proposals. No live accounts or remote providers were queried.
 
-The feed now fills gaps from stored avatar images in bulk. Clicking an
-unresolved picture can consult enabled providers. Listing the feed does
-not query providers.
+The feed now fills gaps from stored avatar images in bulk. Search matches
+recovered current names and owners before paging. Clicking an unresolved
+picture can consult external providers only after you enable automatic
+lookup in **Settings → Integrations**. Manual searches remain available.
+Listing the feed never queries providers.
 
 ## 1. Recover missing names on imported rows
 

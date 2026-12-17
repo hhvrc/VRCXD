@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Friend } from '../api/types.js';
 
+const providers = vi.hoisted(() => vi.fn((): string[] => []));
+vi.mock('#lib/content/avatar-providers.js', () => ({ avatarProviders: providers }));
 const get = vi.hoisted(() => vi.fn());
 const send = vi.hoisted(() => ({ put: vi.fn(), post: vi.fn(), delete: vi.fn() }));
 vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('#lib/api/client.js')>()), api: { get, ...send } }));
@@ -35,6 +37,7 @@ const load = async (state: InstanceType<typeof UserTabs>) => {
 // Braces: a function returned from a hook is run as its cleanup.
 beforeEach(() => {
 	get.mockReset();
+	providers.mockReset();
 	toast.error.mockReset();
 });
 
@@ -92,10 +95,19 @@ test('Mutual Friends sorts by live activity, breaks online ties by login and kee
 	expect(get).toHaveBeenCalledExactlyOnceWith('/1/accounts/usr_me/users/usr_other/mutuals');
 });
 
+test('without automatic lookup the Avatars tab only reads stored avatars', async () => {
+	get.mockResolvedValue([{ id: 'avtr_local', name: 'Local' }]);
+	const rows = await load(tabs('usr_other').state);
+	expect(rows.map((row) => row.id)).toEqual(['avtr_local']);
+	expect(get).toHaveBeenCalledTimes(1);
+	expect(get.mock.calls[0][0]).toBe('/1/accounts/usr_me/users/usr_other/avatars');
+});
+
 // Another user's Created Avatars showed names with empty pictures for the avatars a remote avatar
 // database knows of, when it sends a picture but no thumbnail.
 describe('upstream #1870 remote avatar database pictures', () => {
 	test('an avatar with only an imageUrl shows that picture, and a thumbnail wins where there is one', async () => {
+		providers.mockReturnValue(['one']);
 		get.mockImplementation(async (path: string) =>
 			path.endsWith('/search/avatars')
 				? [
@@ -114,6 +126,7 @@ describe('upstream #1870 remote avatar database pictures', () => {
 
 // Public avatar lists used to have only an alphabetical sort.
 test('upstream #39 public avatars sort by latest update across stored and remote results', async () => {
+	providers.mockReturnValue(['one']);
 	get.mockImplementation(async (path: string) => {
 		if (path.endsWith('/search/avatars')) return [{ id: 'avtr_remote', name: 'Zulu', authorId: 'usr_other', updated_at: '2026-03-01' }];
 		return [{ id: 'avtr_stored', name: 'Alpha', releaseStatus: 'public', updatedAt: '2026-02-01' }];

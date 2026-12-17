@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { setRemoteAvatarLookup } from '../content/avatar-providers.js';
 import { avatarLookupOutcome, openAvatarFromImage } from '../content/avatar-lookup.js';
 
 // The original's showAvatarAuthorDialog and refreshUserDialogAvatars(fileId).
@@ -21,11 +22,14 @@ describe('opening the avatar a picture shows', () => {
 	});
 });
 
-const { get, openAvatar, open, providers } = vi.hoisted(() => ({ get: vi.fn(), openAvatar: vi.fn(), open: vi.fn(), providers: vi.fn() }));
+const { get, openAvatar, open, settings } = vi.hoisted(() => ({ get: vi.fn(), openAvatar: vi.fn(), open: vi.fn(), settings: new Map<string, unknown>() }));
 vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 vi.mock('#lib/api/client.js', () => ({ api: { get } }));
 vi.mock('#lib/people/user-dialog.svelte.js', () => ({ userDialog: { openAvatar, open } }));
-vi.mock('#lib/content/avatar-providers.js', () => ({ avatarProviders: providers }));
+vi.mock('#lib/settings/settings-storage.js', () => ({
+	readSetting: (key: string, fallback: unknown) => settings.has(key) ? settings.get(key) : fallback,
+	storeSetting: (key: string, value: unknown) => settings.set(key, value)
+}));
 const { vrchatAuth } = await import('../api/vrchat-auth.svelte.js');
 
 describe('avatar image lookup', () => {
@@ -33,10 +37,12 @@ describe('avatar image lookup', () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
 		vrchatAuth.ownerUserId = 'usr_me';
-		providers.mockReturnValue(['one', 'two']);
+		settings.clear();
+		settings.set('VRCX_avatarRemoteDatabaseProviderList', ['one', 'two']);
 	});
 
 	test('upstream #79 tries file lookups before matching the exact file in author results', async () => {
+		settings.set('VRCX_avatarRemoteDatabase', true);
 		get.mockResolvedValueOnce({ ownerId: 'usr_author' }).mockRejectedValueOnce(new Error('unsupported'))
 			.mockResolvedValueOnce([{ id: 'avtr_wrong', imageUrl: image.replace('first', 'second') }])
 			.mockResolvedValueOnce([{ id: 'avtr_wrong', imageUrl: image.replace('first', 'first2') }, { id: 'avtr_hit', imageUrl: image, name: 'Found' }]);
@@ -47,17 +53,37 @@ describe('avatar image lookup', () => {
 		expect(resolved).toHaveBeenCalledWith({ avatarName: 'Found', avatarId: 'avtr_hit', ownerId: 'usr_author' });
 	});
 
+	test('a saved provider list alone never sends file or author IDs', async () => {
+		get.mockResolvedValue({ ownerId: 'usr_author' });
+		await openAvatarFromImage(image, 'usr_wearer');
+		expect(open).toHaveBeenCalledWith('usr_author');
+		expect(get).toHaveBeenCalledTimes(1);
+	});
+
+	test('revoking access during a lookup stops further providers and author fallback', async () => {
+		setRemoteAvatarLookup(true);
+		get.mockResolvedValueOnce({ ownerId: 'usr_author' }).mockImplementationOnce(async () => {
+			setRemoteAvatarLookup(false);
+			return [];
+		});
+		await openAvatarFromImage(image, 'usr_wearer');
+		expect(open).toHaveBeenCalledWith('usr_author');
+		expect(get).toHaveBeenCalledTimes(2);
+	});
+
 	test('local hits and disabled databases never contact providers', async () => {
+		setRemoteAvatarLookup(true);
 		get.mockResolvedValueOnce({ avatarId: 'avtr_local' }).mockResolvedValueOnce({});
 		await openAvatarFromImage(image);
 		expect(openAvatar).toHaveBeenCalledWith('avtr_local');
-		providers.mockReturnValue([]);
+		setRemoteAvatarLookup(false);
 		await openAvatarFromImage(image, 'usr_wearer', 'usr_author');
 		expect(open).toHaveBeenCalledWith('usr_author');
 		expect(get).toHaveBeenCalledTimes(2);
 	});
 
 	test('a late provider hit cannot open a dialog for the next account', async () => {
+		setRemoteAvatarLookup(true);
 		get.mockResolvedValueOnce({}).mockImplementationOnce(async () => {
 			vrchatAuth.ownerUserId = 'usr_next';
 			return [{ id: 'avtr_late' }];
