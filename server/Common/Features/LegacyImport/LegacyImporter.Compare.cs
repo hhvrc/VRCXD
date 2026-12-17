@@ -171,11 +171,17 @@ public sealed partial class LegacyImporter
             [new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Stage: "stage_friend_log", Table: "friend_request_events"),
         new("friend_log_history (Friend)", "friendships (started_at)",
             """
-            SELECT user_id, owner_user_id, at, NULL::text, NULL::text, friend_number::text, nullif(display_name, '')
+            SELECT user_id, owner_user_id, at, NULL::text, NULL::text, nullif(friend_number, 0)::text, nullif(display_name, '')
             FROM (SELECT DISTINCT ON (owner_user_id, user_id, at) * FROM stage_friend_log WHERE type = 'Friend' ORDER BY owner_user_id, user_id, at) f
             """,
-            "SELECT friend_user_id, owner_user_id, started_at, NULL::text, id::text, friend_number::text, nullif(display_name, '') FROM friendships",
-            [new("friend_number", Cast: "u.v::integer"), new("display_name", FilledFromVrchat: true)], PairWindow: TimeSpan.FromSeconds(1), Stage: "stage_friend_log", Table: "friendships"),
+            """
+            SELECT friend_user_id, owner_user_id, started_at,
+                   CASE WHEN started_at = min(started_at) OVER (PARTITION BY owner_user_id)
+                         AND count(*) OVER (PARTITION BY owner_user_id, started_at) > 1 THEN 'baseline' END,
+                   id::text, friend_number::text, nullif(display_name, '') FROM friendships
+            """,
+            [new("friend_number", Cast: "u.v::integer"), new("display_name", FilledFromVrchat: true)],
+            IgnoreUnpairedServerNote: "baseline", PairWindow: TimeSpan.FromSeconds(1), Stage: "stage_friend_log", Table: "friendships"),
         new("friend_log_history (Unfriend)", "friendships (ended_at)",
             """
             SELECT user_id, owner_user_id, at, NULL::text, NULL::text, nullif(display_name, '')
@@ -397,6 +403,8 @@ public sealed partial class LegacyImporter
                 result.Folded = staged - distinct.Single();
             }
             else result.Folded = Math.Max(0, staged - result.FileRows);
+            if (spec.Target == "friendships (started_at)")
+                result.Notes.Add("A zero friend number in VRCX means unknown. As in the friend log, unpaired starts at an account's shared earliest timestamp are treated as its initial friend list.");
             _report.Comparisons.Add(result);
             if (live is not null)
             {

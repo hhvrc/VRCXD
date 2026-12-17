@@ -301,16 +301,16 @@ public sealed class AccountSyncService(
         var stillFriends = await FindMissedFriendsAsync(db, client, accountId, me, friends, ct);
         VrchatStore.FriendSyncResult diff;
         // The first read of an account's friend list finds every friend "added".
-        var firstSync = false;
+        bool firstSync;
         // Taken after the requests to VRChat above, which may be slow, and held until the save.
         using (await _presenceLocks.AcquireAsync(friends.Select(f => f.Id), ct))
         {
-            diff = await friendWriter.SyncAsync(db, accountId, me, friends, stillFriends, now, ct, fetchStarted,
-                (id, kind, platform) => debouncer.ScheduleAsync(id, kind, platform, now, ct));
             var account = await db.Accounts.FindAsync([accountId], ct);
+            firstSync = account is { LastFriendSyncAt: null };
+            diff = await friendWriter.SyncAsync(db, accountId, me, friends, stillFriends, now, ct, fetchStarted,
+                (id, kind, platform) => debouncer.ScheduleAsync(id, kind, platform, now, ct), firstSync);
             if (account is not null)
             {
-                firstSync = account.LastFriendSyncAt is null;
                 account.LastFriendSyncAt = now;
                 await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar, now, ct);
                 ApplyCurrentUser(account, me);

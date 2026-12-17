@@ -51,6 +51,12 @@ dotnet run --project LegacyImport -- --connection "Host=...;Database=vrcx;Userna
 | `--game-log-account ID` | Owner of game log stays that the log cannot attribute. Defaults to the account with most stays. |
 | `--match-window-seconds N` | How close a feed row and one this server recorded must be to count as the same event. Defaults to 120. |
 
+When several avatar switches fit the match window, comparison and overwrite pair identical
+previous and current images first, then pair the remaining rows by time. A zero friend number
+in VRCX means unknown and cannot replace a server number. The friend log treats multiple
+friendships starting at an account's earliest timestamp as its initial list. Comparison still
+checks matching file entries but omits unmatched server starts from that initial list.
+
 The JSON and Markdown downloads include a separate live comparison (`liveComparisons`) for
 notifications, presence, status, bio and avatar changes. VRCX has no run log. The estimate covers recorded
 server uptime within the match tolerance of any VRCX friend feed observation across the

@@ -621,6 +621,48 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
+    public async Task Unknown_friend_numbers_cannot_overwrite_real_ones_and_only_unpaired_initial_starts_are_ignored()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        app.Vrchat.Friend(Alice, "Alice");
+        app.Vrchat.Friend(Bob, "Bob");
+        app.Vrchat.Friend(Carol, "Carol");
+        app.Vrchat.Friend("usr_dave", "Dave");
+        app.Vrchat.Friend("usr_eve", "Eve");
+        await app.LoginAsync();
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        fixture.Run($"""
+            INSERT INTO {prefix}_friend_log_history (created_at, type, user_id, display_name, friend_number) VALUES
+            ('{Iso(t0)}', 'Friend', '{Alice}', 'Alice', 0),
+            ('{Iso(t0.AddHours(5))}', 'Friend', 'usr_eve', 'Eve', 5)
+            """);
+        await Server(app, $"""
+            UPDATE friendships SET started_at = CASE
+                WHEN friend_user_id IN ('{Alice}', '{Bob}') THEN '{Iso(t0)}'::timestamptz
+                WHEN friend_user_id = 'usr_eve' THEN '{Iso(t0.AddHours(5))}'::timestamptz
+                ELSE '{Iso(t0.AddHours(1))}'::timestamptz END
+            """);
+        var number = $"SELECT friend_number::text FROM friendships WHERE friend_user_id = '{Alice}'";
+        var original = await TextAsync(app, number);
+        await Assert.That(int.Parse(original!, CultureInfo.InvariantCulture)).IsGreaterThan(0);
+
+        const string target = "friendships (started_at)";
+        var report = await CompareAsync(app, fixture.Path);
+        var starts = report.Comparisons.Single(c => c.Target == target);
+        await Assert.That(starts.Matched).IsEqualTo(1);
+        await Assert.That(starts.Differs).IsEqualTo(0);
+        await Assert.That(starts.OnlyOnServer).IsEqualTo(2);
+        await Assert.That(starts.SampleOnlyOnServer.Select(r => r.UserId)).IsEquivalentTo([Carol, "usr_dave"], TUnit.Assertions.Enums.CollectionOrdering.Any);
+
+        var imported = await LegacyImporter.RunAsync(Import(app, fixture.Path, c => c[target] = new OverwriteChoice(["friend_number"], target)));
+        await Assert.That(imported.Overwritten.Count).IsEqualTo(0);
+        await Assert.That(await TextAsync(app, number)).IsEqualTo(original);
+    }
+
+    [Test]
     public async Task The_friend_log_is_compared_by_transition_and_by_exact_time_not_by_a_window()
     {
         await using var app = await VrcxScenario.StartAsync();

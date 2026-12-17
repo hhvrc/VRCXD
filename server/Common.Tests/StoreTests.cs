@@ -114,6 +114,33 @@ public class StoreTests
     }
 
     [Test]
+    public async Task A_changed_avatar_banner_wins_over_the_icon_but_an_unchanged_omitted_or_cleared_banner_does_not()
+    {
+        var dbs = await Postgres.NewDatabaseAsync(Presence);
+        await using var db = dbs.CreateDbContext();
+        var initial = ApiUser("usr_a", "Alice") with { BannerType = "avatarBanner", BannerUrl = "" };
+        var both = initial with { BannerUrl = "https://img/banner", IconUrl = "https://img/2" };
+        await Store.UpsertUserAsync(db, initial, T0, CancellationToken.None);
+        await db.SaveChangesAsync();
+        await Store.UpsertUserAsync(db, both, T0.AddMinutes(1), CancellationToken.None);
+        await Store.UpsertUserAsync(db, both with { IconUrl = "https://img/3" }, T0.AddMinutes(2), CancellationToken.None);
+        await Store.UpsertUserAsync(db, both with { BannerType = null, BannerUrl = null, IconUrl = "https://img/4" }, T0.AddMinutes(3), CancellationToken.None);
+        await Store.UpsertUserAsync(db, both with { BannerUrl = "", IconUrl = "https://img/5" }, T0.AddMinutes(4), CancellationToken.None);
+        await db.SaveChangesAsync();
+
+        var rows = await db.UserAvatarChanges.OrderBy(x => x.ChangedAt).ToListAsync();
+        await Assert.That(rows.Count).IsEqualTo(4);
+        await Assert.That(rows[0].ImageUrl).IsEqualTo("https://img/banner");
+        await Assert.That(rows[0].PreviousImageUrl).IsNull();
+        await Assert.That(rows[0].PreviousAvatarName).IsNull();
+        for (var i = 1; i < rows.Count; i++)
+        {
+            await Assert.That(rows[i].PreviousImageUrl).IsEqualTo($"https://img/{i + 1}");
+            await Assert.That(rows[i].ImageUrl).IsEqualTo($"https://img/{i + 2}");
+        }
+    }
+
+    [Test]
     public async Task First_sighting_writes_no_history_but_a_later_change_does()
     {
         var dbs = await Postgres.NewDatabaseAsync(Presence);
@@ -274,13 +301,16 @@ public class StoreTests
         await using (var db = dbs.CreateDbContext())
         {
             await NewAccountAsync(db);
-            await Store.SyncFriendsAsync(db, "usr_me", Me("usr_a"), [Friend("usr_a", "Alice", "wrld_x:1~region(eu)"), Friend("usr_b", "Bob")], new HashSet<string>(), T0, CancellationToken.None);
+            // Bob only appeared on the pages, so he comes after the ids from the account.
+            await Store.SyncFriendsAsync(db, "usr_me", Me("usr_a") with { Friends = ["usr_a"] },
+                [Friend("usr_b", "Bob"), Friend("usr_a", "Alice", "wrld_x:1~region(eu)")], new HashSet<string>(), T0, CancellationToken.None, firstSync: true);
             await db.SaveChangesAsync();
         }
         await using (var db = dbs.CreateDbContext())
         {
-            // Bob is gone, Carol is new.
-            var result = await Store.SyncFriendsAsync(db, "usr_me", Me(), [Friend("usr_a", "Alice"), Friend("usr_c", "Carol")], new HashSet<string>(), T0.AddHours(1), CancellationToken.None);
+            // Even a first sync after importing that history must append Carol and keep Alice's number.
+            var result = await Store.SyncFriendsAsync(db, "usr_me", Me() with { Friends = ["usr_c", "usr_a"] },
+                [Friend("usr_a", "Alice"), Friend("usr_c", "Carol")], new HashSet<string>(), T0.AddHours(1), CancellationToken.None, firstSync: true);
             await db.SaveChangesAsync();
             await Assert.That(result.Added).IsEquivalentTo(new[] { "usr_c" });
             await Assert.That(result.Removed).IsEquivalentTo(new[] { "usr_b" });

@@ -41,6 +41,30 @@ public sealed class FriendPresenceTests
     }
 
     [Test]
+    public async Task Initial_friend_numbers_follow_the_account_order_and_stay_put_when_that_order_changes()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_number_alice", "Alice");
+        var bob = app.Vrchat.Friend("usr_number_bob", "Bob");
+        alice.Offline();
+        bob.OnlineAt(Home);
+        await app.LoginAsync();
+
+        await using var db = app.CreateDbContext();
+        var friendships = db.Friendships.Where(f => f.OwnerUserId == app.AccountId);
+        var initial = await friendships.ToDictionaryAsync(f => f.FriendUserId, f => f.FriendNumber);
+        await Assert.That((initial[alice.Id], initial[bob.Id])).IsEqualTo((1, 2));
+
+        app.Vrchat.Unfriend(alice.Id);
+        var carol = app.Vrchat.Friend("usr_number_carol", "Carol");
+        app.Vrchat.Friend(alice);
+        await Sync(app).SyncFriendsAsync(app.AccountId!, CancellationToken.None);
+
+        var updated = await friendships.ToDictionaryAsync(f => f.FriendUserId, f => f.FriendNumber);
+        await Assert.That((updated[alice.Id], updated[bob.Id], updated[carol.Id])).IsEqualTo((1, 2, 3));
+    }
+
+    [Test]
     public async Task A_move_is_a_move_whatever_state_the_user_inside_the_event_claims()
     {
         await using var app = await VrcxScenario.StartAsync();

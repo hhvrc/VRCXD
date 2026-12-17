@@ -30,8 +30,8 @@ public sealed class FriendWriter(VrchatStore store, FriendsTopic topic)
     /// <summary>The friend sync's diff of VRChat's whole friend list (<see cref="VrchatStore.SyncFriendsAsync"/>).</summary>
     public Task<VrchatStore.FriendSyncResult> SyncAsync(
         VrcxContext db, string accountId, CurrentUser me, IReadOnlyList<LimitedUserFriend> friends, IReadOnlySet<string> stillFriends, DateTimeOffset now, CancellationToken ct,
-        DateTimeOffset? fetchStarted = null, Func<string, PresenceKind, string?, Task<bool>>? holdOffline = null) =>
-        store.SyncFriendsAsync(db, accountId, me, friends, stillFriends, now, ct, fetchStarted, holdOffline);
+        DateTimeOffset? fetchStarted = null, Func<string, PresenceKind, string?, Task<bool>>? holdOffline = null, bool firstSync = false) =>
+        store.SyncFriendsAsync(db, accountId, me, friends, stillFriends, now, ct, fetchStarted, holdOffline, firstSync);
 
     /// <summary>
     /// Sets last_confirmed_at on the friendships a sync confirmed, in one statement after its save

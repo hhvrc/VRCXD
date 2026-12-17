@@ -19,6 +19,28 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class VrchatRequestBudgetTests
 {
     [Test]
+    public async Task A_known_friend_gaining_an_icon_only_fetches_the_new_image_once()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_budget_avatar", "Alice")
+            .Set("iconUrl", "").Set("bannerType", "avatarBanner")
+            .Set("bannerUrl", "https://api.vrchat.cloud/api/1/file/file_banner/1/file");
+        app.Vrchat.Json("file/file_cat", """{"id":"file_cat","name":"Avatar - Cat - Image - v1","ownerId":"usr_owner","tags":[],"versions":[{"version":0}]}""");
+        await app.LoginAsync();
+
+        alice.Set("iconUrl", "https://api.vrchat.cloud/api/1/file/file_cat/1/file");
+        await app.Pipeline.FriendUpdateAsync(alice);
+        await app.Pipeline.FriendUpdateAsync(alice);
+
+        app.Vrchat.AssertNotCalled("GET", "file/file_banner");
+        await Assert.That(app.Vrchat.CountOf("GET", "file/file_cat")).IsEqualTo(1);
+        await using var db = app.CreateDbContext();
+        var change = await db.UserAvatarChanges.SingleAsync(x => x.UserId == alice.Id);
+        await Assert.That(change.AvatarName).IsEqualTo("Cat");
+        await Assert.That(change.PreviousImageUrl).IsNull();
+    }
+
+    [Test]
     public async Task Login_and_reconnect_page_both_notification_feeds_and_ignored_requests_but_the_hourly_sync_only_checks_recent_rows()
     {
         await using var app = await VrcxScenario.StartAsync();

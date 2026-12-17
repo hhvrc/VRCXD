@@ -368,19 +368,19 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             user.CurrentAvatarImageUrl = f.CurrentAvatarImageUrl;
             user.CurrentAvatarThumbnailImageUrl = f.CurrentAvatarThumbnailImageUrl;
         }
-        // Avatar changes follow the original: the profile image VRChat shows (the banner when it is an
-        // avatar banner, else the icon) resolved through GET file/{id}; only images that are avatar
-        // images (not custom icons) count, and only when the owner is known.
+        // As in the original's userEventCoordinator, only a changed, nonempty avatar banner
+        // takes priority over an icon change. Custom icons have no avatar owner.
         if (f.BannerType is not null) user.BannerType = f.BannerType;
-        var usesBanner = (f.BannerType ?? user.BannerType) == "avatarBanner";
+        var usesBanner = user.BannerType == "avatarBanner" && !string.IsNullOrEmpty(f.BannerUrl)
+            && f.BannerUrl != user.BannerUrl;
         var newImage = usesBanner ? f.BannerUrl : f.IconUrl;
         var oldImage = usesBanner ? user.BannerUrl : user.IconUrl;
-        if (!string.IsNullOrEmpty(newImage) && known && !string.IsNullOrEmpty(oldImage) && oldImage != newImage)
+        if (known && !string.IsNullOrEmpty(newImage) && oldImage != newImage)
         {
             var current = await avatarImages.ResolveAsync(newImage, ct);
             if (current is { OwnerId.Length: > 0 })
             {
-                var previous = await avatarImages.ResolveAsync(oldImage, ct);
+                var previous = string.IsNullOrEmpty(oldImage) ? null : await avatarImages.ResolveAsync(oldImage, ct);
                 db.UserAvatarChanges.Add(new UserAvatarChange
                 {
                     UserId = id, ChangedAt = now,
@@ -1019,13 +1019,24 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// </summary>
     public async Task<FriendSyncResult> SyncFriendsAsync(
         VrcxContext db, string ownerId, CurrentUser me, IReadOnlyList<LimitedUserFriend> friends, IReadOnlySet<string> stillFriends, DateTimeOffset now, CancellationToken ct,
-        DateTimeOffset? fetchStarted = null, Func<string, PresenceKind, string?, Task<bool>>? holdOffline = null)
+        DateTimeOffset? fetchStarted = null, Func<string, PresenceKind, string?, Task<bool>>? holdOffline = null, bool firstSync = false)
     {
         var online = me.OnlineFriends.ToHashSet(StringComparer.Ordinal);
         var active = me.ActiveFriends.ToHashSet(StringComparer.Ordinal);
 
         var open = await db.Friendships.Where(f => f.OwnerUserId == ownerId && f.EndedAt == null).ToDictionaryAsync(f => f.FriendUserId, ct);
-        var nextNumber = await db.Friendships.Where(f => f.OwnerUserId == ownerId).Select(f => (int?)f.FriendNumber).MaxAsync(ct) ?? 0;
+        var highestNumber = await db.Friendships.Where(f => f.OwnerUserId == ownerId).Select(f => (int?)f.FriendNumber).MaxAsync(ct);
+        var nextNumber = highestNumber ?? 0;
+        // The original's tryApplyFriendOrder uses the account's friend ids, since the pages group
+        // online friends first. Keep any imported history and append ids seen only on the pages.
+        Dictionary<string, int>? initialNumbers = null;
+        if (firstSync && highestNumber is null)
+        {
+            initialNumbers = new(StringComparer.Ordinal);
+            foreach (var id in me.Friends)
+                initialNumbers.TryAdd(id, ++nextNumber);
+        }
+
         // A friend-delete that arrived while the list was being read: the list still has them.
         var justEnded = fetchStarted is { } started
             ? (await db.Friendships.Where(f => f.OwnerUserId == ownerId && f.EndedAt != null && f.EndedAt > started).Select(f => f.FriendUserId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal)
@@ -1057,7 +1068,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             {
                 OwnerUserId = ownerId,
                 FriendUserId = friend.Id,
-                FriendNumber = ++nextNumber,
+                FriendNumber = initialNumbers is not null && initialNumbers.TryGetValue(friend.Id, out var number) ? number : ++nextNumber,
                 StartedAt = now,
                 LastConfirmedAt = now,
             });

@@ -131,6 +131,9 @@ public static partial class TableComparer
             server.Clear();
             return;
         }
+        if (spec.Target == "user_avatar_changes" && file.Count > 0 && server.Count > 0)
+            PairAvatarTransitions(file, server, window, (f, s) => Pair(spec, result, f, s, offsets, sampling, onDiffering));
+
         var bios = spec.Target == "user_bio_changes" && onDiffering is null ? new DelayedBios() : null;
         void Unpaired(Row row, bool onServer)
         {
