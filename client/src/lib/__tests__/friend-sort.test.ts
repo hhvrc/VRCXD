@@ -14,6 +14,21 @@ describe('friend sort', () => {
 		expect(compare(bob, alice)).toBeGreaterThan(0);
 	});
 
+	// Private friends should move out of the way until their location becomes visible.
+	test('upstream #33 #238 #330 location sorting moves a formerly private friend back beside the same instance', () => {
+		const compare = friendComparator(['Sort Private to Bottom', 'Sort by Location']);
+		const moving = friend({ displayName: 'Ada', location: 'private' });
+		const friends = [
+			moving,
+			friend({ displayName: 'Bob', location: 'wrld_a:2' }),
+			friend({ displayName: 'Zed', location: 'wrld_a:1' })
+		];
+		const order = () => friends.sort(compare).map((f) => f.displayName);
+		expect(order()).toEqual(['Zed', 'Bob', 'Ada']);
+		moving.location = 'wrld_a:1';
+		expect(order()).toEqual(['Ada', 'Zed', 'Bob']);
+	});
+
 	test('upstream #1610 private to bottom puts private locations last', () => {
 		const compare = friendComparator(['Sort Private to Bottom']);
 		const open = friend({ location: 'wrld_1:1', displayName: 'Same' });

@@ -1,6 +1,32 @@
 import { describe, expect, test } from 'vitest';
-import { avatarInfoImage, friendedInfo, languageClass, sortStatus, trustInfo, userOnlineFor } from '../people/user-display.js';
+import { appearance } from '../settings/appearance.svelte.js';
+import { languagesOf, avatarInfoImage, friendedInfo, languageClass, sortStatus, trustInfo, userOnlineFor } from '../people/user-display.js';
 import { timeAgo } from '../helpers/format.js';
+
+// Ukrainian was missing from profile language lists.
+test('upstream #361 Ukrainian has a readable language name and flag', () => {
+	expect(languagesOf(['language_ukr'])).toEqual([{ key: 'ukr', value: 'Ukrainian' }]);
+	expect(languageClass('ukr')).toBe('ua');
+});
+
+// Custom rank colours should work without editing the stylesheet.
+test('upstream #106 a chosen rank colour applies to that rank alone', () => {
+	const before = appearance.trustColor.value;
+	try {
+		appearance.setTrustColor('known', '#20cade');
+		expect(trustInfo(['system_trust_known']).color).toBe('#20cade');
+		expect(trustInfo([]).color).toBe(before.untrusted);
+	} finally {
+		appearance.trustColor.value = before;
+	}
+});
+
+// Removed legend tags used to give a different rank after reopening a profile.
+test('upstream #232 #337 #339 obsolete legend tags never promote a user above their current rank', () => {
+	expect(trustInfo(['system_legend', 'system_trust_known'])).toEqual(trustInfo(['system_trust_known']));
+	const current = ['system_trust_veteran'];
+	expect(trustInfo([...current, 'system_legend', 'system_trust_legend'])).toEqual(trustInfo(current));
+});
 
 // The original's computeTrustLevel, languageClass and sortStatus.
 describe('trust rank', () => {

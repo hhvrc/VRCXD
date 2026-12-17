@@ -185,21 +185,29 @@ describe('actions', () => {
 		expect(writes()).toEqual(['POST /block', 'DELETE /block']);
 	});
 
-	test('the fallback and release status commands send what the original does', async () => {
+	// A public Quest fallback can belong to another author.
+	test('upstream #279 select a public fallback avatar owned by someone else', async () => {
+		server.routes[`${base}/details`] = { avatar: { ...live, authorId: 'usr_other', tags: ['author_quest_fallback'] } };
 		const d = await opened();
 		d.selectFallback();
 		await d.actions.confirming!.run();
+		expect(calls.filter((c) => c.method !== 'GET')).toEqual([{ method: 'POST', path: `${base}/fallback`, body: undefined }]);
+		expect(toast.success).toHaveBeenCalledWith('Fallback avatar changed');
+	});
+
+	// An author should be able to change the release status in both directions.
+	test('upstream #46 change an uploaded avatar between private and public', async () => {
+		const d = await opened();
 		d.setReleaseStatus('private');
 		await d.actions.confirming!.run();
 		d.setReleaseStatus('public');
 		await d.actions.confirming!.run();
 
 		expect(calls.filter((c) => c.method !== 'GET')).toEqual([
-			{ method: 'POST', path: `${base}/fallback`, body: undefined },
 			{ method: 'PUT', path: base, body: { releaseStatus: 'private' } },
 			{ method: 'PUT', path: base, body: { releaseStatus: 'public' } }
 		]);
-		expect(toast.success.mock.calls.map((c) => c[0])).toEqual(['Fallback avatar changed', 'Avatar updated to private', 'Avatar updated to public']);
+		expect(toast.success.mock.calls.map((c) => c[0])).toEqual(['Avatar updated to private', 'Avatar updated to public']);
 	});
 
 	test('rename and change description prompt with the current value and save what was typed', async () => {

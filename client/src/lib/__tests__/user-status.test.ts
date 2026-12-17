@@ -26,7 +26,8 @@ describe('status dot for a friend', () => {
 		expect(userStatusClass({ state: 'online', status: 'active', location: 'wrld_1:1' }, true)).toBe('status-icon offline');
 	});
 
-	test('each status of an online friend has its dot', () => {
+	// Ask Me used to leave a blank space in place of the status dot.
+	test('upstream #48 each status of an online friend has its dot', () => {
 		const cases = { active: 'online', 'join me': 'joinme', 'ask me': 'askme', busy: 'busy' };
 		for (const [status, dot] of Object.entries(cases)) expect(userStatusClass({ state: 'online', status, location: 'wrld_1:1' }).split(' ')).toContain(dot);
 	});
@@ -44,7 +45,8 @@ describe('status dot for a friend', () => {
 		expect(userStatusClass({ state: 'active', status: 'active' })).toBe('status-icon active');
 	});
 
-	test('an online friend on a phone or headset is marked mobile, a PC one is not', () => {
+	// A shared Android platform value cannot distinguish a phone from a Quest.
+	test('upstream #646 an online friend on a phone or headset is marked mobile, a PC one is not', () => {
 		expect(userStatusClass({ state: 'online', status: 'active', location: 'wrld_1:1', platform: 'android' })).toBe('status-icon online mobile');
 		expect(userStatusClass({ state: 'online', status: 'active', location: 'wrld_1:1', platform: 'standalonewindows' })).toBe('status-icon online');
 	});

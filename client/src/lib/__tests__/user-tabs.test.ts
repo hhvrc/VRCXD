@@ -82,9 +82,22 @@ describe('upstream #1870 remote avatar database pictures', () => {
 	});
 });
 
+// Public avatar lists used to have only an alphabetical sort.
+test('upstream #39 public avatars sort by latest update across stored and remote results', async () => {
+	get.mockImplementation(async (path: string) => {
+		if (path.endsWith('/search/avatars')) return [{ id: 'avtr_remote', name: 'Zulu', authorId: 'usr_other', updated_at: '2026-03-01' }];
+		return [{ id: 'avtr_stored', name: 'Alpha', releaseStatus: 'public', updatedAt: '2026-02-01' }];
+	});
+	const { state } = tabs('usr_other');
+	const rows = await load(state);
+	state.tabSort.avatars = 'updated';
+	expect(state.sortRows('avatars', rows).map((row) => row.name)).toEqual(['Zulu', 'Alpha']);
+});
+
 // The sort chosen for your own avatars changed after looking at someone else's pop-up.
 describe('upstream #1817 your avatar sort', () => {
-	test('looking at another user and coming back keeps the sort and the group you chose', async () => {
+	// Authors need separate public and private groups even after reopening the tab.
+	test('upstream #135 looking at another user and coming back keeps the sort and the group you chose', async () => {
 		get.mockImplementation(async (path: string) =>
 			path === '/1/accounts/usr_me/avatars'
 				? [
@@ -105,6 +118,7 @@ describe('upstream #1817 your avatar sort', () => {
 		const rows = await load(state);
 
 		expect(state.avatarGroup).toBe('private');
+		expect(rows.map((r) => [r.name, r.group])).toEqual([['Anna', 'public'], ['Zed', 'private']]);
 		expect(state.sortRows('avatars', rows).map((row) => row.name)).toEqual(['Anna', 'Zed']);
 	});
 });

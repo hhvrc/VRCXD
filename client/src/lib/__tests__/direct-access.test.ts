@@ -26,7 +26,8 @@ describe('direct access to users, avatars and groups', () => {
 		expect(directAccessParse('https://vrchat.com/home')).toBe(false);
 	});
 
-	test('ids open their pop-up by prefix, and a 10 character id is a user', () => {
+	// A pasted avatar ID and a legacy ten-character user ID should both open without a URL.
+	test('upstream #81 #425 ids open their pop-up by prefix, and a 10 character id is a user', () => {
 		directAccessParse('usr_abc123');
 		directAccessParse('Ab3dEf7h9J');
 		directAccessParse('avtr_abc123');
