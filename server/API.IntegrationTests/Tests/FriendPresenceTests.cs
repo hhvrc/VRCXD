@@ -66,6 +66,23 @@ public sealed class FriendPresenceTests
     }
 
     [Test]
+    public async Task A_destination_update_in_private_does_not_split_the_stay()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_presence_alice", "Alice");
+        await app.LoginAsync();
+        await app.Pipeline.FriendOnlineAsync(alice, "private");
+        var before = await PresenceAsync(app, alice.Id);
+        var count = (await EventsAsync(app, alice.Id)).Count;
+        app.Time.Advance(TimeSpan.FromMinutes(4));
+        await app.Pipeline.FriendLocationAsync(alice, "private", travelingTo: Club);
+        var after = await PresenceAsync(app, alice.Id);
+        await Assert.That(after.TravelingToLocation).IsEqualTo(Club);
+        await Assert.That(after.LocationSince).IsEqualTo(before.LocationSince);
+        await Assert.That((await EventsAsync(app, alice.Id)).Count).IsEqualTo(count);
+    }
+
+    [Test]
     public async Task A_move_is_a_move_whatever_state_the_user_inside_the_event_claims()
     {
         await using var app = await VrcxScenario.StartAsync();

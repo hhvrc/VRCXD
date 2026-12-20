@@ -8783,6 +8783,55 @@
         }
       }
     },
+    "/1/locations/labels": {
+      "get": {
+        "tags": [
+          "Locations"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LocationLabel"
+                  }
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LocationLabel"
+                  }
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LocationLabel"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/legacy-import": {
       "get": {
         "tags": [
@@ -28941,6 +28990,28 @@
           }
         }
       },
+      "LocationLabel": {
+        "required": [
+          "id",
+          "name",
+          "imageUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "imageUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "LoginRequest": {
         "required": [
           "username",
@@ -32950,7 +33021,7 @@
               "integer",
               "string"
             ],
-            "description": "Of the matches, bio changes paired by identical content outside the time window.",
+            "description": "Of the matches, feed changes paired by identical content outside the time window.",
             "format": "int64"
           },
           "presenceByKind": {
@@ -34961,6 +35032,9 @@
     },
     {
       "name": "Legacy import"
+    },
+    {
+      "name": "Locations"
     },
     {
       "name": "Status"

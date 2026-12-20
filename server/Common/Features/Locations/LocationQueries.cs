@@ -7,12 +7,24 @@ namespace VRCX.Common.Features.Locations;
 /// <summary>The stored names behind a set of location tags: world names by world id, group names by group id.</summary>
 public sealed record LocationNames(IReadOnlyDictionary<string, string> Worlds, IReadOnlyDictionary<string, string> Groups);
 
+public sealed record LocationLabel(string Id, string Name, string? ImageUrl);
+
 /// <summary>
 /// What is stored about the places location tags point at. Read only; the MCP tools use it to put
 /// names beside the tags they return.
 /// </summary>
 public sealed class LocationQueries(VrcxContext db)
 {
+    /// <summary>Labels for a page of locations without loading group memberships or world authors.</summary>
+    public Task<List<LocationLabel>> LabelsAsync(string ids, CancellationToken ct)
+    {
+        var keys = ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return db.Worlds.Where(w => keys.Contains(w.Id)).Select(w => new { w.Id, w.Name, ImageUrl = w.ThumbnailImageUrl })
+            .Concat(db.Groups.Where(g => keys.Contains(g.Id)).Select(g => new { g.Id, g.Name, ImageUrl = g.IconUrl }))
+            .Select(row => new LocationLabel(row.Id, row.Name, row.ImageUrl))
+            .ToListAsync(ct);
+    }
+
     /// <summary>
     /// World and group names for location tags, from the stored worlds and groups: one query for the
     /// worlds and one for the groups however many tags there are, and none for a kind no tag has.

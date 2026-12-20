@@ -360,7 +360,9 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             user.Bio = f.Bio;
             user.BioLinks = links;
         }
-        else if (f.BioLinks is { Length: > 0 })
+        // A partial user must not replace the links of a known profile. Otherwise the
+        // next profile read can no longer detect a links-only change.
+        else if (user.Bio is null && f.BioLinks is { Length: > 0 })
         {
             user.BioLinks = f.BioLinks;
         }
@@ -484,9 +486,16 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         };
         var traveling = string.IsNullOrEmpty(travelingToLocation) ? null : travelingToLocation;
 
-        if (current.PresenceChangedAt is not null && current.State == state && current.Location == newLocation && current.TravelingToLocation == traveling)
+        // As in userEventCoordinator, only a change of location makes a GPS row. A new
+        // destination can arrive while the friend is still in the same private instance.
+        if (current.PresenceChangedAt is not null && current.State == state && current.Location == newLocation)
         {
-            if (platform is not null && platform != current.Platform) db.Presence.Change(user.Id, current, current with { Platform = platform });
+            var updated = current with
+            {
+                Platform = platform ?? current.Platform,
+                TravelingToLocation = newLocation == "traveling" ? traveling ?? current.TravelingToLocation : traveling,
+            };
+            if (updated != current) db.Presence.Change(user.Id, current, updated);
             return null;
         }
 

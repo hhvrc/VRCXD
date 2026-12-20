@@ -234,11 +234,20 @@ public class StoreTests
         await Assert.That(user.BioLinks).IsEquivalentTo(new[] { "https://a" });
         await Assert.That(await db.UserBioChanges.CountAsync()).IsEqualTo(0);
 
+        // A partial response can carry the new links without the bio. The profile still
+        // needs the old links to recognize the transition.
+        await Store.UpsertUserAsync(db, ApiUser("usr_p", "Pat", bio: "") with { BioLinks = ["https://b"] }, T0.AddMinutes(2), CancellationToken.None);
+        await Store.ApplyProfileAsync(db, "usr_p", new Vrchat.Models.PublicProfile { Id = "usr_p", Bio = "dc: pat", BioLinks = ["https://b"] }, T0.AddMinutes(2), CancellationToken.None);
+        await db.SaveChangesAsync();
+        var links = await db.UserBioChanges.SingleAsync();
+        await Assert.That(links.PreviousBioLinks).IsEquivalentTo(new[] { "https://a" });
+        await Assert.That(links.BioLinks).IsEquivalentTo(new[] { "https://b" });
+
         // A later difference on the profile is a change, including clearing it.
         await Store.ApplyProfileAsync(db, "usr_p", new Vrchat.Models.PublicProfile { Id = "usr_p", Bio = "", BioLinks = [] }, T0.AddMinutes(3), CancellationToken.None);
         await db.SaveChangesAsync();
         await Assert.That(user.Bio).IsEqualTo("");
-        var change = await db.UserBioChanges.SingleAsync();
+        var change = await db.UserBioChanges.SingleAsync(c => c.Bio == "");
         await Assert.That(change.PreviousBio).IsEqualTo("dc: pat");
     }
 

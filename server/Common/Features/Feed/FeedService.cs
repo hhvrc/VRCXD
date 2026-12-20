@@ -205,7 +205,7 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
         {
             var q = db.PresenceEvents.AsNoTracking()
                 .Where(e => friendIds.Contains(e.UserId) && e.PreviousState != null)
-                .Where(e => e.Kind != PresenceKind.Location || (e.PreviousLocation != null && e.PreviousLocation != "offline" && e.PreviousLocation != "" && e.PreviousLocation != "traveling" && e.PreviousState == UserState.Online));
+                .Where(e => e.Kind != PresenceKind.Location || (e.PreviousLocation != null && e.PreviousLocation != e.Location && e.PreviousLocation != "offline" && e.PreviousLocation != "" && e.PreviousLocation != "traveling" && e.PreviousState == UserState.Online));
             // Kind -> feed type: a move is GPS; leaving the game is Offline; entering it is Online.
             if (!wantsGps) q = q.Where(e => e.Kind != PresenceKind.Location);
             if (!wantsOffline) q = q.Where(e => !((e.Kind == PresenceKind.Offline || e.Kind == PresenceKind.Active) && e.PreviousState == UserState.Online));

@@ -52,7 +52,7 @@ public static class ComparisonReport
                 sb.AppendLine(CultureInfo.InvariantCulture, $"\nOf the {c.OnlyInFile} rows only in the file, {c.OnlyInFileWhileDown} fell while the server was not running, {c.OnlyInFileWhileUp} while it was (look at these), and {c.OnlyInFileBeforeRecords} before it recorded when it ran.");
             foreach (var note in c.Notes) sb.AppendLine("- " + note);
             if (c.MatchedByContent > 0)
-                sb.AppendLine(CultureInfo.InvariantCulture, $"{c.MatchedByContent} bio changes matched by content outside the time tolerance. These pairs are excluded from the clock offset.");
+                sb.AppendLine(CultureInfo.InvariantCulture, $"{c.MatchedByContent} {c.Source.Replace("feed_", "")} changes matched by content outside the time tolerance. These pairs are excluded from the clock offset.");
             var breakdown = c.Target == "notifications" ? c.NotificationByType : c.PresenceByKind;
             if (breakdown.Count > 0)
             {

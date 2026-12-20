@@ -40,21 +40,21 @@ public sealed partial class LegacyImporter
                 FROM (SELECT DISTINCT ON (user_id, at) * FROM stage_status ORDER BY user_id, at) f
                 """,
                 "SELECT user_id, '', changed_at, NULL::text, id::text, status, nullif(status_description, ''), previous_status, nullif(previous_status_description, ''), nullif(display_name, '') FROM user_status_changes",
-                [new("status"), new("status_description"), new("previous_status"), new("previous_status_description"), new("display_name", FilledFromVrchat: true)], Stage: "stage_status", Table: "user_status_changes"),
+                [new("status"), new("status_description"), new("previous_status"), new("previous_status_description"), new("display_name", FilledFromVrchat: true)], Stage: "stage_status", Table: "user_status_changes", ContentWindow: TimeSpan.FromHours(1)),
         new CompareSpec("feed_bio", "user_bio_changes",
                 """
                 SELECT user_id, '', at, NULL::text, NULL::text, bio, nullif(array_to_string(bio_links, E'\n'), ''), previous_bio, nullif(array_to_string(previous_bio_links, E'\n'), ''), nullif(display_name, '')
                 FROM (SELECT DISTINCT ON (user_id, at) * FROM stage_bio ORDER BY user_id, at) f
                 """,
                 "SELECT user_id, '', changed_at, NULL::text, id::text, bio, nullif(array_to_string(bio_links, E'\n'), ''), previous_bio, nullif(array_to_string(previous_bio_links, E'\n'), ''), nullif(display_name, '') FROM user_bio_changes",
-                [new("bio"), new("bio_links", Cast: LinesCast), new("previous_bio"), new("previous_bio_links", Cast: LinesCast), new("display_name", FilledFromVrchat: true)], Stage: "stage_bio", Table: "user_bio_changes"),
+                [new("bio"), new("bio_links", Cast: LinesCast), new("previous_bio"), new("previous_bio_links", Cast: LinesCast), new("display_name", FilledFromVrchat: true)], Stage: "stage_bio", Table: "user_bio_changes", ContentWindow: TimeSpan.MaxValue),
         new CompareSpec("feed_avatar", "user_avatar_changes",
                 """
                 SELECT user_id, '', at, NULL::text, NULL::text, image_url, thumbnail_image_url, previous_image_url, previous_thumbnail_image_url, avatar_name, avatar_owner_id, nullif(display_name, '')
                 FROM (SELECT DISTINCT ON (user_id, at) * FROM stage_avatar ORDER BY user_id, at) f
                 """,
                 "SELECT user_id, '', changed_at, NULL::text, id::text, image_url, thumbnail_image_url, previous_image_url, previous_thumbnail_image_url, avatar_name, avatar_owner_id, nullif(display_name, '') FROM user_avatar_changes",
-                [new("image_url"), new("thumbnail_image_url"), new("previous_image_url"), new("previous_thumbnail_image_url"), new("avatar_name", FilledFromVrchat: true), new("avatar_owner_id"), new("display_name", FilledFromVrchat: true)], Stage: "stage_avatar", Table: "user_avatar_changes"),
+                [new("image_url"), new("thumbnail_image_url"), new("previous_image_url"), new("previous_thumbnail_image_url"), new("avatar_name", FilledFromVrchat: true), new("avatar_owner_id"), new("display_name", FilledFromVrchat: true)], Stage: "stage_avatar", Table: "user_avatar_changes", ContentWindow: TimeSpan.FromHours(1)),
     }.Concat(OtherSpecs()).ToDictionary(s => s.Target, s => s, StringComparer.Ordinal));
 
     private static readonly StageColumn[] VisitColumns =
@@ -375,7 +375,7 @@ public sealed partial class LegacyImporter
                 IgnoreUnpairedServerNote = null,
                 ServerSelect = spec.ServerSelect + """
                      AND previous_state IS NOT NULL AND (
-                        (kind = 'location' AND previous_state = 'online' AND previous_location NOT IN ('', 'offline', 'traveling'))
+                        (kind = 'location' AND previous_state = 'online' AND previous_location IS DISTINCT FROM location AND previous_location NOT IN ('', 'offline', 'traveling'))
                         OR (kind IN ('offline', 'active') AND previous_state = 'online')
                         OR (kind = 'online' AND previous_state <> 'online'))
                     """,

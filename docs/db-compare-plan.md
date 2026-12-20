@@ -23,8 +23,7 @@ Built, for the four friend feed tables (`presence_events`, `user_status_changes`
   console tool's `--compare`, `--skip-table`, `--overwrite-table NAME:COLS`. The import refuses an
   unconfirmed overwrite before it starts and returns every replaced value with its old one.
 
-Also compared, but shown only (the import takes no choice for them, and refuses one if named; the
-review lists them with no controls, `choosable: false`):
+The import review also compares these tables.
 
 - Table 3, the friend log: name and trust changes (paired by the transition, however far apart the
   two apps noticed it), friend requests and friendship starts and ends (the same only at the same
@@ -48,7 +47,26 @@ review lists them with no controls, `choosable: false`):
   a column names the cast that turns its compared text back into its type, so `duration`, `bio_links`
   and a leave time are overwritable too.
 
-Still to do: the first real run on the owner's files.
+## Reading the comparison after a side-by-side run
+
+Use **Estimated live overlap** for feed recording. It uses the server's uptime and the
+original's nearby feed observations. A change discovered during a quiet period can fall
+outside that overlap. Use **Import history** to check for it before calling it missing.
+When the sample limit is reached, file-only rows during known server uptime come first.
+
+- A destination update with the same location on both sides is not a GPS move. The live
+  feed and live comparison omit it. Import history still shows the stored row.
+- For a duration difference, subtract each duration from the event time and check the
+  preceding online or location event. The original can start its clock when it first sees
+  a friend after startup. The server can have an earlier, continuous record of that stay.
+- The normal time pairing runs first. Identical status or avatar transitions can then
+  pair once within an hour, and identical bio transitions across the comparison window.
+  These extra matches never determine a clock offset or an overwrite.
+- For the account's own visits, check the game's Joining line. A VRChat location event
+  can start a fallback stay before the PC reconnects. A PC join up to 30 seconds earlier
+  can correct that open stay. Import and comparison still use the two-second tolerance.
+- A previous report cannot show the effect of a recording fix. Compare a new snapshot
+  after both apps have recorded the same period, and keep the original history intact.
 
 ## What exists
 

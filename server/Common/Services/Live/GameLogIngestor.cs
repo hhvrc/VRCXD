@@ -903,13 +903,21 @@ public sealed partial class GameLogIngestor(
 
         var instance = await store.EnsureInstanceAsync(db, location, at, ct);
         if (!string.IsNullOrEmpty(worldName)) await store.EnsureWorldAsync(db, location.WorldId, worldName, at, ct);
+        // A pipeline user-location can open the account's stay while the PC is reconnecting.
+        // The batch preloads open stays. Reuse that row when the actual Joining line arrives,
+        // even if Redis already restored the instance. Never move it forward on replay.
+        var existing = session.AccountId is null ? null : db.InstanceVisits.Local.FirstOrDefault(v =>
+            v.UserId == session.AccountId && v.Source == VisitSource.GameLog && v.LeftAt == null && v.InstanceLocation == instance.Location);
+        if (existing is not null && existing.JoinedAt > at && existing.JoinedAt - at <= TimeSpan.FromSeconds(30)
+            && !await AlreadyStoredAsync(db, lookups, existing.UserId, instance.Location, at, ct))
+            existing.JoinedAt = at;
         if (session.CurrentInstanceLocation == instance.Location) return;
 
         await LeaveAllAsync(db, session, at, published, ct);
         session.CurrentInstanceLocation = instance.Location;
         session.AvatarsByName.Clear();
 
-        if (session.AccountId is null) return;
+        if (session.AccountId is null || existing is not null) return;
         var me = await store.EnsureUserAsync(db, session.AccountId, null, at, ct);
         // A visit of the account's own left open elsewhere (logged from VRChat's location while no PC
         // reported the game, or before this PC reconnected) ends here: the account is in one place.

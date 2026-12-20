@@ -37,7 +37,7 @@ public sealed class TableComparison(string source, string target)
     public long ServerOutsideWindow { get; set; }
     /// <summary>Paired, and every field both sides hold is the same.</summary>
     public long Matched { get; set; }
-    /// <summary>Of the matches, bio changes paired by identical content outside the time window.</summary>
+    /// <summary>Of the matches, feed changes paired by identical content outside the time window.</summary>
     public long MatchedByContent { get; set; }
     public Dictionary<string, ComparisonCounts> PresenceByKind { get; } = [];
     public Dictionary<string, ComparisonCounts> NotificationByType { get; } = [];

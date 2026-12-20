@@ -13,6 +13,21 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class FeedEndpointTests
 {
     [Test]
+    public async Task A_stored_destination_update_is_not_a_move()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var friend = app.Vrchat.Friend("usr_place", "Friend");
+        await app.LoginAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            db.PresenceEvents.Add(new PresenceEvent { UserId = friend.Id, At = app.Time.GetUtcNow(), Kind = PresenceKind.Location,
+                PreviousState = UserState.Online, PreviousLocation = "private", Location = "private" });
+            await db.SaveChangesAsync();
+        }
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("feed?types=GPS"))).GetArrayLength()).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task An_unknown_account_answers_account_not_found()
     {
         await using var app = await VrcxScenario.StartAsync();

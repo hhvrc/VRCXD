@@ -61,7 +61,7 @@ describe('location', () => {
 	});
 
 	test('the world id until the world name has loaded', async () => {
-		get.mockImplementation((url: string) => (url === '/1/worlds/wrld_named' ? Promise.resolve({ name: 'Amazing World' }) : Promise.reject(new Error('unknown'))));
+		get.mockResolvedValue([{ id: 'wrld_named', name: 'Amazing World' }]);
 		expect(text(location({ location: 'wrld_named:67890' }))).toContain('wrld_named');
 		await settle();
 		expect(text(location({ location: 'wrld_named:67890' }))).toContain('Amazing World');
@@ -84,10 +84,10 @@ describe('location', () => {
 	});
 
 	test('without a hint the group name is fetched and shown once loaded', async () => {
-		get.mockImplementation((url: string) => (url === '/1/groups/grp_fetch' ? Promise.resolve({ name: 'Community Group' }) : Promise.reject(new Error('unknown'))));
+		get.mockResolvedValue([{ id: 'grp_fetch', name: 'Community Group' }]);
 		location({ location: 'wrld_12345:67890~group(grp_fetch)' });
-		expect(get).toHaveBeenCalledWith('/1/groups/grp_fetch');
 		await settle();
+		expect(get).toHaveBeenCalledWith('/1/locations/labels', { ids: expect.stringContaining('grp_fetch') });
 		expect(text(location({ location: 'wrld_12345:67890~group(grp_fetch)' }))).toContain('(Community Group)');
 	});
 
@@ -140,10 +140,10 @@ describe('location world pill', () => {
 	});
 
 	test('without a hint the group name is fetched', async () => {
-		get.mockImplementation((url: string) => (url === '/1/groups/grp_pill' ? Promise.resolve({ name: 'Fetched Group' }) : Promise.reject(new Error('unknown'))));
+		get.mockResolvedValue([{ id: 'grp_pill', name: 'Fetched Group' }]);
 		pill({ location: 'wrld_1:inst_1~group(grp_pill)' });
-		expect(get).toHaveBeenCalledWith('/1/groups/grp_pill');
 		await settle();
+		expect(get).toHaveBeenCalledWith('/1/locations/labels', { ids: expect.stringContaining('grp_pill') });
 		expect(text(pill({ location: 'wrld_1:inst_1~group(grp_pill)' }))).toContain('(Fetched Group)');
 	});
 

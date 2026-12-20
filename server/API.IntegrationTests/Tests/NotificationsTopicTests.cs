@@ -70,6 +70,10 @@ public sealed class NotificationsTopicTests
         app.Vrchat.Member(me.Id, club);
         await app.LoginAsync();
 
+        // A cache written before name cleanup may still hold the raw punctuation.
+        await using (var db = app.CreateDbContext())
+            await db.Groups.Where(g => g.Id == "grp_notice").ExecuteUpdateAsync(s => s.SetProperty(g => g.Name, "Club\u01c3"));
+
         // A member count change forces a fresh group read even when its name is unchanged.
         app.Vrchat.ClearRequests();
         club.Set("memberCount", 12);

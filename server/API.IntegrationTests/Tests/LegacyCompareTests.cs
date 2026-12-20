@@ -23,6 +23,36 @@ public sealed class LegacyCompareTests
     private const string There = "wrld_bar:12~region(eu)";
 
     [Test]
+    public async Task Delayed_status_and_avatar_changes_pair_once_without_hiding_repeated_changes_days_later()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await KnowAsync(app);
+        var start = Second(app.Time.GetUtcNow().AddDays(-4));
+        using var fixture = Fixture.Create(start, Me);
+        var prefix = fixture.Prefixes[0];
+        foreach (var (file, server) in new[] { (0, 0), (60, 112), (65, 1500), (3000, 3000) })
+        {
+            var at = Iso(start.AddMinutes(file));
+            var seen = Iso(start.AddMinutes(server));
+            fixture.Run($"INSERT INTO {prefix}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{at}', '{Alice}', 'Alice', 'busy', 'working', 'active', '')");
+            await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description) VALUES ('{Alice}', '{seen}', 'busy', 'working', 'active', '')");
+            fixture.Run($"INSERT INTO {prefix}_feed_avatar (created_at, user_id, current_avatar_image_url, previous_current_avatar_image_url) VALUES ('{at}', '{Alice}', 'fox', 'cat')");
+            await Server(app, $"INSERT INTO user_avatar_changes (user_id, changed_at, image_url, previous_image_url) VALUES ('{Alice}', '{seen}', 'fox', 'cat')");
+        }
+
+        var report = await CompareAsync(app, fixture.Path);
+        foreach (var target in new[] { "user_status_changes", "user_avatar_changes" })
+        {
+            var table = report.Comparisons.Single(c => c.Target == target);
+            await Assert.That(table.MatchedByContent).IsEqualTo(1);
+            await Assert.That(table.Matched).IsEqualTo(2);
+            await Assert.That(table.ClockOffsetMs).IsEqualTo(0);
+            await Assert.That(table.OnlyInFile).IsEqualTo(1);
+            await Assert.That(table.OnlyOnServer).IsEqualTo(1);
+        }
+    }
+
+    [Test]
     public async Task Rows_are_paired_one_to_one_and_each_class_is_counted()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -596,6 +626,7 @@ public sealed class LegacyCompareTests
         foreach (var minutes in new[] { 150, 240, 361 })
             await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, previous_status) VALUES ('{Carol}', '{Iso(t0.AddMinutes(minutes))}', 'busy', 'active')");
         // Only the transition out of the game belongs in the feed.
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(361))}', 'location', 'private', 'private', 'online')");
         foreach (var (kind, previous) in new[] { ("online", "online"), ("offline", "active"), ("active", "online") })
             await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(360))}', '{kind}', 'offline', '{previous}')");
 
@@ -616,6 +647,12 @@ public sealed class LegacyCompareTests
         await Assert.That(status.OnlyInFileBeforeRecords).IsEqualTo(1);
         await Assert.That(status.OnlyInFileWhileUp).IsEqualTo(2);
         await Assert.That(status.OnlyInFileWhileDown).IsEqualTo(1);
+        var small = await LegacyImporter.RunAsync(new LegacyImportOptions
+        {
+            SqlitePath = fixture.Path, ConnectionString = app.Database.ConnectionString, Compare = true, CompareSamples = 2,
+        });
+        var samples = small.Comparisons.Single(c => c.Target == "user_status_changes").SampleOnlyInFile;
+        await Assert.That(samples.Select(r => r.ServerWas)).IsEquivalentTo(new Uptime?[] { Uptime.Up, Uptime.Up });
         await Assert.That(status.SampleOnlyInFile.Single(r => r.File["status_description"] == "down").ServerWas).IsEqualTo(Uptime.Down);
         await Assert.That(ComparisonReport.ToMarkdown(new ImportReport { Comparisons = { status } })).Contains("1 fell while the server was not running, 2 while it was");
     }

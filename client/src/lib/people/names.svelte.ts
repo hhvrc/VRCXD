@@ -1,6 +1,33 @@
+import { api } from '#lib/api/client.js';
 import { SvelteMap } from 'svelte/reactivity';
 import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+
+type Label = { id: string; name: string; imageUrl?: string };
+type Lookup = { id: string; resolve: (label: Label | undefined) => void; reject: (error: unknown) => void };
+const pending: Lookup[] = [];
+
+// A single render can ask for every world and group in a long list. Keep each URL
+// small enough for a proxy and read just the labels, without the full group roster.
+function labelFor(id: string): Promise<Label | undefined> {
+	return new Promise((resolve, reject) => {
+		pending.push({ id, resolve, reject });
+		if (pending.length === 1) queueMicrotask(flushLabels);
+	});
+}
+
+function flushLabels() {
+	while (pending.length) {
+		const batch = pending.splice(0, 50);
+		const ids = batch.map((entry) => entry.id).join(',');
+		api.get<Label[]>('/1/locations/labels', { ids }).then((rows) => {
+			const labels = new Map(rows.map((row) => [row.id, row]));
+			for (const entry of batch) entry.resolve(labels.get(entry.id));
+		}).catch((error) => {
+			for (const entry of batch) entry.reject(error);
+		});
+	}
+}
 
 // World, group and user names for anything that only has an id, like the original's getWorldName and
 // getGroupName. Each id is asked for once, and a name the server has never seen is fetched through it.
@@ -52,7 +79,19 @@ class NameCache {
 	async #fetch(id: string) {
 		const url = `/1/${this.path}/${encodeURIComponent(id)}`;
 		try {
-			const found = await getStoredOrFresh<Record<string, string>>(url, vrchatAuth.ownerUserId);
+			const account = vrchatAuth.ownerUserId;
+			if (this.path !== 'users') {
+				const label = await labelFor(id);
+				if (label) {
+					if (label.name) this.#names.set(id, label.name);
+					if (label.imageUrl) this.#images.set(id, label.imageUrl);
+					return;
+				}
+				if (account !== vrchatAuth.ownerUserId) return;
+			}
+			const found = this.path === 'users'
+				? await getStoredOrFresh<Record<string, string>>(url, account)
+				: await api.get<Record<string, string>>(url, { refresh: true, account });
 			if (found[this.field]) this.#names.set(id, found[this.field]);
 			const image = this.imageFields.map((field) => found[field]).find(Boolean);
 			if (image) this.#images.set(id, image);

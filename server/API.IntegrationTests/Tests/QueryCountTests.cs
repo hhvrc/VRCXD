@@ -40,6 +40,32 @@ public sealed class QueryCountTests
     }
 
     [Test]
+    public async Task A_page_of_world_and_group_labels_takes_one_read_and_no_refresh()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                db.Worlds.Add(new World { Id = $"wrld_{i}", Name = $"World {i}", ThumbnailImageUrl = "thumb" });
+                db.Groups.Add(new Group { Id = $"grp_{i}", Name = $"Group {i}", IconUrl = "icon" });
+            }
+            await db.SaveChangesAsync();
+        }
+        app.Vrchat.ClearRequests();
+        var ids = string.Join(",", Enumerable.Range(0, 20).Select(i => $"wrld_{i},grp_{i}"));
+        var trips = await app.Sql.CountAsync(async () =>
+        {
+            var labels = await app.GetJsonAsync($"/1/locations/labels?ids={ids},wrld_0,grp_missing");
+            await Assert.That(labels.GetArrayLength()).IsEqualTo(40);
+            await Assert.That(labels.EnumerateArray().Count(l => l.GetProperty("imageUrl").GetString() == "icon")).IsEqualTo(20);
+            await Assert.That(labels.EnumerateArray().Count(l => l.GetProperty("imageUrl").GetString() == "thumb")).IsEqualTo(20);
+        });
+        await Assert.That(trips).IsEqualTo(1).Because(app.Sql.Describe());
+        await Assert.That(app.Vrchat.Calls).IsEmpty();
+    }
+
+    [Test]
     public async Task A_mutual_graph_saves_dense_links_in_four_commands_per_twenty_friends()
     {
         await using var app = await VrcxScenario.StartAsync();

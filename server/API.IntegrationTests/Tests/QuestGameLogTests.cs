@@ -19,6 +19,25 @@ public sealed class QuestGameLogTests
     }
 
     [Test]
+    public async Task A_late_pc_join_corrects_the_same_open_fallback_stay_without_duplicating_it()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-late-same");
+        await app.Pipeline.UserLocationAsync(First);
+        var fallback = (await MineAsync(app)).Single();
+        var joined = fallback.JoinedAt.AddSeconds(-10);
+        await pc.GameRunningAsync(true);
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me").At(joined.AddSeconds(-1)),
+            GameLog.Location(First, "Quest").At(joined));
+        var visit = (await MineAsync(app)).Single();
+        await Assert.That(visit.Id).IsEqualTo(fallback.Id);
+        await Assert.That(visit.JoinedAt).IsEqualTo(joined);
+        await Assert.That(visit.LeftAt).IsNull();
+        await Assert.That(app.Logs.Errors).IsEmpty();
+    }
+
+    [Test]
     public async Task Without_a_pc_game_the_accounts_own_location_is_logged()
     {
         await using var app = await VrcxScenario.StartAsync();

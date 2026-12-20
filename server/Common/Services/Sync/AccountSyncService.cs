@@ -760,8 +760,10 @@ public sealed class AccountSyncService(
             var names = await db.Users.Where(u => u.Id == old.OwnerUserId || u.Id == full.OwnerId).ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
             Notice($"Owner changed from {names.GetValueOrDefault(old.OwnerUserId)} to {names.GetValueOrDefault(full.OwnerId)}");
         }
-        if (!string.IsNullOrEmpty(old.Name) && name.Length > 0 && old.Name != name)
-            Notice($"Name changed from {old.Name} to {name}");
+        // Older cached names can still contain VRChat's look-alike punctuation.
+        var previousName = VrchatText.ReplaceBioSymbols(old.Name);
+        if (previousName.Length > 0 && name.Length > 0 && previousName != name)
+            Notice($"Name changed from {previousName} to {name}");
         if (full.MyMember?.RoleIds is { } newRoles && !newRoles.ToHashSet(StringComparer.Ordinal).SetEquals(old.RoleIds))
         {
             var roleIds = old.RoleIds.Concat(newRoles).Distinct().ToList();

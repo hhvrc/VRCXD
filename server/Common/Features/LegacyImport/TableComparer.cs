@@ -14,12 +14,13 @@ public sealed record CompareColumn(string Name, double? ToleranceMs = null, bool
 /// <c>at</c>; <c>key</c> is the server row's id, null on the file side): <c>grp</c> is what must be equal for two rows to be the same event (the kind, and for a
 /// location its tag), <c>note</c> marks a server row that is only ever a partner, never a finding.
 /// The file select reads the staging table; the server select reads the real one.
+/// <paramref name="ContentWindow"/> allows a report to match complete feed transitions left over after time pairing.
 /// <paramref name="Stage"/> is the staging table the import fills, <paramref name="Table"/> the real table an overwrite changes (the target's
 /// name without its note), and <paramref name="KeyExpr"/> what a server row's <c>key</c> is when it is not the table's bigint id
 /// (a SQL expression over <c>t</c>, equal to the key text). A table that is state and not events (a memo, a favorite) has no
 /// window: <paramref name="Windowed"/> false compares every row, whatever its time.
 /// </summary>
-public sealed record CompareSpec(string Source, string Target, string FileSelect, string ServerSelect, CompareColumn[] Columns, string? IgnoreUnpairedServerNote = null, TimeSpan? PairWindow = null, bool Choosable = true, string? Stage = null, string? Table = null, string? KeyExpr = null, bool Windowed = true);
+public sealed record CompareSpec(string Source, string Target, string FileSelect, string ServerSelect, CompareColumn[] Columns, string? IgnoreUnpairedServerNote = null, TimeSpan? PairWindow = null, bool Choosable = true, string? Stage = null, string? Table = null, string? KeyExpr = null, bool Windowed = true, TimeSpan? ContentWindow = null);
 
 /// <summary>
 /// Pairs the rows of the file with the rows of the server in one pass over both, sorted by user, kind
@@ -134,11 +135,11 @@ public static partial class TableComparer
         if (spec.Target == "user_avatar_changes" && file.Count > 0 && server.Count > 0)
             PairAvatarTransitions(file, server, window, (f, s) => Pair(spec, result, f, s, offsets, sampling, onDiffering));
 
-        var bios = spec.Target == "user_bio_changes" && onDiffering is null ? new DelayedBios() : null;
+        var delayed = onDiffering is null && spec.ContentWindow is { } limit ? new DelayedTransitions(limit) : null;
         void Unpaired(Row row, bool onServer)
         {
-            if (bios is null) Alone(spec, result, row, onServer, sampling, uptime);
-            else bios.Add(row, onServer);
+            if (delayed is null) Alone(spec, result, row, onServer, sampling, uptime);
+            else delayed.Add(row, onServer);
         }
 
         int i = 0, j = 0;
@@ -156,7 +157,7 @@ public static partial class TableComparer
         }
         while (i < file.Count) Unpaired(file[i++], false);
         while (j < server.Count) Unpaired(server[j++], true);
-        bios?.Finish(result, (row, onServer) => Alone(spec, result, row, onServer, sampling, uptime));
+        delayed?.Finish(result, (row, onServer) => Alone(spec, result, row, onServer, sampling, uptime));
         file.Clear();
         server.Clear();
     }
@@ -211,7 +212,10 @@ public static partial class TableComparer
             else if (was == Uptime.Up) result.OnlyInFileWhileUp++;
             else result.OnlyInFileBeforeRecords++;
             if (CountsFor(result, row) is { } kind) kind.OnlyInFile++;
-            sampling.File.Keep(spec, row, null, was: was);
+            // Historical imports can otherwise crowd every gap during known uptime
+            // out of the samples, even when only a handful need investigation.
+            var reservoir = was == Uptime.Up ? sampling.WhileUp : sampling.File;
+            reservoir.Keep(spec, row, null, was: was);
         }
     }
 
@@ -235,11 +239,13 @@ public static partial class TableComparer
     {
         public Reservoir Differs { get; } = new(limit);
         public Reservoir File { get; } = new(limit);
+        public Reservoir WhileUp { get; } = new(limit);
         public Reservoir Server { get; } = new(limit);
 
         public void Finish(TableComparison result)
         {
             Differs.CopyTo(result.SampleDiffers);
+            WhileUp.CopyTo(result.SampleOnlyInFile);
             File.CopyTo(result.SampleOnlyInFile);
             Server.CopyTo(result.SampleOnlyOnServer);
         }
@@ -285,8 +291,8 @@ public static partial class TableComparer
 
         public void CopyTo(List<ComparedRow> target)
         {
-            if (_rowsSeen <= limit) target.AddRange(_rows);
-            else target.AddRange(_users.Union<ComparedRow>(_rows, ReferenceEqualityComparer.Instance).Take(limit));
+            var rows = _rowsSeen <= limit ? _rows : _users.Union<ComparedRow>(_rows, ReferenceEqualityComparer.Instance);
+            target.AddRange(rows.Take(limit - target.Count));
         }
     }
 }
