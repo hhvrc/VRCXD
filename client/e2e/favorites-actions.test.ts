@@ -61,7 +61,7 @@ test('Delete for a search result in two local groups asks which copy to remove',
 	await expect.poll(() => deletes).toEqual(['Other/wrld_menu_0']);
 });
 
-test('New Instance from both world menus retains the favorites page and preselects the world', async ({ page }) => {
+test('upstream #1191 New Instance from both world menus retains the favorites page and preselects the world', async ({ page }) => {
 	const { main, alpha } = await openWorlds(page);
 	for (const local of [false, true]) {
 		if (local) {

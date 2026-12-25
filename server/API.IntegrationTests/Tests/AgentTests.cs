@@ -682,7 +682,7 @@ public sealed class MediaSaverTests
     }
 
     // With the option on, no sticker placed in an instance was saved to the folder.
-    [Test, Regressions.Issue(1271)]
+    [Test, Regressions.Issue(1271), Regressions.Pr(985), Regressions.Pr(1068)]
     public async Task Issue_1271_a_print_and_a_sticker_seen_in_the_log_are_saved_on_the_pc()
     {
         MediaSaver.Spacing = TimeSpan.Zero;
@@ -837,8 +837,8 @@ public sealed class DiscordPresenceTests
         await Assert.That(open.Details).IsEqualTo("The Black Cat");
     }
 
-    [Test]
-    public async Task The_pc_shows_the_presence_while_playing_and_clears_it()
+    [Test, Regressions.Issue(403)]
+    public async Task Issue_403_the_pc_shows_the_presence_while_playing_and_clears_it()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();

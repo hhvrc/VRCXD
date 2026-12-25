@@ -26,10 +26,11 @@ describe('feed topic codec', () => {
 		expect(feedEntryFromRow(entry('Offline:4', 7, { timeMs: 0n })).time).toBe(0);
 	});
 
-	test('a bio row keeps its links and an avatar row its urls', () => {
+	test('upstream #45 #908 a bio row keeps its links and an avatar row its urls', () => {
 		const bio = feedEntryFromRow(entry('Bio:9', 5, { bio: 'new', previousBio: 'old', bioLinks: ['https://a.test'], previousBioLinks: [] }));
 		expect([bio.bio, bio.previousBio, bio.bioLinks, bio.previousBioLinks]).toEqual(['new', 'old', ['https://a.test'], undefined]);
-		const avatar = feedEntryFromRow(entry('Avatar:1', 5, { avatarName: 'Cat', ownerId: 'usr_o', currentAvatarThumbnailImageUrl: 'https://t.test/1' }));
+		const avatar = feedEntryFromRow(entry('Avatar:1', 5, { avatarName: 'Cat', ownerId: 'usr_o', currentAvatarThumbnailImageUrl: 'https://t.test/1', previousCurrentAvatarThumbnailImageUrl: 'https://t.test/old' }));
+		expect(avatar.previousCurrentAvatarThumbnailImageUrl).toBe('https://t.test/old');
 		expect([avatar.avatarName, avatar.ownerId, avatar.currentAvatarThumbnailImageUrl, avatar.previousAvatarName]).toEqual(['Cat', 'usr_o', 'https://t.test/1', undefined]);
 	});
 

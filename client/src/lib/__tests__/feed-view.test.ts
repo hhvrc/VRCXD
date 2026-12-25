@@ -17,7 +17,7 @@ const all: FeedQuery = { types: [], vip: false, search: '', from: '', to: '', ex
 const q = (more: Partial<FeedQuery>): FeedQuery => ({ ...all, ...more });
 
 describe('feed row matching', () => {
-	test('types, excluded users and vip', () => {
+	test('upstream #360 types, excluded users and vip', () => {
 		const gps = row('GPS:1', 1);
 		expect(feedRowMatches(gps, all)).toBe(true);
 		expect(feedRowMatches(gps, q({ types: ['Status', 'Bio'] }))).toBe(false);

@@ -372,8 +372,8 @@ public sealed class NotificationRouterTests
             .IsEquivalentTo(new[] { "BlockedOnPlayerJoined", "MutedOnPlayerJoined" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
-    [Test]
-    public async Task The_wrist_feed_keeps_25_rows_pins_travelling_friends_and_is_drawn_as_the_settings_say()
+    [Test, Regressions.Issue(26)]
+    public async Task Issue_26_the_wrist_feed_keeps_25_rows_pins_travelling_friends_and_is_drawn_as_the_settings_say()
     {
         await using var app = await VrcxScenario.StartAsync();
         var alice = app.Vrchat.Friend("usr_alice", "Alice");
@@ -475,6 +475,28 @@ public sealed class NotificationRouterTests
         await Assert.That(sent.Json.GetProperty("fields").EnumerateArray().Select(f => f.GetProperty("value").GetString()).ToArray()).Contains("invite");
         await Assert.That(routed.Single().Channels.ToArray()).IsEquivalentTo(new[] { "webhook" });
         await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(callsBefore);
+    }
+
+    // With no page open, a departure should reach the configured receiver.
+    [Test, Regressions.Issue(736)]
+    public async Task Issue_736_a_player_leaving_reaches_the_webhook()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "OnPlayerJoined", "Off");
+            Scope(s, "OnPlayerLeft", "Everyone", "webhook");
+        });
+        await SaveWebhookAsync(app);
+        await using var pc = await ConnectPcAsync(app);
+        await pc.SendLogAsync(GameLog.Location(Here, "The Lounge"), GameLog.PlayerJoined("Guest", "usr_guest"));
+        await RouteAsync(app, pc);
+        app.Time.Advance(TimeSpan.FromSeconds(31));
+        await pc.SendLogAsync(GameLog.PlayerLeft("Guest", "usr_guest"));
+        await RouteAsync(app, pc);
+        var sent = await app.Webhooks.WaitForEventAsync(NotificationWebhookQueue.SingleEvent);
+        await Assert.That(sent.Json.GetProperty("text").GetString()).Contains("has left");
     }
 
     [Test]
@@ -602,8 +624,9 @@ public sealed class NotificationRouterTests
         await Assert.That(app.Webhooks.Received.Count).IsEqualTo(1);
     }
 
-    [Test]
-    public async Task A_test_reports_only_requested_channels_and_sends_the_saved_steamvr_timeout()
+    // Both the duration and placement of an overlay must follow the saved preferences.
+    [Test, Regressions.Issue(9), Regressions.Issue(90), Regressions.Pr(95), Regressions.Pr(104), Regressions.Pr(108)]
+    public async Task Issue_9_an_overlay_receives_the_saved_timeout_position_and_theme()
     {
         await using var app = await VrcxScenario.StartAsync();
         await LoginAsync(app);
@@ -620,6 +643,8 @@ public sealed class NotificationRouterTests
         {
             Scope(s, "Event", "On", "overlay", "webhook");
             s["notificationTimeout"] = 5000;
+            s["notificationPosition"] = "bottomRight";
+            s["overlayDark"] = false;
             s["xsNotifications"] = false;
         });
         await Assert.That(await TestAsync()).IsEmpty();
@@ -630,6 +655,7 @@ public sealed class NotificationRouterTests
         await RouteAsync(app, pc);
         await Assert.That(await TestAsync()).IsEquivalentTo(new[] { "webhook", "overlay" });
         var shown = await pc.NextNotificationAsync();
+        await Assert.That((shown.Position, shown.Dark)).IsEqualTo(("bottomRight", false));
         await Assert.That((shown.SteamvrOverlay, shown.Xsoverlay, shown.Timeout)).IsEqualTo((true, false, 5u));
     }
 
@@ -877,8 +903,8 @@ public sealed class NotificationRouterTests
         await Assert.That(again.AlarmPcm.Length).IsEqualTo(0);
     }
 
-    [Test]
-    public async Task Headless_badges_survive_reconnect_and_clear_independently()
+    [Test, Regressions.Issue(1495)]
+    public async Task Issue_1495_headless_badges_survive_reconnect_and_clear_independently()
     {
         await using var app = await VrcxScenario.StartAsync();
         await LoginAsync(app);
@@ -1180,7 +1206,7 @@ public sealed class NotificationRouterTests
 
     // Users who sort friends into several favorite groups were notified for all of them or none. The
     // groups chosen under Favorite Friends are the ones a "favorites only" notification counts.
-    [Test, Regressions.Issue(1880)]
+    [Test, Regressions.Issue(708), Regressions.Issue(1880)]
     public async Task Issue_1880_favorites_only_notifications_count_only_the_chosen_favorite_groups()
     {
         await using var app = await VrcxScenario.StartAsync();

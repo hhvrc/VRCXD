@@ -23,7 +23,11 @@ CI fails when an item is untriaged and not on `untriaged.txt` (a tag or an entry
 or a new upstream item the weekly refresh has not listed yet), when an item on `untriaged.txt`
 has since been accounted for (run `--shrink`), when an
 item is both tagged and in `not-applicable.json`, and when an entry there lacks a known part,
-kind or note. `LedgerTests` (API.IntegrationTests) and `UpstreamTagTests` (Common.Tests) hold the
+kind or note. CI also checks that each server tag uses `Issue` or `Pr` according to `items.json`.
+The summary reports direct and linked tests for completed issues and merged PRs separately
+from the accounting total. Exclusions count toward accounting only.
+
+`LedgerTests` (API.IntegrationTests) and `UpstreamTagTests` (Common.Tests) hold the
 server's tags to the same file.
 
 ```sh

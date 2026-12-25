@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Typed client for the VRChat REST API and pipeline websocket. No persistence - just the wire protocol. -->
   <ItemGroup>
+    <InternalsVisibleTo Include="VRCX.Common.Tests" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 </Project>

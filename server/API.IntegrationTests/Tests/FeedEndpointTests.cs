@@ -12,6 +12,24 @@ namespace VRCX.API.IntegrationTests.Tests;
 // pin the parts no other test asks for.
 public sealed class FeedEndpointTests
 {
+    [Test, Regressions.Issue(233)]
+    public async Task Issue_233_going_to_ask_me_keeps_the_move_from_a_world_to_private()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var friend = app.Vrchat.Friend("usr_away", "Friend");
+        await app.LoginAsync();
+        const string world = "wrld_club:1~region(eu)";
+        await app.Pipeline.FriendOnlineAsync(friend, world);
+        await app.Pipeline.FriendUpdateAsync(friend.Status("ask me"));
+        await app.Pipeline.FriendLocationAsync(friend, "private");
+
+        var feed = await app.GetJsonAsync(app.AccountPath("feed?types=GPS,Status"));
+        var move = feed.EnumerateArray().Single(r => r.GetProperty("type").GetString() == "GPS");
+        await Assert.That(move.GetProperty("previousLocation").GetString()).IsEqualTo(world);
+        await Assert.That(move.GetProperty("location").GetString()).IsEqualTo("private");
+        await Assert.That(feed.EnumerateArray().Any(r => r.GetProperty("type").GetString() == "Status")).IsTrue();
+    }
+
     [Test]
     public async Task A_stored_destination_update_is_not_a_move()
     {

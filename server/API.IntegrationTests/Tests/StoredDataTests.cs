@@ -15,8 +15,20 @@ public sealed class StoredDataTests
     private static async Task<JsonElement[]> ArrayAsync(VrcxScenario app, string path) =>
         (await app.GetJsonAsync(path)).EnumerateArray().ToArray();
 
-    [Test]
-    public async Task Local_friend_favorites_list_with_their_group_and_a_rename_moves_them_to_the_new_name()
+    [Test, Regressions.Issue(477)]
+    public async Task Issue_477_a_local_player_favorite_does_not_require_a_friendship()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var path = app.AccountPath("favorites/local");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync(path,
+            new { type = "friend", targetId = "usr_visitor", group = "Visitors" }), "add");
+        var listed = await ArrayAsync(app, path + "?type=friend");
+        await Assert.That(listed.Single().GetProperty("targetId").GetString()).IsEqualTo("usr_visitor");
+    }
+
+    [Test, Regressions.Issue(230)]
+    public async Task Issue_230_local_friend_favorites_list_with_their_group_and_a_rename_moves_them_to_the_new_name()
     {
         await using var app = await VrcxScenario.StartAsync();
         app.Vrchat.Friend("usr_fav_a", "Fav A");

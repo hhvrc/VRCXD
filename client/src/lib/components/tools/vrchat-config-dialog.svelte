@@ -16,7 +16,7 @@
 	import { externalLink } from '#lib/nav/external-link.svelte.js';
 	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { pickPath, readVrchatConfig, writeVrchatConfig } from '#lib/agent/agent.js';
-	import { configToSave, DEFAULT_RESOLUTION_KEY, parseConfig, RESOLUTION_FIELDS, resolutionKey, resolutionLabel, type VrchatConfig } from '#lib/agent/vrchat-config.js';
+	import { configToSave, MIN_CACHE_EXPIRY_DAYS, DEFAULT_RESOLUTION_KEY, parseConfig, RESOLUTION_FIELDS, resolutionKey, resolutionLabel, type VrchatConfig } from '#lib/agent/vrchat-config.js';
 
 	// The original's VRChatConfigDialog: VRChat's config.json on the PC, read and written by its agent,
 	// with the cache's size, Delete Cache and Sweep Cache at the top.
@@ -73,7 +73,7 @@
 
 	const fields = $derived([
 		{ key: 'cache_size', name: m.dialog_config_json_max_cache_size(), placeholder: '30', type: 'number', min: 30 },
-		{ key: 'cache_expiry_delay', name: m.dialog_config_json_cache_expiry_delay(), placeholder: '30', type: 'number', min: 30 },
+		{ key: 'cache_expiry_delay', name: m.dialog_config_json_cache_expiry_delay(), placeholder: String(MIN_CACHE_EXPIRY_DAYS), type: 'number', min: MIN_CACHE_EXPIRY_DAYS },
 		{ key: 'cache_directory', name: m.dialog_config_json_cache_directory(), placeholder: '%AppData%\\..\\LocalLow\\VRChat\\VRChat', folder: true },
 		{ key: 'picture_output_folder', name: m.dialog_config_json_picture_directory(), placeholder: '%UserProfile%\\Pictures\\VRChat', folder: true },
 		{ key: 'fpv_steadycam_fov', name: m.dialog_config_json_fpv_steadycam_fov(), placeholder: '50', type: 'number', min: 30, max: 110 }

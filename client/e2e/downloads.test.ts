@@ -25,7 +25,15 @@ test("a user's JSON downloads as <id>.json", async ({ page }) => {
 	expect(saved.id).toBe(friends.alice.id);
 });
 
-test('the image viewer downloads the image as a PNG named after its file', async ({ page }) => {
+test('upstream #57 the image viewer copies a PNG and downloads it named after its file', async ({ page }) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'clipboard', { value: {
+			async write([item]: ClipboardItem[]) {
+				const image = await item.getType('image/png');
+				document.documentElement.dataset.copiedImage = image.type + ':' + image.size;
+			}
+		} });
+	});
 	// A 1x1 PNG in place of the picture the server's image proxy would fetch from VRChat.
 	const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 	await page.route(/\/1\/images\?/, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: png }));
@@ -35,6 +43,8 @@ test('the image viewer downloads the image as a PNG named after its file', async
 	await view.click({ force: true });
 	const viewer = page.getByRole('dialog', { name: 'Image' });
 	await expect(viewer).toBeVisible();
+	await viewer.getByRole('button', { name: 'Copy', exact: true }).click();
+	await expect(page.locator('html')).toHaveAttribute('data-copied-image', /^image\/png:[1-9]\d*$/);
 	const [download] = await Promise.all([page.waitForEvent('download'), viewer.getByRole('button', { name: 'Download' }).click()]);
 	expect(download.suggestedFilename()).toMatch(/^file_[0-9A-Za-z-]+\.png$/);
 	expect(await readFile(await download.path())).toEqual(png);

@@ -1,6 +1,8 @@
 // The original's VRChatConfigDialog rules for VRChat's config.json (src/views/Settings/dialogs/
 // VRChatConfigDialog.vue and shared/constants/settings.js), apart from the dialog itself.
 
+export const MIN_CACHE_EXPIRY_DAYS = 30;
+
 export type ConfigValue = string | number | boolean;
 export type VrchatConfig = Record<string, ConfigValue>;
 

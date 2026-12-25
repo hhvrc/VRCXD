@@ -265,11 +265,13 @@ mod tests {
     }
 
     #[test]
-    fn each_device_gets_the_original_icon_and_caption() {
+    fn upstream_51_each_device_gets_the_original_icon_and_caption() {
         let png = |d: &Device| icon(d).len();
         let off = device(LeftController, false, false, 80.0);
         let low = device(LeftController, true, false, 10.0);
         let ok = device(LeftController, true, false, 80.0);
+        // The hand must be recognisable even when both controllers have the same charge.
+        assert_ne!(icon(&ok), icon(&device(RightController, true, false, 80.0)));
         assert_ne!(png(&off), png(&low));
         assert_ne!(png(&low), png(&ok));
         assert_eq!(caption(&ok), "80%");

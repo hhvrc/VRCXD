@@ -87,7 +87,7 @@ describe('the active nav entry', () => {
 		expect(activeNavKey(layout, ['tool-vrchat-store', 'tools'])).toBe('tools');
 	});
 
-	it('a page not in the nav lights nothing', () => {
+	it('upstream #1726 settings does not light Feed', () => {
 		expect(activeNavKey([{ type: 'item', key: 'feed' }], routeNavKeys('/settings', defs))).toBe('');
 		expect(routeNavKeys('/user', defs)).toEqual([]);
 	});

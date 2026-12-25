@@ -25,8 +25,10 @@ import {
 	resolveRoleNames,
 	showGroupMemberModeration,
 	SORTING_OPTIONS,
-	type ModMember
+	type ModMember,
+	auditLogValue
 } from '../groups/group-moderation.svelte.js';
+import { selectedCsv } from '../helpers/csv.js';
 
 const base = '/1/accounts/usr_me/groups/grp_1';
 const member = (userId: string, displayName = userId): ModMember => ({ userId, user: { id: userId, displayName } });
@@ -132,10 +134,13 @@ describe('group moderation tables', () => {
 		expect(M.loading).toBe(false);
 	});
 
-	test('bans page through 100 at a time until a short page', async () => {
+	test('upstream #866 bans page through 100 at a time until a short page', async () => {
 		answer({ [`${base}/bans`]: (q) => (q.offset === 0 ? page('a', 100) : page('b', 3)) });
 		await M.getAllGroupBans();
 		expect(M.bans).toHaveLength(103);
+		M.bansSearch = ' B 2 ';
+		expect(M.shownBans.map((r) => r.userId)).toEqual(['usr_b2']);
+		M.bansSearch = '';
 		expect(get.mock.calls.map((c) => c[1].offset)).toEqual([0, 100]);
 	});
 
@@ -179,7 +184,14 @@ describe('group moderation tables', () => {
 		expect(M.logs.map((l) => l.id)).toEqual(['log_1', 'log_2', 'log_3']);
 	});
 
-	test('logs ask for the chosen event types', async () => {
+	test('upstream #1052 #1088 exports only the selected audit columns with quoted descriptions and data', async () => {
+		answer({ [`${base}/audit-logs`]: () => ({ results: [{ id: 'log_1', description: 'Kick, test', data: { x: 1 } }], hasNext: false }) });
+		await M.getAllGroupLogs();
+		const options = ['id', 'description', 'data'].map((label) => ({ label }));
+		expect(selectedCsv(M.logs, options, ['data', 'description'], auditLogValue)).toBe('description,data\n"Kick, test","{""x"":1}"');
+	});
+
+	test('upstream #885 logs ask for the chosen event types', async () => {
 		answer({ [`${base}/audit-logs`]: () => ({ results: [], hasNext: false }) });
 		M.selectedAuditLogTypes = ['group.member.ban', 'group.member.kick'];
 		await M.getAllGroupLogs('grp_1');

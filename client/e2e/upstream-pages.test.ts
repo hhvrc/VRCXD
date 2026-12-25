@@ -26,7 +26,7 @@ const dashboardWith = (panel: unknown) => ({
 });
 
 // A Friend Log panel on a dashboard said No data although the page itself had rows.
-test('upstream #1759 a Friend Log panel on a dashboard shows the log', async ({ page }) => {
+test('upstream #1759 #1762 a Friend Log panel on a dashboard shows the log', async ({ page }) => {
 	await settings(page, dashboardWith('friend-log'));
 	const reads: string[] = [];
 	page.on('request', (request) => {
@@ -66,6 +66,95 @@ test('upstream #1731 the dashboard feed follows the table density', async ({ pag
 	await page.reload();
 	await expect(cell).toBeVisible();
 	expect(await padding()).toBeLessThan(standard);
+});
+
+test('upstream #724 a long saved account list still leaves the login form reachable', async ({ page }) => {
+	await page.route('**/1/accounts', (route) => route.fulfill({ json: Array.from({ length: 40 }, (_, i) => ({
+		userId: 'usr_saved_' + i, displayName: 'Saved Account ' + i, hasSavedCredentials: true, sessionValid: false
+	})) }));
+	await page.goto('/');
+	const last = page.getByRole('button', { name: 'Saved Account 39' });
+	await last.scrollIntoViewIfNeeded();
+	await expect(last).toBeInViewport();
+	await expect(page.locator('#vrchat-username')).toBeInViewport();
+});
+
+test('upstream #407 the unfriend button can be reached on a narrow friends table', async ({ page }) => {
+	await page.setViewportSize({ width: 1100, height: 800 });
+	await page.goto('/friend-list');
+	const unfriend = page.getByRole('button', { name: 'Unfriend ' + friends.alice.name, exact: true });
+	await unfriend.scrollIntoViewIfNeeded();
+	await expect(unfriend).toBeInViewport();
+	await unfriend.click({ trial: true });
+});
+
+test('upstream #475 #1094 the sidebar lists a group and folds its instances independently', async ({ page }) => {
+	await page.route('**/group-instances', (route) => route.fulfill({ json: ['A', 'B'].map((key, i) => ({
+		groupId: 'grp_' + key, groupName: 'Club ' + key, location: 'wrld_club:' + (i + 1), userCount: i + 2, capacity: 16
+	})) }));
+	await page.goto('/feed');
+	await page.getByRole('tab', { name: /Groups \(2\)/ }).click();
+	const header = page.getByRole('button', { name: 'Club A – 1' });
+	await header.click();
+	await expect(page.getByText('(2/16)', { exact: true })).toHaveCount(0);
+	await expect(page.getByText('(3/16)', { exact: true })).toBeVisible();
+	await header.press('Enter');
+	await expect(page.getByText('(2/16)', { exact: true })).toBeVisible();
+});
+
+test('upstream #247 the feed keeps the favorites-only filter across reloads', async ({ page }) => {
+	await page.goto('/feed');
+	const star = page.getByRole('main').getByRole('button', { name: 'Filter favorites only' });
+	await star.click();
+	await expect(star).toHaveAttribute('aria-pressed', 'true');
+	await page.reload();
+	await expect(star).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('upstream #468 the sidebar and menu use the same distinct Ask Me and Busy colors', async ({ page }) => {
+	await page.goto('/feed');
+	await waitForSidebar(page);
+	const colors = await page.evaluate(() => ['askme', 'busy'].map((status) => {
+		const dot = document.createElement('i');
+		document.body.append(dot);
+		dot.className = 'status-icon ' + status;
+		const sidebar = getComputedStyle(dot, '::after').backgroundColor;
+		dot.className = 'x-user-status ' + status;
+		const menu = getComputedStyle(dot).backgroundColor;
+		dot.remove();
+		return [sidebar, menu];
+	}));
+	expect(colors).toEqual([['rgb(233, 124, 3)', 'rgb(233, 124, 3)'], ['rgb(200, 9, 40)', 'rgb(200, 9, 40)']]);
+});
+
+test('upstream #822 accessible status indicators can be disabled again', async ({ page }) => {
+	await settings(page, { VRCX_accessibleStatusIndicators: true });
+	await page.goto('/feed');
+	await expect(page.locator('html')).toHaveClass(/accessible-status-indicators/);
+	await page.evaluate(() => localStorage.setItem('VRCX_accessibleStatusIndicators', 'false'));
+	await page.reload();
+	await waitForSidebar(page);
+	await expect(page.locator('html')).not.toHaveClass(/accessible-status-indicators/);
+});
+
+test('upstream #282 clearing search results on page two also removes the previous page', async ({ page }) => {
+	const offsets: number[] = [];
+	await page.route(/\/search\/users\?/, (route) => {
+		const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+		offsets.push(offset);
+		return route.fulfill({ json: Array.from({ length: 60 }, (_, i) => ({ id: 'usr_' + (i + offset), displayName: 'Example ' + (i + offset) })) });
+	});
+	await page.goto('/search');
+	const main = page.getByRole('main');
+	const search = main.getByPlaceholder('Search', { exact: true });
+	await search.fill('Example');
+	await search.press('Enter');
+	await main.getByRole('button', { name: /→/ }).click();
+	await expect(main.getByText('Example 60', { exact: true })).toBeVisible();
+	await main.getByRole('button', { name: 'Clear Search Results' }).click();
+	await expect(main.getByRole('button', { name: /←/ })).toHaveCount(0);
+	await page.keyboard.press('Alt+ArrowLeft');
+	expect(offsets).toEqual([0, 60]);
 });
 
 // The feed page holds the newest rows from the feed topic, so a change shows without a read of GET /feed.
@@ -426,6 +515,23 @@ test('upstream #1405 #1232 #1236 the Player List sorts by timer both ways and by
 		const second = await ranks();
 		expect([first, second]).toContainEqual(ascending);
 		expect(second).toEqual([...first].reverse());
+	} finally {
+		await leaveInstance();
+	}
+});
+
+// Opening the game log as a panel used to leave the rows empty.
+test('upstream #1762 #800 #803 the dashboard game log opens the previous instance from a location row', async ({ page }) => {
+	await settings(page, dashboardWith('game-log'));
+	await inInstance(['usr_e2e_previous']);
+	try {
+		await page.goto('/dashboard/e2e');
+		await waitForSidebar(page);
+		const main = page.getByRole('main');
+		await expect(main.getByText('usr_e2e_previous', { exact: true }).first()).toBeVisible();
+		await main.getByText('E2E Lobby', { exact: false }).first().click({ button: 'right' });
+		await page.getByRole('menuitem', { name: 'Show Previous Instances' }).click();
+		await expect(page.getByRole('dialog', { name: 'Instance Info' })).toContainText('usr_e2e_previous');
 	} finally {
 		await leaveInstance();
 	}

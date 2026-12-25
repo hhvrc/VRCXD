@@ -73,7 +73,7 @@ describe('direct access to worlds and instances', () => {
 		expect(dialog.openWorld).toHaveBeenCalledWith('wrld_abc:123');
 	});
 
-	test('an 8 character short name and a vrch.at link resolve through the server', async () => {
+	test('upstream #292 an 8 character short name and a vrch.at link resolve through the server', async () => {
 		get.mockResolvedValue({ location: 'wrld_abc:123' });
 		directAccessParse('AbCdEfGh');
 		directAccessParse('https://vrch.at/XyZ12345');

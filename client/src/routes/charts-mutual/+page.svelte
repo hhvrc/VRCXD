@@ -37,6 +37,7 @@
 		applyEdgeCurvature,
 		assignCommunitiesAndColors,
 		buildMutualGraph,
+		hoveredFriendLabel,
 		clamp,
 		COMMUNITY_SEPARATION_MAX,
 		COMMUNITY_SEPARATION_MIN,
@@ -246,7 +247,7 @@
 				if (node === hoveredNode) {
 					res.color = '#facc15';
 					res.size = (attrs.size || 4) * 1.2;
-					res.label = `${data.label} (${hoveredNeighbors.size})`;
+					res.label = hoveredFriendLabel(data.label, hoveredNeighbors);
 					res.labelColor = '#111827';
 					res.labelBackgroundColor = null;
 					res.labelVisibility = 'visible';

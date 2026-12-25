@@ -80,21 +80,23 @@ public sealed class FavoriteTests
 
     // The group count and size were fixed in the app (16 groups of 25, then 25 by 4) and fell behind when VRChat raised
     // them. The groups offered, and how many each holds, are what VRChat says the account may have.
-    [Test, Regressions.Issue(111), Regressions.Issue(112), Regressions.Issue(116), Regressions.Issue(223)]
-    public async Task Issue_111_the_favorite_groups_follow_the_limits_vrchat_gives()
+    [Arguments(4, 25)]
+    [Arguments(6, 50)]
+    [Test, Regressions.Pr(111), Regressions.Issue(390), Regressions.Issue(112), Regressions.Issue(116), Regressions.Issue(223)]
+    public async Task Pr_111_the_favorite_groups_follow_the_limits_vrchat_gives(int count, int capacity)
     {
         await using var app = await VrcxScenario.StartAsync();
         app.Vrchat
             .Json("auth/user", $$"""{"id":"{{Account}}","displayName":"Favorites","username":"favorites","tags":[]}""")
-            .Json("auth/user/favoritelimits", """{"maxFavoriteGroups":{"avatar":6,"friend":1,"world":1,"vrcPlusWorld":1},"maxFavoritesPerGroup":{"avatar":25,"friend":150,"world":100,"vrcPlusWorld":100}}""");
+            .Json("auth/user/favoritelimits", $$$"""{"maxFavoriteGroups":{"avatar":{{{count}}},"friend":1,"world":1,"vrcPlusWorld":1},"maxFavoritesPerGroup":{"avatar":{{{capacity}}},"friend":150,"world":100,"vrcPlusWorld":100}}""");
         using var client = app.CreateClient();
         await client.PostAsJsonAsync("/1/accounts/login", new { username = "favorites", password = "pw" });
 
         var picker = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/favorites/picker?type=avatar&targetId=avtr_any");
 
         var groups = picker.GetProperty("groups").EnumerateArray().Where(g => g.GetProperty("type").GetString() == "avatar").ToList();
-        await Assert.That(groups.Count).IsEqualTo(6);
-        await Assert.That(groups.Select(g => g.GetProperty("capacity").GetInt32()).Distinct()).IsEquivalentTo([25], TUnit.Assertions.Enums.CollectionOrdering.Any);
+        await Assert.That(groups.Count).IsEqualTo(count);
+        await Assert.That(groups.Select(g => g.GetProperty("capacity").GetInt32()).Distinct()).IsEquivalentTo([capacity], TUnit.Assertions.Enums.CollectionOrdering.Any);
     }
 
     [Test]

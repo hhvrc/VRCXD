@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, friends, test, waitForSidebar } from './fixtures';
+import { ACCOUNT_ID, control, expect, friends, test, waitForSidebar } from './fixtures';
 
 // A world's instance list and what each instance says about itself. The fake VRChat has one
 // instance with a friend in it; what it cannot say (a queue, a closed instance, a full one) is
@@ -29,6 +29,29 @@ async function worldSays(page: Page, patch: Record<string, unknown>) {
 }
 
 const roomNames = (page: Page) => page.getByRole('main').getByText(/^#(1001|5555|9999)\b/);
+
+test('upstream #373 Online For has an exact timestamp on hover', async ({ page }) => {
+	await control(`/friends/${friends.carol.id}/online?location=${encodeURIComponent(ROOM)}`);
+	await page.goto('/user?id=' + friends.carol.id);
+	const label = page.getByRole('main').getByText('Online For', { exact: true });
+	await expect(label.locator('xpath=ancestor::*[@title][1]')).toHaveAttribute('title', /\d{2}:\d{2}:\d{2}/);
+});
+
+test('upstream #1641 a user in a world shows the instance occupancy and capacity', async ({ page }) => {
+	await control(`/friends/${friends.bob.id}/online?location=${encodeURIComponent(ROOM)}`);
+	await instanceSays(page, () => ({ userCount: 7, capacity: 16 }));
+	await page.goto('/user?id=' + friends.bob.id);
+	await expect(page.getByRole('main').getByText('7/16', { exact: true })).toBeVisible();
+});
+
+test('upstream #1736 closing an owned room requires confirmation from the location bar', async ({ page }) => {
+	await instanceSays(page, () => ({ ownerId: ACCOUNT_ID, userCount: 3, capacity: 16 }));
+	await page.goto('/world?id=' + WORLD);
+	await page.getByRole('main').getByRole('button', { name: 'Close Instance' }).first().click();
+	await expect(page.getByText(/nobody will be able to join/)).toBeVisible();
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await expect(page.getByText(/nobody will be able to join/)).toHaveCount(0);
+});
 
 test('world rooms refresh individually and offer history only for a recent visit', async ({ page }) => {
 	const other = WORLD + ':9999~region(eu)';

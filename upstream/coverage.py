@@ -49,7 +49,7 @@ LEDGER = HERE / "not-applicable.json"
 REPO = "vrcx-team/VRCX"
 SKIP = {"obj", "bin", "node_modules", "target", ".svelte-kit", "build"}
 
-SERVER_TAG = re.compile(r"\b(?:Issue|Pr)\((\d+)\)")
+SERVER_TAG = re.compile(r"\b(Issue|Pr)\((\d+)\)")
 # describe('upstream #1178 ...'), test("upstream #1611 #1758 ..."): every #n right after "upstream".
 CLIENT_TAG = re.compile(r"""\b(?:describe|test|it)(?:\.\w+)*\(\s*['"`]upstream((?:\s+#\d+)+)""")
 # fn upstream_645_..., fn upstream_1611_1758_... (the test functions; the numbers before the words).
@@ -69,7 +69,7 @@ def sources(top: Path, pattern: str):
             yield source
 
 
-def tested() -> dict[int, list[str]]:
+def tested(kinds=None, problems=None) -> dict[int, list[str]]:
     """Each tagged number, with the places (part, file:line) that tag it."""
     found: dict[int, list[str]] = {}
 
@@ -82,7 +82,12 @@ def tested() -> dict[int, list[str]]:
     for source in sources(SERVER, "*Tests*/**/*.cs"):
         text = source.read_text(encoding="utf-8")
         for m in SERVER_TAG.finditer(text):
-            add([m.group(1)], "server", source, text, m.start())
+            kind, number = m.groups()
+            expected = (kinds or {}).get(int(number))
+            if expected and kind.lower() != expected and problems is not None:
+                line = text.count("\n", 0, m.start()) + 1
+                problems.append(f"{source.relative_to(ROOT).as_posix()}:{line} #{number} has type {expected}, tagged {kind}")
+            add([number], "server", source, text, m.start())
     # vitest under client/src and Playwright under client/e2e.
     client = [*sources(ROOT / "client" / "src", "**/*.test.ts"), *sources(ROOT / "client" / "e2e", "**/*.test.ts"),
               *sources(ROOT / "client" / "e2e", "**/*.spec.ts")]
@@ -215,22 +220,29 @@ def add_new(baseline: set[int], new: set[int], untriaged: set[int]) -> set[int]:
 
 
 def summary(items, state, tags, markdown: bool) -> str:
-    count = {s: sum(1 for v in state.values() if v == s) for s in
+    # A test can also document a declined proposal. Keep it searchable without
+    # counting it as a completed issue or merged PR in either summary.
+    outcomes = {i["number"]: "no_change" if i["outcome"] in NO_CHANGE else state[i["number"]] for i in items}
+    count = {s: sum(1 for v in outcomes.values() if v == s) for s in
              ("tested", "linked", "not_applicable", "no_change", "untriaged")}
     changed = len(items) - count["no_change"]
     done = count["tested"] + count["linked"] + count["not_applicable"]
-    parts = {p: sum(1 for n, places in tags.items() if state.get(n) == "tested" and any(w.startswith(p) for w in places))
+    parts = {p: sum(1 for n, places in tags.items() if outcomes.get(n) == "tested" and any(w.startswith(p) for w in places))
              for p in ("server", "client", "agent")}
     pct = 100 * done / changed if changed else 100.0
+    covered = count["tested"] + count["linked"]
+    rate = covered / changed if changed else 0
+    evidence = f"Completed issues and merged PRs with direct or linked tests: {covered}/{changed} ({rate:.1%})"
     if not markdown:
         return (f"closed items: {len(items)}, closed without a change: {count['no_change']}, "
                 f"to account for: {changed}\n"
                 f"tested: {count['tested']} (server {parts['server']}, client {parts['client']}, "
                 f"agent {parts['agent']}), through a linked fix: {count['linked']}, "
                 f"not applicable: {count['not_applicable']}, untriaged: {count['untriaged']}\n"
-                f"accounted for: {done}/{changed} ({pct:.1f}%)")
+                f"accounted for: {done}/{changed} ({pct:.1f}%)\n{evidence}")
     return "\n".join([
         "### Upstream ledger",
+        "", evidence,
         "",
         f"**{done}/{changed} accounted for ({pct:.1f}%)**",
         "",
@@ -262,8 +274,8 @@ def main() -> int:
     new = refresh() if args.refresh else set()
     items = load_items()
     by_number = {i["number"]: i for i in items}
-    tags = tested()
     skipped, ledger_problems = not_applicable()
+    tags = tested({n: item["kind"] for n, item in by_number.items()}, ledger_problems)
     state = classify(items, tags, skipped)
     untriaged = {n for n, s in state.items() if s == "untriaged"}
     baseline = load_baseline()

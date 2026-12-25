@@ -55,6 +55,11 @@ export type AuditLog = {
 	data?: unknown;
 };
 
+export function auditLogValue(row: AuditLog, key: string): string {
+	if (key === 'data') return JSON.stringify(row.data) ?? '';
+	return String((row as Record<string, unknown>)[key] ?? '');
+}
+
 export type MemberSort = { name: string; value: string };
 export type MemberFilter = { name: string; id: string | null };
 
@@ -206,6 +211,10 @@ class GroupModeration {
 
 	selected = new SvelteMap<string, ModMember>();
 	bans = $state<ModMember[]>([]);
+	get shownBans() {
+		const q = this.bansSearch.trim().toLowerCase();
+		return q ? this.bans.filter((r) => (r.user?.displayName ?? '').toLowerCase().includes(q)) : this.bans;
+	}
 	invites = $state<ModMember[]>([]);
 	joinRequests = $state<ModMember[]>([]);
 	blocked = $state<ModMember[]>([]);

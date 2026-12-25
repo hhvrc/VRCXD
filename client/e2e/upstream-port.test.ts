@@ -79,6 +79,34 @@ test('the notification alarm has its own group, between desktop notifications an
 	expect(alarm).toBeLessThan(texts.indexOf('Text-To-Speech'));
 });
 
+// A system with many speech packs used to put the last voice beyond the viewport.
+test('upstream #281 #1381 a long TTS menu lets the last installed voice be selected', async ({ page }) => {
+	await page.setViewportSize({ width: 1000, height: 620 });
+	await page.addInitScript(() => {
+		window.speechSynthesis.getVoices = () => Array.from({ length: 80 }, (_, i) => ({ name: 'Voice ' + i } as SpeechSynthesisVoice));
+		window.speechSynthesis.speak = () => {};
+	});
+	await page.route('**/notification-settings', async (route) => {
+		const response = await route.fetch();
+		const view = await response.json();
+		view.settings.notificationTts = 'Always';
+		view.stored = true;
+		await route.fulfill({ response, json: view });
+	});
+	await page.goto('/settings');
+	await waitForSidebar(page);
+	await page.getByRole('tab', { name: 'Notifications' }).click();
+	const menu = page.getByRole('combobox').filter({ hasText: /^Voice / });
+	await menu.click();
+	await page.keyboard.press('End');
+	const last = page.getByRole('option', { name: 'Voice 79', exact: true });
+	await expect(last).toBeInViewport();
+	const saved = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes('/notification-settings'));
+	await last.click();
+	expect((await saved).postDataJSON().desktopVoice).toBe('Voice 79');
+	await expect(menu).toContainText('Voice 79');
+});
+
 test('desktop alarm audio leaves the browser only on request and can be removed', async ({ page }) => {
 	await page.goto('/settings');
 	await waitForSidebar(page);

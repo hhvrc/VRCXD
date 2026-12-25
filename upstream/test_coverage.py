@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("ledger", Path(__file__).resolve().parent / "coverage.py")
@@ -59,6 +59,35 @@ class LedgerFiles(unittest.TestCase):
         finally:
             sys.argv = argv
         return code, out.getvalue()
+
+
+class TagChecks(LedgerFiles):
+    def test_check_rejects_both_swapped_server_attributes_but_allows_open_numbers(self):
+        self.write_items(gh_line(900001), gh_line(900002, merged=True))
+        root = Path(self.dir)
+        source = root / "server" / "Common.Tests" / "Regression.cs"
+        source.parent.mkdir(parents=True)
+        with unittest.mock.patch.multiple(ledger, ROOT=root, SERVER=root / "server"):
+            source.write_text("[Test, Regressions.Pr(900001), Issue(900002), Issue(900003)]")
+            errors = io.StringIO()
+            with redirect_stderr(errors):
+                code, _ = self.run_main("--check")
+            report = errors.getvalue()
+            self.assertEqual(code, 1)
+            self.assertIn("#900001 has type issue, tagged Pr", report)
+            self.assertIn("#900002 has type pr, tagged Issue", report)
+            source.write_text("[Test, Issue(900001), Pr(900002), Issue(900003)]")
+            self.assertEqual(self.run_main("--check")[0], 0)
+
+    def test_test_evidence_excludes_closed_without_change_even_when_tagged(self):
+        items = ledger.parse_items("\n".join([gh_line(1), gh_line(2, merged=True), gh_line(3, merged=False)]))
+        tags = {1: ["client file"], 3: ["server file"]}
+        state = ledger.classify(items, tags, {2: "packaging"})
+        for markdown in (True, False):
+            report = ledger.summary(items, state, tags, markdown)
+            self.assertIn("1/2 (50.0%)", report)
+            self.assertIn("2/2", report)
+            self.assertIn("server 0, client 1", report)
 
 
 class ParseItems(unittest.TestCase):

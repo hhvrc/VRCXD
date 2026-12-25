@@ -110,7 +110,7 @@ public sealed class NotificationRegressions
     // issue 1578 another); PR 999 also hides the request once answered. Here, end to end: a favorite
     // asks over the pipeline while the game is in a public instance. The Selected Favorites groups of
     // issue 889 are AutomationTests.Issue_889_*.
-    [Test, Pr(857), Issue(1578), Pr(999)]
+    [Test, Issue(268), Pr(857), Issue(1578), Pr(999)]
     public async Task Pr_857_an_invite_request_from_a_favorite_is_answered_and_hidden()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -406,7 +406,7 @@ public sealed class NotificationRegressions
 
     // Join and leave rows drowned the wrist feed although the overlay had already announced them:
     // each place has its own filter.
-    [Test, Issue(130), Issue(131)]
+    [Test, Issue(7), Issue(130), Issue(131)]
     public async Task Issue_130_joins_and_leaves_can_be_left_off_the_wrist_and_still_notify_the_overlay()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -519,7 +519,7 @@ public sealed class NotificationRegressions
 
     // A blocked player joining was on the wrist feed but raised no overlay notification, so the
     // user did not notice them in time.
-    [Test, Issue(316)]
+    [Test, Issue(198), Issue(316)]
     public async Task Issue_316_a_blocked_player_joining_notifies_the_overlay_when_enabled()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -564,7 +564,7 @@ public sealed class NotificationRegressions
     }
 
     // Someone in the instance changing avatar was on neither the wrist feed nor any notification.
-    [Test, Issue(372)]
+    [Test, Issue(368), Issue(372)]
     public async Task Issue_372_an_avatar_change_reaches_the_wrist_feed_and_notifications()
     {
         await using var app = await VrcxScenario.StartAsync();

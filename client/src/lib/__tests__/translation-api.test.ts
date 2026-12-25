@@ -30,7 +30,7 @@ describe('modelIds', () => {
 	});
 });
 
-describe('fetchModels', () => {
+describe('upstream #1625 fetchModels', () => {
 	test('asks the models url with the key', async () => {
 		const fetchMock = vi.fn(async () => answer(200, { data: [{ id: 'm1' }] }));
 		vi.stubGlobal('fetch', fetchMock);

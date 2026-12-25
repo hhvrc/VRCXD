@@ -248,6 +248,19 @@ describe('Friend Log', () => {
 	const snapshot = (ws: FakeSocket, ...histories: ReturnType<typeof history>[]) =>
 		ws.receive({ message: { case: 'topicSnapshot', value: { subId: ws.lastSubId(), rev: 1n, payload: { case: 'friendLog', value: { histories } } } } });
 
+	test('upstream #231 an empty display name keeps the friend id and event date', async () => {
+		const { friendLogTopic } = await import('../live/topics/friend-log.svelte.js');
+		const handle = friendLogTopic('usr_me');
+		const ws = latest();
+		ws.open();
+		ws.hello(['friend_log']);
+		const event = history('usr_missing', 'Friend:1', 123456);
+		event.rows[0].displayName = '';
+		snapshot(ws, event);
+		expect(handle.value?.[0]).toMatchObject({ userId: 'usr_missing', createdAt: new Date(123456).toISOString() });
+		handle.release();
+	});
+
 	test('a user history replaces all its rows and a gap or reconnect gets a new snapshot', async () => {
 		const { friendLogTopic } = await import('../live/topics/friend-log.svelte.js');
 		const handle = friendLogTopic('usr_me');

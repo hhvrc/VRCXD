@@ -34,8 +34,8 @@ public sealed class NotificationsTopicTests
     private static async Task<JsonElement[]> RestAsync(VrcxScenario app) =>
         (await app.GetJsonAsync(app.AccountPath("notifications?pageSize=500&includeHidden=true"))).GetProperty("items").EnumerateArray().ToArray();
 
-    [Test]
-    public async Task The_hello_lists_the_topic_and_the_snapshot_is_the_page_rest_returns()
+    [Test, Regressions.Issue(209)]
+    public async Task Issue_209_the_notifications_page_and_live_snapshot_show_the_incoming_invite()
     {
         var (app, bob, invite) = await StartAsync();
         await using var _ = app;
@@ -55,6 +55,7 @@ public sealed class NotificationsTopicTests
         await Assert.That(row.SenderUserId).IsEqualTo(bob.Id);
         await Assert.That(row.SenderDisplayName).IsEqualTo(restRow.GetProperty("senderDisplayName").GetString());
         await Assert.That(row.Message).IsEqualTo("come over");
+        await Assert.That(restRow.GetProperty("message").GetString()).IsEqualTo("come over");
         await Assert.That(JsonDocument.Parse(row.DetailsJson).RootElement.GetProperty("worldName").GetString()).IsEqualTo("Lobby");
         await Assert.That(row.Seen).IsFalse();
         await Assert.That(row.Hidden).IsFalse();

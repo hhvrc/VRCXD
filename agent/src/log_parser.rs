@@ -672,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn players_joined_and_left() {
+    fn upstream_300_players_joined_and_left() {
         let p = |n: &str, id: &str| player(n.into(), id.into());
         assert_eq!(
             one(
@@ -691,6 +691,8 @@ mod tests {
             Some(Entry::PlayerLeft(p("Rize\u{2665}", "usr_4f76a584-9d4b-46f6-8209-8305eb683661")))
         );
         assert!(one("2021.12.12 11:47:22 Log        -  [Behaviour] OnPlayerJoined:Unnamed").is_none());
+        // The diagnostic after a real departure used to produce a second leave for Unnamed.
+        assert!(one("2021.12.12 11:53:14 Log        -  [Behaviour] OnPlayerLeft:Unnamed won't, disabled").is_none());
         assert!(one("2021.12.12 11:53:14 Log        -  [Behaviour] OnPlayerLeftRoom").is_none());
         // No closing paren: the C# threw here.
         assert_eq!(
@@ -862,6 +864,15 @@ mod tests {
             ),
             Some(Entry::PortalSpawn(_))
         ));
+    }
+
+    #[test]
+    fn upstream_68_notification_json_keeps_the_type_and_message() {
+        let json = r#"{"type":"invite","message":"Join > here"}"#;
+        let line = format!(
+            "2021.01.03 05:48:58 Log        -  [API] Received Notification: <{json}> received at 01/02/2021 16:48:58 UTC"
+        );
+        assert_eq!(one(&line), Some(Entry::Notification(LogText { text: json.into() })));
     }
 
     #[test]

@@ -18,7 +18,7 @@ async function openLaunchDialog(page: import('@playwright/test').Page) {
 	return dialog;
 }
 
-test("the launch dialog's copy says it copied", async ({ page }) => {
+test("upstream #1191 the launch dialog's copy says it copied", async ({ page }) => {
 	await page.addInitScript(() => {
 		(window as unknown as { copiedText: string[] }).copiedText = [];
 		navigator.clipboard.writeText = async (text: string) => void (window as unknown as { copiedText: string[] }).copiedText.push(text);

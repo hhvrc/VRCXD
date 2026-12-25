@@ -29,6 +29,10 @@ export function clamp(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, normalized));
 }
 
+export function hoveredFriendLabel(label: string, neighbors: ReadonlySet<string>): string {
+	return `${label} (${neighbors.size})`;
+}
+
 export function truncateLabel(text: string): string {
 	if (!text) return 'Unknown';
 	return text.length > MAX_LABEL_NAME_LENGTH ? `${text.slice(0, MAX_LABEL_NAME_LENGTH)}…` : text;

@@ -129,7 +129,7 @@ public sealed class AutomationTests
     // Auto accept for "VRCX Favorites" with picked groups answered nobody (issue 889), later only
     // members of local groups and not of the account's VRChat groups (issue 1751). PR 999 also hides
     // the request once answered.
-    [Test, Regressions.Issue(640), Regressions.Issue(889), Regressions.Pr(999), Regressions.Issue(1751)]
+    [Test, Regressions.Issue(640), Regressions.Issue(889), Regressions.Pr(890), Regressions.Pr(999), Regressions.Issue(1751)]
     public async Task Issue_889_invite_requests_from_the_selected_vrchat_favorite_groups_are_answered_and_hidden()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -152,11 +152,11 @@ public sealed class AutomationTests
             // Not a favorite yet.
             await Assert.That(await Automation(app).AnswerInviteRequestAsync(Account, request, ct)).IsFalse();
 
-            await using (var db = app.CreateDbContext())
-            {
-                db.Favorites.Add(new Favorite { Id = "fvrt_auto", OwnerUserId = Account, Type = FavoriteType.Friend, TargetId = Friend, GroupName = "group_0", FirstSeenAt = DateTimeOffset.UtcNow, FetchedAt = DateTimeOffset.UtcNow });
-                await db.SaveChangesAsync();
-            }
+            // A new favorite must take effect before the next sync, as in upstream #890.
+            app.Vrchat.Json("favorites", $$$"""{"id":"fvrt_auto","type":"friend","favoriteId":"{{{Friend}}}","tags":["group_0"]}""");
+            var added = await client.PostAsJsonAsync($"/1/accounts/{Account}/favorites", new { type = "friend", targetId = Friend, group = "group_0" });
+            added.EnsureSuccessStatusCode();
+            await Assert.That(CallCount(app, "POST favorites")).IsEqualTo(1);
 
             await client.PutAsJsonAsync(settings, new { autoAcceptInviteRequests = "All Favorites", autoAcceptInviteStatuses = new[] { "ask me" } });
             await Assert.That(await Automation(app).AnswerInviteRequestAsync(Account, request, ct)).IsFalse();

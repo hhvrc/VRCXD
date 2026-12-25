@@ -59,18 +59,20 @@ public sealed class VrchatApiClient : IDisposable
     public static VrchatApiClient Create(CookieContainer? cookies = null, HttpMessageHandler? inner = null, VrchatRatePolicy? rates = null, VrchatEndpoint? endpoint = null, TimeProvider? time = null)
     {
         cookies ??= new CookieContainer();
-        inner ??= new SocketsHttpHandler
-        {
-            CookieContainer = cookies,
-            UseCookies = true,
-            AutomaticDecompression = DecompressionMethods.All,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-        };
+        inner ??= CreateTransport(cookies);
         var http = new HttpClient(new VrchatThrottlingHandler(inner, rates ?? VrchatRatePolicy.Upstream)) { BaseAddress = (endpoint ?? VrchatEndpoint.Default).Api };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         return new VrchatApiClient(http, cookies, endpoint, time);
     }
+
+    internal static SocketsHttpHandler CreateTransport(CookieContainer cookies) => new()
+    {
+        CookieContainer = cookies,
+        UseCookies = true,
+        AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+    };
 
     private readonly CancellationTokenSource _disposed = new();
 

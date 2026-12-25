@@ -9,6 +9,13 @@ namespace VRCX.Common.Tests;
 // is shared with whoever asks for the same URL.
 public class VrchatRequestRulesTests
 {
+    [Test, Pr(888)]
+    public async Task Pr_888_the_default_transport_accepts_compressed_responses()
+    {
+        using var handler = VrchatApiClient.CreateTransport(new());
+        await Assert.That(handler.AutomaticDecompression).IsEqualTo(DecompressionMethods.All);
+    }
+
     [Test]
     public async Task A_404_is_not_asked_again_for_fifteen_minutes_and_still_answers_nothing()
     {

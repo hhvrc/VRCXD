@@ -81,11 +81,11 @@ export async function fitImage(blob: Blob, matchingDimensions: boolean): Promise
 	let width = image.naturalWidth;
 	let height = image.naturalHeight;
 	if (width > MAX_SIDE) {
-		height = Math.round(height / (width / MAX_SIDE));
+		height = Math.max(1, Math.round(height / (width / MAX_SIDE)));
 		width = MAX_SIDE;
 	}
 	if (height > MAX_SIDE) {
-		width = Math.round(width / (height / MAX_SIDE));
+		width = Math.max(1, Math.round(width / (height / MAX_SIDE)));
 		height = MAX_SIDE;
 	}
 	let canvas = drawn(image, width, height, 0, 0, width, height);

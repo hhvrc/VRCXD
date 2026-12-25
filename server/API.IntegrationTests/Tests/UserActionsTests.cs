@@ -33,8 +33,8 @@ public sealed class UserActionsTests
         await db.SaveChangesAsync();
     }
 
-    [Test]
-    public async Task A_block_is_stored_and_undoing_it_removes_it()
+    [Test, Regressions.Issue(150)]
+    public async Task Issue_150_a_block_is_stored_and_undoing_it_removes_it()
     {
         await using var app = await VrcxScenario.StartAsync();
         const string target = "usr_actions_blocked";

@@ -129,7 +129,7 @@ test('upstream #272 #1019 export a world list with optional author names for sha
 });
 
 // Edit mode could only move favorites between VRChat's groups, not into a local one.
-test('upstream #555 #1186 favorites chosen in edit mode are copied into a local group', async ({ page }) => {
+test('upstream #555 #1186 #945 favorites chosen in edit mode are copied into a local group', async ({ page }) => {
 	const worlds = [2, 3].map((n) => ({ targetId: id('wrld', n), targetName: `E2E Favorite World ${n}` }));
 	const added = await localGroup(page, 'E2E Local Worlds');
 	await vrchatFavorites(page, 'world', worlds);

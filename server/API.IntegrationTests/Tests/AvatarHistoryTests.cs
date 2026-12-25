@@ -21,8 +21,8 @@ public sealed class AvatarHistoryTests
         return client;
     }
 
-    [Test]
-    public async Task History_lists_others_avatars_newest_first_and_clearing_keeps_usage()
+    [Test, Regressions.Issue(421)]
+    public async Task Issue_421_history_lists_others_avatars_newest_first_and_clearing_keeps_usage()
     {
         await using var app = await VrcxScenario.StartAsync();
         using var client = await LoginAsync(app);

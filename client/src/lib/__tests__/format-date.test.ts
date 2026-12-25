@@ -18,6 +18,12 @@ afterEach(() => {
 });
 
 describe('formatDateFilter', () => {
+	test('upstream #52 short feed times distinguish the same hour on different days', () => {
+		const short = (day: number) => formatDateFilter(new Date(2025, 0, day, 13, 45).getTime(), 'short');
+		expect(short(2)).toBe('02/01 13:45');
+		expect(short(3)).toBe('03/01 13:45');
+	});
+
 	test('a dash for empty and invalid dates', () => {
 		expect(formatDateFilter('', 'long')).toBe('-');
 		expect(formatDateFilter(null, 'long')).toBe('-');

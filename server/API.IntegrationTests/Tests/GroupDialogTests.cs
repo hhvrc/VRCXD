@@ -265,8 +265,8 @@ public sealed class GroupDialogTests
         await Assert.That(after.GetProperty("group").TryGetProperty("transferTargetId", out var target) && target.ValueKind == System.Text.Json.JsonValueKind.String).IsFalse();
     }
 
-    [Test]
-    public async Task Roles_send_only_the_fields_the_role_lets_you_change()
+    [Test, Regressions.Issue(1247)]
+    public async Task Issue_1247_roles_send_only_the_fields_the_role_lets_you_change()
     {
         await using var app = await StartAsync();
         app.Vrchat
@@ -364,8 +364,8 @@ public sealed class GroupDialogTests
         await Assert.That(app.Vrchat.CountOf("POST", $"calendar/{Group}/event")).IsEqualTo(0);
     }
 
-    [Test]
-    public async Task Galleries_and_their_images_send_the_original_bodies()
+    [Test, Regressions.Issue(1247)]
+    public async Task Issue_1247_galleries_and_their_images_send_the_original_bodies()
     {
         await using var app = await StartAsync();
         app.Vrchat

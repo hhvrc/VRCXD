@@ -12,7 +12,7 @@
 	import MembersTab from '#lib/components/group-moderation/members-tab.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER } from '#lib/details.js';
-	import { groupModeration as M, type AuditLog, type ModMember } from '#lib/groups/group-moderation.svelte.js';
+	import { groupModeration as M, auditLogValue, type ModMember } from '#lib/groups/group-moderation.svelte.js';
 
 	// The original's GroupMemberModerationDialog, shown in the main pop-up: Members, Bans, Invites
 	// and Logs tabs on the left, the selection and bulk actions on the right. Nothing loads until a
@@ -61,11 +61,6 @@
 		{ label: 'bannedAt', get text() { return m.dialog_group_member_moderation_banned_at(); } }
 	];
 
-	function logValue(row: AuditLog, key: string): string {
-		if (key === 'data') return JSON.stringify(row.data) ?? '';
-		return String((row as Record<string, unknown>)[key] ?? '');
-	}
-
 	function banValue(row: ModMember, key: string): string {
 		if (key === 'displayName') return row.user?.displayName ?? '';
 		if (key === 'roles') return (row.roleIds ?? []).join(';');
@@ -112,6 +107,6 @@
 	</div>
 </Tooltip.Provider>
 
-<CsvExportDialog bind:open={logsExportOpen} title={m.dialog_group_member_moderation_export_logs()} rows={M.logs} options={LOG_OPTIONS} value={logValue} />
+<CsvExportDialog bind:open={logsExportOpen} title={m.dialog_group_member_moderation_export_logs()} rows={M.logs} options={LOG_OPTIONS} value={auditLogValue} />
 <CsvExportDialog bind:open={bansExportOpen} title={m.dialog_group_member_moderation_export_bans()} rows={M.bans} options={BAN_OPTIONS} value={banValue} />
 <BanImportDialog bind:open={bansImportOpen} groupId={M.id} onimported={() => M.getAllGroupBans()} />

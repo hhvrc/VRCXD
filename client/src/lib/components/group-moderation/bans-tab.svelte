@@ -9,10 +9,6 @@
 	// The original's GroupModerationBansTab: the search narrows the loaded bans by name.
 	let { onexport, onimport }: { onexport: () => void; onimport: () => void } = $props();
 
-	const shown = $derived.by(() => {
-		const q = M.bansSearch.trim().toLowerCase();
-		return q ? M.bans.filter((r) => (r.user?.displayName ?? '').toLowerCase().includes(q)) : M.bans;
-	});
 </script>
 
 <div class="flex h-full min-h-0 flex-col gap-2">
@@ -28,5 +24,5 @@
 			<ClearableInput bind:value={M.bansSearch} class="w-80" placeholder={m.view_favorite_worlds_search()} />
 		</div>
 	</div>
-	<MemberTable rows={shown} kind="bans" persistKey="group-moderation:bans" loading={M.loading} menu />
+	<MemberTable rows={M.shownBans} kind="bans" persistKey="group-moderation:bans" loading={M.loading} menu />
 </div>

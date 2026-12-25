@@ -299,8 +299,8 @@ public class NotificationDeciderTests
         await Assert.That(later.Goes("desktop")).IsTrue();
     }
 
-    [Test]
-    public async Task The_accounts_own_joins_are_not_announced_and_not_on_its_wrist()
+    [Test, Pr(84), Pr(102)]
+    public async Task Pr_102_the_accounts_own_joins_are_not_announced_and_not_on_its_wrist()
     {
         var settings = With("OnPlayerJoined", "Everyone");
         // By name, as queueGameLogNoty: the log may not carry the id.
@@ -373,7 +373,8 @@ public class NotificationDeciderTests
         await Assert.That(shown.Message!.Body).IsEqualTo("is in Home public");
     }
 
-    [Test]
+    [Test, Issue(319)]
+    [Arguments("Outside VR", false, false, false, true)]
     [Arguments("Always", false, false, false, true)]
     [Arguments("Never", true, true, false, false)]
     [Arguments("Game Running", true, false, false, true)]
@@ -387,7 +388,7 @@ public class NotificationDeciderTests
     [Arguments("Desktop Mode", true, false, true, true)]
     [Arguments("Desktop Mode", true, false, false, false)]
     [Arguments("Desktop Mode", false, false, true, false)]
-    public async Task The_when_to_show_conditions_are_the_originals(string condition, bool game, bool steamVr, bool noVr, bool expected)
+    public async Task Issue_319_the_when_to_show_conditions_are_the_originals(string condition, bool game, bool steamVr, bool noVr, bool expected)
     {
         var context = Context(change: c => c with { GameRunning = game, SteamVrRunning = steamVr, GameNoVr = noVr });
         await Assert.That(NotificationDecider.Condition(condition, context)).IsEqualTo(expected);
@@ -411,8 +412,8 @@ public class NotificationDeciderTests
         await Assert.That(afkOnDesktop.Goes("desktop")).IsFalse();
     }
 
-    [Test]
-    public async Task A_friend_travelling_elsewhere_is_only_pinned_on_the_wrist()
+    [Test, Issue(207)]
+    public async Task Issue_207_a_friend_travelling_elsewhere_is_only_pinned_on_the_wrist()
     {
         var e = Event("OnPlayerJoining") with { TravelingElsewhere = true, Location = "wrld_1:2~private(usr_x)", WorldName = "Club" };
         var decision = NotificationDecider.Decide(e, With("OnPlayerJoining", "Friends"), Context(friend: true));

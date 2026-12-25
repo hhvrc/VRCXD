@@ -57,9 +57,9 @@ describe('MetadataCache', () => {
 });
 
 describe('searchRows', () => {
-	it('lists the files holding the query, skips ones without metadata, and keeps the folder order', async () => {
+	it('upstream #565 #627 #754 lists the files holding the query, skips ones without metadata, and keeps the folder order', async () => {
 		const entries = [
-			entry('b/two.png', file('two.png', png(vrcx('Cafe', ['Bo', 'Cy'])))),
+			entry('custom/location/b/two.png', file('two.png', png(vrcx('Cafe', ['Bo', 'Cy'])))),
 			entry('a/none.png', file('none.png', png())),
 			entry('a/one.png', file('one.png', png(vrcx('Home', ['Bo'])))),
 			entry('a/other.png', file('other.png', png(vrcx('Home', ['Di']))))
@@ -67,7 +67,7 @@ describe('searchRows', () => {
 
 		const rows = await searchRows(entries, 'bo', 'Player Name', new MetadataCache(), (t) => `d${t > 0}`);
 
-		expect(rows.map((r) => r.path)).toEqual(['b/two.png', 'a/one.png']);
+		expect(rows.map((r) => r.path)).toEqual(['custom/location/b/two.png', 'a/one.png']);
 		expect(rows[0]).toMatchObject({ world: 'Cafe', playerCount: 2, resolution: '640x480', match: 'Bo', author: 'Ann', dateFormatted: 'dtrue' });
 	});
 

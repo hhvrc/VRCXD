@@ -8,6 +8,14 @@ const WORLD = {
 };
 
 describe('the set world tags dialog', () => {
+	test('upstream #925 stickers and focus view round-trip with opposite checkbox meanings', () => {
+		const world = { tags: ['feature_focus_view_disabled', 'feature_stickers_disabled'] };
+		const form = worldTagsForm(world);
+		expect(form).toMatchObject({ focusViewDisabled: true, stickers: false });
+		expect(worldTagsSave(form, world).tags.sort()).toEqual(world.tags);
+		expect(worldTagsSave({ ...form, focusViewDisabled: false, stickers: true }, world).tags).toEqual([]);
+	});
+
 	test('shows what the world has', () => {
 		const form = worldTagsForm(WORLD);
 		expect(form).toMatchObject({ contentGore: true, contentAdult: false, debugAllowed: true, prints: false, emoji: true, propMovement: false });

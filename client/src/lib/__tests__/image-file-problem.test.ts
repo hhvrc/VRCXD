@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'vitest';
-import { chosenImage, imageFileProblem, isImageType, MAX_GALLERY_SELECT_BYTES, MAX_INPUT_BYTES } from '../content/image-upload.js';
+import { describe, expect, test, vi } from 'vitest';
+import { chosenImage, fitImage, imageFileProblem, isImageType, MAX_GALLERY_SELECT_BYTES, MAX_INPUT_BYTES } from '../content/image-upload.js';
 import { m } from '../paraglide/messages.js';
 
 // The original's handleImageUploadInput: 20 MB or more is too large, and the type must match /image.*/.
@@ -62,4 +62,34 @@ describe('chosenImage', () => {
 		expect(chosenImage(event(undefined).event, (p) => problems.push(p))).toBeNull();
 		expect(problems).toEqual([]);
 	});
+});
+
+// Very narrow uploads rounded one side to zero, so the canvas produced no PNG.
+describe('upstream #831 #836 resize uploads before posting them', () => {
+	test.each([[4000, 3000, 2000, 1500], [3000, 4000, 1500, 2000], [1, 6000, 1, 2000], [6000, 1, 2000, 1]])(
+		'%i by %i preserves a nonempty image within the size limit', async (naturalWidth, naturalHeight, w, h) => {
+			const sizes: number[][] = [];
+			vi.stubGlobal('Image', class {
+				naturalWidth = naturalWidth;
+				naturalHeight = naturalHeight;
+				onload = () => {};
+				set src(_: string) { this.onload(); }
+			});
+			vi.stubGlobal('document', { createElement: () => ({
+				width: 0, height: 0, getContext: () => ({ drawImage: vi.fn() }),
+				toBlob(done: (blob: Blob) => void) {
+					sizes.push([this.width, this.height]);
+					done(new Blob([new Uint8Array(sizes.length === 1 && w > 1 && h > 1 ? 10000001 : 1)]));
+				}
+			}) });
+			try {
+				const png = await fitImage(new Blob(), false);
+				expect(sizes[0]).toEqual([w, h]);
+				expect(png.size).toBe(1);
+				if (w > 1 && h > 1) expect(Math.max(...sizes[1])).toBe(1975);
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		}
+	);
 });

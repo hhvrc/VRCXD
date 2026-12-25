@@ -130,7 +130,7 @@ describe('upstream #1570 status order', () => {
 describe('online for and offline for', () => {
 	const at = '2024-01-01T12:00:00.000Z';
 
-	test('upstream #59 Online For uses the start of the online session', () => {
+	test('upstream #59 #125 Online For uses the start of the online session', () => {
 		expect(userOnlineFor('online', at)).toEqual({ online: true, at });
 	});
 
@@ -195,4 +195,11 @@ describe('avatar info picture', () => {
 		expect(avatarInfoImage(true, stale, icon, true)).toBe(stale);
 		expect(avatarInfoImage(true, null, icon, true)).toBe('');
 	});
+});
+
+// The language list used to miss sign languages and several spoken languages.
+test('upstream #222 language tags retain their country flags', () => {
+	const codes = ['ara', 'ron', 'vie', 'ase', 'bfi', 'dse', 'fsl', 'jsl', 'kvk'];
+	expect(languagesOf(codes.map((code) => 'language_' + code)).map(({ key }) => languageClass(key)))
+		.toEqual(['ae', 'ro', 'vn', 'us', 'gb', 'nl', 'fr', 'jp', 'kr']);
 });

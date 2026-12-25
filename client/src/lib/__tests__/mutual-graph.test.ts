@@ -4,6 +4,7 @@ import {
 	applyEdgeCurvature,
 	assignCommunitiesAndColors,
 	buildMutualGraph,
+	hoveredFriendLabel,
 	clamp,
 	COLORS_PALETTE,
 	ensureMutualSharing,
@@ -18,6 +19,11 @@ const map = (entries: Record<string, string[]>): MutualMap => new Map(Object.ent
 
 // The original's Mutual Friend Network graph.
 describe('mutual graph', () => {
+	test('upstream #1639 the hovered bubble includes the number of distinct visible connections', () => {
+		const graph = buildMutualGraph(map({ usr_a: ['usr_b', 'usr_c', 'usr_d'], usr_b: ['usr_a'] }), ['usr_d']);
+		expect(hoveredFriendLabel('Alice', new Set(graph.neighbors('usr_a')))).toBe('Alice (2)');
+	});
+
 	test('upstream #1491 each friend and mutual friend is a node, each pair one edge', () => {
 		const graph = buildMutualGraph(map({ usr_a: ['usr_b', 'usr_c'], usr_b: ['usr_a'] }), []);
 		expect(graph.nodes().sort()).toEqual(['usr_a', 'usr_b', 'usr_c']);

@@ -200,6 +200,27 @@ mod tests {
         assert_eq!(valid_file_name("2024-11"), "2024-11");
     }
 
+    // A separate UGC location keeps saved prints and stickers out of the screenshot backup.
+    #[test]
+    fn upstream_1036_1041_custom_ugc_folder_separates_prints_and_stickers() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("custom");
+        let settings = Settings { ugc_folder: root.display().to_string(), ..Default::default() };
+        let dir = folders::ugc_photos(&Config::default(), &settings).unwrap();
+        for (kind, subdir) in [(MediaKind::Print, "Prints"), (MediaKind::Sticker, "Stickers")] {
+            let media = SaveMedia {
+                kind: kind as i32,
+                month_folder: "2026-12".into(),
+                file_name: "test.png".into(),
+                data: vec![1, 2, 3],
+                ..Default::default()
+            };
+            let path = save(&dir, &media).unwrap().unwrap();
+            assert_eq!(path, root.join(subdir).join("2026-12/test.png"));
+            assert_eq!(std::fs::read(path).unwrap(), media.data);
+        }
+    }
+
     #[test]
     fn saving_writes_once_into_the_kinds_folder() {
         let dir = tempfile::tempdir().unwrap();

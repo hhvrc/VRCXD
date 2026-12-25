@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { configToSave, DEFAULT_RESOLUTION_KEY, parseConfig, resolutionKey, resolutionLabel } from '#lib/agent/vrchat-config.js';
+import { configToSave, MIN_CACHE_EXPIRY_DAYS, DEFAULT_RESOLUTION_KEY, parseConfig, resolutionKey, resolutionLabel } from '#lib/agent/vrchat-config.js';
 import { isRegistryData } from '#lib/agent/agent.js';
 
 describe('VRChat config.json as the original dialog keeps it', () => {
@@ -10,9 +10,16 @@ describe('VRChat config.json as the original dialog keeps it', () => {
 		expect(() => parseConfig('{nope')).toThrow();
 	});
 
-	it('drops defaults and makes numbers of numeric text when saving', () => {
-		const saved = JSON.parse(configToSave({ cache_size: '40', cache_directory: '', disableRichPresence: false, picture_output_split_by_date: true, fpv_steadycam_fov: 60, picture_output_folder: 'D:\\Pics' }));
-		expect(saved).toEqual({ cache_size: 40, fpv_steadycam_fov: 60, picture_output_folder: 'D:\\Pics' });
+	it('upstream #677 the cache expiry field starts at 30 days and accepts longer periods', () => {
+		expect(MIN_CACHE_EXPIRY_DAYS).toBe(30);
+		for (const days of [MIN_CACHE_EXPIRY_DAYS, 365]) {
+			expect(JSON.parse(configToSave({ cache_expiry_delay: String(days) }))).toEqual({ cache_expiry_delay: days });
+		}
+	});
+
+	it('upstream #215 drops defaults and makes numbers of numeric text when saving', () => {
+		const saved = JSON.parse(configToSave({ cache_size: '40', cache_expiry_delay: '30', cache_directory: '', disableRichPresence: false, picture_output_split_by_date: true, fpv_steadycam_fov: 60, picture_output_folder: 'D:\\Pics' }));
+		expect(saved).toEqual({ cache_size: 40, cache_expiry_delay: 30, fpv_steadycam_fov: 60, picture_output_folder: 'D:\\Pics' });
 		expect(JSON.parse(configToSave({ picture_output_split_by_date: false }))).toEqual({ picture_output_split_by_date: false });
 		expect(configToSave({ a: 1 })).toBe('{\n\t"a": 1\n}');
 	});

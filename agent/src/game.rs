@@ -554,7 +554,7 @@ mod tests {
     // A desktop launch came up in VR, and a launch into an instance ended up in another one: the
     // link and the options reached the game escaped and run together.
     #[test]
-    fn upstream_99_100_the_link_and_desktop_mode_reach_the_game_as_arguments_of_their_own() {
+    fn upstream_16_60_99_100_the_link_and_desktop_mode_reach_the_game_as_arguments_of_their_own() {
         let url = "vrchat://launch?ref=vrcx.app&id=wrld_a:20564~private(usr_b)~nonce(c)&shortName=d";
         assert!(is_valid_launch_url(url));
         assert_eq!(game_arguments(url, "", true, None), vec![url, "--no-vr"]);
@@ -565,7 +565,7 @@ mod tests {
     // The game was started without Easy Anti-Cheat and could not load into a world: only VRChat's
     // launch.exe starts it, never VRChat.exe.
     #[test]
-    fn upstream_386_a_custom_vrchat_folder_starts_the_anti_cheat_launcher_not_the_game() {
+    fn upstream_321_386_a_custom_vrchat_folder_starts_the_anti_cheat_launcher_not_the_game() {
         let dir = tempfile::tempdir().unwrap();
         let game = dir.path().join("VRChat.exe");
         std::fs::write(&game, b"").unwrap();
