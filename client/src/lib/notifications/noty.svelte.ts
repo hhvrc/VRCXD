@@ -1,9 +1,14 @@
 import { browser } from '$app/env';
 import { untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
-import { api } from '#lib/api/client.js';
+import { PendingEdits } from '#lib/settings/pending-edits.js';
+import { listenInOneTab } from './notification-tab.js';
+import { accountPath, api } from '#lib/api/client.js';
 import { imageSrc } from '#lib/api/links.js';
-import { onLiveEvent } from '#lib/api/live.svelte.js';
+import { create } from '@bufbuild/protobuf';
+import { BrowserDeliverySchema } from '#lib/gen/vrcx_live_pb.js';
+import { navNotify } from '#lib/nav/nav-notify.svelte.js';
+import { onHello, onLiveEvent, sendLive } from '#lib/api/live.svelte.js';
 import { ownPath, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { m } from '#lib/paraglide/messages.js';
@@ -75,8 +80,9 @@ class NotySettings {
 	/** The name of the alarm sound this browser keeps for the account, or null when it keeps none. */
 	alarmSoundKept = $state<string | null>(null);
 
-	private saving: Promise<unknown> = Promise.resolve();
-	private queued = 0;
+	private edits?: PendingEdits<NotificationSettingsView>;
+	private owner = '';
+	private generation = 0;
 
 	get loaded() { return this.view !== null; }
 	get settings(): NotificationSettings { return this.view?.settings ?? EMPTY; }
@@ -88,46 +94,41 @@ class NotySettings {
 	 * this one again, changes nothing. The localStorage copy stays where it is and is not read again.
 	 */
 	async load() {
+		this.edits = undefined;
+		const generation = ++this.generation;
 		this.view = null;
 		this.alarmSoundKept = null;
 		const account = vrchatAuth.ownerUserId;
+		this.owner = account ?? '';
 		if (!account) return;
+		const current = () => this.generation === generation && vrchatAuth.ownerUserId === account;
+		const path = accountPath(account, '/notification-settings');
 		void alarm.kept(account).then((name) => {
-			if (vrchatAuth.ownerUserId === account) this.alarmSoundKept = name;
+			if (current()) this.alarmSoundKept = name;
 		});
 		try {
-			let view = await api.get<NotificationSettingsView>(ownPath('/notification-settings'));
+			let view = await api.get<NotificationSettingsView>(path);
+			if (!current()) return;
 			if (!view.stored) {
 				view = await api.post<NotificationSettingsView>(
-					ownPath('/notification-settings/import'),
+					path + '/import',
 					browserNotificationSettings(readSetting, { dark: appearance.isDarkMode, hour12: appearance.dtHour12.value })
 				);
 			}
+			if (!current()) return;
 			this.view = view;
+			this.edits = new PendingEdits(view, current, (next) => this.view = next);
 		} catch (err) {
 			console.error('Failed to read the notification settings:', err);
 		}
 	}
 
-	/** Saves a change. Saves go out one after another, each with the settings as they then are, so quick clicks cannot overtake each other. */
-	save(change: Partial<NotificationSettings>) {
-		if (!this.view) return;
-		this.view = { ...this.view, settings: { ...this.view.settings, ...change } };
-		this.queued++;
-		this.saving = this.saving.then(async () => {
-			const settings = this.view?.settings;
-			if (!settings) return;
-			try {
-				const saved = await api.put<NotificationSettingsView>(ownPath('/notification-settings'), settings);
-				// A later change is on its way: its answer is the one to show.
-				if (this.queued === 1) this.view = saved;
-			} catch (err) {
-				toastError(err);
-				if (this.queued === 1) await this.load();
-			} finally {
-				this.queued--;
-			}
-		});
+	save(change: Partial<NotificationSettings> | ((settings: NotificationSettings) => Partial<NotificationSettings>)) {
+		if (!this.edits || this.owner !== vrchatAuth.ownerUserId) return;
+		const path = accountPath(this.owner, '/notification-settings');
+		void this.edits.save((view) => ({
+			...view, settings: { ...view.settings, ...(typeof change === 'function' ? change(view.settings) : change) }
+		}), (view) => api.put<NotificationSettingsView>(path, view.settings), toastError);
 	}
 
 	/** One setting changed, saved as save() does. */
@@ -137,28 +138,26 @@ class NotySettings {
 
 	/** One of the wrist feed's settings (the original's wristOverlay config); the server draws the feed with them. */
 	setWrist(key: keyof NotificationSettings['wrist'], value: boolean) {
-		this.save({ wrist: { ...this.settings.wrist, [key]: value } });
+		this.save((s) => ({ wrist: { ...s.wrist, [key]: value } }));
 	}
 
 	setScope(channel: Channel, kind: string, value: FilterValue) {
-		this.save({ channels: { ...this.settings.channels, [channel]: { ...this.settings.channels[channel], [kind]: value } } });
+		this.save((s) => ({ channels: { ...s.channels, [channel]: { ...s.channels[channel], [kind]: value } } }));
 	}
 
 	/** The channel's column back to the original's defaults: the server fills in what is left out. */
 	resetChannel(channel: Channel) {
-		this.save({ channels: { ...this.settings.channels, [channel]: {} } });
+		this.save((s) => ({ channels: { ...s.channels, [channel]: {} } }));
 	}
 
 	async setDoNotDisturb(duration: DoNotDisturbDuration) {
-		try {
-			this.view = await api.post<NotificationSettingsView>(ownPath('/notification-settings/do-not-disturb'), { duration });
-		} catch (err) {
-			toastError(err);
-		}
+		if (!this.edits || this.owner !== vrchatAuth.ownerUserId) return;
+		const path = accountPath(this.owner, '/notification-settings/do-not-disturb');
+		await this.edits.save((view) => view, () => api.post<NotificationSettingsView>(path, { duration }), toastError);
 	}
 
 	setDoNotDisturbOption(key: 'endOnGameStart' | 'followStatus', value: boolean) {
-		this.save({ dnd: { ...this.settings.dnd, [key]: value } });
+		this.save((s) => ({ dnd: { ...s.dnd, [key]: value } }));
 	}
 
 	setBrowserToast(value: string) {
@@ -176,7 +175,9 @@ class NotySettings {
 		const account = vrchatAuth.ownerUserId;
 		if (!account || !this.view) return;
 		try {
+			const generation = this.generation;
 			const kept = await alarm.choose(account, file);
+			if (account !== vrchatAuth.ownerUserId || generation !== this.generation) return;
 			if (!kept) {
 				toast.error(m.view_settings_notifications_notifications_notification_alarm_sound_invalid());
 				return;
@@ -229,7 +230,7 @@ class NotySettings {
 
 	setNotificationTTS(value: string) {
 		if (!browser) return;
-		speechSynthesis.cancel();
+		if ('speechSynthesis' in window) speechSynthesis.cancel();
 		if (this.settings.notificationTts === 'Never' && value !== 'Never') this.speak('Notification text-to-speech enabled');
 		this.save({ notificationTts: value });
 	}
@@ -255,9 +256,9 @@ class NotySettings {
 	speak(text: string) {
 		if (!browser || !('speechSynthesis' in window)) return;
 		const voices = speechSynthesis.getVoices();
-		if (voices.length === 0) return;
 		const tts = new SpeechSynthesisUtterance(text);
-		tts.voice = voices[this.ttsVoice < voices.length ? this.ttsVoice : 0];
+		// Voices can still be loading at startup. Let the browser use its default until then.
+		tts.voice = voices[this.ttsVoice] ?? voices[0] ?? null;
 		speechSynthesis.speak(tts);
 	}
 }
@@ -312,6 +313,7 @@ export async function testNotification(confirm: (destinations: string[], send: (
 }
 
 let started = false;
+let playbackOwner = $state('');
 
 /** Reads the settings for the account in use and starts carrying out notifications in this tab once it holds the lock; called once from the layout. */
 export function startNoty() {
@@ -321,17 +323,33 @@ export function startNoty() {
 	if ('speechSynthesis' in window) speechSynthesis.addEventListener('voiceschanged', () => notySettings.updateVoices());
 	$effect.root(() => {
 		$effect(() => {
-			void vrchatAuth.ownerUserId;
+			const accountId = vrchatAuth.ownerUserId ?? '';
+			const audio = !!accountId && playbackOwner === accountId;
+			const trayDot = appearance.notificationIconDot.value && navNotify.hasActivity;
+			const advertise = () => sendLive({ case: 'browserDelivery', value: create(BrowserDeliverySchema, { accountId, audio, trayDot }) });
+			advertise();
+			return onHello(advertise);
+		});
+		$effect(() => {
+			const owner = vrchatAuth.ownerUserId;
 			untrack(() => void notySettings.load());
+			if (!owner) return;
+			const stop = listenInOneTab(owner, () => {
+				playbackOwner = owner;
+				const unsubscribe = onLiveEvent((event) => {
+					if (event.event.case !== 'browserNotification' || event.event.value.accountId !== owner || vrchatAuth.ownerUserId !== owner) return;
+					show(event.event.value);
+				});
+				return () => {
+					unsubscribe();
+					if (playbackOwner === owner) playbackOwner = '';
+				};
+			});
+			return () => {
+				stop();
+				alarm.stop();
+				if ('speechSynthesis' in window) speechSynthesis.cancel();
+			};
 		});
 	});
-	const run = () => {
-		onLiveEvent((event) => {
-			if (event.event.case !== 'browserNotification' || event.event.value.accountId !== vrchatAuth.ownerUserId) return;
-			show(event.event.value);
-		});
-		return new Promise<void>(() => {});
-	};
-	if (navigator.locks) void navigator.locks.request('vrcx-noty', run);
-	else void run();
 }

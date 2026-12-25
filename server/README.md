@@ -200,13 +200,14 @@ tab was open.
   Off/VIP/Friends/Everyone (VIP is a favorite friend).
 - **Channels**, each with a scope per kind: `desktop` (the PC's toast), `xsOverlay`, `ovrToolkit`,
   `overlay` (the agent's own SteamVR overlay) and `wrist` (the wrist feed) go to the PC's agent
-  over `/1/ws` as `ShowNotification` and `UpdateWristFeed`; `browser` and `tts` go to open pages
-  as a `BrowserNotification` event (a toast, a line to speak); `webhook` goes to the account's
-  eligible webhooks. The original has one column for everything that pops up and one for the wrist; every
-  channel but the wrist takes the first one's options and defaults. Speech is decided here but
-  spoken by a page: the agent has no speech. `alarm` is the original's third column
-  (`sharedFeedFilters.alarm`), Off for every kind by default: an open page plays the notification
-  alarm (`BrowserNotification.chime`, with `alarm_volume` and `alarm_sound`).
+  over `/1/ws` as `ShowNotification` and `UpdateWristFeed`. Browser toasts go to open pages
+  as `BrowserNotification` events. Webhook posts go to the account's eligible webhooks.
+  A listening page advertises `BrowserDelivery` for its selected account. It plays speech
+  and alarms using the browser's voice, custom sound and repeat settings. When no page
+  claims playback, an agent assigned to the account can play those channels using its
+  system voice and one default chime. An unassigned PC never receives notification audio.
+  The server keeps the same filters and alarm cooldown in either case. The alarm filter
+  (`sharedFeedFilters.alarm`) defaults to Off for every kind.
 - **Decision** (`NotificationDecider`, no IO): the original's four queues and `playNoty`. A
   scope reads as its queue reads it (the notification and friend log queues let Friends through
   for anyone). Nothing plays that is more than a minute old, the same kind and name plays once

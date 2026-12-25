@@ -1,7 +1,8 @@
 import { toast } from 'svelte-sonner';
 import { accountPath, api, ApiError } from '#lib/api/client.js';
 import type { AccountSettings, Favorites } from '#lib/api/types.js';
-import { ownPath, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+import { PendingEdits } from './pending-edits.js';
+import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 
 // The original's app settings for the account this browser works as (GET/PUT
@@ -22,71 +23,114 @@ class AccountSettingsState {
 	/** The Social tab's favorite groups picker: VRChat's friend groups, then the local ones. */
 	friendGroupOptions = $state<FriendGroupOption[]>([]);
 
+	private edits?: PendingEdits<AccountSettings>;
+	private owner = '';
+	private generation = 0;
+
+	reset(owner: string) {
+		if (owner === this.owner) return;
+		this.owner = owner;
+		this.generation++;
+		this.edits = undefined;
+		this.settings = null;
+		this.friendGroupOptions = [];
+		this.error = this.youtubeKeyDraft = '';
+		this.testingYoutubeKey = false;
+	}
+
+	/** A native picker can outlive the account and even a switch away and back. */
+	guard() {
+		const generation = this.generation;
+		return () => generation === this.generation && this.owner === vrchatAuth.ownerUserId;
+	}
+
 	async load() {
 		const owner = vrchatAuth.ownerUserId;
+		this.reset(owner ?? '');
 		if (!owner) return;
-		void this.loadFriendGroups(owner);
+		const pending = this.edits;
+		if (pending) {
+			let tail;
+			do {
+				tail = pending.settled();
+				await tail;
+			} while (tail !== pending.settled());
+		}
+		if (owner !== vrchatAuth.ownerUserId || pending !== this.edits) return;
+		this.generation++;
+		this.edits = undefined;
+		this.settings = null;
+		this.testingYoutubeKey = false;
+		const current = this.guard();
+		void this.loadFriendGroups(owner, current);
 		try {
-			this.settings = await api.get<AccountSettings>(ownPath('/settings'));
-			this.youtubeKeyDraft = this.settings.youtubeApiKey;
+			const path = accountPath(owner, '/settings');
+			const settings = await api.get<AccountSettings>(path);
+			if (!current()) return;
+			this.settings = settings;
+			this.youtubeKeyDraft = settings.youtubeApiKey;
 			this.error = '';
+			this.edits = new PendingEdits(settings, current, (value) => this.settings = value);
 		} catch (err) {
-			this.error = ApiError.from(err).message;
+			if (current()) {
+				this.settings = null;
+				this.edits = undefined;
+				this.error = ApiError.from(err).message;
+			}
 		}
 	}
 
-	/** Saves a change: shown at once, then what the server saved. */
 	async save(patch: Partial<AccountSettings>) {
-		if (!vrchatAuth.ownerUserId || !this.settings) return;
-		const next = { ...this.settings, ...patch };
-		this.settings = next;
-		try {
-			this.settings = await api.put<AccountSettings>(ownPath('/settings'), next);
-			this.error = '';
-		} catch (err) {
-			this.error = ApiError.from(err).message;
-		}
+		if (!this.edits || this.owner !== vrchatAuth.ownerUserId) return false;
+		const path = accountPath(this.owner, '/settings');
+		const current = this.guard();
+		return this.edits.save((settings) => ({ ...settings, ...patch }), async (next) => {
+			const saved = await api.put<AccountSettings>(path, next);
+			if (current()) this.error = '';
+			return saved;
+		}, (err) => this.error = ApiError.from(err).message);
 	}
 
 	/** The original's YouTubeApiDialog: a blank key is removed, any other is saved only when YouTube accepts it (upstream PR 1450). */
 	async testYouTubeKey() {
-		if (!this.settings || !vrchatAuth.ownerUserId) return;
+		if (!this.settings || !this.owner || this.owner !== vrchatAuth.ownerUserId) return;
+		const current = this.guard();
 		const key = this.youtubeKeyDraft.trim();
 		if (!key) {
-			await this.save({ youtubeApiKey: '' });
-			toast.success('YouTube API key removed');
+			if (await this.save({ youtubeApiKey: '' })) toast.success('YouTube API key removed');
 			return;
 		}
 		this.testingYoutubeKey = true;
 		try {
-			const result = await api.post<{ valid: boolean }>(ownPath('/settings/youtube-key-test'), { apiKey: key });
+			const result = await api.post<{ valid: boolean }>(accountPath(this.owner, '/settings/youtube-key-test'), { apiKey: key });
+			if (!current()) return;
 			if (result.valid) {
-				await this.save({ youtubeApiKey: key });
-				toast.success('YouTube API key valid!');
+				if (await this.save({ youtubeApiKey: key })) toast.success('YouTube API key valid!');
 			} else {
 				this.youtubeKeyDraft = this.settings.youtubeApiKey;
 				toast.error('Invalid YouTube API key');
 			}
 		} catch (err) {
-			toastError(err);
+			if (current()) toastError(err);
 		} finally {
-			this.testingYoutubeKey = false;
+			if (current()) this.testingYoutubeKey = false;
 		}
 	}
 
-	async loadFriendGroups(owner: string) {
+	private async loadFriendGroups(owner: string, current: () => boolean) {
 		try {
 			const [remote, local] = await Promise.all([
 				api.get<Favorites>(accountPath(owner, '/favorites'), { type: 'Friend' }),
 				api.get<{ name: string }[]>(accountPath(owner, '/favorites/local/groups'), { type: 'Friend' })
 			]);
+			if (!current()) return;
 			this.friendGroupOptions = [
 				...remote.groups.filter((g) => g.type === 'friend').map((g) => ({ value: `friend:${g.name}`, label: g.displayName || g.name })),
 				...local.map((g) => ({ value: `local:${g.name}`, label: g.name }))
 			];
 		} catch {
 			// The picker is offered empty; the favorites page says why they cannot be read.
-			this.friendGroupOptions = [];
+			if (current()) this.friendGroupOptions = [];
 		}
 	}
 }

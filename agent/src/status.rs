@@ -11,6 +11,8 @@ use crate::platform;
 pub struct Status {
     pub pid: u32,
     pub state: String,
+    #[cfg(windows)]
+    pub ipc_listening: bool,
     pub since: String,
     pub entries_sent: u64,
     pub last_sent_at: String,
@@ -25,7 +27,11 @@ impl Status {
         config::load_json(&path())
     }
 
-    fn write(&self) {
+    pub fn write(&mut self) {
+        #[cfg(windows)]
+        {
+            self.ipc_listening = *crate::ipc::LISTENING.borrow();
+        }
         let _ = config::save_json_atomic(&path(), self);
     }
 

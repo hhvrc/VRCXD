@@ -1,3 +1,4 @@
+import { navNotify } from '#lib/nav/nav-notify.svelte.js';
 import { accountPath } from '#lib/api/client.js';
 import { readText, storeText } from '#lib/settings/settings-storage.js';
 
@@ -13,6 +14,7 @@ const OWNER_KEY = 'vrcx.ownerUserId';
 export const vrchatAuth = $state({ needsLogin: false, ownerUserId: readText(OWNER_KEY) });
 
 export function setOwnerUserId(ownerUserId: string): void {
+	if (vrchatAuth.ownerUserId !== ownerUserId) navNotify.clear();
 	vrchatAuth.ownerUserId = ownerUserId;
 	storeText(OWNER_KEY, ownerUserId);
 }

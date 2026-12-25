@@ -67,7 +67,8 @@ pub fn capabilities() -> Vec<Capability> {
     caps.extend(cache::CAPABILITIES);
     caps.extend(media::CAPABILITIES);
     caps.extend(calendar::CAPABILITIES);
-    caps.extend(notify::CAPABILITIES);
+    caps.extend(notify::capabilities());
+    caps.push(Capability::Tray);
     caps.extend(crate::discord::CAPABILITIES);
     caps.push(Capability::Openvr);
     caps.extend(registry::CAPABILITIES);
@@ -135,6 +136,10 @@ async fn run(action: Action, ctx: &Context) -> Answer {
         Action::SaveMedia(media) => media::save_media(media, &ctx.config).await,
         Action::CropPrints(confirm) => media::crop_prints(confirm, &ctx.config).await,
         Action::OpenCalendarFile(open) => calendar::open(open).await,
+        Action::TrayDot(dot) => {
+            crate::tray::set_dot(dot);
+            Answer::ok()
+        }
         Action::ShowNotification(n) => notify::show(n).await,
         Action::UpdateNowPlayingPie(pie) => {
             crate::vr::hmd::update_pie(pie);

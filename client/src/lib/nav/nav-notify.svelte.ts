@@ -15,6 +15,10 @@ class NavNotify {
 		this.menus = [];
 	}
 
+	get hasActivity() {
+		return this.has('notification') || this.has('friend-log');
+	}
+
 	has(key: string) {
 		return this.menus.includes(key);
 	}

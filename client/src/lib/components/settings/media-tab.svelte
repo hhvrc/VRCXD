@@ -41,7 +41,7 @@
 
 	// The original's setCropInstancePrints and cropPrintsChanged: turning it on offers to crop the prints saved already.
 	async function setCropInstancePrints(on: boolean) {
-		await saveSettings({ cropInstancePrints: on });
+		if (!await saveSettings({ cropInstancePrints: on })) return;
 		if (!on || !agentCan('save_media')) return;
 		confirming = {
 			title: '',
@@ -58,8 +58,9 @@
 	// The original's openUGCFolderSelector: the PC's folder picker, kept as the account's override.
 	async function setUgcFolder() {
 		try {
+			const current = accountSettings.guard();
 			const path = await pickPath('ugc_folder');
-			if (path) await saveSettings({ ugcFolderPath: path });
+			if (path && current()) await saveSettings({ ugcFolderPath: path });
 		} catch (err) {
 			toastError(err);
 		}

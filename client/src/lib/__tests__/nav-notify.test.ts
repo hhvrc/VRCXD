@@ -1,3 +1,4 @@
+import { setOwnerUserId } from '../api/vrchat-auth.svelte.js';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { navNotify, notificationLightsNav } from '../nav/nav-notify.svelte';
 
@@ -10,6 +11,18 @@ describe('nav notification dots', () => {
 		navNotify.notify('notification', '/feed');
 		navNotify.notify('friend-log', '/feed');
 		expect(navNotify.menus).toEqual(['notification', 'friend-log']);
+	});
+
+	test('switching accounts or logging out clears the previous tray indication', () => {
+		setOwnerUserId('usr_one');
+		navNotify.notify('friend-log', '/feed');
+		setOwnerUserId('usr_one');
+		expect(navNotify.hasActivity).toBe(true);
+		setOwnerUserId('usr_two');
+		expect(navNotify.hasActivity).toBe(false);
+		navNotify.notify('notification', '/feed');
+		setOwnerUserId('');
+		expect(navNotify.hasActivity).toBe(false);
 	});
 
 	test('the page that is open gets no dot', () => {

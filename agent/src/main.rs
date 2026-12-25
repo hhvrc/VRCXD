@@ -211,6 +211,11 @@ fn main() -> ExitCode {
             );
             match status::Status::read() {
                 Some(s) if instance_lock().is_err() => {
+                    #[cfg(windows)]
+                    println!(
+                        "VRCX pipe       {}",
+                        if s.ipc_listening { "listening" } else { "waiting for pipe ownership" }
+                    );
                     println!("Agent           running (pid {}), {} since {}", s.pid, s.state, s.since);
                     println!(
                         "Lines sent      {}{}",
@@ -320,7 +325,7 @@ fn run(console: bool) -> ExitCode {
         let (ipc_in, mut ipc_rx) = mpsc::channel::<ipc::Incoming>(256);
         let (ipc_out, _) = broadcast::channel::<Vec<u8>>(64);
         #[cfg(windows)]
-        tokio::spawn(ipc::serve(platform::ipc_pipe_name(), ipc_in, ipc_out.clone()));
+        tokio::spawn(ipc::serve(platform::ipc_pipe_name(), ipc_in, ipc_out.clone(), ipc::LISTENING.clone()));
         #[cfg(not(windows))]
         drop(ipc_in);
 
@@ -348,7 +353,9 @@ fn run(console: bool) -> ExitCode {
         let (quit_tx, quit_rx) = tokio::sync::oneshot::channel();
         #[cfg(windows)]
         let _tray = tray::Tray::spawn(quit_tx);
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        tokio::spawn(tray::serve_linux(quit_tx));
+        #[cfg(not(any(windows, target_os = "linux")))]
         drop(quit_tx);
 
         let (server_version, server_version_rx) = watch::channel(String::new());

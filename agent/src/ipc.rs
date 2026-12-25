@@ -109,6 +109,10 @@ impl Framer {
 pub use server::serve;
 
 #[cfg(windows)]
+pub static LISTENING: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(false).0);
+
+#[cfg(windows)]
 mod server {
     use std::time::Duration;
 
@@ -121,12 +125,18 @@ mod server {
 
     /// Accepts programs on the pipe for as long as the agent runs. While another program (the
     /// original VRCX) owns the name, tries again every minute.
-    pub async fn serve(name: String, incoming: mpsc::Sender<Incoming>, outgoing: broadcast::Sender<Vec<u8>>) {
+    pub async fn serve(
+        name: String,
+        incoming: mpsc::Sender<Incoming>,
+        outgoing: broadcast::Sender<Vec<u8>>,
+        listening: tokio::sync::watch::Sender<bool>,
+    ) {
         let mut first = true;
         loop {
             let server = match ServerOptions::new().first_pipe_instance(first).create(&name) {
                 Ok(server) => server,
                 Err(e) => {
+                    listening.send_replace(false);
                     if first {
                         warn!("could not open the VRCX pipe {name} (is the original VRCX running?): {e}");
                     } else {
@@ -136,6 +146,9 @@ mod server {
                     continue;
                 }
             };
+            if !*listening.borrow() {
+                listening.send_replace(true);
+            }
             if first {
                 info!("VRCX pipe open at {name}");
             }
@@ -203,13 +216,15 @@ mod server {
             let name = format!(r"\\.\pipe\vrcxd-agent-ipc-test-{}", std::process::id());
             let (in_tx, mut in_rx) = mpsc::channel(8);
             let (out_tx, _) = broadcast::channel(8);
-            tokio::spawn(serve(name.clone(), in_tx, out_tx.clone()));
+            let (ready, listening) = tokio::sync::watch::channel(false);
+            tokio::spawn(serve(name.clone(), in_tx, out_tx.clone(), ready));
             let mut program = loop {
                 match ClientOptions::new().open(&name) {
                     Ok(p) => break p,
                     Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
                 }
             };
+            assert!(*listening.borrow());
             // Two packets in one write, the second split across writes.
             program.write_all(b"{\"type\":\"Ping\"}\0{\"type\":\"VrcxMessage\",\"MsgType\":\"Noty\",").await.unwrap();
             program.write_all(b"\"Data\":\"hi\"}\0").await.unwrap();

@@ -815,6 +815,51 @@ public sealed class NotificationRouterTests
     }
 
     [Test]
+    public async Task A_browser_owns_audio_until_it_leaves_and_its_dot_reaches_only_the_assigned_pc()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "Event", "On", "alarm");
+            s["notificationAlarmVolume"] = 42;
+            s["notificationTts"] = "Always";
+        });
+        await using var pc = await ConnectPcAsync(app);
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location(Here, "Lounge"));
+        await app.Jobs.NotificationsAsync();
+
+        async Task<ShowNotification> Deliver(string text)
+        {
+            app.Time.Advance(TimeSpan.FromSeconds(5));
+            await pc.SendLogAsync(GameLog.Event(text));
+            await RouteAsync(app, pc);
+            return pc.Received.Select(m => m.Action?.ShowNotification).Last(n => n?.Body.Contains(text) == true)!;
+        }
+
+        await using var other = await app.ConnectLiveAsync();
+        await other.SendAsync(new ClientMessage { BrowserDelivery = new BrowserDelivery { AccountId = "usr_other", Audio = true, TrayDot = true } });
+        await other.PingAsync();
+        var native = await Deliver("VideoError: native");
+        await Assert.That(pc.Received.Any(m => m.Action?.TrayDot == true)).IsFalse();
+        await Assert.That(native.Speech).Contains("native");
+        await Assert.That((native.Chime, native.AlarmVolume)).IsEqualTo((true, 42u));
+        await using (var page = await app.ConnectLiveAsync())
+        {
+            await page.SendAsync(new ClientMessage { BrowserDelivery = new BrowserDelivery { AccountId = app.AccountId, Audio = true, TrayDot = true } });
+            await page.PingAsync();
+            var visual = await Deliver("VideoError: page");
+            await Assert.That((visual.Speech, visual.Chime)).IsEqualTo(("", false));
+            var browser = await page.WaitForAsync<BrowserNotification>(n => n.Body.Contains("VideoError: page"));
+            await Assert.That(browser.Chime).IsTrue();
+            await Assert.That(browser.Speech).Contains("page");
+            await Assert.That(pc.Received.Any(m => m.Action?.TrayDot == true)).IsTrue();
+        }
+        await pc.NextAsync(m => m.Action?.ActionCase == ClientAction.ActionOneofCase.TrayDot && !m.Action.TrayDot, what: "tray cleared");
+        await Assert.That((await Deliver("VideoError: again")).Speech).Contains("again");
+    }
+
+    [Test]
     public async Task The_alarm_sounds_in_an_open_page_for_the_kinds_its_filter_picks()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -915,6 +960,8 @@ public sealed class NotificationRouterTests
         });
         await using var pc = await ConnectPcAsync(app);
         await using var live = await app.ConnectLiveAsync();
+        await live.SendAsync(new ClientMessage { BrowserDelivery = new BrowserDelivery { AccountId = app.AccountId, Audio = true } });
+        await live.PingAsync();
         var then = app.Time.GetUtcNow().AddMinutes(-10);
 
         // Lines from ten minutes ago, as an agent that was offline ships them.
@@ -1156,6 +1203,8 @@ public sealed class NotificationRouterTests
         await pc.SendLogAsync(GameLog.Location(Here, "The Lounge"));
         await app.Jobs.NotificationsAsync();
         await using var live = await app.ConnectLiveAsync();
+        await live.SendAsync(new ClientMessage { BrowserDelivery = new BrowserDelivery { AccountId = app.AccountId, Audio = true } });
+        await live.PingAsync();
 
         await pc.SendLogAsync(GameLog.Event("VideoError: first"));
         await app.Jobs.NotificationsAsync();

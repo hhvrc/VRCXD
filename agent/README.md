@@ -1,8 +1,17 @@
 # VRCXD agent
 
 A small headless program for the PC that runs VRChat. It has no window: the web client is its interface.
-On Windows it shows an icon in the notification area: a click opens the web client, and its menu
-says what the agent is doing, opens the logs folder and quits the agent.
+Windows and Linux desktops with a StatusNotifierItem host show a tray icon. Click it to open
+the web client. Its menu shows the agent state, opens the logs folder and quits the agent.
+The icon mirrors the open tabs' Notifications and Friend Log dots for the account on this PC.
+A Linux session without a tray can still run the agent.
+
+When no browser handles the account's notification audio, the server can ask its assigned PC
+to speak and play a single default chime at the account's volume. Windows uses the system
+voice and SoundPlayer. On Linux, install `spd-say` for speech and `paplay` for the chime.
+Restart the agent after installing them. Custom sounds, repetition and the selected browser
+voice stay in the browser. Windows `vrcxd-agent status` also reports whether the VRCX pipe
+is listening or waiting for another program to release it.
 
 - Ships VRChat's logs (`output_log_*.txt`) to the server over its websocket
   (`server/Common/Protos/vrcx_live.proto`), resuming where the server's stored log ends. One
@@ -143,7 +152,7 @@ screenshot chunk.
 - `src/actions/`: the other actions the server relays, one module per family, and which of them
   this agent supports.
 - `src/launcher.rs`: the app launcher (shortcuts started with VRChat).
-- `src/tray.rs`: the notification area icon and its menu (Windows).
+- `src/tray.rs`: the tray icon and menu on Windows and Linux.
 - `src/update.rs`: updating itself from the server: when, checking the signature, the swap.
 - `src/discord.rs`: Discord Rich Presence, built by the server and shown through Discord's IPC.
 - `src/ipc.rs`: the VRCX named pipe.

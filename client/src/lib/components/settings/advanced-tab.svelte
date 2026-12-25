@@ -136,6 +136,11 @@
 			<SettingsSwitch label={m.view_settings_advanced_advanced_cache_debug_udon_exception_logging()} description="Written to the server's log" checked={settings.udonExceptionLogging} onchange={(v) => saveSettings({ udonExceptionLogging: v })} />
 		</SettingsGroup>
 		<SettingsGroup title={m.view_settings_advanced_photon_header()}>
+			{#if agentCan('ipc_waiting')}
+				<p class="text-sm text-destructive">{m.ipc_waiting()}</p>
+			{:else if agentCan('ipc_listening')}
+				<p class={SUBTEXT_MUTED}>{m.ipc_listening()}</p>
+			{/if}
 			{#if !agentCan('openvr')}<p class={SUBTEXT_MUTED}>The Photon HUDs are drawn by the VRCXD agent's SteamVR overlay.</p>{/if}
 			<SettingsSwitch label={m.view_settings_advanced_photon_event_hud_enable()} description={m.view_settings_advanced_photon_event_hud_enable_tooltip()} checked={settings.photonEventOverlay} disabled={!settings.openVr} onchange={(v) => saveSettings({ photonEventOverlay: v })} />
 			<SettingsSelect label={m.view_settings_advanced_photon_event_hud_filter()} options={HUD_FILTERS} value={settings.photonEventOverlayFilter} selected={hudFilterLabel(settings.photonEventOverlayFilter)} disabled={!settings.openVr || !settings.photonEventOverlay} onchange={(v) => saveSettings({ photonEventOverlayFilter: v })} />

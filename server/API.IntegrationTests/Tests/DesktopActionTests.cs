@@ -14,6 +14,23 @@ public sealed class DesktopActionTests
     private static string AccountPath(string account, string rest) => $"/1/accounts/{account}/{rest}";
 
     [Test]
+    public async Task A_windows_agent_can_support_ipc_while_waiting_for_the_pipe()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-pipe");
+        foreach (var ready in new[] { false, true })
+        {
+            await pc.SendAsync(new ClientMessage { IpcListening = ready });
+            await pc.PingAsync();
+            var status = await app.GetJsonAsync(AccountPath("usr_nobody", "desktop"));
+            var caps = status.GetProperty("capabilities").EnumerateArray().Select(c => c.GetString()).ToArray();
+            await Assert.That(caps.Contains("ipc")).IsTrue();
+            await Assert.That(caps.Contains("ipc_listening")).IsEqualTo(ready);
+            await Assert.That(caps.Contains("ipc_waiting")).IsEqualTo(!ready);
+        }
+    }
+
+    [Test]
     public async Task With_no_desktop_app_the_launch_is_refused()
     {
         await using var app = await VrcxScenario.StartAsync();

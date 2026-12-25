@@ -92,3 +92,30 @@ test('active and expired queue notifications each have one log deletion without 
 	await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
 	await expect.poll(() => actions).toEqual(['DELETE ' + base + '/active']);
 });
+
+test('a switch-avatar launch asks once, closes on success and sends nothing on cancel', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('VRCX_showConfirmationOnSwitchAvatar', 'true'));
+	const avatar = 'avtr_11111111-1111-1111-1111-111111111111';
+	const link = '/launch?command=switchavatar/' + avatar;
+	let calls = 0;
+	const response = Promise.withResolvers<void>();
+	await page.route('**/avatars/' + avatar + '/select', async (route) => {
+		calls++;
+		await response.promise;
+		await route.fulfill({ status: 204 });
+	});
+	const dialog = page.getByRole('dialog', { name: 'Confirm' });
+	await page.goto(link);
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page).not.toHaveURL(/\/launch/);
+	expect(calls).toBe(0);
+	await page.goto(link);
+	const confirm = dialog.getByRole('button', { name: 'Confirm' });
+	await confirm.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+	await expect(confirm).toBeDisabled();
+	await expect.poll(() => calls).toBe(1);
+	response.resolve();
+	await expect(dialog).toBeHidden();
+	await expect(page).not.toHaveURL(/\/launch/);
+	expect(calls).toBe(1);
+});

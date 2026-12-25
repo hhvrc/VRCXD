@@ -132,3 +132,41 @@ describe('the YouTube API key', () => {
 		expect(accountSettings.testingYoutubeKey).toBe(false);
 	});
 });
+
+test('failed changes roll back before the next queued edit and failed key saves never celebrate', async () => {
+	const { api } = await import('../api/client.js');
+	vi.mocked(api.put).mockRejectedValueOnce(new Error('offline'));
+	const first = accountSettings.save({ screenshotHelper: true });
+	const second = accountSettings.save({ youtubeApi: false });
+	expect(await first).toBe(false);
+	expect(await second).toBe(true);
+	expect(server.settings.screenshotHelper).toBe(false);
+	server.putFails = true;
+	toast.success.mockClear();
+	accountSettings.youtubeKeyDraft = 'fake';
+	await accountSettings.testYouTubeKey();
+	expect(toast.success).not.toHaveBeenCalled();
+});
+
+test('a stale read, folder picker or queued save cannot follow an account switch', async () => {
+	const { api } = await import('../api/client.js');
+	const { vrchatAuth } = await import('../api/vrchat-auth.svelte.js');
+	const read = vi.mocked(api.get).getMockImplementation()!;
+	const pending = Promise.withResolvers<AccountSettings>();
+	vi.mocked(api.get).mockImplementationOnce(read).mockImplementationOnce(read).mockReturnValueOnce(pending.promise);
+	const old = accountSettings.load();
+	await Promise.resolve();
+	const picker = accountSettings.guard();
+	vrchatAuth.ownerUserId = 'usr_b';
+	server.settings = { ...initial, youtubeApiKey: 'second' };
+	await accountSettings.load();
+	pending.resolve(initial);
+	await old;
+	expect(accountSettings.youtubeKeyDraft).toBe('second');
+	const save = accountSettings.save({ screenshotHelper: true });
+	vrchatAuth.ownerUserId = 'usr_me';
+	await accountSettings.load();
+	expect(await save).toBe(false);
+	expect(picker()).toBe(false);
+	expect(calls.some((c) => c.request.startsWith('PUT'))).toBe(false);
+});

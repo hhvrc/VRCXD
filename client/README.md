@@ -32,7 +32,9 @@ Notifications are decided by the server (`server/README.md`, Notifications), so 
 the overlays, the wrist feed and the [webhooks](../docs/multiple-webhooks.md) work with this client closed. The client edits the
 account's notification settings (Settings, Notifications: a scope per channel and kind of event,
 when each channel shows, Do Not Disturb), shows the toasts and speaks the lines the server sends
-an open tab (`src/lib/notifications/noty.svelte.ts`), and on its first load offers the server the
+one listening tab per account (`src/lib/notifications/noty.svelte.ts`). When no tab handles
+audio, the account's assigned agent can use the system voice and a default chime. On first
+load the web client offers the server the
 settings it used to keep in `localStorage`, which the server takes only if the account has none.
 The voice is this browser's own and stays in `localStorage`.
 

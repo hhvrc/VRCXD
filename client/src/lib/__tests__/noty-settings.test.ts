@@ -10,7 +10,8 @@ vi.mock('svelte-sonner', () => ({ toast: { info } }));
 const puts = vi.hoisted(() => [] as unknown[]);
 const volumes = vi.hoisted(() => [] as number[]);
 const stored = vi.hoisted(() => ({ view: undefined as unknown }));
-vi.mock('$app/env', () => ({ browser: false }));
+const environment = vi.hoisted(() => ({ browser: false }));
+vi.mock('$app/env', () => environment);
 vi.mock('../api/client.js', async (original) => ({
 	...(await original<typeof import('../api/client.js')>()),
 	api: {
@@ -130,4 +131,46 @@ test('the test waits for confirmation of the named receivers and sends only the 
 	await ask.mock.calls[0][1]();
 	expect(post).toHaveBeenCalledWith('/1/accounts/usr_me/notification-settings/test', null, { selection: 'stamp' });
 	plan.destinations = [];
+});
+
+test('switching accounts invalidates queued writes and stale reads before importing', async () => {
+	const { api } = await import('../api/client.js');
+	const { vrchatAuth } = await import('../api/vrchat-auth.svelte.js');
+	const pending = Promise.withResolvers<NotificationSettingsView>();
+	vi.mocked(api.put).mockClear().mockReturnValueOnce(pending.promise);
+	notySettings.set('desktopToast', 'Always');
+	await settled();
+	notySettings.setWrist('minimal', true);
+	vrchatAuth.ownerUserId = 'usr_b';
+	await notySettings.load();
+	pending.resolve({ stored: true, settings: { ...settings, desktopToast: 'Always' }, doNotDisturb: false });
+	await settled();
+	expect(api.put).toHaveBeenCalledTimes(1);
+	expect(notySettings.settings.desktopToast).toBe('Never');
+	const stale = Promise.withResolvers<NotificationSettingsView>();
+	vi.mocked(api.get).mockReturnValueOnce(stale.promise);
+	const load = notySettings.load();
+	vrchatAuth.ownerUserId = 'usr_me';
+	await notySettings.load();
+	post.mockClear();
+	stale.resolve({ stored: false, settings, doNotDisturb: false });
+	await load;
+	expect(post).not.toHaveBeenCalled();
+});
+
+test('a notification can use the default voice while the browser loads its voice list', () => {
+	const speak = vi.fn();
+	environment.browser = true;
+	vi.stubGlobal('window', { speechSynthesis: {} });
+	vi.stubGlobal('speechSynthesis', { getVoices: () => [], speak });
+	vi.stubGlobal('SpeechSynthesisUtterance', class {
+		constructor(public text: string) {}
+	});
+	try {
+		notySettings.speak('Hello');
+		expect(speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'Hello', voice: null }));
+	} finally {
+		environment.browser = false;
+		vi.unstubAllGlobals();
+	}
 });

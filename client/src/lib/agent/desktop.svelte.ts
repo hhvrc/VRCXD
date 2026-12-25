@@ -11,6 +11,8 @@ export type AgentCapability =
 	| 'open_instance'
 	| 'screenshots'
 	| 'ipc'
+	| 'ipc_listening'
+	| 'ipc_waiting'
 	| 'folders'
 	| 'pick_path'
 	| 'vrchat_config'
@@ -22,7 +24,10 @@ export type AgentCapability =
 	| 'discord'
 	| 'calendar'
 	| 'settings'
-	| 'openvr';
+	| 'openvr'
+	| 'chime'
+	| 'speech'
+	| 'tray';
 
 export type AgentFolders = { appData: string; photos: string; screenshots: string; cache: string; ugcPhotos: string; crashDumps: string };
 

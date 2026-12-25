@@ -579,13 +579,21 @@ public sealed class NotificationRouter : IDisposable
             var who = e.UserId is null ? null : users.GetValueOrDefault(e.UserId);
             var imageUrl = account.Settings.ImageNotifications ? ImageUrl(e, who?.IconUrl, who?.ProfilePicOverride, who?.CurrentAvatarThumbnailImageUrl) : "";
 
+            var speak = decision.Goes(NotificationChannels.Tts);
+            var alarm = decision.Goes(NotificationChannels.Alarm);
+            if (alarm) state.LastAlarmAt = now;
             if (desktop is not null && desktop.Can(Capability.Notifications))
             {
+                // Never speak on an unassigned PC. A listening browser keeps its chosen voice and alarm file.
+                var pcAudio = found?.Row?.AccountId == account.Id && !_desktops.BrowserPlaysAudio(account.Id);
                 var onWindows = desktop.Os != "linux";
                 var show = new ShowNotification
                 {
                     Title = message.Title, Body = message.Body, OverlayText = message.Text, ImageUrl = imageUrl,
                     Desktop = decision.Goes(NotificationChannels.Desktop),
+                    Speech = pcAudio && speak && desktop.Can(Capability.Speech) ? message.Speech : "",
+                    Chime = pcAudio && alarm && desktop.Can(Capability.Chime),
+                    AlarmVolume = Unsigned.Of(account.Settings.NotificationAlarmVolume),
                     // The XSOverlay switch is "WayVR Notifications" on Linux, as the original's VrTab
                     // labels it, and the agent sends the same message there. OVR Toolkit is a Windows program.
                     Xsoverlay = decision.Goes(NotificationChannels.XsOverlay),
@@ -598,10 +606,11 @@ public sealed class NotificationRouter : IDisposable
                     Position = account.Settings.NotificationPosition,
                     Dark = account.Settings.OverlayDark,
                 };
-                if (show.Desktop || show.Xsoverlay || show.OvrtoolkitHud || show.OvrtoolkitWrist || show.SteamvrOverlay)
+                var visual = show.Desktop || show.Xsoverlay || show.OvrtoolkitHud || show.OvrtoolkitWrist || show.SteamvrOverlay;
+                if (visual || show.Speech.Length > 0 || show.Chime)
                 {
                     // notySaveImage: a picture that cannot be had leaves the notification without one.
-                    if (imageUrl.Length > 0 && pictured.GetValueOrDefault(account.Id) < MaxImagesPerBatch)
+                    if (visual && imageUrl.Length > 0 && pictured.GetValueOrDefault(account.Id) < MaxImagesPerBatch)
                     {
                         pictured[account.Id] = pictured.GetValueOrDefault(account.Id) + 1;
                         if (await _images.GetAsync(imageUrl, ct) is { } image)
@@ -609,6 +618,8 @@ public sealed class NotificationRouter : IDisposable
                     }
                     if (await _desktops.PostAsync(desktop.ClientId, new ClientAction { ShowNotification = show }, ct))
                     {
+                        if (show.Speech.Length > 0) { delivered.Add(NotificationChannels.Tts); speak = false; }
+                        if (show.Chime) { delivered.Add(NotificationChannels.Alarm); alarm = false; }
                         if (show.Desktop) delivered.Add(NotificationChannels.Desktop);
                         if (show.Xsoverlay) delivered.Add(NotificationChannels.XsOverlay);
                         if (show.OvrtoolkitHud || show.OvrtoolkitWrist) delivered.Add(NotificationChannels.OvrToolkit);
@@ -618,11 +629,6 @@ public sealed class NotificationRouter : IDisposable
             }
 
             var toast = decision.Goes(NotificationChannels.Browser);
-            var speak = decision.Goes(NotificationChannels.Tts);
-            var alarm = decision.Goes(NotificationChannels.Alarm);
-            // playNotyAlarm's lastAlarmAt: remembered as decided, so the rest of a burst, in this
-            // batch or the next, stays quiet for two seconds whether or not a page is open to play it.
-            if (alarm) state.LastAlarmAt = now;
             if (toast || speak || alarm)
             {
                 _bus.Publish(new ServerEvent

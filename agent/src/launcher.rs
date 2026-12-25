@@ -249,6 +249,25 @@ pub async fn run(mut game: watch::Receiver<GameStatus>) {
     }
 }
 
+// A shortcut may activate an existing instance. Only follow the process Windows
+// returned for this launch, and only if it was created during the activation.
+#[cfg(windows)]
+fn activated_process(pid: u32, started: u64, before: u64, after: u64) -> Option<(u32, u64)> {
+    (pid != 0 && started > before && started <= after).then_some((pid, started))
+}
+
+#[cfg(windows)]
+fn packaged_id(target: &str) -> Option<&str> {
+    let (folder, id) = target.rsplit_once('\\')?;
+    if !folder.eq_ignore_ascii_case("::{4234d49b-0245-4df3-b780-3893943456e1}")
+        && !folder.eq_ignore_ascii_case("shell:AppsFolder")
+    {
+        return None;
+    }
+    let (family, app) = id.split_once('!')?;
+    (family.contains('_') && !app.is_empty()).then_some(id)
+}
+
 #[cfg(windows)]
 mod proc {
     use std::path::Path;
@@ -327,7 +346,58 @@ mod proc {
 
     /// Process.Start with UseShellExecute: the started process's id and start time, when the shell
     /// gives one.
+    // ShellExecute can return a short-lived broker for an AppsFolder shortcut.
+    // Activate the actual package instead so Windows tells us which PID it used.
+    fn start_package(path: &Path) -> Option<Option<(u32, u64)>> {
+        use windows::Win32::System::Com::{
+            CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+            CoUninitialize,
+        };
+        use windows::Win32::UI::Shell::{
+            AO_NONE, ApplicationActivationManager, BHID_LinkTargetItem, IApplicationActivationManager, IShellItem,
+            SHCreateItemFromParsingName, SIGDN_DESKTOPABSOLUTEPARSING,
+        };
+        use windows::core::{HSTRING, PCWSTR};
+
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) {
+                // SAFETY: created only after successful initialization on this thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+        fn now() -> u64 {
+            // Windows process creation times are 100 ns ticks since 1601.
+            let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            116_444_736_000_000_000 + (since_epoch.as_nanos() / 100) as u64
+        }
+        // SAFETY: the shell interfaces and strings live inside this apartment.
+        // GetDisplayName transfers a task-allocated string, freed after copying it.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+            let _apartment = Apartment;
+            let link: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
+            let target: IShellItem = link.BindToHandler(None, &BHID_LinkTargetItem).ok()?;
+            let name = target.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING).ok()?;
+            let text = name.to_string();
+            CoTaskMemFree(Some(name.0.cast()));
+            let text = text.ok()?;
+            let id = HSTRING::from(super::packaged_id(&text)?);
+            let manager: IApplicationActivationManager =
+                CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER).ok()?;
+            let before = now();
+            let pid = manager.ActivateApplication(&id, PCWSTR::null(), AO_NONE).ok()?;
+            let after = now();
+            Some(super::activated_process(pid, start_time(pid), before, after))
+        }
+    }
+
     pub fn start(path: &Path) -> Option<(u32, u64)> {
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+            && let Some(process) = start_package(path)
+        {
+            return process;
+        }
         let (file, verb) = (wide(path), wide("open"));
         // SAFETY: the strings are NUL-terminated and outlive the call; the process handle is closed.
         unsafe {
@@ -752,18 +822,20 @@ mod tests {
 
     // A Microsoft Store (APPX) app in the startup folder, such as VRCFaceTracking, stayed open when
     // VRChat closed. Windows activates such an app itself, so it is no child of what the launcher ran.
+    #[cfg(windows)]
     #[test]
-    #[ignore = "Bug: a Store (APPX) app a shortcut starts is not followed, so close on exit leaves it running"]
     fn upstream_1360_a_store_app_a_shortcut_started_is_among_what_close_on_exit_ends() {
-        let named = |pid, parent, started, name: &str| Entry { pid, parent, name: name.to_owned(), started };
-        // What the shell ran for the shortcut (700) has handed over and ended; the app's parent is
-        // the service host.
-        let table = [named(900, 4, 1, "svchost.exe"), named(5000, 900, 11, "VRCFaceTracking.exe")];
-        let mut started = Started(HashMap::from([("VRCFaceTracking.lnk".to_owned(), HashMap::from([(700, 10)]))]));
-
+        let target = r"::{4234D49B-0245-4DF3-B780-3893943456E1}\Example_123!App";
+        assert_eq!(packaged_id(target), Some("Example_123!App"));
+        assert_eq!(packaged_id(r"C:\apps\Example_123!App"), None);
+        let table = [Entry { pid: 5000, parent: 900, name: "Example.exe".into(), started: 11 }];
+        let process = activated_process(5000, 11, 10, 12).unwrap();
+        let mut started = Started(HashMap::from([("Example.lnk".to_owned(), HashMap::from([process]))]));
         started.update(&table);
-
-        assert!(started.0.values().flatten().any(|(&pid, _)| pid == 5000), "the app is not followed");
+        assert_eq!(started.0["Example.lnk"].get(&5000), Some(&11));
+        assert_eq!(activated_process(5000, 9, 10, 12), None);
+        assert_eq!(activated_process(5000, 13, 10, 12), None);
+        assert_eq!(activated_process(5000, 0, 10, 12), None);
     }
 
     #[cfg(unix)]

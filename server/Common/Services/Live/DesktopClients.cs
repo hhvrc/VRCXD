@@ -42,6 +42,11 @@ public sealed class DesktopClients(ILiveEventBus bus)
         public AgentFolders? Folders { get; } = hello.Folders;
         public int UtcOffsetMinutes { get; } = hello.UtcOffsetMinutes;
         public Func<ClientAction, CancellationToken, Task> Send { get; } = send;
+        public string? AccountId { get; set; }
+        public bool TrayDot { get; set; }
+        public bool? IpcListening { get; set; }
+        public IReadOnlyList<string> ReportedCapabilities => IpcListening is { } listening
+            ? [.. Capabilities, listening ? "ipc_listening" : "ipc_waiting"] : Capabilities;
         public bool GameRunning { get; set; }
         public bool SteamVrRunning { get; set; }
         public bool HmdAfk { get; set; }
@@ -55,6 +60,59 @@ public sealed class DesktopClients(ILiveEventBus bus)
 
     private readonly ConcurrentDictionary<string, Connection> _connections = new();
     private readonly ConcurrentDictionary<string, Pending> _pending = new();
+
+    private readonly ConcurrentDictionary<object, BrowserDelivery> _pages = new();
+    private readonly SemaphoreSlim _trayLock = new(1, 1);
+
+    public bool BrowserPlaysAudio(string accountId) => _pages.Any(p => p.Value.AccountId == accountId && p.Value.Audio);
+
+    public async Task SetPageAsync(object socket, BrowserDelivery? page, CancellationToken ct)
+    {
+        if (page is null || page.AccountId.Length == 0)
+        {
+            if (!_pages.TryRemove(socket, out _)) return;
+        }
+        else _pages[socket] = page;
+        await RefreshTrayAsync(ct);
+    }
+
+    public async Task SetOwnerAsync(string clientId, object connection, string? accountId, CancellationToken ct)
+    {
+        if (!_connections.TryGetValue(clientId, out var current) || !ReferenceEquals(current, connection) || current.AccountId == accountId) return;
+        current.AccountId = accountId;
+        await RefreshTrayAsync(ct);
+    }
+
+    // One tab clearing its dot must not clear another tab's unread indication.
+    private async Task RefreshTrayAsync(CancellationToken ct)
+    {
+        await _trayLock.WaitAsync(ct);
+        try
+        {
+            foreach (var (_, pc) in _connections)
+            {
+                if (!pc.Capabilities.Contains("tray")) continue;
+                var dot = pc.AccountId is { } owner && _pages.Any(p => p.Value.AccountId == owner && p.Value.TrayDot);
+                if (dot == pc.TrayDot) continue;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(2));
+                try
+                {
+                    await pc.Send(new ClientAction { TrayDot = dot }, timeout.Token);
+                    pc.TrayDot = dot;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    // A busy PC must not hold up the other tabs indefinitely.
+                }
+                catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException)
+                {
+                    // A disconnected agent drops its dot locally.
+                }
+            }
+        }
+        finally { _trayLock.Release(); }
+    }
 
     public IReadOnlyCollection<string> ConnectedIds => _connections.Keys.ToList();
 
@@ -76,6 +134,14 @@ public sealed class DesktopClients(ILiveEventBus bus)
         foreach (var (id, pending) in _pending)
             if (pending.ClientId == clientId && _pending.TryRemove(id, out _)) pending.Answer.TrySetResult(null);
         bus.Publish(LiveEvents.Desktop(clientId, connected: false, gameRunning: false));
+    }
+
+    public void SetIpcListening(string clientId, object connection, bool listening)
+    {
+        if (!_connections.TryGetValue(clientId, out var current) || !ReferenceEquals(current, connection)
+            || !current.Capabilities.Contains("ipc") || current.IpcListening == listening) return;
+        current.IpcListening = listening;
+        bus.Publish(LiveEvents.Desktop(clientId, connected: true, current.EffectiveGameRunning));
     }
 
     public void SetGameState(string clientId, object connection, GameState state)
@@ -101,7 +167,7 @@ public sealed class DesktopClients(ILiveEventBus bus)
 
     public DesktopClient? Get(string clientId) =>
         _connections.TryGetValue(clientId, out var c)
-            ? new DesktopClient(clientId, c.Name, c.EffectiveGameRunning, c.SteamVrRunning, c.Capabilities, c.Os, c.Folders, c.UtcOffsetMinutes, c.HmdAfk, c.LaunchArguments, c.GameLogDisabled)
+            ? new DesktopClient(clientId, c.Name, c.EffectiveGameRunning, c.SteamVrRunning, c.ReportedCapabilities, c.Os, c.Folders, c.UtcOffsetMinutes, c.HmdAfk, c.LaunchArguments, c.GameLogDisabled)
             : null;
 
     public void Complete(ActionResult result)

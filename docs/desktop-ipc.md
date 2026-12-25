@@ -14,7 +14,9 @@ agent to write a packet to the pipe. This page is the contract between the agent
 - Duplex (`InOut`), byte mode, asynchronous, as many instances as clients connect
   (`MaxAllowedServerInstances`): after each connection is accepted a new listening instance is made.
 - The original VRCX made the same pipe, so it and the agent should not both run. While VRCX holds the
-  name, the agent tries again every minute.
+  name, the agent tries again every minute. On Windows, `vrcxd-agent status` and Settings →
+  Advanced → Photon report whether the agent is waiting or listening. Earlier agents that
+  only announce IPC support have no readiness indicator.
 
 ## Framing
 

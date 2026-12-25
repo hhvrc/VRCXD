@@ -28,6 +28,9 @@ message ClientMessage {
         IpcPacket ipc = 6;
         Subscribe subscribe = 7;
         Unsubscribe unsubscribe = 8;
+        BrowserDelivery browser_delivery = 9;
+        // Windows agents report actual pipe ownership separately from IPC support.
+        bool ipc_listening = 10;
     }
 }
 
@@ -218,6 +221,16 @@ enum Capability {
     CAPABILITY_SETTINGS = 15;
     // the agent runs OpenVR (HMD AFK; the VR overlays) when the settings ask for it
     CAPABILITY_OPENVR = 16;
+    CAPABILITY_SPEECH = 17;
+    CAPABILITY_CHIME = 18;
+    CAPABILITY_TRAY = 19;
+}
+
+// The open tab owns playback until it relinquishes it or disconnects.
+message BrowserDelivery {
+    string account_id = 1;
+    bool audio = 2;
+    bool tray_dot = 3;
 }
 
 message Ping {}
@@ -797,6 +810,7 @@ message ClientAction {
         WristFeed update_wrist_feed = 30;
         HudFeed update_hud = 31;
         NowPlayingPie update_now_playing_pie = 32;
+        bool tray_dot = 33;
     }
     // Set when the server wants an ActionResult back.
     string request_id = 5;
@@ -987,6 +1001,10 @@ message ShowNotification {
     bool steamvr_overlay = 12;
     string position = 13;
     bool dark = 14;
+    // Only when the account has no browser playing its notification audio.
+    string speech = 15;
+    bool chime = 16;
+    uint32 alarm_volume = 17;
 }
 
 // Discord Rich Presence (Discord.SetAssets); active false clears it.

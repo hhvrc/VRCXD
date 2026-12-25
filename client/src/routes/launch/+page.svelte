@@ -10,7 +10,7 @@
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import { directAccessParse } from '#lib/nav/direct-access.svelte.js';
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
-	import { parseLaunchCommand, SWITCH_AVATAR_CONFIRM_KEY } from '#lib/instances/launch-command.js';
+	import { parseLaunchCommand, switchOnce, SWITCH_AVATAR_CONFIRM_KEY } from '#lib/instances/launch-command.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -22,6 +22,7 @@
 	const raw = $derived(browser ? (page.url.searchParams.get('command') ?? '') : '');
 	let confirming = $state<Confirming | undefined>();
 	let ran = false;
+	let busy = $state(false);
 
 	const PROVIDERS_KEY = 'VRCX_avatarRemoteDatabaseProviderList';
 	const DEFAULT_PROVIDERS = ['https://api.avtrdb.com/v3/avatar/search/vrcx'];
@@ -31,8 +32,10 @@
 		try {
 			await api.post(accountPath(account, `/avatars/${encodeURIComponent(avatarId)}/select`), {});
 			toast.success(m.message_launch_avatar_changed());
+			return true;
 		} catch (err) {
 			toastError(err);
+			return false;
 		}
 	}
 
@@ -76,7 +79,11 @@
 			}
 			case 'switch-avatar':
 				if (readSetting(SWITCH_AVATAR_CONFIRM_KEY, false)) {
-					confirming = { get description() { return m.confirm_select_avatar(); }, run: () => selectAvatar(account, command.avatarId) };
+					confirming = { get description() { return m.confirm_select_avatar(); }, run: switchOnce(
+						() => vrchatAuth.ownerUserId === account ? selectAvatar(account, command.avatarId) : Promise.resolve(true),
+						(value) => busy = value,
+						() => confirming = undefined
+					) };
 					return;
 				}
 				await goto('/', { replaceState: true });
@@ -114,4 +121,4 @@
 
 <div class="p-6 text-sm text-muted-foreground">{raw ? (vrchatAuth.ownerUserId ? 'Running launch command…' : 'Waiting for VRChat login…') : 'No launch command given.'}</div>
 
-<ActionDialogs bind:confirming />
+<ActionDialogs bind:confirming {busy} />

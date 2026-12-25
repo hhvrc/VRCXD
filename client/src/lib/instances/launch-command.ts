@@ -54,3 +54,19 @@ export function parseLaunchCommand(raw: string): LaunchCommand {
 			return { kind: 'unknown' };
 	}
 }
+
+/** Do not resubmit a launch link while VRChat is answering. A failure allows a retry. */
+export function switchOnce(select: () => Promise<boolean>, busy: (value: boolean) => void, close: () => void) {
+	let submitted = false;
+	return async () => {
+		if (submitted) return;
+		submitted = true;
+		busy(true);
+		try {
+			if (await select()) close();
+			else submitted = false;
+		} finally {
+			busy(false);
+		}
+	};
+}

@@ -175,6 +175,7 @@ public sealed class LiveSocketHandler(
                             });
                             session = new GameLogSession { ClientId = message.Hello.ClientId, ClientName = message.Hello.ClientName };
                             await gameLog.ResumeAsync(session, ct);
+                            if (desktopConnection is not null) await desktops.SetOwnerAsync(session.ClientId, desktopConnection, session.AccountId, ct);
                             var resume = new GameLogResume { AccountId = session.AccountId ?? "", CurrentInstanceLocation = session.CurrentInstanceLocation ?? "" };
                             if (session.LastEntryAt is { } last) resume.LastEntryAt = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(last);
                             reply = new ServerMessage { GameLogResume = resume };
@@ -207,7 +208,14 @@ public sealed class LiveSocketHandler(
                             photon.Track(session);
                             discordPresence.Changed(session.ClientId, session.AccountId, session.CurrentInstanceLocation);
                         }
+                        if (desktopConnection is not null) await desktops.SetOwnerAsync(session.ClientId, desktopConnection, session.AccountId, ct);
                         actions = batch.Actions;
+                        break;
+                    case ClientMessage.MessageOneofCase.IpcListening:
+                        if (desktopConnection is not null) desktops.SetIpcListening(session.ClientId, desktopConnection, message.IpcListening);
+                        break;
+                    case ClientMessage.MessageOneofCase.BrowserDelivery:
+                        if (desktopConnection is null) await desktops.SetPageAsync(socket, message.BrowserDelivery, ct);
                         break;
                     case ClientMessage.MessageOneofCase.Ping:
                         reply = new ServerMessage { Pong = new Pong() };
@@ -316,6 +324,7 @@ public sealed class LiveSocketHandler(
                 // A PC that is gone no longer says the game runs: for the status rules, and for where the account is.
                 currentInstance.GameStateChanged(session.AccountId);
             }
+            await desktops.SetPageAsync(socket, null, CancellationToken.None);
             await closing.CancelAsync();
             quietClose?.Dispose();
             await writer;

@@ -4,11 +4,111 @@
 //! original's DevTools and Force Crash belong to its window, which the agent does not have; the
 //! state line and the logs folder stand in for the window the agent lacks.
 //!
-//! Linux has no tray here: desktops differ (StatusNotifierItem over D-Bus, or nothing), and the
-//! agent runs there as a `systemd --user` unit that `systemctl --user stop` ends.
+//! On Linux, export the same menu over StatusNotifierItem when a session bus is available.
 
-// Only the Windows icon uses the menu; elsewhere the tests do.
-#![cfg_attr(not(windows), allow(dead_code))]
+use std::sync::LazyLock;
+use tokio::sync::watch;
+
+static DOT: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::channel(false).0);
+
+pub fn set_dot(dot: bool) {
+    DOT.send_if_modified(|old| {
+        let changed = *old != dot;
+        *old = dot;
+        changed
+    });
+}
+
+fn icon_pixels(dot: bool) -> Vec<u8> {
+    let png = include_bytes!("../assets/vrcx-icon.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("bundled icon");
+    let mut pixels = vec![0; 64 * 64 * 4];
+    reader.next_frame(&mut pixels).expect("64px RGBA icon");
+    if dot {
+        for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = i as i32 % 64 - 50;
+            let y = i as i32 / 64 - 14;
+            if x * x + y * y <= 13 * 13 {
+                pixel.copy_from_slice(&[239, 68, 68, 255]);
+            }
+        }
+    }
+    pixels
+}
+
+#[cfg(target_os = "linux")]
+pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
+    use crate::{config::Config, platform, status::Status};
+    use ksni::TrayMethods;
+    struct Icon {
+        dot: bool,
+        quit: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+    impl Icon {
+        fn run(&mut self, command: Command) {
+            let path = match command {
+                Command::OpenWeb => Config::load().web_base().to_string(),
+                Command::OpenLogs => platform::data_dir().join("logs").to_string_lossy().into_owned(),
+                Command::Quit => {
+                    if let Some(tx) = self.quit.take() {
+                        let _ = tx.send(());
+                    }
+                    return;
+                }
+            };
+            if !path.is_empty()
+                && let Err(err) = platform::open_url(&path)
+            {
+                tracing::warn!("could not open tray item: {err}");
+            }
+        }
+    }
+    impl ksni::Tray for Icon {
+        fn id(&self) -> String {
+            "vrcxd-agent".into()
+        }
+        fn title(&self) -> String {
+            "VRCXD".into()
+        }
+        fn activate(&mut self, _: i32, _: i32) {
+            self.run(Command::OpenWeb);
+        }
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            let mut data = icon_pixels(self.dot);
+            for pixel in data.as_chunks_mut::<4>().0 {
+                pixel.rotate_right(1);
+            }
+            vec![ksni::Icon { width: 64, height: 64, data }]
+        }
+        fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+            use ksni::menu::StandardItem;
+            menu(Status::read().map(|s| s.state).as_deref(), &Config::load().web_base())
+                .into_iter()
+                .map(|entry| match entry {
+                    Entry::Separator => ksni::MenuItem::Separator,
+                    Entry::Note(label) => StandardItem { label, enabled: false, ..Default::default() }.into(),
+                    Entry::Item { command, label, enabled } => StandardItem {
+                        label: label.into(),
+                        enabled,
+                        activate: Box::new(move |tray: &mut Self| tray.run(command)),
+                        ..Default::default()
+                    }
+                    .into(),
+                })
+                .collect()
+        }
+    }
+    let mut dots = DOT.subscribe();
+    let icon = Icon { dot: *dots.borrow_and_update(), quit: Some(quit) };
+    let Ok(handle) = icon.spawn().await else {
+        tracing::info!("no desktop tray available");
+        return;
+    };
+    while dots.changed().await.is_ok() {
+        let dot = *dots.borrow_and_update();
+        handle.update(move |tray| tray.dot = dot).await;
+    }
+}
 
 /// One line of the icon's menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +130,7 @@ pub enum Command {
     Quit = 3,
 }
 
+#[cfg(any(windows, test))]
 impl Command {
     fn from_id(id: usize) -> Option<Self> {
         [Self::OpenWeb, Self::OpenLogs, Self::Quit].into_iter().find(|c| *c as usize == id)
@@ -60,6 +161,7 @@ fn state_line(state: Option<&str>) -> String {
 
 /// The text shown on hover. The shell holds at most 127 UTF-16 units of it, so a long state (a
 /// connection error) is cut short with an ellipsis rather than mid-character by the shell.
+#[cfg(any(windows, test))]
 pub fn tooltip(state: Option<&str>) -> Vec<u16> {
     const MAX: usize = 127;
     let text = format!("VRCXD agent: {}", state_line(state));
@@ -111,7 +213,7 @@ mod imp {
     const CALLBACK: u32 = WM_APP + 1;
     /// Enter or Space on the focused icon; shellapi.h defines it, windows-sys does not.
     const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
-    const ICON: &[u8] = include_bytes!("../assets/vrcx-icon.png");
+    const UPDATE_DOT: u32 = WM_APP + 2;
 
     struct State {
         quit: Option<oneshot::Sender<()>>,
@@ -130,6 +232,7 @@ mod imp {
     pub struct Tray {
         window: usize,
         thread: Option<std::thread::JoinHandle<()>>,
+        updates: tokio::task::JoinHandle<()>,
     }
 
     impl Tray {
@@ -154,12 +257,21 @@ mod imp {
                 let _ = thread.join();
                 return None;
             }
-            Some(Self { window: window?, thread: Some(thread) })
+            let window = window?;
+            let mut dots = super::DOT.subscribe();
+            let updates = tokio::spawn(async move {
+                while dots.changed().await.is_ok() {
+                    // SAFETY: no pointers cross threads. The tray thread owns its icons.
+                    unsafe { PostMessageW(window as HWND, UPDATE_DOT, 0, 0) };
+                }
+            });
+            Some(Self { window, thread: Some(thread), updates })
         }
     }
 
     impl Drop for Tray {
         fn drop(&mut self) {
+            self.updates.abort();
             // SAFETY: posting to a window that is gone fails and does nothing.
             unsafe { PostMessageW(self.window as HWND, WM_CLOSE, 0, 0) };
             if let Some(thread) = self.thread.take() {
@@ -229,11 +341,19 @@ mod imp {
     /// The VRCX icon the notifications use, at the small icon size. Windows decodes the PNG
     /// itself; the stock application icon stands in should it not.
     fn load_icon() -> HICON {
-        // SAFETY: ICON is a whole PNG, which CreateIconFromResourceEx takes as icon bits.
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 64, 64);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder
+            .write_header()
+            .expect("icon header")
+            .write_image_data(&super::icon_pixels(*super::DOT.borrow()))
+            .expect("icon pixels");
+        // SAFETY: bytes is a whole PNG, which CreateIconFromResourceEx takes as icon bits.
         unsafe {
             let icon = CreateIconFromResourceEx(
-                ICON.as_ptr(),
-                ICON.len() as u32,
+                bytes.as_ptr(),
+                bytes.len() as u32,
                 1,
                 0x0003_0000,
                 GetSystemMetrics(SM_CXSMICON),
@@ -368,6 +488,22 @@ mod imp {
     fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let taskbar_created = STATE.with(|s| s.borrow().as_ref().map_or(0, |s| s.taskbar_created));
         match message {
+            UPDATE_DOT => {
+                STATE.with(|slot| {
+                    if let Some(state) = slot.borrow_mut().as_mut() {
+                        let mut data = icon_data(window);
+                        data.uFlags = NIF_ICON;
+                        data.hIcon = load_icon();
+                        let old = std::mem::replace(&mut state.icon, data.hIcon);
+                        // SAFETY: both handles were created on this thread by load_icon.
+                        unsafe {
+                            Shell_NotifyIconW(NIM_MODIFY, &data);
+                            DestroyIcon(old);
+                        }
+                    }
+                });
+                0
+            }
             CALLBACK => {
                 // NOTIFYICON_VERSION_4: the event is the low word of lparam.
                 match (lparam & 0xffff) as u32 {
@@ -413,6 +549,16 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_dot_changes_only_the_badge_area() {
+        let plain = icon_pixels(false);
+        let lit = icon_pixels(true);
+        assert_ne!(lit, plain);
+        assert_eq!(&plain[64 * 32 * 4..], &lit[64 * 32 * 4..]);
+        let center = (64 * 14 + 50) * 4;
+        assert_eq!(&lit[center..center + 4], &[239, 68, 68, 255]);
+    }
 
     #[test]
     fn the_menu_shows_the_state_and_offers_the_web_client_when_there_is_one() {

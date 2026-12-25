@@ -37,6 +37,8 @@
 	import { loadInstanceCategoriesAndVibes } from '#lib/instances/instance-launch.svelte.js';
 	import { clearDesktop, refreshDesktop } from '#lib/agent/desktop.svelte.js';
 	import { connectLive, live, onLiveEvent } from '#lib/api/live.svelte.js';
+	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
+	import { navNotify } from '#lib/nav/nav-notify.svelte.js';
 	import { startNoty } from '#lib/notifications/noty.svelte.js';
 	import { startSidebarLive } from '#lib/people/sidebar-live.js';
 	import { page } from '$app/state';
@@ -54,6 +56,7 @@
 
 	// Whether the game can be reached is shown across the app, so it stays current for the whole session.
 	$effect(() => {
+		accountSettings.reset(vrchatAuth.ownerUserId ?? '');
 		if (!vrchatAuth.ownerUserId) {
 			// Release the previous account even when nobody signs in next.
 			untrack(() => notificationCenter.start());
@@ -79,7 +82,7 @@
 	// a red dot while there are unseen notifications.
 	let faviconHref = $state(favicon);
 	$effect(() => {
-		if (!appearance.notificationIconDot.value || !notificationCenter.hasUnseen) {
+		if (!appearance.notificationIconDot.value || !navNotify.hasActivity) {
 			faviconHref = favicon;
 			return;
 		}

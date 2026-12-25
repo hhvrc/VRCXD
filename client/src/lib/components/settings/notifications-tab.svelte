@@ -122,6 +122,7 @@
 		<SettingsSwitch label={m.view_settings_notifications_notifications_notification_alarm_repeat()} description={m.view_settings_notifications_notifications_notification_alarm_repeat_description()} checked={notySettings.settings.notificationAlarmRepeat} disabled={!notySettings.loaded} onchange={(v) => notySettings.set('notificationAlarmRepeat', v)} />
 	</SettingsGroup>
 	<SettingsGroup title={m.view_settings_notifications_notifications_text_to_speech_header()}>
+		{#snippet description()}{m.notification_speech_delivery()}{/snippet}
 		<SettingsSelect label={m.view_settings_notifications_notifications_text_to_speech_when_to_play()} options={TTS_CONDITIONS} value={notySettings.settings.notificationTts} selected={conditionLabel(notySettings.settings.notificationTts)} onchange={(v) => notySettings.setNotificationTTS(v)} />
 		<SettingsItem label={m.view_settings_notifications_notifications_text_to_speech_tts_voice()}>
 			<Select.Root type="single" value={String(notySettings.ttsVoice)} disabled={notySettings.settings.notificationTts === 'Never'} onValueChange={(v) => notySettings.setVoice(Number(v))}>

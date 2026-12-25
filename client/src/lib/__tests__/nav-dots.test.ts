@@ -1,3 +1,4 @@
+import { navNotify } from '../nav/nav-notify.svelte.js';
 import { describe, expect, test } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import { FriendEntrySchema, NotificationEntrySchema, type TopicDelta } from '../gen/vrcx_live_pb.js';
@@ -127,4 +128,14 @@ describe('the nav dots follow the topics', () => {
 		friend(friendsPayload([friendEntry('usr_z', 9)]));
 		expect(lit).toEqual([]);
 	});
+});
+
+test('the icon stays lit until both notified menus have been visited', () => {
+	navNotify.notify('friend-log', '/');
+	expect(navNotify.hasActivity).toBe(true);
+	navNotify.notify('notification', '/');
+	navNotify.remove('friend-log');
+	expect(navNotify.hasActivity).toBe(true);
+	navNotify.remove('notification');
+	expect(navNotify.hasActivity).toBe(false);
 });

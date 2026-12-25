@@ -14,7 +14,20 @@ use super::Answer;
 use crate::platform;
 use crate::proto::{Capability, ShowNotification};
 
-pub const CAPABILITIES: [Capability; 1] = [Capability::Notifications];
+pub fn capabilities() -> Vec<Capability> {
+    let mut caps = vec![Capability::Notifications];
+    #[cfg(windows)]
+    caps.extend([Capability::Chime, Capability::Speech]);
+    #[cfg(not(windows))]
+    if let Some(path) = std::env::var_os("PATH") {
+        for (exe, cap) in [("spd-say", Capability::Speech), ("paplay", Capability::Chime)] {
+            if std::env::split_paths(&path).any(|dir| dir.join(exe).is_file()) {
+                caps.push(cap);
+            }
+        }
+    }
+    caps
+}
 
 /// The original's VRCX icon, shown when a notification has no image.
 const VRCX_ICON: &[u8] = include_bytes!("../../assets/vrcx-icon.png");
@@ -117,31 +130,109 @@ fn image_file(image: &[u8]) -> Option<PathBuf> {
     Some(path)
 }
 
-#[cfg(windows)]
-fn show_toast(title: &str, body: &str, image: Option<&std::path::Path>) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    // Windows PowerShell shows the toast through WinRT under its own registered app id, so nothing
-    // has to be installed; it runs only while a toast is shown.
-    const SCRIPT: &str = "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
-        [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; \
-        $x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml($env:VRCXD_TOAST); \
-        [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))";
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
-        .env("VRCXD_TOAST", toast_xml(title, body, image))
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map(drop)
+// A started helper can still reject the request. Never include its arguments,
+// environment, or output in diagnostics because these can carry private text.
+async fn helper(command: &mut tokio::process::Command, limit: Duration) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::process::Stdio;
+    command.kill_on_drop(true).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let status = tokio::time::timeout(limit, command.status())
+        .await
+        .map_err(|_| Error::new(ErrorKind::TimedOut, "notification helper timed out"))??;
+    if status.success() { Ok(()) } else { Err(Error::other(format!("notification helper {status}"))) }
 }
 
-#[cfg(not(windows))]
-fn show_toast(title: &str, body: &str, image: Option<&std::path::Path>) -> std::io::Result<()> {
-    let mut command = std::process::Command::new("notify-send");
-    if let Some(image) = image {
-        command.arg("-i").arg(image);
+#[cfg(windows)]
+fn powershell(script: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("powershell.exe");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", &format!("$ErrorActionPreference='Stop'; {script}")]);
+    command
+}
+
+async fn show_toast(title: &str, body: &str, image: Option<&std::path::Path>) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut command = {
+        let mut cmd = powershell(
+            r"[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+            [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+            $x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml($env:VRCXD_TOAST)
+            [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))",
+        );
+        cmd.env("VRCXD_TOAST", toast_xml(title, body, image));
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut cmd = tokio::process::Command::new("notify-send");
+        if let Some(image) = image {
+            cmd.arg("-i").arg(image);
+        }
+        cmd.arg("--").arg(title).arg(body);
+        cmd
+    };
+    helper(&mut command, Duration::from_secs(6)).await
+}
+
+async fn speak(text: &str) -> std::io::Result<()> {
+    // Serialize speech so a burst of notifications cannot talk over itself.
+    static VOICE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _voice = VOICE.lock().await;
+    #[cfg(windows)]
+    let mut command = {
+        // SVSFIsNotXML keeps names and messages literal.
+        let mut cmd = powershell("$v = New-Object -ComObject SAPI.SpVoice; $v.Speak($env:VRCXD_SPEECH, 16)");
+        cmd.env("VRCXD_SPEECH", text);
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut cmd = tokio::process::Command::new("spd-say");
+        cmd.args(["--wait", "--", text]);
+        cmd
+    };
+    helper(&mut command, Duration::from_secs(30)).await
+}
+
+// A short PCM alert for a PC without the browser's private alarm file.
+fn chime_wav(volume: u32) -> Vec<u8> {
+    const SAMPLES: u32 = 3200;
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + SAMPLES * 2).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend(16000u32.to_le_bytes());
+    wav.extend(32000u32.to_le_bytes());
+    wav.extend(b"\x02\0\x10\0data");
+    wav.extend((SAMPLES * 2).to_le_bytes());
+    for i in 0..SAMPLES {
+        let phase = i as f32 * std::f32::consts::TAU * 880.0 / 16000.0;
+        let fade = (1.0 - i as f32 / SAMPLES as f32).powi(2);
+        wav.extend(((phase.sin() * fade * volume.min(100) as f32 * 160.0) as i16).to_le_bytes());
     }
-    command.arg(title).arg(body).spawn().map(drop)
+    wav
+}
+
+async fn chime(volume: u32) -> std::io::Result<()> {
+    let wav = chime_wav(volume);
+    #[cfg(windows)]
+    {
+        let mut cmd = powershell(
+            "$s = [IO.MemoryStream]::new([Convert]::FromBase64String($env:VRCXD_CHIME)); [Media.SoundPlayer]::new($s).PlaySync()",
+        );
+        helper(cmd.env("VRCXD_CHIME", base64(&wav)), Duration::from_secs(6)).await
+    }
+    #[cfg(not(windows))]
+    {
+        use tokio::io::AsyncWriteExt;
+        let mut child =
+            tokio::process::Command::new("paplay").kill_on_drop(true).stdin(std::process::Stdio::piped()).spawn()?;
+        tokio::time::timeout(Duration::from_secs(6), async {
+            child.stdin.take().unwrap().write_all(&wav).await?;
+            if child.wait().await?.success() { Ok(()) } else { Err(std::io::Error::other("paplay failed")) }
+        })
+        .await?
+    }
 }
 
 // XSOverlay reads one JSON object per IPv4 datagram. Base64 and JSON escaping both add bytes.
@@ -186,13 +277,14 @@ async fn send_ovrt(messages: Vec<String>) -> Result<(), String> {
 
 pub async fn show(n: ShowNotification) -> Answer {
     let mut errors = Vec::new();
-    if n.desktop {
-        let (title, body, image) = (n.title.clone(), n.body.clone(), n.image.clone());
-        let shown = tokio::task::spawn_blocking(move || show_toast(&title, &body, image_file(&image).as_deref())).await;
-        if let Ok(Err(e)) = shown {
-            errors.push(format!("desktop: {e}"));
+    let toast = async {
+        if !n.desktop {
+            return Ok(());
         }
-    }
+        let image = n.image.clone();
+        let path = tokio::task::spawn_blocking(move || image_file(&image)).await.map_err(std::io::Error::other)?;
+        show_toast(&n.title, &n.body, path.as_deref()).await
+    };
     if n.xsoverlay {
         // On Linux the same message goes to the same port (the original's Linux build does, and
         // labels the switch "WayVR Notifications"); nothing listening is not an error for UDP.
@@ -217,6 +309,15 @@ pub async fn show(n: ShowNotification) -> Answer {
             style,
         );
     }
+    let (desktop, speech, alarm) =
+        tokio::join!(toast, async { if n.speech.is_empty() { Ok(()) } else { speak(&n.speech).await } }, async {
+            if n.chime && n.alarm_volume > 0 { chime(n.alarm_volume).await } else { Ok(()) }
+        });
+    for (channel, result) in [("desktop", desktop), ("speech", speech), ("alarm", alarm)] {
+        if let Err(error) = result {
+            errors.push(format!("{channel}: {error}"));
+        }
+    }
     if errors.is_empty() { Answer::ok() } else { Answer::failed(errors.join("; ")) }
 }
 
@@ -236,6 +337,35 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&packet).unwrap();
         let sent = value["content"].as_str().unwrap();
         assert!(!sent.is_empty() && text.starts_with(sent));
+    }
+
+    #[tokio::test]
+    async fn helper_reports_failure_and_bounds_a_stalled_child() {
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command.arg("--invalid-test-argument");
+        assert!(helper(&mut command, Duration::from_secs(5)).await.is_err());
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "actions::notify::tests::sleep_in_helper"]).env("VRCXD_HELPER_TEST", "1");
+        assert_eq!(
+            helper(&mut command, Duration::from_millis(300)).await.unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+    }
+
+    #[test]
+    fn sleep_in_helper() {
+        if std::env::var_os("VRCXD_HELPER_TEST").is_some() {
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+
+    #[test]
+    fn chime_respects_mute_and_caps_volume() {
+        let muted = chime_wav(0);
+        assert_eq!(muted.len(), 6444);
+        assert!(muted[44..].iter().all(|b| *b == 0));
+        assert_ne!(chime_wav(50), muted);
+        assert_eq!(chime_wav(100), chime_wav(101));
     }
 
     #[test]

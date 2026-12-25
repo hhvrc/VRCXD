@@ -136,6 +136,7 @@ pub async fn run(mut channels: Channels) {
                 info!("connected to {}", shipper.config.server_address);
                 shipper.status.set_state("connected");
                 let reason = shipper.session(socket, &mut channels).await;
+                crate::tray::set_dot(false);
                 warn!("connection closed: {reason}; reconnecting in {}s", RECONNECT_DELAY.as_secs());
                 shipper.status.set_state(&format!("disconnected: {reason}"));
             }
@@ -202,6 +203,13 @@ impl Shipper {
             send!(message);
         }
 
+        #[cfg(windows)]
+        let mut listening = crate::ipc::LISTENING.subscribe();
+        #[cfg(windows)]
+        {
+            let ready = *listening.borrow_and_update();
+            send!(client_message::Message::IpcListening(ready));
+        }
         let mut awaiting_ack = false;
         let mut resumed = false;
         let mut silence = Instant::now() + SILENCE_TIMEOUT;
@@ -211,6 +219,18 @@ impl Shipper {
         loop {
             let can_poll = resumed && self.watcher.is_some() && self.pending.len() < MAX_QUEUED_BATCHES;
             tokio::select! {
+                ready = async {
+                    #[cfg(windows)]
+                    {
+                        let _ = listening.changed().await;
+                        *listening.borrow_and_update()
+                    }
+                    #[cfg(not(windows))]
+                    std::future::pending::<bool>().await
+                } => {
+                    self.status.write();
+                    send!(client_message::Message::IpcListening(ready));
+                }
                 frame = rx.next() => {
                     let bytes = match frame {
                         Some(Ok(Message::Binary(bytes))) => bytes,
@@ -584,6 +604,8 @@ mod tests {
             }
             let hello = next(&mut ws).await;
             let state = next(&mut ws).await;
+            #[cfg(windows)]
+            assert!(matches!(next(&mut ws).await, client_message::Message::IpcListening(_)));
             let ipc = next(&mut ws).await;
             let reply = ServerMessage {
                 message: Some(server_message::Message::GameLogResume(crate::proto::GameLogResume::default())),
