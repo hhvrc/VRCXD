@@ -53,6 +53,28 @@ export function alarmGain(volume: number): number {
 	return Math.min(100, Math.max(0, volume)) / 100;
 }
 
+// The agent only accepts raw mono samples. Decode in the browser so the PC never
+// has to open an uploaded file or trust its name, codec or container.
+export function encodeDesktopSamples(samples: Float32Array): string {
+	if (!samples.length || samples.length > 60 * 16000) throw new RangeError('Invalid alarm duration');
+	const bytes = new Uint8Array(samples.length * 2);
+	const view = new DataView(bytes.buffer);
+	for (let i = 0; i < samples.length; i++) view.setInt16(2 * i, Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767), true);
+	let binary = '';
+	for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+	return btoa(binary);
+}
+
+export async function desktopAlarmPcm(blob: Blob): Promise<string> {
+	const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await blob.arrayBuffer());
+	const context = new OfflineAudioContext(1, Math.min(audio.length, 16000 * 60), 16000);
+	const source = context.createBufferSource();
+	source.buffer = audio;
+	source.connect(context.destination);
+	source.start();
+	return encodeDesktopSamples((await context.startRendering()).getChannelData(0));
+}
+
 export type StoredAlarmSound = { name: string; type: string; data: Blob };
 
 /** Where a browser keeps the sound chosen for each account. */

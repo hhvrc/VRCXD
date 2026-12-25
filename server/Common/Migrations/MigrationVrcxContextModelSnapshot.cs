@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261217143432_MultipleWebhooks";
+    public override string LastMigrationId => "20261225215701_DesktopAlarms";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -468,6 +468,27 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasName("custom_user_tags_pkey");
 
                 b.ToTable("custom_user_tags");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.DesktopAlarm", b =>
+            {
+                b.Property<string>("AccountId")
+                    .HasColumnType("text")
+                    .HasColumnName("account_id");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<byte[]>("Pcm")
+                    .IsRequired()
+                    .HasColumnType("bytea")
+                    .HasColumnName("pcm");
+
+                b.HasKey("AccountId");
+
+                b.ToTable("desktop_alarms");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.Favorite", b =>
@@ -2725,6 +2746,15 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasConstraintName("fk_custom_user_tags_owner_user_id");
 
                 b.Navigation("Owner");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.DesktopAlarm", b =>
+            {
+                b.HasOne("VRCX.Common.VrcxDb.Account", null)
+                    .WithOne()
+                    .HasForeignKey("VRCX.Common.VrcxDb.DesktopAlarm", "AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.Favorite", b =>

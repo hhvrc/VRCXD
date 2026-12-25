@@ -1,6 +1,14 @@
 // The original's notifiedMenus: a red dot on a nav entry when something new arrives for a page
 // that isn't open (Notifications, Friend Log), cleared by opening it or by Mark All Read.
 class NavNotify {
+	path = $state('');
+	syncTray?: (markAllRead: boolean) => void;
+
+	markAllRead() {
+		this.clear();
+		this.syncTray?.(true);
+	}
+
 	menus = $state<string[]>([]);
 
 	notify(key: string, currentPath: string) {

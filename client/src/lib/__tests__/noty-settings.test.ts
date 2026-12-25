@@ -29,7 +29,8 @@ vi.mock('../notifications/alarm-sound.js', () => ({
 	},
 	browserAlarmAudio: () => undefined,
 	browserAlarmChime: () => undefined,
-	browserAlarmSoundStore: {}
+	desktopAlarmPcm: async () => "AQI=",
+	browserAlarmSoundStore: { load: async () => ({ name: "ring.wav", data: new Blob() }) }
 }));
 
 const { notySettings, testNotification } = await import('../notifications/noty.svelte.js');
@@ -47,6 +48,16 @@ beforeEach(async () => {
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('notification settings writes', () => {
+	test('desktop audio is uploaded only on explicit copy and can be removed independently', async () => {
+		stored.view = { stored: true, settings: { ...settings, notificationAlarmSound: 'ring.wav' }, doNotDisturb: false };
+		await notySettings.load();
+		expect(puts).toEqual([]);
+		await notySettings.toggleDesktopSound();
+		expect(puts[0]).toMatchObject({ notificationAlarmSound: 'ring.wav', desktopAlarmPcm: 'AQI=' });
+		await notySettings.toggleDesktopSound();
+		expect(puts[1]).toMatchObject({ notificationAlarmSound: 'ring.wav', desktopAlarmPcm: '' });
+	});
+
 	test('set changes one field and saves the settings whole', async () => {
 		notySettings.set('desktopToast', 'Always');
 		expect(notySettings.settings.desktopToast).toBe('Always');

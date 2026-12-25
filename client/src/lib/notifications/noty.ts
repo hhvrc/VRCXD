@@ -174,6 +174,8 @@ export type NotificationSettings = {
 	notificationAlarmVolume: number;
 	/** The name of the sound chosen for the alarm, empty for the default chime. The file itself is kept in the browser it was chosen in. */
 	notificationAlarmSound: string;
+	hasDesktopAlarm?: boolean;
+	desktopVoice?: string;
 	/** The original's Repeat Alarm: an alarm repeats until the tab is focused, for at most a minute. */
 	notificationAlarmRepeat: boolean;
 	hidePrivateFromFeed: boolean;

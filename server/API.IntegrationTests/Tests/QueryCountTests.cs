@@ -655,21 +655,28 @@ public sealed class QueryCountTests
     // the webhook, from what it reads once for the whole batch: friends, favorites, moderations,
     // the users and the instance are each one statement, however many players came in.
     [Test]
-    [Arguments(8)]
-    [Arguments(80)]
-    public async Task The_notification_router_decides_a_burst_of_joins_in_a_bounded_number_of_queries(int players)
+    [Arguments(8, false)]
+    [Arguments(80, false)]
+    [Arguments(8, true)]
+    [Arguments(80, true)]
+    public async Task The_notification_router_decides_a_burst_of_joins_in_a_bounded_number_of_queries(int players, bool customAlarm)
     {
         await using var app = await VrcxScenario.StartAsync();
         var friends = await SeedFriendsAsync(app, 10);
         await app.LoginAsync();
         var settings = System.Text.Json.Nodes.JsonNode.Parse((await app.GetJsonAsync(app.AccountPath("notification-settings"))).GetRawText())!["settings"]!.AsObject();
         settings["desktopToast"] = "Always";
+        if (customAlarm)
+        {
+            settings["notificationAlarmSound"] = "join.wav";
+            settings["desktopAlarmPcm"] = "AQIDBA==";
+        }
         foreach (var column in settings["channels"]!.AsObject()) column.Value!["OnPlayerJoined"] = "Everyone";
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsync(app.AccountPath("notification-settings"), System.Net.Http.Json.JsonContent.Create(settings)), "notification settings");
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync(app.AccountPath("webhook"), new { enabled = true, format = "plain", url = "https://hooks.test/in/abcd", feedNotifications = true }), "webhook");
         await using var pc = await app.ConnectDesktopAsync("pc-notify-queries", capabilities: GameLogCapabilities);
         await pc.GameRunningAsync(true);
-        await pc.SendLogAsync(GameLog.Location("wrld_q0:901~region(eu)", "World 0"));
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location("wrld_q0:901~region(eu)", "World 0"));
         await app.Jobs.NotificationsAsync();
         app.Time.Advance(TimeSpan.FromSeconds(31));
         var lines = new List<LogEntry>();
@@ -682,7 +689,9 @@ public sealed class QueryCountTests
         var trips = await app.Sql.CountAsync(async () => routed = await app.Jobs.NotificationsAsync());
 
         await Assert.That(routed.Count(r => r.Kind == "OnPlayerJoined" && r.Channels.Contains("desktop") && r.Channels.Contains("wrist") && r.Channels.Contains("webhook"))).IsEqualTo(players);
-        await Assert.That(trips).IsLessThanOrEqualTo(MaxNotificationBatchTrips).Because(app.Sql.Describe());
+        // A desktop sound adds one read for the entire batch, only when configured.
+        if (customAlarm) await pc.NextAsync(m => m.Action?.ShowNotification?.AlarmPcm.Length == 4, what: "desktop alarm");
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxNotificationBatchTrips + (customAlarm ? 1 : 0)).Because(app.Sql.Describe());
         // The alarm column is on for joins too: it is decided from the same reads, and the whole
         // burst sounds it once (playNotyAlarm's two seconds).
         await Assert.That(routed.Count(r => r.Channels.Contains("alarm"))).IsEqualTo(1);

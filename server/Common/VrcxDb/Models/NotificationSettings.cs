@@ -42,12 +42,17 @@ public sealed record NotificationSettings
     public string NotificationPosition { get; init; } = "topCenter";
     /// <summary>The SteamVR overlay's notifications in the dark theme.</summary>
     public bool OverlayDark { get; init; } = true;
+    // Write only. Null keeps the current copy, an empty buffer removes it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public byte[]? DesktopAlarmPcm { get; init; }
+    public bool HasDesktopAlarm { get; init; }
+    public string DesktopVoice { get; init; } = "";
     /// <summary>How loud an open page plays the notification alarm, 0 to 100 (the original's notificationAlarmVolume).</summary>
     public int NotificationAlarmVolume { get; init; } = 100;
     /// <summary>
     /// The name of the sound file chosen for the alarm, empty for the default chime. The original
     /// keeps a path on the PC here and reads the file through its bridge; a page cannot, so the
-    /// file itself stays in the browser it was chosen in and only its name is the account's.
+    /// browser keeps the original. A separate desktop copy is optional.
     /// </summary>
     public string NotificationAlarmSound { get; init; } = "";
     /// <summary>

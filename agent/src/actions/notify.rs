@@ -175,24 +175,49 @@ async fn show_toast(title: &str, body: &str, image: Option<&std::path::Path>) ->
     helper(&mut command, Duration::from_secs(6)).await
 }
 
-async fn speak(text: &str) -> std::io::Result<()> {
+async fn speak(text: &str, voice: &str) -> std::io::Result<()> {
     // Serialize speech so a burst of notifications cannot talk over itself.
     static VOICE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _voice = VOICE.lock().await;
     #[cfg(windows)]
     let mut command = {
         // SVSFIsNotXML keeps names and messages literal.
-        let mut cmd = powershell("$v = New-Object -ComObject SAPI.SpVoice; $v.Speak($env:VRCXD_SPEECH, 16)");
-        cmd.env("VRCXD_SPEECH", text);
+        let mut cmd = powershell(
+            r"$v = New-Object -ComObject SAPI.SpVoice
+            if ($env:VRCXD_VOICE) {
+                foreach ($token in $v.GetVoices()) {
+                    try {
+                        $name = $token.GetDescription()
+                        if ($name -eq $env:VRCXD_VOICE -or ($name -replace ' Desktop - ', ' - ') -eq $env:VRCXD_VOICE -or $token.GetAttribute('Name') -eq $env:VRCXD_VOICE) {
+                            $v.Voice = $token
+                            break
+                        }
+                    } catch { continue }
+                }
+            }
+            $v.Speak($env:VRCXD_SPEECH, 16)",
+        );
+        cmd.env("VRCXD_SPEECH", text).env("VRCXD_VOICE", voice);
         cmd
     };
     #[cfg(not(windows))]
     let mut command = {
         let mut cmd = tokio::process::Command::new("spd-say");
+        if !voice.is_empty() {
+            cmd.arg(format!("--synthesis-voice={voice}"));
+        }
         cmd.args(["--wait", "--", text]);
         cmd
     };
-    helper(&mut command, Duration::from_secs(30)).await
+    let result = helper(&mut command, Duration::from_secs(30)).await;
+    #[cfg(not(windows))]
+    if !voice.is_empty() && result.as_ref().is_err_and(|err| err.kind() == std::io::ErrorKind::Other) {
+        // Speech Dispatcher can reject a browser-only voice. Never replay after a timeout.
+        let mut default = tokio::process::Command::new("spd-say");
+        default.args(["--wait", "--", text]);
+        return helper(&mut default, Duration::from_secs(30)).await;
+    }
+    result
 }
 
 // A short PCM alert for a PC without the browser's private alarm file.
@@ -213,26 +238,70 @@ fn chime_wav(volume: u32) -> Vec<u8> {
     wav
 }
 
-async fn chime(volume: u32) -> std::io::Result<()> {
-    let wav = chime_wav(volume);
+const MINUTE_BYTES: usize = 60 * 32000;
+
+fn alarm_wav(volume: u32, pcm: &[u8], repeat: bool) -> Vec<u8> {
+    let mut wav = chime_wav(volume);
+    if !pcm.is_empty() && pcm.len() <= MINUTE_BYTES && pcm.len().is_multiple_of(2) {
+        wav.truncate(44);
+        for &sample in pcm.as_chunks::<2>().0 {
+            let value = i16::from_le_bytes(sample);
+            wav.extend(((i32::from(value) * volume.min(100) as i32 / 100) as i16).to_le_bytes());
+        }
+    } else if repeat {
+        wav.resize(44 + 32000, 0);
+    }
+    if repeat {
+        while wav.len() < 44 + MINUTE_BYTES {
+            let count = (wav.len() - 44).min(44 + MINUTE_BYTES - wav.len());
+            wav.extend_from_within(44..44 + count);
+        }
+    }
+    let length = wav.len() as u32 - 44;
+    wav[4..8].copy_from_slice(&(length + 36).to_le_bytes());
+    wav[40..44].copy_from_slice(&length.to_le_bytes());
+    wav
+}
+
+async fn play(wav: Vec<u8>) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
     #[cfg(windows)]
-    {
-        let mut cmd = powershell(
-            "$s = [IO.MemoryStream]::new([Convert]::FromBase64String($env:VRCXD_CHIME)); [Media.SoundPlayer]::new($s).PlaySync()",
-        );
-        helper(cmd.env("VRCXD_CHIME", base64(&wav)), Duration::from_secs(6)).await
-    }
+    let mut command = powershell(
+        "$s = [IO.MemoryStream]::new(); [Console]::OpenStandardInput().CopyTo($s); $s.Position = 0; [Media.SoundPlayer]::new($s).PlaySync()",
+    );
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
     #[cfg(not(windows))]
-    {
-        use tokio::io::AsyncWriteExt;
-        let mut child =
-            tokio::process::Command::new("paplay").kill_on_drop(true).stdin(std::process::Stdio::piped()).spawn()?;
-        tokio::time::timeout(Duration::from_secs(6), async {
-            child.stdin.take().unwrap().write_all(&wav).await?;
-            if child.wait().await?.success() { Ok(()) } else { Err(std::io::Error::other("paplay failed")) }
-        })
-        .await?
+    let mut command = tokio::process::Command::new("paplay");
+    let mut child = command.kill_on_drop(true).stdin(std::process::Stdio::piped()).spawn()?;
+    tokio::time::timeout(Duration::from_secs(66), async {
+        child.stdin.take().unwrap().write_all(&wav).await?;
+        if child.wait().await?.success() { Ok(()) } else { Err(std::io::Error::other("alarm playback failed")) }
+    })
+    .await?
+}
+
+// Replace the task in socket order, before slower overlay or toast work can reorder actions.
+// Dropping the playback future terminates its helper, including a repeating sound.
+static ALARM: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+pub fn stop_alarm() {
+    if let Some(task) = ALARM.lock().unwrap().take() {
+        task.abort();
     }
+}
+
+pub fn start_alarm(n: &mut ShowNotification) {
+    stop_alarm();
+    if n.alarm_volume == 0 {
+        return;
+    }
+    let (volume, repeat, pcm) = (n.alarm_volume, n.repeat_alarm, std::mem::take(&mut n.alarm_pcm));
+    *ALARM.lock().unwrap() = Some(tokio::spawn(async move {
+        if let Err(error) = play(alarm_wav(volume, &pcm, repeat)).await {
+            warn!("alarm playback failed: {error}");
+        }
+    }));
 }
 
 // XSOverlay reads one JSON object per IPv4 datagram. Base64 and JSON escaping both add bytes.
@@ -309,11 +378,9 @@ pub async fn show(n: ShowNotification) -> Answer {
             style,
         );
     }
-    let (desktop, speech, alarm) =
-        tokio::join!(toast, async { if n.speech.is_empty() { Ok(()) } else { speak(&n.speech).await } }, async {
-            if n.chime && n.alarm_volume > 0 { chime(n.alarm_volume).await } else { Ok(()) }
-        });
-    for (channel, result) in [("desktop", desktop), ("speech", speech), ("alarm", alarm)] {
+    let (desktop, speech) =
+        tokio::join!(toast, async { if n.speech.is_empty() { Ok(()) } else { speak(&n.speech, &n.voice).await } });
+    for (channel, result) in [("desktop", desktop), ("speech", speech)] {
         if let Err(error) = result {
             errors.push(format!("{channel}: {error}"));
         }
@@ -366,6 +433,29 @@ mod tests {
         assert!(muted[44..].iter().all(|b| *b == 0));
         assert_ne!(chime_wav(50), muted);
         assert_eq!(chime_wav(100), chime_wav(101));
+    }
+
+    #[tokio::test]
+    async fn stopping_the_alarm_cancels_a_pending_player_without_waiting_for_the_minute() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        let handle = task.abort_handle();
+        *ALARM.lock().unwrap() = Some(task);
+        stop_alarm();
+        tokio::task::yield_now().await;
+        assert!(handle.is_finished());
+        assert!(ALARM.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn custom_alarm_scales_signed_pcm_and_caps_repeats_at_a_minute() {
+        let sound = alarm_wav(50, &[0, 128, 0, 64], true);
+        assert_eq!(sound.len(), 44 + MINUTE_BYTES);
+        assert_eq!(&sound[44..52], &[0, 192, 0, 32, 0, 192, 0, 32]);
+        assert_eq!(&sound[40..44], &(MINUTE_BYTES as u32).to_le_bytes());
+        assert_eq!(alarm_wav(100, &[1], false), chime_wav(100));
+        assert_eq!(&alarm_wav(100, &[1, 2], false)[44..], &[1, 2]);
+        let default = alarm_wav(80, &[], true);
+        assert_eq!(&default[44..32044], &default[32044..64044]);
     }
 
     #[test]

@@ -6,6 +6,15 @@ import { navNotify, notificationLightsNav } from '../nav/nav-notify.svelte';
 describe('nav notification dots', () => {
 	beforeEach(() => navNotify.clear());
 
+	test('only explicit Mark All Read acknowledges both desktop dots, even with an empty local menu', () => {
+		const sent: boolean[] = [];
+		navNotify.syncTray = (ack) => sent.push(ack);
+		navNotify.clear();
+		navNotify.markAllRead();
+		navNotify.syncTray = undefined;
+		expect(sent).toEqual([true]);
+	});
+
 	test('a page gets its dot once, and several pages each get one', () => {
 		navNotify.notify('notification', '/feed');
 		navNotify.notify('notification', '/feed');

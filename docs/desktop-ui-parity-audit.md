@@ -11,8 +11,9 @@ Paths below are relative to the repository root.
 The findings below describe the original failures. The follow-up adds owner-scoped settings
 queues, rollback, a single-use launch confirmation, Windows package activation tracking,
 per-account browser playback and bounded helper checks. The agent can play speech and a
-default chime without a browser. It also mirrors open tabs' notification dots on Windows
-and Linux desktops with a tray host. The last tab closing clears that account's dot.
+default chime without a browser. The next pass adds optional server copies of alarm audio,
+repeat and native voice selection. Windows and Linux tray hosts show the account's
+unread activity even after the last tab closes. The tray menu can stop a repeating alarm.
 Windows pipe readiness is shown in Advanced settings and agent status.
 
 The Windows Store app test now checks the PID returned by activation and its creation

@@ -3,14 +3,18 @@
 A small headless program for the PC that runs VRChat. It has no window: the web client is its interface.
 Windows and Linux desktops with a StatusNotifierItem host show a tray icon. Click it to open
 the web client. Its menu shows the agent state, opens the logs folder and quits the agent.
-The icon mirrors the open tabs' Notifications and Friend Log dots for the account on this PC.
+The tray dot tracks unread Notifications and Friend Log activity for this PC's account,
+including while all tabs are closed. Visit each page or use Mark All Read to clear it.
 A Linux session without a tray can still run the agent.
 
 When no browser handles the account's notification audio, the server can ask its assigned PC
-to speak and play a single default chime at the account's volume. Windows uses the system
-voice and SoundPlayer. On Linux, install `spd-say` for speech and `paplay` for the chime.
-Restart the agent after installing them. Custom sounds, repetition and the selected browser
-voice stay in the browser. Windows `vrcxd-agent status` also reports whether the VRCX pipe
+to speak and play the selected alarm at the account's volume. Windows uses SAPI and
+SoundPlayer. On Linux, install `spd-say` and `paplay`, then restart the agent. Select an
+installed voice by name in Settings → Notifications. Use Copy to server there to play
+a custom alarm without a tab. Otherwise the agent plays the default chime. Repeat lasts
+up to one minute. Use Stop alarm in the tray or reopen the account to stop it early.
+
+Windows `vrcxd-agent status` also reports whether the VRCX pipe
 is listening or waiting for another program to release it.
 
 - Ships VRChat's logs (`output_log_*.txt`) to the server over its websocket

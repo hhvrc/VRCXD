@@ -29653,6 +29653,19 @@
             "type": "boolean",
             "description": "The SteamVR overlay\u0027s notifications in the dark theme."
           },
+          "desktopAlarmPcm": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "byte"
+          },
+          "hasDesktopAlarm": {
+            "type": "boolean"
+          },
+          "desktopVoice": {
+            "type": "string"
+          },
           "notificationAlarmVolume": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
@@ -29664,7 +29677,7 @@
           },
           "notificationAlarmSound": {
             "type": "string",
-            "description": "The name of the sound file chosen for the alarm, empty for the default chime. The original\nkeeps a path on the PC here and reads the file through its bridge; a page cannot, so the\nfile itself stays in the browser it was chosen in and only its name is the account\u0027s."
+            "description": "The name of the sound file chosen for the alarm, empty for the default chime. The original\nkeeps a path on the PC here and reads the file through its bridge; a page cannot, so the\nbrowser keeps the original. A separate desktop copy is optional."
           },
           "notificationAlarmRepeat": {
             "type": "boolean",

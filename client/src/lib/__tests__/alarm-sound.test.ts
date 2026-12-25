@@ -5,6 +5,7 @@ import {
 	ALARM_SOUND_ACCEPT,
 	ALARM_SOUND_MAX_BYTES,
 	AlarmPlayer,
+	encodeDesktopSamples,
 	alarmGain,
 	alarmSoundName,
 	alarmSoundType,
@@ -13,6 +14,12 @@ import {
 	type AlarmSoundStore,
 	type StoredAlarmSound
 } from '../notifications/alarm-sound.js';
+
+it('encodes bounded signed mono samples in little-endian order for desktop playback', () => {
+	expect([...atob(encodeDesktopSamples(new Float32Array([-2, 0, 1])))].map((c) => c.charCodeAt(0))).toEqual([1, 128, 0, 0, 255, 127]);
+	expect(() => encodeDesktopSamples(new Float32Array(0))).toThrow();
+	expect(() => encodeDesktopSamples(new Float32Array(60 * 16000 + 1))).toThrow();
+});
 
 // The alarm's sound: the original's custom alarm sound (legacy/src/stores/settings/notifications.js:
 // audioMimeTypes, browseNotificationAlarmSound, playNotificationAlarm, stopNotificationAlarm,

@@ -7,12 +7,12 @@ import { accountPath, api } from '#lib/api/client.js';
 import { imageSrc } from '#lib/api/links.js';
 import { create } from '@bufbuild/protobuf';
 import { BrowserDeliverySchema } from '#lib/gen/vrcx_live_pb.js';
-import { navNotify } from '#lib/nav/nav-notify.svelte.js';
+import { navNotify, NOTIFICATION_FILTERS_KEY } from '#lib/nav/nav-notify.svelte.js';
 import { onHello, onLiveEvent, sendLive } from '#lib/api/live.svelte.js';
 import { ownPath, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { m } from '#lib/paraglide/messages.js';
-import { AlarmPlayer, browserAlarmAudio, browserAlarmChime, browserAlarmSoundStore } from '#lib/notifications/alarm-sound.js';
+import { desktopAlarmPcm, AlarmPlayer, browserAlarmAudio, browserAlarmChime, browserAlarmSoundStore } from '#lib/notifications/alarm-sound.js';
 import {
 	browserNotificationSettings,
 	notificationTestResult,
@@ -83,6 +83,8 @@ class NotySettings {
 	private edits?: PendingEdits<NotificationSettingsView>;
 	private owner = '';
 	private generation = 0;
+	private soundRevision = 0;
+	copyingAlarm = $state(false);
 
 	get loaded() { return this.view !== null; }
 	get settings(): NotificationSettings { return this.view?.settings ?? EMPTY; }
@@ -95,6 +97,7 @@ class NotySettings {
 	 */
 	async load() {
 		this.edits = undefined;
+		this.copyingAlarm = false;
 		const generation = ++this.generation;
 		this.view = null;
 		this.alarmSoundKept = null;
@@ -182,11 +185,42 @@ class NotySettings {
 				toast.error(m.view_settings_notifications_notifications_notification_alarm_sound_invalid());
 				return;
 			}
+			this.soundRevision++;
 			this.alarmSoundKept = kept.name;
-			this.save({ notificationAlarmSound: kept.name });
+			await this.saveDesktopSound(kept.name, '');
 		} catch (err) {
 			// The browser would not keep it (no room, or storage is off for this site).
 			toastError(err);
+		}
+	}
+
+	// Keep the upload out of optimistic state and every subsequent settings PUT.
+	private saveDesktopSound(name: string, pcm: string) {
+		if (!this.edits || this.owner !== vrchatAuth.ownerUserId) return;
+		const path = accountPath(this.owner, '/notification-settings');
+		return this.edits.save((view) => ({
+			...view, settings: { ...view.settings, notificationAlarmSound: name, hasDesktopAlarm: !!pcm }
+		}), (view) => api.put<NotificationSettingsView>(path, { ...view.settings, desktopAlarmPcm: pcm }), toastError);
+	}
+
+	async toggleDesktopSound() {
+		const owner = this.owner;
+		const generation = this.generation;
+		const revision = this.soundRevision;
+		const name = this.settings.notificationAlarmSound;
+		if (!owner || !name || this.copyingAlarm || owner !== vrchatAuth.ownerUserId) return;
+		this.copyingAlarm = true;
+		try {
+			if (this.settings.hasDesktopAlarm) return await this.saveDesktopSound(name, '');
+			const sound = await browserAlarmSoundStore.load(owner);
+			if (!sound || sound.name !== name) throw new Error(m.desktop_alarm_unavailable());
+			const pcm = await desktopAlarmPcm(sound.data);
+			if (generation === this.generation && revision === this.soundRevision && name === this.settings.notificationAlarmSound)
+				await this.saveDesktopSound(name, pcm);
+		} catch {
+			if (generation === this.generation) toast.error(m.desktop_alarm_unavailable());
+		} finally {
+			if (generation === this.generation) this.copyingAlarm = false;
 		}
 	}
 
@@ -195,7 +229,8 @@ class NotySettings {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
 		this.alarmSoundKept = null;
-		this.save({ notificationAlarmSound: '' });
+		this.soundRevision++;
+		void this.saveDesktopSound('', '');
 		try {
 			await alarm.clear(account);
 		} catch (err) {
@@ -241,6 +276,7 @@ class NotySettings {
 		storeSetting(NOTIFICATION_TTS_VOICE_KEY, String(index));
 		const voice = this.voices[index];
 		if (!voice) return;
+		this.set('desktopVoice', voice.name);
 		speechSynthesis.cancel();
 		this.speak(voice.name);
 	}
@@ -325,10 +361,17 @@ export function startNoty() {
 		$effect(() => {
 			const accountId = vrchatAuth.ownerUserId ?? '';
 			const audio = !!accountId && playbackOwner === accountId;
-			const trayDot = appearance.notificationIconDot.value && navNotify.hasActivity;
-			const advertise = () => sendLive({ case: 'browserDelivery', value: create(BrowserDeliverySchema, { accountId, audio, trayDot }) });
+			const trayEnabled = appearance.notificationIconDot.value;
+			const trayDot = trayEnabled && navNotify.hasActivity;
+			const notificationsOpen = navNotify.path === '/notification';
+			const friendsOpen = navNotify.path === '/friend-log';
+			const advertise = (markAllRead = false) => sendLive({ case: 'browserDelivery', value: create(BrowserDeliverySchema, {
+				accountId, audio, trayDot, trayEnabled, notificationsOpen, friendsOpen, markAllRead,
+				notificationFilters: readSetting<string[]>(NOTIFICATION_FILTERS_KEY, [])
+			}) });
+			navNotify.syncTray = (markAllRead) => { if (accountId === vrchatAuth.ownerUserId) advertise(markAllRead); };
 			advertise();
-			return onHello(advertise);
+			return onHello(() => advertise());
 		});
 		$effect(() => {
 			const owner = vrchatAuth.ownerUserId;

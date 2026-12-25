@@ -5,6 +5,7 @@
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import FeedFiltersDialog from '#lib/components/settings/feed-filters-dialog.svelte';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
+	import { Input } from '#lib/components/ui/input/index.js';
 	import SettingsItem from '#lib/components/settings/settings-item.svelte';
 	import SettingsSelect from '#lib/components/settings/settings-select.svelte';
 	import SettingsSwitch from '#lib/components/settings/settings-switch.svelte';
@@ -43,7 +44,7 @@
 	const alarmSoundLabel = $derived.by(() => {
 		const name = notySettings.settings.notificationAlarmSound;
 		if (!name) return m.view_settings_notifications_notifications_notification_alarm_sound_default();
-		return notySettings.alarmSoundKept !== null
+		return notySettings.alarmSoundKept === name
 			? m.view_settings_notifications_notifications_notification_alarm_sound_kept({ name })
 			: m.view_settings_notifications_notifications_notification_alarm_sound_missing({ name });
 	});
@@ -114,6 +115,13 @@
 				<Button size="sm" variant="outline" onclick={() => notySettings.previewAlarm()}><Play />{m.view_settings_notifications_notifications_notification_alarm_sound_preview()}</Button>
 			{/if}
 		</SettingsItem>
+		{#if notySettings.settings.notificationAlarmSound}
+			<SettingsItem label={m.desktop_alarm()} description={m.desktop_alarm_description()}>
+				<Button size="sm" variant="outline" disabled={notySettings.copyingAlarm || (!notySettings.settings.hasDesktopAlarm && notySettings.alarmSoundKept !== notySettings.settings.notificationAlarmSound)} onclick={() => notySettings.toggleDesktopSound()}>
+					{notySettings.settings.hasDesktopAlarm ? m.desktop_alarm_remove() : m.desktop_alarm_copy()}
+				</Button>
+			</SettingsItem>
+		{/if}
 		<SettingsItem label={m.view_settings_notifications_notifications_notification_alarm_volume()}>
 			<div class="w-75 max-w-full pt-1">
 				<Slider type="single" value={notySettings.settings.notificationAlarmVolume} min={0} max={100} step={1} disabled={!notySettings.loaded} onValueChange={(v) => notySettings.hearNotificationAlarmVolume(v)} onValueCommit={(v) => notySettings.setNotificationAlarmVolume(v)} />
@@ -131,6 +139,9 @@
 					{#each notySettings.voices as voice, i (i)}<Select.Item value={String(i)} label={voice.name} />{/each}
 				</Select.Content>
 			</Select.Root>
+		</SettingsItem>
+		<SettingsItem label={m.desktop_voice()} description={m.desktop_voice_description()}>
+			<Input class="max-w-64" maxlength={256} value={notySettings.settings.desktopVoice ?? ''} disabled={!notySettings.loaded} onchange={(event) => notySettings.set('desktopVoice', event.currentTarget.value.trim())} />
 		</SettingsItem>
 		<SettingsSwitch label={m.view_settings_notifications_notifications_text_to_speech_use_memo_nicknames()} checked={notySettings.settings.notificationTtsNickName} disabled={notySettings.settings.notificationTts === 'Never'} onchange={(v) => notySettings.set('notificationTtsNickName', v)} />
 		<SettingsSwitch label={m.view_settings_notifications_notifications_text_to_speech_tts_test_placeholder()} checked={ttsTestVisible} onchange={(v) => (ttsTestVisible = v)} />

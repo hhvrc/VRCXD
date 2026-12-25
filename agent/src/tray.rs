@@ -49,6 +49,10 @@ pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
             let path = match command {
                 Command::OpenWeb => Config::load().web_base().to_string(),
                 Command::OpenLogs => platform::data_dir().join("logs").to_string_lossy().into_owned(),
+                Command::StopAlarm => {
+                    crate::actions::notify::stop_alarm();
+                    return;
+                }
                 Command::Quit => {
                     if let Some(tx) = self.quit.take() {
                         let _ = tx.send(());
@@ -128,12 +132,13 @@ pub enum Command {
     OpenWeb = 1,
     OpenLogs = 2,
     Quit = 3,
+    StopAlarm = 4,
 }
 
 #[cfg(any(windows, test))]
 impl Command {
     fn from_id(id: usize) -> Option<Self> {
-        [Self::OpenWeb, Self::OpenLogs, Self::Quit].into_iter().find(|c| *c as usize == id)
+        [Self::OpenWeb, Self::OpenLogs, Self::StopAlarm, Self::Quit].into_iter().find(|c| *c as usize == id)
     }
 }
 
@@ -143,6 +148,7 @@ pub fn menu(state: Option<&str>, web_base: &str) -> Vec<Entry> {
         Entry::Note(state_line(state)),
         Entry::Separator,
         Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: !web_base.is_empty() },
+        Entry::Item { command: Command::StopAlarm, label: "Stop alarm", enabled: true },
         Entry::Item { command: Command::OpenLogs, label: "Open logs folder", enabled: true },
         Entry::Separator,
         Entry::Item { command: Command::Quit, label: "Quit", enabled: true },
@@ -465,6 +471,7 @@ mod imp {
             Command::OpenWeb => {
                 let _ = platform::open_url(&config.web_base()).inspect_err(|e| warn!("{e}"));
             }
+            Command::StopAlarm => crate::actions::notify::stop_alarm(),
             Command::OpenLogs => {
                 let logs = platform::data_dir().join("logs");
                 let _ = platform::open_url(&logs.to_string_lossy()).inspect_err(|e| warn!("{e}"));
@@ -565,6 +572,7 @@ mod tests {
         let entries = menu(Some("connected"), "http://server:5280");
         assert_eq!(entries[0], Entry::Note("Connected".into()));
         assert_eq!(entries[2], Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: true });
+        assert!(entries.contains(&Entry::Item { command: Command::StopAlarm, label: "Stop alarm", enabled: true }));
         assert_eq!(entries.last(), Some(&Entry::Item { command: Command::Quit, label: "Quit", enabled: true }));
     }
 
@@ -577,7 +585,7 @@ mod tests {
 
     #[test]
     fn each_command_comes_back_from_its_menu_id() {
-        for command in [Command::OpenWeb, Command::OpenLogs, Command::Quit] {
+        for command in [Command::OpenWeb, Command::OpenLogs, Command::StopAlarm, Command::Quit] {
             assert_eq!(Command::from_id(command as usize), Some(command));
         }
         assert_eq!(Command::from_id(0), None);

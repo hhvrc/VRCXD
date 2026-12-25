@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
+using StackExchange.Redis;
 using VRCX.Common.Live;
 
 namespace VRCX.Common.Services.Live;
@@ -29,7 +31,7 @@ public sealed record DesktopClient(
 /// The desktop apps holding a live socket, and the way to ask one to do something on its PC.
 /// Only the latest connection of a client id counts, so a reconnect replaces the old socket.
 /// </summary>
-public sealed class DesktopClients(ILiveEventBus bus)
+public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? redis = null)
 {
     private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(10);
 
@@ -43,6 +45,8 @@ public sealed class DesktopClients(ILiveEventBus bus)
         public int UtcOffsetMinutes { get; } = hello.UtcOffsetMinutes;
         public Func<ClientAction, CancellationToken, Task> Send { get; } = send;
         public string? AccountId { get; set; }
+        public bool OwnerChanged { get; set; }
+        public bool AudioInBrowser { get; set; }
         public bool TrayDot { get; set; }
         public bool? IpcListening { get; set; }
         public IReadOnlyList<string> ReportedCapabilities => IpcListening is { } listening
@@ -68,31 +72,103 @@ public sealed class DesktopClients(ILiveEventBus bus)
 
     public async Task SetPageAsync(object socket, BrowserDelivery? page, CancellationToken ct)
     {
+        if (page is { } message && (message.AccountId.Length > 128 || message.NotificationFilters.Count > 256 ||
+            message.NotificationFilters.Any(f => f.Length > 128))) return;
         if (page is null || page.AccountId.Length == 0)
         {
             if (!_pages.TryRemove(socket, out _)) return;
         }
         else _pages[socket] = page;
-        await RefreshTrayAsync(ct);
+        await RefreshTrayAsync(ct, page);
     }
 
     public async Task SetOwnerAsync(string clientId, object connection, string? accountId, CancellationToken ct)
     {
         if (!_connections.TryGetValue(clientId, out var current) || !ReferenceEquals(current, connection) || current.AccountId == accountId) return;
+        current.OwnerChanged = current.AccountId is not null;
         current.AccountId = accountId;
         await RefreshTrayAsync(ct);
     }
 
-    // One tab clearing its dot must not clear another tab's unread indication.
-    private async Task RefreshTrayAsync(CancellationToken ct)
+    private sealed record Badge(bool Enabled, string[] Filters, bool Notifications, bool Friends);
+    private readonly Dictionary<string, Badge> _badges = new();
+
+    // Match notificationLightsNav, including the original's exceptions for v1.
+    private static bool Lights(NotificationReceived n, Badge badge) =>
+        (badge.Filters.Length == 0 || badge.Filters.Contains(n.Type)) &&
+        (n.Version == 2 || (n.SenderUserId != n.OwnerUserId && n.Type is not ("friendRequest" or "ignoredFriendRequest") && !n.Type.Contains('.')));
+
+    public Task RecordActivityAsync(IEnumerable<ServerEvent> events, CancellationToken ct)
+    {
+        var activity = events.Where(e => e.Notification is not null || e.Friendship is not null)
+            .ToLookup(e => e.Notification?.OwnerUserId ?? e.Friendship.OwnerUserId);
+        return activity.Count == 0 ? Task.CompletedTask : RefreshTrayAsync(ct, activity: activity);
+    }
+
+    private async Task RefreshTrayAsync(CancellationToken ct, BrowserDelivery? page = null, ILookup<string, ServerEvent>? activity = null)
     {
         await _trayLock.WaitAsync(ct);
         try
         {
+            var owners = _connections.Values.Select(p => p.AccountId).OfType<string>()
+                .Concat(activity?.Select(g => g.Key) ?? []).Distinct().ToList();
+            if (page is { HasTrayEnabled: true, AccountId.Length: > 0 } && !owners.Contains(page.AccountId)) owners.Add(page.AccountId);
+            var missing = owners.Where(id => !_badges.ContainsKey(id)).ToArray();
+            var loaded = await Task.WhenAll(missing.Select(async id =>
+            {
+                Badge? saved = null;
+                try
+                {
+                    if (redis is not null && await redis.GetDatabase().StringGetAsync("tray:" + id) is { IsNull: false } json)
+                        saved = JsonSerializer.Deserialize<Badge>(json.ToString());
+                }
+                catch (Exception ex) when (ex is RedisException or JsonException) { /* Keep delivery working during cache outages. */ }
+                return saved ?? new Badge(true, [], false, false);
+            }));
+            for (var i = 0; i < missing.Length; i++) _badges[missing[i]] = loaded[i];
+            var writes = new List<Task>();
+            foreach (var id in owners)
+            {
+                var before = _badges[id];
+                var badge = before;
+                if (page is { HasTrayEnabled: true } && page.AccountId == id)
+                    badge = badge with
+                    {
+                        Enabled = page.TrayEnabled,
+                        Filters = before.Filters.SequenceEqual(page.NotificationFilters) ? before.Filters : [.. page.NotificationFilters],
+                        Notifications = before.Notifications && !page.MarkAllRead && !page.NotificationsOpen,
+                        Friends = before.Friends && !page.MarkAllRead && !page.FriendsOpen,
+                    };
+                if (activity is not null && activity.Contains(id))
+                {
+                    var pages = _pages.Values.Where(p => p.AccountId == id).ToArray();
+                    badge = badge with
+                    {
+                        Notifications = badge.Notifications || (!pages.Any(p => p.NotificationsOpen) && activity[id].Any(e => e.Notification is { } n && Lights(n, badge))),
+                        Friends = badge.Friends || (!pages.Any(p => p.FriendsOpen) && activity[id].Any(e => e.Friendship is not null)),
+                    };
+                }
+                if (badge == before) continue;
+                _badges[id] = badge;
+                if (redis is not null) writes.Add(redis.GetDatabase().StringSetAsync("tray:" + id, JsonSerializer.Serialize(badge)));
+            }
+            try { await Task.WhenAll(writes); }
+            catch (RedisException) { /* The in-memory badge still reaches the PC. */ }
             foreach (var (_, pc) in _connections)
             {
+                var audio = pc.AccountId is { } account && BrowserPlaysAudio(account);
+                if ((pc.OwnerChanged || (audio && !pc.AudioInBrowser)) && pc.Capabilities.Contains("chime"))
+                {
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    stop.CancelAfter(TimeSpan.FromSeconds(2));
+                    try { await pc.Send(new ClientAction { StopAlarm = true }, stop.Token); }
+                    catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException or OperationCanceledException) { }
+                }
+                pc.OwnerChanged = false;
+                pc.AudioInBrowser = audio;
                 if (!pc.Capabilities.Contains("tray")) continue;
-                var dot = pc.AccountId is { } owner && _pages.Any(p => p.Value.AccountId == owner && p.Value.TrayDot);
+                var dot = pc.AccountId is { } owner && _badges.TryGetValue(owner, out var current) && current.Enabled &&
+                    (current.Notifications || current.Friends || _pages.Values.Any(p => p.AccountId == owner && !p.HasTrayEnabled && p.TrayDot));
                 if (dot == pc.TrayDot) continue;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(2));

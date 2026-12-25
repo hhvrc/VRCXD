@@ -33,10 +33,14 @@ the overlays, the wrist feed and the [webhooks](../docs/multiple-webhooks.md) wo
 account's notification settings (Settings, Notifications: a scope per channel and kind of event,
 when each channel shows, Do Not Disturb), shows the toasts and speaks the lines the server sends
 one listening tab per account (`src/lib/notifications/noty.svelte.ts`). When no tab handles
-audio, the account's assigned agent can use the system voice and a default chime. On first
+audio, the assigned agent plays the alarm and requests the desktop voice by name. On first
 load the web client offers the server the
 settings it used to keep in `localStorage`, which the server takes only if the account has none.
-The voice is this browser's own and stays in `localStorage`.
+The browser voice index stays in `localStorage`. Choosing a voice also saves its name for
+the agent. The desktop name can be edited separately. Browsing for a sound saves the
+original only in this browser. Copy to server sends the first minute as mono samples for
+the assigned PC. Remove server copy keeps the browser file. Choosing another file or
+resetting the alarm removes the server copy.
 
 ## Developing
 

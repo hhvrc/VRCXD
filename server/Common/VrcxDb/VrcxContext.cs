@@ -115,6 +115,7 @@ public class VrcxContext : DbContext
 
     public DbSet<User> Users { get; set; }
 
+    public DbSet<DesktopAlarm> DesktopAlarms { get; set; }
     public DbSet<Account> Accounts { get; set; }
 
     public DbSet<Friendship> Friendships { get; set; }
@@ -265,6 +266,16 @@ public class VrcxContext : DbContext
 
             entity.HasIndex(x => x.DisplayName);
             entity.HasIndex(x => x.TrustLevel);
+        });
+
+        modelBuilder.Entity<DesktopAlarm>(entity =>
+        {
+            entity.ToTable("desktop_alarms");
+            entity.HasKey(x => x.AccountId);
+            entity.Property(x => x.AccountId).HasColumnName("account_id");
+            entity.Property(x => x.Name).HasColumnName("name");
+            entity.Property(x => x.Pcm).HasColumnName("pcm");
+            entity.HasOne<Account>().WithOne().HasForeignKey<DesktopAlarm>(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Account>(entity =>

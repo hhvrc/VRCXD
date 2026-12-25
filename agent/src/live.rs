@@ -136,6 +136,7 @@ pub async fn run(mut channels: Channels) {
                 info!("connected to {}", shipper.config.server_address);
                 shipper.status.set_state("connected");
                 let reason = shipper.session(socket, &mut channels).await;
+                actions::notify::stop_alarm();
                 crate::tray::set_dot(false);
                 warn!("connection closed: {reason}; reconnecting in {}s", RECONNECT_DELAY.as_secs());
                 shipper.status.set_state(&format!("disconnected: {reason}"));

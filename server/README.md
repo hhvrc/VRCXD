@@ -204,8 +204,13 @@ tab was open.
   as `BrowserNotification` events. Webhook posts go to the account's eligible webhooks.
   A listening page advertises `BrowserDelivery` for its selected account. It plays speech
   and alarms using the browser's voice, custom sound and repeat settings. When no page
-  claims playback, an agent assigned to the account can play those channels using its
-  system voice and one default chime. An unassigned PC never receives notification audio.
+  claims playback, the assigned PC receives the desktop voice name, volume and repeat
+  flag. Copy to server stores up to one minute of 16 kHz mono PCM in `desktop_alarms`.
+  Settings reads omit the samples. The router loads them only for desktop alarms and
+  at most once per batch. An unassigned PC never receives notification audio.
+  Redis keeps the account's Notifications and Friend Log dots, the tray preference
+  and type filter across disconnects. Visiting either page clears its own dot and
+  Mark All Read clears both. Clearing Redis resets this state.
   The server keeps the same filters and alarm cooldown in either case. The alarm filter
   (`sharedFeedFilters.alarm`) defaults to Off for every kind.
 - **Decision** (`NotificationDecider`, no IO): the original's four queues and `playNoty`. A

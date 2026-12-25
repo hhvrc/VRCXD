@@ -31,6 +31,7 @@
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { canInvite } from '#lib/instances/instance-launch.svelte.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
+	import { navNotify } from '#lib/nav/nav-notify.svelte.js';
 	import { notificationFilterSetting } from '#lib/settings/page-settings.svelte.js';
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -83,6 +84,7 @@
 
 	function setTypes(value: string[]) {
 		typeFilter.value = value;
+		navNotify.syncTray?.(false);
 	}
 
 	async function load() {

@@ -231,6 +231,11 @@ message BrowserDelivery {
     string account_id = 1;
     bool audio = 2;
     bool tray_dot = 3;
+    optional bool tray_enabled = 4;
+    bool notifications_open = 5;
+    bool friends_open = 6;
+    bool mark_all_read = 7;
+    repeated string notification_filters = 8;
 }
 
 message Ping {}
@@ -811,6 +816,7 @@ message ClientAction {
         HudFeed update_hud = 31;
         NowPlayingPie update_now_playing_pie = 32;
         bool tray_dot = 33;
+        bool stop_alarm = 34;
     }
     // Set when the server wants an ActionResult back.
     string request_id = 5;
@@ -1005,6 +1011,10 @@ message ShowNotification {
     string speech = 15;
     bool chime = 16;
     uint32 alarm_volume = 17;
+    string voice = 18;
+    bool repeat_alarm = 19;
+    // Signed little-endian 16-bit mono at 16 kHz, at most one minute.
+    bytes alarm_pcm = 20;
 }
 
 // Discord Rich Presence (Discord.SetAssets); active false clears it.

@@ -77,7 +77,10 @@
 			friends.release();
 		};
 	});
-	$effect(() => navNotify.remove(page.url.pathname.slice(1)));
+	$effect(() => {
+		navNotify.path = page.url.pathname;
+		navNotify.remove(page.url.pathname.slice(1));
+	});
 
 	// The original's nav menu: New Dashboard on top, each dashboard an entry with Edit and Delete.
 	async function createDashboard() {
@@ -120,7 +123,7 @@
 {#snippet entryMenu(key?: string)}
 	<ContextMenu.Content>
 		{#if navNotify.menus.length}
-			<ContextMenu.Item onclick={() => navNotify.clear()}>Mark All Read</ContextMenu.Item>
+			<ContextMenu.Item onclick={() => navNotify.markAllRead()}>Mark All Read</ContextMenu.Item>
 			<ContextMenu.Separator />
 		{/if}
 		{#if key && isDashboardNavKey(key)}

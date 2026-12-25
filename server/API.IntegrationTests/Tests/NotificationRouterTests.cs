@@ -823,6 +823,10 @@ public sealed class NotificationRouterTests
         {
             Scope(s, "Event", "On", "alarm");
             s["notificationAlarmVolume"] = 42;
+            s["desktopVoice"] = "Test voice";
+            s["notificationAlarmSound"] = "alarm.wav";
+            s["desktopAlarmPcm"] = "AQIDBA==";
+            s["notificationAlarmRepeat"] = true;
             s["notificationTts"] = "Always";
         });
         await using var pc = await ConnectPcAsync(app);
@@ -843,12 +847,23 @@ public sealed class NotificationRouterTests
         var native = await Deliver("VideoError: native");
         await Assert.That(pc.Received.Any(m => m.Action?.TrayDot == true)).IsFalse();
         await Assert.That(native.Speech).Contains("native");
+        var read = (await SettingsAsync(app))["settings"]!;
+        await Assert.That(read["hasDesktopAlarm"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(read["desktopAlarmPcm"] is null).IsTrue();
+        read["desktopAlarmPcm"] = "AQ==";
+        var invalid = await app.Api.PutAsync(Path(app), JsonContent.Create(read));
+        await Assert.That(invalid.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(native.Voice).IsEqualTo("Test voice");
+        await Assert.That(native.RepeatAlarm).IsTrue();
+        await Assert.That(native.AlarmPcm.ToBase64()).IsEqualTo("AQIDBA==");
         await Assert.That((native.Chime, native.AlarmVolume)).IsEqualTo((true, 42u));
         await using (var page = await app.ConnectLiveAsync())
         {
             await page.SendAsync(new ClientMessage { BrowserDelivery = new BrowserDelivery { AccountId = app.AccountId, Audio = true, TrayDot = true } });
             await page.PingAsync();
             var visual = await Deliver("VideoError: page");
+            await Assert.That(visual.AlarmPcm.Length).IsEqualTo(0);
+            await Assert.That(pc.Received.Any(m => m.Action?.StopAlarm == true)).IsTrue();
             await Assert.That((visual.Speech, visual.Chime)).IsEqualTo(("", false));
             var browser = await page.WaitForAsync<BrowserNotification>(n => n.Body.Contains("VideoError: page"));
             await Assert.That(browser.Chime).IsTrue();
@@ -856,7 +871,60 @@ public sealed class NotificationRouterTests
             await Assert.That(pc.Received.Any(m => m.Action?.TrayDot == true)).IsTrue();
         }
         await pc.NextAsync(m => m.Action?.ActionCase == ClientAction.ActionOneofCase.TrayDot && !m.Action.TrayDot, what: "tray cleared");
-        await Assert.That((await Deliver("VideoError: again")).Speech).Contains("again");
+        await SaveAsync(app, s => s["notificationAlarmSound"] = "");
+        var again = await Deliver("VideoError: again");
+        await Assert.That(again.Speech).Contains("again");
+        await Assert.That(again.AlarmPcm.Length).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Headless_badges_survive_reconnect_and_clear_independently()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        var owner = app.AccountId!;
+        var clients = app.Services.GetRequiredService<VRCX.Common.Services.Live.DesktopClients>();
+        var page = new BrowserDelivery { AccountId = owner, TrayEnabled = true, NotificationFilters = { "invite" } };
+        await clients.SetPageAsync(this, page, default);
+        await clients.SetPageAsync(this, null, default);
+        var bus = app.Services.GetRequiredService<VRCX.Common.Services.Live.ILiveEventBus>();
+        void Receive(string type) => bus.Publish(new ServerEvent { Notification = new NotificationReceived
+            { OwnerUserId = owner, Type = type, Version = 2, NotificationId = type } });
+        Receive("hidden");
+        bus.Publish(VRCX.Common.Services.Live.LiveEvents.Friendship(owner, "usr_test", "Test", true, 1));
+        await app.Jobs.NotificationsAsync();
+        // A new server-side connection registry must recover the unread state from Redis.
+        var restarted = new VRCX.Common.Services.Live.DesktopClients(bus, app.Services.GetRequiredService<StackExchange.Redis.IConnectionMultiplexer>());
+        var restored = new List<bool>();
+        var dots = new List<bool>();
+        var hello = new ClientHello { ClientId = "test", Capabilities = { Capability.Tray } };
+        var restoredPc = restarted.Attach(hello, (action, _) => { restored.Add(action.TrayDot); return Task.CompletedTask; });
+        await restarted.SetOwnerAsync("test", restoredPc, owner, default);
+        await Assert.That(restored.SequenceEqual([true])).IsTrue();
+        var pc = clients.Attach(hello, (action, _) => { dots.Add(action.TrayDot); return Task.CompletedTask; });
+        await clients.SetOwnerAsync("test", pc, owner, default);
+        await Assert.That(dots.SequenceEqual([true])).IsTrue();
+        page.FriendsOpen = true;
+        await clients.SetPageAsync(this, page, default);
+        await Assert.That(dots.SequenceEqual([true, false])).IsTrue();
+        await clients.SetPageAsync(this, null, default);
+        Receive("invite");
+        await app.Jobs.NotificationsAsync();
+        await clients.SetPageAsync(this, page, default);
+        await Assert.That(dots.SequenceEqual([true, false, true])).IsTrue();
+        page.MarkAllRead = true;
+        await clients.SetPageAsync(this, page, default);
+        await Assert.That(dots.SequenceEqual([true, false, true, false])).IsTrue();
+        page.MarkAllRead = false;
+        page.TrayEnabled = false;
+        await clients.SetPageAsync(this, page, default);
+        await clients.SetPageAsync(this, null, default);
+        Receive("invite");
+        await app.Jobs.NotificationsAsync();
+        await Assert.That(dots.Count).IsEqualTo(4);
+        page.TrayEnabled = true;
+        await clients.SetPageAsync(this, page, default);
+        await Assert.That(dots.SequenceEqual([true, false, true, false, true])).IsTrue();
     }
 
     [Test]

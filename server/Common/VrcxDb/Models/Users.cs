@@ -199,6 +199,13 @@ public sealed record AccountSettings
     public int AutoLoginDelaySeconds { get; init; }
 }
 
+public sealed class DesktopAlarm
+{
+    public required string AccountId { get; set; }
+    public required string Name { get; set; }
+    public required byte[] Pcm { get; set; }
+}
+
 /// <summary>A VRChat account logged into this server. The owner side of every owner-scoped table.</summary>
 public sealed class Account
 {

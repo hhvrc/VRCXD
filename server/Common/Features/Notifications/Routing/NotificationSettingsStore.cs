@@ -42,6 +42,8 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
     /// <summary>The longest an overlay notification may be asked to stay, in milliseconds.</summary>
     public const int MaxTimeout = 600_000;
 
+    public const int MaxDesktopVoiceLength = 256;
+
     public async Task<Result<NotificationSettingsView>> GetAsync(string accountId, CancellationToken ct)
     {
         var account = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => new { a.NotificationSettings }).FirstOrDefaultAsync(ct);
@@ -59,9 +61,23 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
         var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, ct);
         if (account is null) return AccountError.AccountNotFound;
         if (Validate(body) is { } problem) return problem;
+        var keep = account.NotificationSettings?.HasDesktopAlarm == true &&
+            account.NotificationSettings.NotificationAlarmSound == body.NotificationAlarmSound;
+        if (body.DesktopAlarmPcm is not null || (!keep && account.NotificationSettings?.HasDesktopAlarm == true))
+        {
+            var sound = await db.DesktopAlarms.FindAsync([accountId], ct);
+            keep = body.DesktopAlarmPcm is { Length: > 0 };
+            if (body.DesktopAlarmPcm is { Length: > 0 } pcm)
+            {
+                if (sound is null) db.DesktopAlarms.Add(new DesktopAlarm { AccountId = accountId, Name = body.NotificationAlarmSound, Pcm = pcm });
+                else (sound.Name, sound.Pcm) = (body.NotificationAlarmSound, pcm);
+            }
+            else if (sound is not null) db.DesktopAlarms.Remove(sound);
+        }
         var before = account.NotificationSettings?.Dnd ?? new DoNotDisturbSettings();
         account.NotificationSettings = Normalize(body) with
         {
+            HasDesktopAlarm = keep,
             Dnd = before with { EndOnGameStart = body.Dnd.EndOnGameStart, FollowStatus = body.Dnd.FollowStatus },
         };
         await db.SaveChangesAsync(ct);
@@ -133,6 +149,8 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
                         : settings.Channels?.GetValueOrDefault(channel)?.GetValueOrDefault(kind.Key) ?? NotificationKinds.Default(kind, channel),
                     StringComparer.Ordinal),
                 StringComparer.Ordinal),
+            DesktopAlarmPcm = null,
+            DesktopVoice = settings.DesktopVoice ?? "",
             NotificationAlarmSound = settings.NotificationAlarmSound ?? "",
             QueueReadyAlarm = null,
             Wrist = settings.Wrist ?? new WristOverlaySettings(),
@@ -170,6 +188,11 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
         if (settings.NotificationOpacity is < 0 or > 100) return NotificationSettingsError.Invalid("notificationOpacity must be between 0 and 100");
         if (!Positions.Contains(settings.NotificationPosition)) return NotificationSettingsError.Invalid($"notificationPosition must be one of {string.Join(", ", Positions)}");
         if (settings.NotificationAlarmVolume is < 0 or > 100) return NotificationSettingsError.Invalid("notificationAlarmVolume must be between 0 and 100");
+        if (settings.DesktopVoice is { } voice && (voice.Length > MaxDesktopVoiceLength || voice.Any(char.IsControl)))
+            return NotificationSettingsError.Invalid("Invalid desktop voice name");
+        if (settings.DesktopAlarmPcm is { Length: > 0 } pcm &&
+            (pcm.Length > 60 * 16000 * 2 || pcm.Length % 2 != 0 || string.IsNullOrWhiteSpace(settings.NotificationAlarmSound)))
+            return NotificationSettingsError.Invalid("Expected up to one minute of named 16 kHz mono PCM audio");
         if (settings.NotificationAlarmSound is { Length: > MaxAlarmSoundName }) return NotificationSettingsError.Invalid($"notificationAlarmSound must be a file name of at most {MaxAlarmSoundName} characters");
         return null;
     }
@@ -209,6 +232,9 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
             NotificationPosition = Positions.Contains(single.NotificationPosition) ? single.NotificationPosition : defaults.NotificationPosition,
             NotificationAlarmVolume = Math.Clamp(single.NotificationAlarmVolume, 0, 100),
             // The original's VRCX_notificationAlarmSound is a path on the PC it ran on, which no page can read.
+            HasDesktopAlarm = false,
+            DesktopAlarmPcm = null,
+            DesktopVoice = "",
             NotificationAlarmSound = "",
             QueueReadyAlarm = null,
             Wrist = single.Wrist ?? new WristOverlaySettings(),

@@ -249,6 +249,9 @@ public sealed class NotificationRouter : IDisposable
             .ToDictionary(a => a.Id, StringComparer.Ordinal);
         if (forced is { } asked && !accounts.ContainsKey(asked.AccountId)) return null;
         if (accounts.Count == 0) return [];
+        await _desktops.RecordActivityAsync(relevant.Where(e =>
+            (e.Notification is { } n && accounts.ContainsKey(n.OwnerUserId)) ||
+            (e.Friendship is { } f && accounts.ContainsKey(f.OwnerUserId))), ct);
         var accountIds = accounts.Keys.ToArray();
         var now = _time.GetUtcNow();
 
@@ -527,6 +530,7 @@ public sealed class NotificationRouter : IDisposable
         var carrying = candidates.Count == 0 ? null : await _webhooks.CarryingFeedNotificationsAsync(accountIds, ct);
         var routed = new List<RoutedNotification>();
         var toWebhook = new Dictionary<FeedDestination, List<QueuedWebhookNotification>>();
+        Dictionary<string, DesktopAlarm>? sounds = null;
         var pictured = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var candidate in candidates)
         {
@@ -593,6 +597,8 @@ public sealed class NotificationRouter : IDisposable
                     Desktop = decision.Goes(NotificationChannels.Desktop),
                     Speech = pcAudio && speak && desktop.Can(Capability.Speech) ? message.Speech : "",
                     Chime = pcAudio && alarm && desktop.Can(Capability.Chime),
+                    Voice = account.Settings.DesktopVoice,
+                    RepeatAlarm = pcAudio && alarm && account.Settings.NotificationAlarmRepeat,
                     AlarmVolume = Unsigned.Of(account.Settings.NotificationAlarmVolume),
                     // The XSOverlay switch is "WayVR Notifications" on Linux, as the original's VrTab
                     // labels it, and the agent sends the same message there. OVR Toolkit is a Windows program.
@@ -606,6 +612,17 @@ public sealed class NotificationRouter : IDisposable
                     Position = account.Settings.NotificationPosition,
                     Dark = account.Settings.OverlayDark,
                 };
+                if (show.Chime && account.Settings.HasDesktopAlarm)
+                {
+                    // Only load audio for an actual desktop alarm, at most once per batch.
+                    if (sounds is null)
+                    {
+                        var owners = candidates.Select(c => c.AccountId).Distinct().Where(id => accounts[id].Settings.HasDesktopAlarm).ToArray();
+                        sounds = await db.DesktopAlarms.AsNoTracking().Where(s => owners.Contains(s.AccountId)).ToDictionaryAsync(s => s.AccountId, ct);
+                    }
+                    if (sounds.TryGetValue(account.Id, out var sound) && sound.Name == account.Settings.NotificationAlarmSound)
+                        show.AlarmPcm = Google.Protobuf.ByteString.CopyFrom(sound.Pcm);
+                }
                 var visual = show.Desktop || show.Xsoverlay || show.OvrtoolkitHud || show.OvrtoolkitWrist || show.SteamvrOverlay;
                 if (visual || show.Speech.Length > 0 || show.Chime)
                 {

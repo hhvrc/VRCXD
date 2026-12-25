@@ -79,6 +79,38 @@ test('the notification alarm has its own group, between desktop notifications an
 	expect(alarm).toBeLessThan(texts.indexOf('Text-To-Speech'));
 });
 
+test('desktop alarm audio leaves the browser only on request and can be removed', async ({ page }) => {
+	await page.goto('/settings');
+	await waitForSidebar(page);
+	await page.getByRole('tab', { name: 'Notifications' }).click();
+	const wav = Buffer.alloc(44 + 3200);
+	wav.write('RIFF');
+	wav.writeUInt32LE(wav.length - 8, 4);
+	wav.write('WAVEfmt ', 8);
+	wav.writeUInt32LE(16, 16);
+	wav.writeUInt16LE(1, 20);
+	wav.writeUInt16LE(1, 22);
+	wav.writeUInt32LE(16000, 24);
+	wav.writeUInt32LE(32000, 28);
+	wav.writeUInt16LE(2, 32);
+	wav.writeUInt16LE(16, 34);
+	wav.write('data', 36);
+	wav.writeUInt32LE(3200, 40);
+	const save = () => page.waitForResponse((r) => r.url().includes('/notification-settings') && r.request().method() === 'PUT');
+	const selected = save();
+	await page.locator('input[type=file][accept*=".wav"]').setInputFiles({ name: 'ring.wav', mimeType: 'audio/wav', buffer: wav });
+	expect((await selected).request().postDataJSON().desktopAlarmPcm).toBe('');
+	const copied = save();
+	await page.getByRole('button', { name: 'Copy to server' }).click();
+	const response = await copied;
+	expect(Buffer.from(response.request().postDataJSON().desktopAlarmPcm, 'base64').length).toBe(3200);
+	expect((await response.json()).settings.hasDesktopAlarm).toBe(true);
+	const removed = save();
+	await page.getByRole('button', { name: 'Remove server copy' }).click();
+	expect((await (await removed).json()).settings.hasDesktopAlarm).toBe(false);
+	await expect(page.getByRole('button', { name: 'Copy to server' })).toBeEnabled();
+});
+
 /** The lobby world as its author's pop-up shows it, with tags and a disclosure already set. */
 async function ownWorld(page: Page) {
 	const saves: Record<string, unknown>[] = [];

@@ -86,7 +86,12 @@ pub struct Context {
 /// Carries out one action in the background; one with a request id answers through `results`.
 pub fn perform(action: ClientAction, ctx: &Context) {
     let request_id = action.request_id;
-    let Some(kind) = action.action else { return };
+    let Some(mut kind) = action.action else { return };
+    match &mut kind {
+        Action::StopAlarm(true) => notify::stop_alarm(),
+        Action::ShowNotification(n) if n.chime => notify::start_alarm(n),
+        _ => {}
+    }
     let ctx = ctx.clone();
     tokio::spawn(async move {
         let answer = run(kind, &ctx).await;
@@ -136,6 +141,7 @@ async fn run(action: Action, ctx: &Context) -> Answer {
         Action::SaveMedia(media) => media::save_media(media, &ctx.config).await,
         Action::CropPrints(confirm) => media::crop_prints(confirm, &ctx.config).await,
         Action::OpenCalendarFile(open) => calendar::open(open).await,
+        Action::StopAlarm(_) => Answer::ok(),
         Action::TrayDot(dot) => {
             crate::tray::set_dot(dot);
             Answer::ok()
