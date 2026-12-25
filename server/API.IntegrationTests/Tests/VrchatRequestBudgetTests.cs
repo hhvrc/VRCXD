@@ -19,6 +19,26 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class VrchatRequestBudgetTests
 {
     [Test]
+    public async Task A_background_profile_read_is_due_once_after_a_day()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var friend = app.Vrchat.Friend("usr_daily", "Daily");
+        await app.LoginAsync();
+        var loop = ActivatorUtilities.CreateInstance<ProfileRefreshService>(app.Services);
+        await using var db = app.CreateDbContext();
+        var now = app.Time.GetUtcNow();
+        await db.Users.Where(u => u.Id == friend.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now));
+        app.Vrchat.ClearRequests();
+
+        app.Time.Advance(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(59));
+        await Assert.That(await loop.RefreshOneAsync(app.AccountId!, CancellationToken.None)).IsNull();
+        app.Time.Advance(TimeSpan.FromMinutes(1));
+        await Assert.That(await loop.RefreshOneAsync(app.AccountId!, CancellationToken.None)).IsEqualTo(friend.Id);
+        await Assert.That(await loop.RefreshOneAsync(app.AccountId!, CancellationToken.None)).IsNull();
+        await Assert.That(app.Vrchat.CountOf("GET", $"profile/{friend.Id}")).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Only_hourly_player_moderations_require_activity_in_the_last_hour()
     {
         await using var app = await VrcxScenario.StartAsync();

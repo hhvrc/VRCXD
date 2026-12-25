@@ -203,9 +203,13 @@ public sealed class FeedService(IDbContextFactory<VrcxContext> dbFactory)
         var wantsOffline = types.Contains("Offline");
         if (wantsGps || wantsOnline || wantsOffline)
         {
+            string[] nonPlaces = ["", "offline", "offline:offline", "traveling", "traveling:traveling"];
             var q = db.PresenceEvents.AsNoTracking()
                 .Where(e => friendIds.Contains(e.UserId) && e.PreviousState != null)
-                .Where(e => e.Kind != PresenceKind.Location || (e.PreviousLocation != null && e.PreviousLocation != e.Location && e.PreviousLocation != "offline" && e.PreviousLocation != "" && e.PreviousLocation != "traveling" && e.PreviousState == UserState.Online));
+                // Older pipeline events could leave doubled tags on either side of a move.
+                .Where(e => e.Kind != PresenceKind.Location || (e.PreviousState == UserState.Online
+                    && e.PreviousLocation != null && e.Location != null && e.PreviousLocation != e.Location
+                    && !nonPlaces.Contains(e.PreviousLocation) && !nonPlaces.Contains(e.Location)));
             // Kind -> feed type: a move is GPS; leaving the game is Offline; entering it is Online.
             if (!wantsGps) q = q.Where(e => e.Kind != PresenceKind.Location);
             if (!wantsOffline) q = q.Where(e => !((e.Kind == PresenceKind.Offline || e.Kind == PresenceKind.Active) && e.PreviousState == UserState.Online));

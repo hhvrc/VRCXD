@@ -35,6 +35,9 @@ public sealed class NotificationQueries(VrcxContext db)
     public IQueryable<NotificationResponse> Notifications(string accountId, bool includeHidden) =>
         db.Notifications.AsNoTracking()
             .Where(n => n.OwnerUserId == accountId && !n.LogHidden && (includeHidden || !n.Hidden))
+            // Older syncs recorded hourly renames with identical stored names.
+            .Where(n => n.Type != "groupChange" || n.SenderUsername == null
+                || n.Message != "Name changed from " + n.SenderUsername + " to " + n.SenderUsername)
             // A hidden friend request or group notice is finished with, and the original drops it from the page.
             .Where(n => !n.Hidden || (n.Type != "friendRequest" && n.Type != "ignoredFriendRequest" && !n.Type.Contains('.')))
             .OrderByDescending(n => n.CreatedAt).ThenBy(n => n.Id)

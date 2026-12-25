@@ -62,6 +62,30 @@ public sealed class NotificationsTopicTests
     }
 
     [Test]
+    public async Task Hourly_refresh_ignores_nul_padding_and_the_page_skips_old_identical_renames()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe();
+        const string name = "\u2764\ufe0f\U0001f499";
+        var club = app.Vrchat.Group("grp_hearts", name);
+        app.Vrchat.Member(me.Id, club);
+        await app.LoginAsync();
+        await using var db = app.CreateDbContext();
+        db.Notifications.Add(VRCX.Common.Services.Ingestion.VrchatStore.GroupChangeNotice(
+            me.Id, "grp_hearts", name, null, $"Name changed from {name} to {name}", DateTimeOffset.UtcNow));
+        await db.SaveChangesAsync();
+
+        club.Set("name", name + "\0");
+        foreach (var count in new[] { 12, 13 })
+        {
+            club.Set("memberCount", count);
+            await app.Jobs.FullSyncAsync();
+        }
+        await Assert.That(await db.Notifications.CountAsync(n => n.Type == "groupChange")).IsEqualTo(1);
+        await Assert.That((await RestAsync(app)).Where(n => n.GetProperty("type").GetString() == "groupChange")).IsEmpty();
+    }
+
+    [Test]
     public async Task Repeated_group_reads_compare_the_displayed_names_and_report_a_real_rename_once()
     {
         await using var app = await VrcxScenario.StartAsync();

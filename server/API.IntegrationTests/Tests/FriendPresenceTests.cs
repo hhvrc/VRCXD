@@ -27,6 +27,31 @@ public sealed class FriendPresenceTests
         return await db.PresenceEvents.AsNoTracking().Where(e => e.UserId == userId).OrderBy(e => e.At).ThenBy(e => e.Id).ToListAsync();
     }
 
+    [Test]
+    public async Task Doubled_location_tags_preserve_the_last_room_until_arrival_and_end_the_session_offline()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await app.Pipeline.UserLocationAsync(Home);
+        var accountId = app.AccountId!;
+        var before = (await EventsAsync(app, accountId)).Count;
+        await app.Pipeline.UserLocationAsync("traveling:traveling", travelingTo: Club);
+        await app.Pipeline.UserLocationAsync("traveling", travelingTo: Club);
+        await app.Pipeline.UserLocationAsync(Club);
+        await app.Pipeline.UserLocationAsync("offline:offline");
+        await app.Pipeline.UserLocationAsync("offline");
+
+        var events = (await EventsAsync(app, accountId)).Skip(before).ToList();
+        await Assert.That(events.Count).IsEqualTo(2);
+        await Assert.That(events[0].PreviousLocation).IsEqualTo(Home);
+        await Assert.That(events[0].Location).IsEqualTo(Club);
+        await Assert.That(events[1].Kind).IsEqualTo(PresenceKind.Offline);
+        await Assert.That(events[1].Location).IsEqualTo("offline");
+
+        await app.Pipeline.UserLocationAsync(Home);
+        await Assert.That((await EventsAsync(app, accountId))[^1].Kind).IsEqualTo(PresenceKind.Online);
+    }
+
     private static IAccountSyncService Sync(VrcxScenario app) => app.Services.GetRequiredService<IAccountSyncService>();
 
     /// <summary>A friend event whose embedded user says whatever the test wants, as VRChat's does.</summary>

@@ -22,6 +22,13 @@ public sealed class FeedEndpointTests
         {
             db.PresenceEvents.Add(new PresenceEvent { UserId = friend.Id, At = app.Time.GetUtcNow(), Kind = PresenceKind.Location,
                 PreviousState = UserState.Online, PreviousLocation = "private", Location = "private" });
+            foreach (var tag in new[] { "offline:offline", "traveling:traveling" })
+            {
+                db.PresenceEvents.Add(new PresenceEvent { UserId = friend.Id, At = app.Time.GetUtcNow(), Kind = PresenceKind.Location,
+                    PreviousState = UserState.Online, PreviousLocation = "private", Location = tag });
+                db.PresenceEvents.Add(new PresenceEvent { UserId = friend.Id, At = app.Time.GetUtcNow(), Kind = PresenceKind.Location,
+                    PreviousState = UserState.Online, PreviousLocation = tag, Location = "private" });
+            }
             await db.SaveChangesAsync();
         }
         await Assert.That((await app.GetJsonAsync(app.AccountPath("feed?types=GPS"))).GetArrayLength()).IsEqualTo(0);

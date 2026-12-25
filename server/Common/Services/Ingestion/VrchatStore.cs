@@ -443,6 +443,14 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
 
     // ---- presence ---------------------------------------------------------
 
+    internal static string? CanonicalLocation(string? location) => location switch
+    {
+        "traveling:traveling" => "traveling",
+        "offline:offline" => "offline",
+        "private:private" => "private",
+        _ => location,
+    };
+
     /// <summary>Where a user is, including changes this unit of work has not saved yet.</summary>
     public async Task<UserPresence> GetPresenceAsync(VrcxContext db, string userId, CancellationToken ct)
     {
@@ -477,6 +485,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         DateTimeOffset now, CancellationToken ct)
     {
         var current = await GetPresenceAsync(db, user.Id, ct);
+        location = CanonicalLocation(location);
         var (state, newLocation) = kind switch
         {
             PresenceKind.Online => (UserState.Online, location ?? "private"),
@@ -796,7 +805,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         var group = await EnsureGroupAsync(db, api.Id, api.Name, now, ct);
         if (api.OwnerId is not null) await EnsureUserAsync(db, api.OwnerId, null, now, ct);
         // The original's sanitizeEntityJson on every group it applies: name, description and rules.
-        group.Name = VrchatText.ReplaceBioSymbols(api.Name);
+        group.Name = VrchatText.GroupName(api.Name);
         group.ShortCode = api.ShortCode;
         group.Discriminator = api.Discriminator;
         group.Description = VrchatText.ReplaceBioSymbolsOrNull(api.Description);
@@ -983,7 +992,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             var group = await EnsureGroupAsync(db, g.GroupId, g.Name, now, ct);
             if (group.IsStub || group.FetchedAt is null)
             {
-                group.Name = VrchatText.ReplaceBioSymbols(g.Name);
+                group.Name = VrchatText.GroupName(g.Name);
                 group.ShortCode = g.ShortCode;
                 group.Discriminator = g.Discriminator;
                 group.Description = VrchatText.ReplaceBioSymbolsOrNull(g.Description);

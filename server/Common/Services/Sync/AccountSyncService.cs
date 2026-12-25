@@ -269,7 +269,7 @@ public sealed class AccountSyncService(
         if (state == UserState.Online)
         {
             await debouncer.CancelAsync(user.Id, ct);
-            var location = api.Location is null or "" or "offline" ? null : api.Location;
+            var location = api.Location is null or "" or "offline" or "offline:offline" ? null : api.Location;
             // Already online: a move, not a second "came online".
             var kind = current.State == UserState.Online ? PresenceKind.Location : PresenceKind.Online;
             return await store.ApplyPresenceAsync(db, user, kind, location, api.TravelingToLocation, api.Platform, now, ct);
@@ -703,7 +703,7 @@ public sealed class AccountSyncService(
         if (now - fetchedAt > GroupMaxAge) return true;
         static bool Same(string? a, string? b) => (a ?? "") == (b ?? "");
         // Compared as UpsertGroupAsync stores them, sanitized.
-        return !Same(stored.Name, VrchatText.ReplaceBioSymbols(listed.Name))
+        return !Same(VrchatText.GroupName(stored.Name), VrchatText.GroupName(listed.Name))
             || !Same(stored.Description, VrchatText.ReplaceBioSymbolsOrNull(listed.Description))
             || !Same(stored.ShortCode, listed.ShortCode)
             || !Same(stored.Discriminator, listed.Discriminator)
@@ -752,7 +752,7 @@ public sealed class AccountSyncService(
     {
         var now = _time.GetUtcNow();
         // The original's applyGroup sanitizes the incoming name before comparing it with the cached one.
-        var name = VrchatText.ReplaceBioSymbols(full.Name);
+        var name = VrchatText.GroupName(full.Name);
         void Notice(string message) => db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, full.Id, name, full.IconUrl, message, now));
 
         if (!string.IsNullOrEmpty(old.OwnerUserId) && !string.IsNullOrEmpty(full.OwnerId) && old.OwnerUserId != full.OwnerId)
@@ -761,7 +761,7 @@ public sealed class AccountSyncService(
             Notice($"Owner changed from {names.GetValueOrDefault(old.OwnerUserId)} to {names.GetValueOrDefault(full.OwnerId)}");
         }
         // Older cached names can still contain VRChat's look-alike punctuation.
-        var previousName = VrchatText.ReplaceBioSymbols(old.Name);
+        var previousName = VrchatText.GroupName(old.Name);
         if (previousName.Length > 0 && name.Length > 0 && previousName != name)
             Notice($"Name changed from {previousName} to {name}");
         if (full.MyMember?.RoleIds is { } newRoles && !newRoles.ToHashSet(StringComparer.Ordinal).SetEquals(old.RoleIds))

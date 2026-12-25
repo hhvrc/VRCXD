@@ -57,12 +57,20 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
                 }
                 else if (self.Type == "user-location")
                 {
-                    currentUsers.ApplyLocation(accountId, self.Payload.Location, self.Payload.TravelingToLocation);
+                    var location = VrchatStore.CanonicalLocation(self.Payload.Location);
+                    currentUsers.ApplyLocation(accountId, location, self.Payload.TravelingToLocation);
                     var user = await store.EnsureUserAsync(db, accountId, null, now, ct);
-                    var presence = await store.ApplyPresenceAsync(db, user, PresenceKind.Location, self.Payload.Location, self.Payload.TravelingToLocation, null, now, ct);
+                    var kind = location switch
+                    {
+                        "offline" => PresenceKind.Offline,
+                        "traveling" or null or "" => PresenceKind.Location,
+                        _ when (await store.GetPresenceAsync(db, user.Id, ct)) is { State: UserState.Offline, PresenceChangedAt: not null } => PresenceKind.Online,
+                        _ => PresenceKind.Location,
+                    };
+                    var presence = await store.ApplyPresenceAsync(db, user, kind, location, self.Payload.TravelingToLocation, null, now, ct);
                     if (presence is not null) published.Add(LiveEvents.Presence(user, presence));
-                    await QuestGameLogAsync(db, user, self.Payload.Location, now, published, ct);
-                    var here = VRCX.Vrchat.VrchatLocation.Parse(self.Payload.Location ?? "");
+                    await QuestGameLogAsync(db, user, location, now, published, ct);
+                    var here = VRCX.Vrchat.VrchatLocation.Parse(location ?? "");
                     foreach (var dropped in queues.RemoveAllBut(accountId, here.IsRealInstance ? here.InstanceLocation : null))
                         published.Add(LiveEvents.InstanceQueue(accountId, dropped, left: true, removedByMove: true));
                 }

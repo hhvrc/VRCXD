@@ -135,7 +135,15 @@ fn parse_user_authenticated(msg: &str) -> Parsed {
     // The line is VRChat's own only when the message starts with it. Found anywhere in a message,
     // a name another player chose ("Switching Bob to avatar User Authenticated: x (usr_victim)")
     // signed this PC in as somebody else, and the server gave that account this PC's visits.
-    let Some(info) = msg.strip_prefix("[Behaviour] ").unwrap_or(msg).strip_prefix("User Authenticated: ") else {
+    let info = msg.strip_prefix("[Behaviour] ").unwrap_or(msg).strip_prefix("User Authenticated: ").or_else(|| {
+        // Recent builds spell this "Preforming". Only trust the authentication logger's own prefix.
+        let (tag, body) = msg.strip_prefix("[Authentication - ")?.split_once("] ")?;
+        if tag.is_empty() || tag.contains([']', '[']) {
+            return None;
+        }
+        body.strip_prefix("Preforming post login checks for ")
+    });
+    let Some(info) = info else {
         return NotMatched;
     };
     // The id is in the last parentheses, which end the line: a name may hold parentheses of its own.
@@ -143,7 +151,7 @@ fn parse_user_authenticated(msg: &str) -> Parsed {
         id.starts_with("usr_") && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
     });
     let Some((display_name, user_id)) = user else {
-        warn!("no user id in authentication line: {msg}");
+        warn!("no user id in authentication line");
         return Consumed;
     };
     Parsed::Entry(Entry::UserAuthenticated(player(display_name.to_owned(), user_id.to_owned())))
@@ -904,6 +912,21 @@ mod tests {
             Some(Entry::Vrcx(t("VideoPlay(PyPyDance) \"https://jd.pypy.moe/x.mp4\",0.5,260.6,\"Le Freak\"")))
         );
         assert!(one("2024.01.01 00:00:00 Log        -  [VRCX-World] store:test:testvalue").is_none());
+    }
+
+    #[test]
+    fn post_login_checks_identify_only_the_local_user() {
+        let login = "[Authentication - Session] Preforming post login checks for Alex (VR) (usr_local)";
+        assert_eq!(
+            one(&format!("2026.12.25 00:00:00 Debug      -  {login}")),
+            Some(Entry::UserAuthenticated(player("Alex (VR)".into(), "usr_local".into())))
+        );
+        for prefix in ["Loaded ", "[Behaviour] OnPlayerJoined ", "[Authentication - Other] "] {
+            assert!(!matches!(
+                one(&format!("2026.12.25 00:00:00 Debug      -  {prefix}{login}")),
+                Some(Entry::UserAuthenticated(_))
+            ));
+        }
     }
 
     #[test]

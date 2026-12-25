@@ -374,11 +374,23 @@ public sealed partial class LegacyImporter
             {
                 IgnoreUnpairedServerNote = null,
                 ServerSelect = spec.ServerSelect + """
+                     AND user_id NOT IN (SELECT user_id FROM accounts EXCEPT SELECT friend_user_id FROM friendships)
                      AND previous_state IS NOT NULL AND (
-                        (kind = 'location' AND previous_state = 'online' AND previous_location IS DISTINCT FROM location AND previous_location NOT IN ('', 'offline', 'traveling'))
+                        (kind = 'location' AND previous_state = 'online' AND previous_location IS DISTINCT FROM location
+                            AND previous_location NOT IN ('', 'offline', 'offline:offline', 'traveling', 'traveling:traveling')
+                            AND location NOT IN ('', 'offline', 'offline:offline', 'traveling', 'traveling:traveling'))
                         OR (kind IN ('offline', 'active') AND previous_state = 'online')
                         OR (kind = 'online' AND previous_state <> 'online'))
                     """,
+            };
+        if (spec.Target == "notifications")
+            spec = spec with
+            {
+                ServerSelect = NotificationSelect("""
+                    (SELECT * FROM notifications
+                     WHERE type <> 'groupChange' OR sender_username IS NULL
+                        OR message IS DISTINCT FROM ('Name changed from ' || sender_username || ' to ' || sender_username)) n
+                    """, "owner_user_id || chr(31) || id"),
             };
         // Narrow the second sort in Postgres before it reads years of unrelated history.
         string Within(string select) => FormattableString.Invariant(
@@ -397,7 +409,7 @@ public sealed partial class LegacyImporter
             var result = await TableComparer.CompareAsync(pg, spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct, uptime: _uptime);
             if (spec == NotificationSpec)
             {
-                result.Notes.Add("V1 friend requests, dotted types and self-sent notifications are omitted as in VRCX. Group changes use the group, message and match window because each app assigns its own ID.");
+                result.Notes.Add("V1 friend requests, dotted types and self-sent notifications are omitted as in VRCX. The live comparison also omits identical server renames. Group changes use the group, message and match window because each app assigns its own ID.");
                 // Excluded rows are not duplicate copies.
                 var distinct = await pg.QueryAsync("SELECT count(DISTINCT (owner_user_id, id)) FROM stage_notifications", r => r.GetInt64(0), _ct);
                 result.Folded = staged - distinct.Single();

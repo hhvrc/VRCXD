@@ -144,9 +144,29 @@ fn show_toast(title: &str, body: &str, image: Option<&std::path::Path>) -> std::
     command.arg(title).arg(body).spawn().map(drop)
 }
 
-async fn send_xsoverlay(message: serde_json::Value) -> std::io::Result<()> {
+// XSOverlay reads one JSON object per IPv4 datagram. Base64 and JSON escaping both add bytes.
+const MAX_UDP_PAYLOAD: usize = 65_507;
+
+fn xsoverlay_packet(mut content: &str, timeout: u32, opacity: f64, mut image: &[u8]) -> Vec<u8> {
+    if image.len() > MAX_UDP_PAYLOAD / 4 * 3 {
+        image = &[];
+    }
+    loop {
+        let packet = xsoverlay_message("VRCX", content, timeout, opacity, image).to_string().into_bytes();
+        if packet.len() <= MAX_UDP_PAYLOAD {
+            return packet;
+        }
+        if !image.is_empty() {
+            image = &[];
+        } else {
+            content = &content[..content.floor_char_boundary(content.len() / 2)];
+        }
+    }
+}
+
+async fn send_xsoverlay(packet: Vec<u8>) -> std::io::Result<()> {
     let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
-    socket.send_to(message.to_string().as_bytes(), XSOVERLAY).await.map(drop)
+    socket.send_to(&packet, XSOVERLAY).await.map(drop)
 }
 
 async fn send_ovrt(messages: Vec<String>) -> Result<(), String> {
@@ -176,8 +196,7 @@ pub async fn show(n: ShowNotification) -> Answer {
     if n.xsoverlay {
         // On Linux the same message goes to the same port (the original's Linux build does, and
         // labels the switch "WayVR Notifications"); nothing listening is not an error for UDP.
-        if let Err(e) = send_xsoverlay(xsoverlay_message("VRCX", &n.overlay_text, n.timeout, n.opacity, &n.image)).await
-        {
+        if let Err(e) = send_xsoverlay(xsoverlay_packet(&n.overlay_text, n.timeout, n.opacity, &n.image)).await {
             errors.push(format!("XSOverlay: {e}"));
         }
     }
@@ -204,6 +223,20 @@ pub async fn show(n: ShowNotification) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xsoverlay_keeps_the_text_when_the_encoded_icon_would_overflow_udp() {
+        let packet = xsoverlay_packet("hello", 3, 0.5, &vec![42; 49_100]);
+        let value: serde_json::Value = serde_json::from_slice(&packet).unwrap();
+        assert_eq!(value, xsoverlay_message("VRCX", "hello", 3, 0.5, &[]));
+
+        let text = "🚀\n\"".repeat(12_000);
+        let packet = xsoverlay_packet(&text, 3, 0.5, &[]);
+        assert!(packet.len() <= MAX_UDP_PAYLOAD);
+        let value: serde_json::Value = serde_json::from_slice(&packet).unwrap();
+        let sent = value["content"].as_str().unwrap();
+        assert!(!sent.is_empty() && text.starts_with(sent));
+    }
 
     #[test]
     fn base64_matches_the_standard() {

@@ -142,27 +142,7 @@ public sealed class BackgroundRefreshTests
     // ---- friends' profiles -----------------------------------------------------
 
     [Test]
-    public async Task A_friends_profile_day_is_fixed_by_their_id_and_spread_over_six_hours()
-    {
-        var ids = Enumerable.Range(0, 1000).Select(i => $"usr_{Guid.NewGuid()}").ToArray();
-        var ages = ids.Select(ProfileRefreshService.StaleAfterFor).ToArray();
-
-        // The same every time it is asked (and in every process: it is not string.GetHashCode).
-        await Assert.That(ids.Select(ProfileRefreshService.StaleAfterFor)).IsEquivalentTo(ages);
-        await Assert.That(ProfileRefreshService.StaleAfterFor("usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469"))
-            .IsEqualTo(ProfileRefreshService.StaleAfterFor("usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469"));
-
-        // Upstream 71e5dce7: the original refreshes a profile once a day (it was a week).
-        await Assert.That(ProfileRefreshService.StaleAfter).IsEqualTo(TimeSpan.FromDays(1));
-        await Assert.That(ages.Min()).IsGreaterThanOrEqualTo(TimeSpan.FromHours(21));
-        await Assert.That(ages.Max()).IsLessThanOrEqualTo(TimeSpan.FromHours(27));
-        // Spread: every hour of the six gets some of them.
-        var buckets = ages.GroupBy(a => (int)(a - TimeSpan.FromHours(21)).TotalHours).ToDictionary(g => g.Key, g => g.Count());
-        for (var b = 0; b < 6; b++) await Assert.That(buckets.GetValueOrDefault(b)).IsGreaterThan(50);
-    }
-
-    [Test]
-    public async Task The_profile_loop_takes_never_fetched_friends_first_then_only_those_past_their_own_week()
+    public async Task The_profile_loop_takes_never_fetched_friends_first_then_only_those_at_least_a_day_old()
     {
         await using var app = await VrcxScenario.StartAsync();
         var fresh = app.Vrchat.Friend("usr_profile_fresh", "Fresh");
@@ -172,9 +152,9 @@ public sealed class BackgroundRefreshTests
         var now = DateTimeOffset.UtcNow;
         await using (var db = app.CreateDbContext())
         {
-            await db.Users.Where(u => u.Id == fresh.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now - ProfileRefreshService.StaleAfterFor(fresh.Id) + TimeSpan.FromHours(1)));
+            await db.Users.Where(u => u.Id == fresh.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now - TimeSpan.FromHours(23)));
             await db.Users.Where(u => u.Id == never.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, (DateTimeOffset?)null));
-            await db.Users.Where(u => u.Id == due.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now - ProfileRefreshService.StaleAfterFor(due.Id) - TimeSpan.FromHours(1)));
+            await db.Users.Where(u => u.Id == due.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now - TimeSpan.FromHours(24)));
         }
         var loop = Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<ProfileRefreshService>(app.Services);
 

@@ -625,7 +625,12 @@ public sealed class LegacyCompareTests
         // A quiet hour, a server outage and a change near a VRCX observation.
         foreach (var minutes in new[] { 150, 240, 361 })
             await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, previous_status) VALUES ('{Carol}', '{Iso(t0.AddMinutes(minutes))}', 'busy', 'active')");
-        // Only the transition out of the game belongs in the feed.
+        // A PC owner's own state is not in the friend feed unless another account follows them.
+        await app.LoginAsync();
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{app.AccountId}', '{Iso(t0.AddMinutes(360))}', 'offline', 'offline', 'online')");
+        // Only the friend's transition out of the game belongs in the feed.
+        foreach (var (from, to) in new[] { ("private", "traveling:traveling"), ("offline:offline", "private") })
+            await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(361))}', 'location', '{to}', '{from}', 'online')");
         await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(361))}', 'location', 'private', 'private', 'online')");
         foreach (var (kind, previous) in new[] { ("online", "online"), ("offline", "active"), ("active", "online") })
             await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(360))}', '{kind}', 'offline', '{previous}')");
@@ -904,6 +909,7 @@ public sealed class LegacyCompareTests
                 ('wave', '{{Me}}', 2, 'boop', 'Hello', null, 'Hello', '{"emojiId":"default_wave"}', true, false, false, '{{At(60)}}', '{{At(60)}}'),
                 ('end', '{{Me}}', 1, 'invite', 'end', null, null, null, true, false, false, '{{At(120)}}', '{{At(120)}}')
             """);
+        await Server(app, $"INSERT INTO notifications (id, owner_user_id, version, type, sender_username, message, seen, hidden, log_hidden, created_at, fetched_at) VALUES ('noop', '{Me}', 1, 'groupChange', 'Club', 'Name changed from Club to Club', true, false, false, '{At(60)}', '{At(60)}')");
         foreach (var type in new[] { "friendRequest", "ignoredFriendRequest", "group.announcement" })
             await Server(app, $"INSERT INTO notifications (id, owner_user_id, version, type, message, seen, hidden, log_hidden, created_at, fetched_at) VALUES ('{type}', '{Me}', 1, '{type}', 'skip', true, false, false, '{At(60)}', '{At(60)}')");
 
@@ -911,7 +917,7 @@ public sealed class LegacyCompareTests
         var history = report.Comparisons.Single(c => c.Target == "notifications");
         var live = report.LiveComparisons.Single(c => c.Target == "notifications");
         await Assert.That(history.Folded).IsEqualTo(0);
-        await Assert.That((history.Matched, history.Differs, history.OnlyInFile, history.OnlyOnServer)).IsEqualTo((3L, 0L, 1L, 3L));
+        await Assert.That((history.Matched, history.Differs, history.OnlyInFile, history.OnlyOnServer)).IsEqualTo((3L, 0L, 1L, 4L));
         await Assert.That((live.Matched, live.Differs, live.OnlyInFile, live.OnlyOnServer)).IsEqualTo((3L, 0L, 0L, 2L));
         await Assert.That(live.NotificationByType.Count).IsEqualTo(3);
         await Assert.That(live.NotificationByType["groupChange"].OnlyOnServer).IsEqualTo(2);

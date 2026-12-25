@@ -13,10 +13,7 @@ namespace VRCX.API.Services;
 /// and nothing announces a change, so the original refetches a friend's profile once a day
 /// whenever it sees them update (PROFILE_REFRESH_INTERVAL in its userCoordinator.js, a week until
 /// upstream 71e5dce7); a change found that way is what feeds the Bio feed. Here one friend every
-/// 15 seconds is fetched through their friend's own session, never-fetched first. Each friend's
-/// day is up to three hours longer or shorter, fixed by their id, so a friend list first read at
-/// one moment does not come due all at once a day later and keep the loop busy from then on. The
-/// spread is an eighth of the interval, near the share the day either side of the week had.
+/// 15 seconds is fetched through their friend's own session, never-fetched first.
 /// Players in the instance the account's game is in come before friends, and sooner: the original
 /// fetched everyone it saw join (getUser and getPublicProfile, upstream db7cb63b), so the Player
 /// List has their rank, status and bio links; here one never-fetched player every 5 seconds, so a
@@ -30,7 +27,6 @@ public sealed class ProfileRefreshService(
     TimeProvider time) : BackgroundService
 {
     public static readonly TimeSpan StaleAfter = TimeSpan.FromDays(1);
-    public static readonly TimeSpan StaleJitter = TimeSpan.FromHours(3);
     /// <summary>The loop's tick, and how often a player in the account's instance may be fetched.</summary>
     public static readonly TimeSpan PlayerInterval = TimeSpan.FromSeconds(5);
     /// <summary>How often a friend's profile may be fetched, per account.</summary>
@@ -38,23 +34,6 @@ public sealed class ProfileRefreshService(
     private static readonly TimeSpan Retry = TimeSpan.FromHours(1);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _failed = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastFriendAt = new(StringComparer.Ordinal);
-
-    /// <summary>
-    /// How old this user's profile may get: <see cref="StaleAfter"/> give or take up to
-    /// <see cref="StaleJitter"/>, the same for one id every time (FNV-1a over it; string hash codes
-    /// change with every process).
-    /// </summary>
-    public static TimeSpan StaleAfterFor(string userId)
-    {
-        var hash = 2166136261u;
-        foreach (var c in userId)
-        {
-            hash ^= c;
-            hash *= 16777619u;
-        }
-        var fraction = hash / (double)uint.MaxValue;
-        return StaleAfter - StaleJitter + StaleJitter * 2 * fraction;
-    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -121,23 +100,18 @@ public sealed class ProfileRefreshService(
     {
         var now = time.GetUtcNow();
         var skip = Skip(now);
-        // Everyone who could be due (older than the shortest day); then each by their own day.
-        var mayBeStaleBefore = now - (StaleAfter - StaleJitter);
+        var dueBefore = now - StaleAfter;
         string? userId;
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
-            var candidates = await db.Friendships.AsNoTracking()
+            userId = await db.Friendships.AsNoTracking()
                 .CurrentOf(accountId)
-                .Where(f => f.Friend.ProfileFetchedAt == null || f.Friend.ProfileFetchedAt < mayBeStaleBefore)
+                .Where(f => f.Friend.ProfileFetchedAt == null || f.Friend.ProfileFetchedAt <= dueBefore)
                 .Where(f => !skip.Contains(f.FriendUserId))
-                .Select(f => new { f.FriendUserId, f.Friend.ProfileFetchedAt })
-                .ToListAsync(ct);
-            userId = candidates
-                .Select(c => (c.FriendUserId, DueAt: c.ProfileFetchedAt + StaleAfterFor(c.FriendUserId)))
-                .Where(c => c.DueAt is null || c.DueAt < now)
-                .OrderBy(c => c.DueAt is not null).ThenBy(c => c.DueAt).ThenBy(c => c.FriendUserId, StringComparer.Ordinal)
-                .Select(c => c.FriendUserId)
-                .FirstOrDefault();
+                .OrderBy(f => f.Friend.ProfileFetchedAt != null)
+                .ThenBy(f => f.Friend.ProfileFetchedAt).ThenBy(f => f.FriendUserId)
+                .Select(f => f.FriendUserId)
+                .FirstOrDefaultAsync(ct);
         }
         if (userId is null) return null;
 
