@@ -50,7 +50,7 @@ public sealed class GameLogStream
 /// connection between batches.
 /// <para>
 /// What the PC as a whole does (its owner's settings and notifications, Discord, the pipe, the
-/// overlay) follows one client, the <see cref="Primary"/>. The PC is its first running client's
+/// overlay) follows one client, the <see cref="Primary"/>. Unless the PC explicitly prefers another running account, it is its first client's
 /// account's, and stays so while that client runs: a second one signing in to another account does
 /// not take the PC over. Of that account's clients the one that entered its instance last speaks,
 /// as <see cref="VRCX.Common.Features.Locations.CurrentLocations"/> places the account.
@@ -70,6 +70,7 @@ public sealed class GameLogSession
     /// one sends log after log, and everything goes to one state.
     /// </summary>
     public bool ConcurrentLogs { get; init; }
+    public string? PreferredGameAccount { get; init; }
     public DateTimeOffset? LastEntryAt { get; set; }
     /// <summary>Whether VRChat runs on the PC, as its GameState last said; null until it has.</summary>
     public bool? GameRunning { get; set; }
@@ -93,7 +94,8 @@ public sealed class GameLogSession
     /// <summary>The account the PC is, the last one it was while none plays.</summary>
     public string? AccountId
     {
-        get => Running.FirstOrDefault(l => l.AccountId is not null)?.AccountId ?? _accountId;
+        get => PreferredGameAccount is { Length: > 0 } preferred && Running.Any(l => l.AccountId == preferred)
+            ? preferred : Running.FirstOrDefault(l => l.AccountId is not null)?.AccountId ?? _accountId;
         set => Unnamed().AccountId = _accountId = value;
     }
 

@@ -22,6 +22,11 @@ is listening or waiting for another program to release it.
   The logs of all VRChat clients running on this PC are followed at once, their lines sent in the
   order of their times, each with its log's name so the server keeps the clients apart. A server
   from before that is sent one log at a time, the second one's once the first one's has ended.
+  With several games, the first signed-in account controls Discord, the wrist and headset,
+  the VRCX pipe and shared PC actions. Set `preferredGameAccount` to a VRChat user ID to give
+  it priority only while its log is active. Set `secondaryGameToasts` to `true` to let other
+  running accounts show their enabled desktop notifications too. They cannot take over audio
+  or overlays. Restart the agent to pick up changes. Older servers ignore both options.
 - Tells the server whether VRChat runs, so the web client can offer to start it.
 - Carries out what the web client asks of this PC: start VRChat, hand it an instance, end a hung
   copy, and write screenshot metadata (rename with the world id, the VRCX `Description` chunk,
@@ -128,6 +133,9 @@ the wrist feed.
 
 Rules in this PC's settings file turn lines a world writes to VRChat's log into game log events
 ([upstream #1974](https://github.com/vrcx-team/VRCX/issues/1974)). There are none until you add them.
+Use Settings → Advanced in the web client to edit rules and preview sample log lines locally.
+Export the rules before leaving the page. The editor does not change the PC configuration.
+
 Add `customLogs` to the file `vrcxd-agent status` names under Settings, beside what is there. Keep it
 valid JSON: a file that does not parse is read as an empty one.
 

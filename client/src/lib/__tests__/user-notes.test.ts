@@ -7,7 +7,7 @@ vi.mock('#lib/api/client.js', async () => ({
 	accountPath: (await import('./helpers/mocks.js')).accountPath
 }));
 
-const { copyNotesToMemos, filterNotedUsers, loadNotedUsers, selectedShown } = await import('../people/user-notes.js');
+const { clearCopiedNote, memoHasNote, copyNotesToMemos, filterNotedUsers, loadNotedUsers, selectedShown } = await import('../people/user-notes.js');
 
 const now = Date.parse('2026-06-30T00:00:00Z');
 const rows = [
@@ -24,6 +24,16 @@ beforeEach(() => {
 });
 
 describe('user notes', () => {
+	test('upstream #1225 clearing a copied note requires whole lines and sends the reviewed text', async () => {
+		const row = { ...rows[0], note: 'one\r\ntwo', memo: 'kept\none\ntwo\nother' };
+		expect(memoHasNote(row)).toBe(true);
+		expect(memoHasNote({ ...row, memo: 'prefix one\ntwo' })).toBe(false);
+		expect(memoHasNote({ ...row, note: ' ' })).toBe(false);
+		post.mockResolvedValue(false);
+		expect(await clearCopiedNote('usr_me', row)).toBe(false);
+		expect(post).toHaveBeenCalledWith('/1/accounts/usr_me/user-notes/usr_a/clear-copied', { expectedNote: row.note });
+	});
+
 	test('upstream #1988 lists the noted users, friends or not, and searches name, note and memo', async () => {
 		get.mockResolvedValue(rows);
 		expect(await loadNotedUsers('usr_me')).toBe(rows);

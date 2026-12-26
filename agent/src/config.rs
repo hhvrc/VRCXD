@@ -19,6 +19,12 @@ pub struct Config {
     pub bearer_token: String,
     /// Keeps this PC's log stream apart from other PCs'; the machine name when unset.
     pub client_id: String,
+    /// Which running account owns the PC's shared outputs when several clients play.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub preferred_game_account: String,
+    /// Also show desktop toasts from other accounts actively playing on this PC.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub secondary_game_toasts: bool,
     /// The VRChat log folder; empty means the platform default.
     pub vrchat_log_dir: String,
     /// Extra arguments VRChat is started with.
@@ -365,6 +371,17 @@ mod tests {
         assert!(!Config::load_from(&file).openxr_overlay);
         std::fs::write(&file, r#"{"openxrOverlay":true}"#).unwrap();
         assert!(Config::load_from(&file).openxr_overlay);
+    }
+
+    #[test]
+    fn upstream_1989_shared_outputs_and_secondary_toasts_are_opt_in() {
+        let defaults = serde_json::to_value(Config::default()).unwrap();
+        assert!(defaults.get("preferredGameAccount").is_none());
+        assert!(defaults.get("secondaryGameToasts").is_none());
+        let config: Config =
+            serde_json::from_str(r#"{"preferredGameAccount":"usr_second","secondaryGameToasts":true}"#).unwrap();
+        assert_eq!(config.preferred_game_account, "usr_second");
+        assert!(config.secondary_game_toasts);
     }
 
     #[test]

@@ -285,6 +285,10 @@ public sealed class PhotonTests
         await Assert.That(PhotonHud.Line(new PhotonFeedEntry { Type = "ChangeAvatar", Avatar = avatar }).Text).IsEqualTo("ChangeAvatar Fox (Private)");
         await Assert.That(PhotonHud.Line(new PhotonFeedEntry { Type = "OnPlayerJoined", Platform = "Quest", Avatar = avatar }).Text).IsEqualTo("has joined Android Fox");
         await Assert.That(PhotonHud.Line(new PhotonFeedEntry { Type = "ChangeStatus", Status = "busy", PreviousStatus = "active", StatusDescription = "afk", PreviousStatusDescription = "afk" }).Text).IsEqualTo("ChangeStatus active → busy");
+        var status = PhotonHud.Entry(new PhotonFeedEntry { Type = "ChangeStatus", Status = "busy", PreviousStatus = "active", StatusDescription = "Away" }, false, false);
+        await Assert.That((status.PreviousStatus, status.Status, status.StatusDescription)).IsEqualTo(("active", "busy", "Away"));
+        var description = PhotonHud.Entry(new PhotonFeedEntry { Type = "ChangeStatus", Status = "busy", PreviousStatus = "busy", StatusDescription = "Away" }, false, false);
+        await Assert.That((description.Status, description.Text)).IsEqualTo(("", "ChangeStatus Away"));
         await Assert.That(PhotonHud.Line(new PhotonFeedEntry { Type = "Moderation", Text = "Blocked", Color = "yellow" })).IsEqualTo(("Blocked", "yellow"));
         await Assert.That(PhotonHud.Line(Entry("SpawnEmoji", "Thinking")).Text).IsEqualTo("SpawnEmoji Thinking");
         await Assert.That(PhotonHud.Passes("VIP", "usr_ann", true, false)).IsFalse();

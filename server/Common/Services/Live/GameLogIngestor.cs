@@ -36,7 +36,6 @@ public sealed partial class GameLogIngestor(
         var now = time.GetUtcNow();
         var row = await ClientRowAsync(db, session, ct);
         row.LastSeenAt = now;
-        await db.SaveChangesAsync(ct);
 
         session.Resume(row.AccountId, row.OpenLogs.Select(l =>
         {
@@ -44,6 +43,9 @@ public sealed partial class GameLogIngestor(
             log.Present.UnionWith(l.Present);
             return log;
         }));
+        // A preference can change between connections without another line being written.
+        row.AccountId = session.AccountId;
+        await db.SaveChangesAsync(ct);
         if (session.Logs.Count == 0)
         {
             // A row from before the logs were kept in it. If Redis lost the instance too, the

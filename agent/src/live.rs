@@ -206,6 +206,8 @@ impl Shipper {
             capabilities: actions::capabilities().into_iter().map(|c| c as i32).collect(),
             os: std::env::consts::OS.to_owned(),
             folders: Some(actions::folders::report(&self.config)),
+            preferred_game_account: self.config.preferred_game_account.trim().to_owned(),
+            secondary_game_toasts: self.config.secondary_game_toasts,
             utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60,
         };
         let game = *channels.game.borrow_and_update();

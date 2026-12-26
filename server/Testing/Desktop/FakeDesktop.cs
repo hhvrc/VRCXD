@@ -37,11 +37,11 @@ public sealed class FakeDesktop : LiveSocket
         UgcPhotos = "C:/Users/me/Pictures/VRChat", CrashDumps = "C:/Users/me/AppData/Local/Temp/VRChat/VRChat/Crashes",
     };
 
-    internal static async Task<FakeDesktop> ConnectAsync(WebSocket socket, string clientId, TimeProvider time, bool muteEvents, IEnumerable<Capability>? capabilities = null, string os = "windows")
+    internal static async Task<FakeDesktop> ConnectAsync(WebSocket socket, string clientId, TimeProvider time, bool muteEvents, IEnumerable<Capability>? capabilities = null, string os = "windows", string preferredGameAccount = "", bool secondaryGameToasts = false)
     {
         var desktop = new FakeDesktop(socket, clientId, time);
         await desktop.NextAsync(m => m.MessageCase == ServerMessage.MessageOneofCase.Hello, what: "server hello");
-        var hello = new ClientHello { ClientId = clientId, ClientName = "vrcxd-agent/test", ProtocolVersion = 1, MuteEvents = muteEvents, Os = os, Folders = TestFolders };
+        var hello = new ClientHello { ClientId = clientId, ClientName = "vrcxd-agent/test", ProtocolVersion = 1, MuteEvents = muteEvents, Os = os, Folders = TestFolders, PreferredGameAccount = preferredGameAccount, SecondaryGameToasts = secondaryGameToasts };
         hello.Capabilities.AddRange(capabilities ?? System.Enum.GetValues<Capability>().Where(c => c != Capability.Unspecified));
         await desktop.SendAsync(new ClientMessage { Hello = hello });
         desktop.Resume = (await desktop.NextAsync(m => m.MessageCase == ServerMessage.MessageOneofCase.GameLogResume, what: "game log resume")).GameLogResume;

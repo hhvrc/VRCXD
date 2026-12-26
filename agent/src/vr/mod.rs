@@ -4,6 +4,7 @@
 //! overlays. On Linux without SteamVR, `xr` can draw them through OpenXR instead.
 
 pub mod hmd;
+mod icons;
 mod openvr;
 pub mod svg;
 mod system;

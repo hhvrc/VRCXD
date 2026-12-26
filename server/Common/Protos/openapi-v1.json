@@ -8318,6 +8318,81 @@
         }
       }
     },
+    "/1/accounts/{accountId}/user-notes/{userId}/clear-copied": {
+      "post": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearCopiedNoteBody"
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearCopiedNoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/accounts/{accountId}/user-notes": {
       "get": {
         "tags": [
@@ -23681,6 +23756,17 @@
           }
         }
       },
+      "ClearCopiedNoteBody": {
+        "required": [
+          "expectedNote"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedNote": {
+            "type": "string"
+          }
+        }
+      },
       "CoPresenceResult": {
         "required": [
           "window",
@@ -30239,6 +30325,10 @@
           },
           "responseData": {
             "type": "string"
+          },
+          "reportFailure": {
+            "type": "boolean",
+            "default": false
           }
         }
       },

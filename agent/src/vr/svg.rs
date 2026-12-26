@@ -58,6 +58,17 @@ fn options() -> &'static resvg::usvg::Options<'static> {
     })
 }
 
+/// How wide a line of text comes out in the overlays' fonts, for what is drawn after it on the
+/// same line: SVG has no inline layout. An estimate where the PC has no font to measure with.
+pub fn text_width(text: &str, size: f32, weight: u32) -> f32 {
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><text font-family="{FONTS}" font-size="{size}" font-weight="{weight}">{}</text></svg>"#,
+        escape(text)
+    );
+    let measured = resvg::usvg::Tree::from_str(&svg, options()).map_or(0.0, |tree| tree.root().bounding_box().width());
+    if measured > 0.0 { measured } else { text.chars().count() as f32 * size * 0.55 }
+}
+
 /// The SVG as straight RGBA for `SetOverlayRaw`; None when it does not parse.
 pub fn render(svg: &str, width: u32, height: u32) -> Option<Vec<u8>> {
     let tree = resvg::usvg::Tree::from_str(svg, options()).ok()?;

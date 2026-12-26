@@ -71,6 +71,50 @@ public sealed class NotificationRouterTests
     }
 
     [Test]
+    public async Task A_status_only_change_keeps_both_wrist_dots_and_the_legacy_sentence()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var friend = app.Vrchat.Friend("usr_dots", "Example", u => u.Status("active", "Same"));
+        await LoginAsync(app);
+        await SaveAsync(app, s => Scope(s, "Status", "Friends", "wrist"));
+        await using var pc = await ConnectPcAsync(app);
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location(Here, "Here"));
+        await RouteAsync(app, pc);
+        app.Time.Advance(TimeSpan.FromSeconds(31));
+        await app.Pipeline.FriendUpdateAsync(friend.Status("ask me", "Same"));
+        await RouteAsync(app, pc);
+        var row = pc.Received.Where(m => m.Action?.UpdateWristFeed is not null)
+            .Last().Action.UpdateWristFeed.Rows.Single(r => r.Kind == "Status");
+        await Assert.That((row.PreviousStatus, row.Status, row.ShortName)).IsEqualTo(("active", "ask me", "Example"));
+        await Assert.That(row.Text).IsEqualTo("status is now ask me Same");
+    }
+
+    [Test]
+    public async Task Secondary_games_can_show_a_toast_without_taking_over_the_headset_or_speech()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        await SaveAsync(app);
+        await using (var db = app.CreateDbContext())
+        {
+            db.Users.Add(new VRCX.Common.VrcxDb.User { Id = "usr_primary", DisplayName = "Primary" });
+            db.Accounts.Add(new VRCX.Common.VrcxDb.Account { UserId = "usr_primary", LoggedInAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        await using var pc = await app.ConnectDesktopAsync("pc-secondary", secondaryGameToasts: true);
+        await pc.GameRunningAsync(true);
+        await pc.SendLogAsync(
+            GameLog.UserAuthenticated("usr_primary", "Primary").InFile("output_log_2026-01-01_10-00-00.txt"),
+            GameLog.UserAuthenticated(app.AccountId!, "Me").InFile("output_log_2026-01-01_10-05-00.txt"));
+        await app.Pipeline.FriendAddAsync(app.Vrchat.User("usr_new", "New"));
+        await RouteAsync(app, pc);
+        var toast = await pc.NextNotificationAsync();
+        await Assert.That(toast.Desktop).IsTrue();
+        await Assert.That(toast.SteamvrOverlay || toast.Xsoverlay || toast.OvrtoolkitHud || toast.OvrtoolkitWrist || toast.Chime).IsFalse();
+        await Assert.That(toast.Speech).IsEmpty();
+    }
+
+    [Test]
     public async Task The_friend_list_arriving_at_login_announces_nobody()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -415,6 +459,8 @@ public sealed class NotificationRouterTests
         await app.Pipeline.FriendLocationAsync(bob, "traveling", club, travelingTo: "wrld_n1:7~region(eu)");
         await RouteAsync(app, pc);
         var pinned = Last();
+        var traveling = pinned.Rows.First(r => r.Name == "Bob");
+        await Assert.That((traveling.Kind, traveling.Traveling, traveling.ShortName, traveling.ShortText)).IsEqualTo(("GPS", true, "Bob", "The Club public"));
         await Assert.That(pinned.Rows.Take(2).Select(r => (r.Name, r.Text)).ToArray()).IsEquivalentTo(new[] { ("Bob", "is traveling to The Club public"), ("Alice", "is joining") });
         await Assert.That(pinned.Rows.All(r => r.Name is "Alice" or "Bob" ? r.Friend : !r.Friend)).IsTrue();
         await Assert.That(pinned.Rows.Count).IsEqualTo(NotificationRouter.WristMaxRows);

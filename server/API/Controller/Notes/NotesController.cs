@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using VRCX.API.Attributes;
 using VRCX.Common.Features.Memos;
 using VRCX.Common.Features.Notes;
+using VRCX.Common.Features.Users;
 using VRCX.Common.Problems;
 
 namespace VRCX.API.Controller.Notes;
@@ -15,14 +16,24 @@ public sealed class CopyNotesToMemosBody
     public required string[] UserIds { get; set; }
 }
 
-/// <summary>
-/// The account's VRChat notes as one list, and keeping some of them as VRCX memos. Both work on
-/// what is stored; the note on VRChat is never changed here.
-/// </summary>
+public sealed record ClearCopiedNoteBody(string ExpectedNote);
+
+/// <summary>Listing and copying use stored notes. Clearing a copied note is a separate live action.</summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed class NotesController(NoteQueries notes, MemoStore memos) : AccountControllerBase
+public sealed class NotesController(NoteQueries notes, MemoStore memos, UserNotes writer) : AccountControllerBase
 {
+    /// <summary>Clear a copied VRChat note. False means a check failed and the stored copy was retained.</summary>
+    [HttpPost("{accountId}/user-notes/{userId}/clear-copied")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType<bool>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> ClearCopiedNote([FromRoute] string accountId, [FromRoute] string userId,
+        [FromBody] ClearCopiedNoteBody body, CancellationToken cancellationToken) =>
+        Answer(await writer.ClearCopiedAsync(accountId, userId, body.ExpectedNote, cancellationToken));
+
+
     /// <summary>Every user the account keeps a VRChat note on, friend or not, with their memo and when they were last seen.</summary>
     /// <response code="200">The users</response>
     /// <response code="404">No such account</response>

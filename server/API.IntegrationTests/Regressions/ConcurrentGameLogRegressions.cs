@@ -112,6 +112,7 @@ public sealed class ConcurrentGameLogRegressions
         await using (var db = app.CreateDbContext())
             await Assert.That((await db.GameLogClients.SingleAsync(c => c.ClientId == "pc-1989-two")).AccountId).IsEqualTo(app.AccountId);
         var desktops = app.Services.GetRequiredService<DesktopClients>();
+        await Assert.That(desktops.AcceptsSecondaryToasts("pc-1989-two", Other)).IsFalse();
         await Assert.That((desktops.IsPlaying(app.AccountId!), desktops.IsPlaying(Other))).IsEqualTo((true, true));
         await Assert.That((desktops.PlayingLocation(app.AccountId!), desktops.PlayingLocation(Other))).IsEqualTo((First, Second));
 
@@ -121,6 +122,39 @@ public sealed class ConcurrentGameLogRegressions
         await Assert.That(await OpenAsync(app, Other)).IsEquivalentTo([Second]);
         await using (var db = app.CreateDbContext())
             await Assert.That((await db.GameLogClients.SingleAsync(c => c.ClientId == "pc-1989-two")).AccountId).IsEqualTo(Other);
+    }
+
+    [Test, Issue(1989)]
+    public async Task Issue_1989_the_preferred_running_account_gets_the_shared_outputs_until_it_quits()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            db.Users.Add(new User { Id = Other, DisplayName = "Second" });
+            db.Accounts.Add(new Account { UserId = Other, LoggedInAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        const string client = "pc-preference";
+        async Task<string?> Owner()
+        {
+            await using var db = app.CreateDbContext();
+            return (await db.GameLogClients.SingleAsync(c => c.ClientId == client)).AccountId;
+        }
+        var at = Start;
+        await using var pc = await app.ConnectDesktopAsync(client, preferredGameAccount: Other, secondaryGameToasts: true);
+        await pc.GameRunningAsync(true);
+        var entries = BothIn(app, at, First, Second, Other);
+        await pc.SendLogAsync(entries[..2]);
+        await Assert.That(await Owner()).IsEqualTo(app.AccountId);
+        await pc.SendLogAsync(entries[2..]);
+        await Assert.That(await Owner()).IsEqualTo(Other);
+        var desktops = app.Services.GetRequiredService<DesktopClients>();
+        await Assert.That(desktops.AcceptsSecondaryToasts(client, app.AccountId!)).IsTrue();
+        await Assert.That(desktops.AcceptsSecondaryToasts(client, "usr_unrelated")).IsFalse();
+        await pc.SendLogAsync(B(GameLog.Quit(), at.AddSeconds(10)));
+        await Assert.That(await Owner()).IsEqualTo(app.AccountId);
+        await Assert.That(desktops.AcceptsSecondaryToasts(client, Other)).IsFalse();
     }
 
     [Test, Issue(1989)]

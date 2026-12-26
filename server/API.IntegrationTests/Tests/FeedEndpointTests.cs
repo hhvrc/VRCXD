@@ -111,18 +111,29 @@ public sealed class FeedEndpointTests
         await using var app = await VrcxScenario.StartAsync();
         var alice = app.Vrchat.Friend("usr_feed_travel", "Alice");
         await app.LoginAsync();
+        // The scenario clock advances with wall time and orders rapid reads a millisecond apart.
+        // Bound each stay by its actual frames, excluding both minutes on the way.
+        var beforeOnline = app.Time.GetUtcNow();
         await app.Pipeline.FriendOnlineAsync(alice, "private");
+        var afterOnline = app.Time.GetUtcNow();
         app.Time.Advance(TimeSpan.FromMinutes(5));
+        var beforeTravel = app.Time.GetUtcNow();
         await app.Pipeline.FriendLocationAsync(alice, "traveling");
+        var afterTravel = app.Time.GetUtcNow();
         app.Time.Advance(TimeSpan.FromMinutes(2));
+        var beforeReturn = app.Time.GetUtcNow();
         await app.Pipeline.FriendLocationAsync(alice, "private");
+        var afterReturn = app.Time.GetUtcNow();
         app.Time.Advance(TimeSpan.FromMinutes(3));
         const string club = "wrld_feed_club:1~region(eu)";
         await app.Pipeline.FriendLocationAsync(alice, club);
 
         var feed = await app.GetJsonAsync(app.AccountPath("feed?types=GPS"));
         var move = feed.EnumerateArray().Single(r => r.GetProperty("location").GetString() == club);
-        await Assert.That(move.GetProperty("time").GetInt64()).IsBetween(480000L, 490000L);
+        var left = move.GetProperty("createdAt").GetDateTimeOffset();
+        var shortest = beforeTravel - afterOnline + (left - afterReturn);
+        var longest = afterTravel - beforeOnline + (left - beforeReturn);
+        await Assert.That(move.GetProperty("time").GetInt64()).IsBetween((long)shortest.TotalMilliseconds, (long)longest.TotalMilliseconds);
     }
 
     [Test]

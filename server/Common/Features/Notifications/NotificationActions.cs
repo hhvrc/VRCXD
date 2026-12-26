@@ -123,15 +123,16 @@ public sealed class NotificationActions(VrcxContext db, AccountSessionRunner run
     /// <summary>
     /// Answers a notification with one of the responses VRChat offered on it. When VRChat refuses,
     /// the notification is hidden there instead and still counts as answered, as the original does.
+    /// Bulk runs request the failure instead so they can stop on an outage or rate limit.
     /// </summary>
-    public Task<VrcxProblem?> RespondAsync(string accountId, string notificationId, string responseType, string responseData, CancellationToken ct) =>
+    public Task<VrcxProblem?> RespondAsync(string accountId, string notificationId, string responseType, string responseData, bool reportFailure, CancellationToken ct) =>
         runner.RunAsync(accountId, async client =>
         {
             try
             {
                 await client.RespondToNotificationV2Async(notificationId, responseType, responseData, ct);
             }
-            catch (VrchatApiException e) when (e is not VrchatUnauthorizedException)
+            catch (VrchatApiException e) when (!reportFailure && e is not VrchatUnauthorizedException)
             {
                 try
                 {

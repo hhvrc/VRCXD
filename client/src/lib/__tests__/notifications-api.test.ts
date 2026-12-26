@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Notification } from '../api/types.js';
-import { canBulk, canDeleteLog, canSelectRow, countByType, selectedLogRows } from '../notifications/notification-log.js';
+import { canBulk, canDeleteLog, canSelectRow, canSend, countByType, countLabels, groupChoices, selectedLogRows, stillOpen, type BulkRequest } from '../notifications/notification-log.js';
 
 const warning = vi.hoisted(() => vi.fn());
 vi.mock('svelte-sonner', () => ({ toast: { warning } }));
@@ -201,7 +201,7 @@ describe('upstream #1977 accepting or declining several notifications on VRChat'
 			expect(calls).toHaveLength(i + 1);
 			answers[i]();
 		}
-		expect(await run).toEqual({ total: 3, done: 3, skipped: 0, failed: [], unsent: 0 });
+		expect(await run).toEqual({ total: 3, done: 3, skipped: 0, failed: [], uncertain: [], unhidden: [], unsent: 0 });
 		expect(calls).toEqual(rows.map((n) => path(n.id, route)));
 		expect(progress).toEqual([1, 2, 3]);
 	});
@@ -210,7 +210,7 @@ describe('upstream #1977 accepting or declining several notifications on VRChat'
 		const handled: string[] = [];
 		vi.mocked(api.post).mockRejectedValueOnce(refused(404));
 		const outcome = await notifications.runBulk('decline', rows, { isOpen, onhandled: (n) => handled.push(n.id) });
-		expect(outcome).toEqual({ total: 3, done: 2, skipped: 0, failed: [{ row: rows[0], message: 'refused 404' }], unsent: 0 });
+		expect(outcome).toEqual({ total: 3, done: 2, skipped: 0, failed: [{ row: rows[0], message: 'refused 404' }], uncertain: [], unhidden: [], unsent: 0 });
 		expect(handled).toEqual(['fr_2', 'fr_3']);
 		expect(calls).toEqual([path('fr_2'), path('fr_3')]);
 		expect(notifications.bulkSummary(outcome)).toBe('Done: 2 of 3. Failed: 1, still selected (refused 404).');
@@ -245,5 +245,131 @@ describe('upstream #1977 accepting or declining several notifications on VRChat'
 		calls.length = 0;
 		expect(await notifications.runBulk('decline', rows, { isOpen, onhandled: () => (auth.account = 'usr_other') })).toMatchObject({ done: 1, unsent: 2 });
 		expect(calls).toEqual([path('fr_1')]);
+	});
+});
+
+describe('upstream #1977 answering several invites with one saved message', () => {
+	const rows = ['inv_1', 'inv_2', 'inv_3'].map((id) => row({ id, type: 'invite', senderUserId: `usr_${id}` }));
+	const reply = { reply: 'invite', slot: 4, photo: null } satisfies BulkRequest;
+	const sent = (id: string) => ({ request: `POST /1/accounts/usr_me/notifications/${id}/invite-response`, body: { responseSlot: 4 } });
+	const isOpen = () => true;
+
+	test('invites and invite requests are never answered in one run, nor one that is closed or your own', () => {
+		expect(canSend(reply, rows[0], 'usr_me')).toBe(true);
+		expect(canSend({ ...reply, reply: 'requestInvite' }, rows[0], 'usr_me')).toBe(false);
+		expect(canSend({ ...reply, reply: 'requestInvite' }, row({ type: 'requestInvite', senderUserId: 'usr_a' }), 'usr_me')).toBe(true);
+		for (const fields of [{ type: 'requestInvite' }, { type: 'inviteResponse' }, { hidden: true }, { expiresAt: '2000-01-01T00:00:00Z' }, { senderUserId: 'usr_me' }])
+			expect(canSend(reply, row({ ...rows[0], ...fields }), 'usr_me')).toBe(false);
+		expect(canSend(reply, rows[0], undefined)).toBe(false);
+	});
+
+	test('each gets the chosen message once, and the server does the hiding', async () => {
+		expect(await notifications.runBulk(reply, rows, { isOpen })).toMatchObject({ done: 3, unhidden: [], uncertain: [], unsent: 0 });
+		expect(calls).toEqual(rows.map((n) => sent(n.id)));
+	});
+
+	test('a picture goes with every reply', async () => {
+		vi.mocked(api.upload).mockClear();
+		await notifications.runBulk({ ...reply, photo: new Blob(['x']) }, rows.slice(0, 2), { isOpen });
+		const uploads = vi.mocked(api.upload).mock.calls;
+		expect(uploads.map(([path]) => path)).toEqual(['inv_1', 'inv_2'].map((id) => `/1/accounts/usr_me/notifications/${id}/invite-response/photo`));
+		for (const [, form] of uploads) {
+			expect(form.get('responseSlot')).toBe('4');
+			expect(form.get('image')).toBeInstanceOf(Blob);
+		}
+		expect(calls).toEqual([]);
+	});
+
+	test('one sent but not hidden counts as sent, and is reported without a toast of its own', async () => {
+		warning.mockClear();
+		const handled: string[] = [];
+		vi.mocked(api.post).mockResolvedValueOnce({ hidden: false });
+		const outcome = await notifications.runBulk(reply, rows, { isOpen, onhandled: (n) => handled.push(n.id) });
+		expect(outcome).toMatchObject({ done: 3, failed: [], unhidden: [rows[0]] });
+		expect(handled).toEqual(['inv_1', 'inv_2', 'inv_3']);
+		expect(warning).not.toHaveBeenCalled();
+		expect(notifications.bulkSummary(outcome)).toBe('Done: 3 of 3. Sent, but the notification could not be hidden: 1.');
+	});
+
+	const upstream = (detail: string) => new ApiError(502, { type: 'Vrchat.Upstream', title: '', status: 502, detail }, 'refused');
+	test.each([
+		['no answer from the server', new ApiError(0, undefined, 'unreachable')],
+		['a server error', new ApiError(500, undefined, 'broken')],
+		['a VRChat outage', upstream('VRChat POST invite/x/response returned 503')],
+		['a refusal without a status', upstream('no answer')]
+	])('%s ends the run and does not leave the row ready to be sent twice', async (_, error) => {
+		const handled: string[] = [];
+		vi.mocked(api.post).mockRejectedValueOnce(error);
+		const outcome = await notifications.runBulk(reply, rows, { isOpen, onhandled: (n) => handled.push(n.id) });
+		expect(outcome).toMatchObject({ done: 0, failed: [], uncertain: [{ row: rows[0] }], unsent: 2 });
+		expect(handled).toEqual(['inv_1']);
+		expect(calls).toEqual([]);
+		expect(notifications.bulkSummary(outcome)).toContain('May have been sent, so not selected any more: 1');
+	});
+
+	test.each([
+		['a rate limit', upstream('VRChat POST invite/x/response returned 429')],
+		['a lost session', new ApiError(409, { type: 'Vrchat.SessionExpired', title: '', status: 409 }, 'log in again')]
+	])('%s was surely not sent, so the row stays to be sent later', async (_, error) => {
+		const handled: string[] = [];
+		vi.mocked(api.post).mockRejectedValueOnce(error);
+		const outcome = await notifications.runBulk(reply, rows, { isOpen, onhandled: (n) => handled.push(n.id) });
+		expect(outcome).toMatchObject({ failed: [{ row: rows[0] }], uncertain: [], unsent: 2 });
+		expect(handled).toEqual([]);
+	});
+});
+
+describe('upstream #1977 sending the same group response for several notifications', () => {
+	const answer = (type: string, data: string, icon = 'check', text = type) => ({ type, data, icon, text });
+	const request = (id: string, fields: Partial<Notification> = {}) =>
+		row({ id, version: 2, type: 'group.joinRequest', senderUserId: 'grp_a', responses: [answer('accept', `yes-${id}`), answer('block', `block-${id}`, 'ban')], ...fields });
+	const rows = [request('one'), request('two')];
+	const keyOf = (n: Notification, text: string) => groupChoices([n], 'usr_me').find((c) => c.text === text)!.key;
+
+	test('the picked rows are offered by the button they share, never across types', () => {
+		const invite = request('three', { type: 'group.invite' });
+		expect(groupChoices([...rows, invite], 'usr_me').map((c) => [c.type, c.text, c.destructive, c.rows.map((n) => n.id)])).toEqual([
+			['group.joinRequest', 'accept', false, ['one', 'two']],
+			['group.joinRequest', 'block', true, ['one', 'two']],
+			['group.invite', 'accept', false, ['three']],
+			['group.invite', 'block', true, ['three']]
+		]);
+	});
+
+	test('links, replies, responses listed twice, transfers, other notices and closed rows are not offered', () => {
+		const left = [
+			request('link', { responses: [answer('link', 'group:grp_a')] }),
+			request('reply', { responses: [answer('reply', '', 'reply')] }),
+			request('twice', { responses: [answer('accept', 'a'), answer('accept', 'b')] }),
+			request('none', { responses: null }),
+			request('transfer', { type: 'group.transfer' }),
+			request('boop', { type: 'boop' }),
+			request('moderation', { type: 'moderation.warning.group' }),
+			request('expired', { expiresAt: '2000-01-01T00:00:00Z' }),
+			request('hidden', { hidden: true })
+		];
+		expect(groupChoices(left, 'usr_me')).toEqual([]);
+		expect(groupChoices(rows, undefined)).toEqual([]);
+	});
+
+	test("each row is answered with its own response's data", async () => {
+		const outcome = await notifications.runBulk({ respond: keyOf(rows[0], 'accept') }, rows, { isOpen: () => true });
+		expect(outcome).toMatchObject({ done: 2, failed: [], unsent: 0 });
+		expect(calls).toEqual(['one', 'two'].map((id) => ({ request: `POST /1/accounts/usr_me/notifications/${id}/respond`, body: { responseType: 'accept', responseData: `yes-${id}`, reportFailure: true } })));
+	});
+
+	test('a row that is gone, closed or offers another answer than the confirmed one is not sent', () => {
+		const accept = { respond: keyOf(rows[0], 'accept') };
+		const open = (current: Notification | undefined) => stillOpen(accept, rows[0], current, 'usr_me');
+		expect(open({ ...rows[0], seen: true })).toBe(true);
+		expect(open(undefined)).toBe(false);
+		expect(open(request('one', { hidden: true }))).toBe(false);
+		expect(open(request('one', { responses: [] }))).toBe(false);
+		expect(open(request('one', { responses: [answer('accept', 'other')] }))).toBe(false);
+		expect(stillOpen('decline', rows[0], row({ type: 'invite', senderUserId: 'usr_a' }), 'usr_me')).toBe(true);
+	});
+
+	test('a confirmation names the first groups and counts the rest', () => {
+		expect(countLabels(['A', 'B', 'A', 'C', 'D'], 2)).toBe('A: 2\nB: 1\n+2');
 	});
 });

@@ -3,9 +3,10 @@
 
 use std::sync::Mutex;
 
-use crate::proto::WristFeed;
+use crate::proto::{WristFeed, WristRow};
 
-use super::svg::{FONTS, ellipsis, escape, name_colour};
+use super::icons::{Icon, status_dot};
+use super::svg::{FONTS, ellipsis, escape, name_colour, text_width};
 use super::{Device, DeviceKind};
 
 /// `.wrist { width: 512px; height: 510px }`, drawn on a square texture.
@@ -20,6 +21,10 @@ const DEVICE_HEIGHT: f32 = 40.0;
 const STATUS_HEIGHT: f32 = 26.0;
 /// Characters that fit on a row at 18px, for the original's ellipsis.
 const ROW_CHARS: usize = 52;
+
+/// `.x-friend-item .lucide` and `i.x-user-status`.
+const ICON_SIZE: f32 = 20.0;
+const DOT_SIZE: f32 = 13.0;
 
 const BG: &str = "#18181b";
 const BORDER: &str = "rgba(255,255,255,0.12)";
@@ -162,6 +167,135 @@ fn timers(feed: &WristFeed, live: &Live) -> String {
     format!("{label}{}", parts.join(" | "))
 }
 
+/// A piece of a feed row that is not one sentence, in the order Vr.vue puts them.
+#[derive(Debug, Clone, PartialEq)]
+enum Part<'a> {
+    Icon(Icon),
+    /// A VRChat status, as its coloured dot.
+    Dot(&'a str),
+    Name(&'a str),
+    Text(&'a str),
+}
+
+/// What Vr.vue draws for a row instead of a sentence: the status dots in both feeds, and the icons
+/// in the minimal one. None for a row drawn as its name and text, which is every other row, and
+/// also one whose kind an older server left out or a newer one added.
+fn parts(row: &WristRow, minimal: bool) -> Option<Vec<Part<'_>>> {
+    use Part::{Dot, Name, Text};
+    let icon = Part::Icon;
+    let (name, text) = (Name(&row.short_name), Text(&row.short_text));
+    if row.kind == "Status" && !row.status.is_empty() {
+        return Some(if row.previous_status.is_empty() {
+            vec![name, Dot(&row.status), text]
+        } else {
+            vec![name, Dot(&row.previous_status), icon(Icon::ArrowRight), Dot(&row.status)]
+        });
+    }
+    if !minimal {
+        return None;
+    }
+    let after = |shown: Icon| Some(vec![icon(shown), Name(&row.short_name), Text(&row.short_text)]);
+    let pair = |shown: Icon, mark: Icon| Some(vec![icon(shown), icon(mark), Name(&row.short_name)]);
+    match row.kind.as_str() {
+        "GPS" if row.traveling => Some(vec![name, icon(Icon::Loader), text]),
+        "GPS" => Some(vec![name, text]),
+        "Location" => Some(vec![text]),
+        "Offline" => Some(vec![name, icon(Icon::X)]),
+        "Online" => Some(vec![name, icon(Icon::Check), text]),
+        "OnPlayerJoining" => pair(Icon::Play, Icon::Loader),
+        "OnPlayerJoined" => after(Icon::Play),
+        "OnPlayerLeft" => after(Icon::PlayBack),
+        "BlockedOnPlayerJoined" => pair(Icon::Play, Icon::Ban),
+        "BlockedOnPlayerLeft" => pair(Icon::PlayBack, Icon::Ban),
+        "MutedOnPlayerJoined" => pair(Icon::Play, Icon::VolumeX),
+        "MutedOnPlayerLeft" => pair(Icon::PlayBack, Icon::VolumeX),
+        "Blocked" => after(Icon::Ban),
+        "Unblocked" => after(Icon::Circle),
+        "Muted" => after(Icon::VolumeX),
+        "Unmuted" => after(Icon::Volume),
+        "VideoPlay" => after(Icon::TvMinimalPlay),
+        "invite" | "requestInvite" | "inviteResponse" | "requestInviteResponse" | "group.queueReady" => {
+            after(Icon::Send)
+        }
+        "friendRequest" => after(Icon::HeartPlus),
+        "Friend" => after(Icon::Heart),
+        "Unfriend" => after(Icon::ThumbsDown),
+        // The new name is a name as well, so it is drawn as one.
+        "DisplayName" => Some(vec![icon(Icon::Pencil), name, icon(Icon::ArrowRight), Name(&row.short_text)]),
+        // The original has the old level before the arrow; the server does not send it.
+        "TrustLevel" => Some(vec![icon(Icon::GraduationCap), name, icon(Icon::ArrowRight), text]),
+        "Bio" => after(Icon::NotebookPen),
+        "boop" => after(Icon::HeartHandshake),
+        "groupChange" | "group.invite" | "group.joinRequest" | "group.transfer" => after(Icon::Tag),
+        "group.announcement" | "group.informative" => after(Icon::Megaphone),
+        "group.event.created" => after(Icon::CalendarPlus),
+        "group.event.starting" => after(Icon::CalendarCheck),
+        "instance.closed" => after(Icon::CircleX),
+        "PortalSpawn" => after(Icon::Music),
+        "AvatarChange" => after(Icon::Footprints),
+        "ChatBoxMessage" => after(Icon::MessageSquare),
+        "Event" => after(Icon::TriangleAlert),
+        // Both the sender and the message are names in the original.
+        "External" => Some(vec![icon(Icon::Info), name, Name(&row.short_text)]),
+        _ => None,
+    }
+}
+
+/// The text cut with an ellipsis to fit `room` pixels at 18px, and how wide that is.
+fn fit(text: &str, weight: u32, room: f32) -> (String, f32) {
+    // More never fits, and measuring a whole chat message would be work for nothing.
+    let mut keep = text.chars().count().min(2 * ROW_CHARS);
+    loop {
+        let cut = ellipsis(text, keep);
+        let width = text_width(&cut, 18.0, weight);
+        if width <= room || keep <= 1 {
+            return (cut, width);
+        }
+        keep = ((keep as f32 * room / width) as usize).clamp(1, keep - 1);
+    }
+}
+
+/// A row of parts, each placed after the one before it with the gaps of vr.css.
+fn parts_svg(row: &WristRow, parts: &[Part<'_>], top: f32, baseline: f32) -> String {
+    let mut out = format!(
+        r#"<text x="{PAD_X}" y="{baseline}" font-size="14" font-weight="600" fill="{TEXT_MUTED}">{}</text>"#,
+        escape(&row.time)
+    );
+    let right = SIZE as f32 - PAD_X;
+    let mut x = PAD_X + text_width(&row.time, 14.0, 600) + 6.0;
+    for part in parts {
+        let (text, weight, colour) = match *part {
+            Part::Icon(_) if x + ICON_SIZE > right => break,
+            Part::Icon(icon) => {
+                out += &icon.svg(x, top + (ROW_HEIGHT - ICON_SIZE) / 2.0, ICON_SIZE, TEXT_SECONDARY);
+                x += ICON_SIZE + 6.0;
+                continue;
+            }
+            Part::Dot(_) if x + DOT_SIZE > right => break,
+            Part::Dot(status) => {
+                out += &status_dot(status, x, top + (ROW_HEIGHT - DOT_SIZE) / 2.0, DOT_SIZE);
+                x += DOT_SIZE + 3.0;
+                continue;
+            }
+            Part::Name(name) => (name.trim(), 600, name_colour(&row.colour, row.favorite, row.friend)),
+            Part::Text(text) => (text.trim(), 400, TEXT_SECONDARY),
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let (text, width) = fit(text, weight, right - x);
+        if x + width > right {
+            break;
+        }
+        out += &format!(
+            r#"<text x="{x}" y="{baseline}" font-size="18" font-weight="{weight}" fill="{colour}">{}</text>"#,
+            escape(&text)
+        );
+        x += width + 5.0;
+    }
+    out
+}
+
 /// The wrist panel: the feed rows, the device row, what plays and the two-row bottom bar.
 pub fn svg(feed: &WristFeed, live: &Live) -> String {
     let mut out = format!(
@@ -186,6 +320,10 @@ pub fn svg(feed: &WristFeed, live: &Live) -> String {
                 r#"<rect x="1" y="{}" width="510" height="{ROW_HEIGHT}" fill="rgba(255,255,255,0.015)"/>"#,
                 6.0 + i as f32 * ROW_HEIGHT
             );
+        }
+        if let Some(parts) = parts(row, feed.minimal) {
+            out += &parts_svg(row, &parts, 6.0 + i as f32 * ROW_HEIGHT, baseline);
+            continue;
         }
         let name_color = name_colour(&row.colour, row.favorite, row.friend);
         let name = ellipsis(&row.name, ROW_CHARS);
@@ -256,7 +394,6 @@ pub fn svg(feed: &WristFeed, live: &Live) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proto::WristRow;
 
     use DeviceKind::*;
 
@@ -325,6 +462,92 @@ mod tests {
         }
     }
 
+    fn row(kind: &str) -> WristRow {
+        WristRow {
+            time: "12:00".into(),
+            name: "Bee".into(),
+            text: "the whole sentence".into(),
+            kind: kind.into(),
+            short_name: "Bee".into(),
+            short_text: "short".into(),
+            ..WristRow::default()
+        }
+    }
+
+    fn draw(row: WristRow, minimal: bool) -> String {
+        svg(&WristFeed { rows: vec![row], minimal, ..WristFeed::default() }, &Live::default())
+    }
+
+    #[test]
+    fn a_status_row_shows_dots_in_both_feeds() {
+        use Part::*;
+        let described = WristRow { status: "join me".into(), ..row("Status") };
+        let switched = WristRow { previous_status: "busy".into(), short_text: String::new(), ..described.clone() };
+        for minimal in [false, true] {
+            assert_eq!(parts(&described, minimal), Some(vec![Name("Bee"), Dot("join me"), Text("short")]));
+            assert_eq!(
+                parts(&switched, minimal),
+                Some(vec![Name("Bee"), Dot("busy"), Icon(super::Icon::ArrowRight), Dot("join me")])
+            );
+            let svg = draw(switched.clone(), minimal);
+            let (busy, join_me) = (svg.find("#ff2c2c").expect("busy"), svg.find("#00b8ff").expect("join me"));
+            assert!(busy < join_me && !svg.contains("the whole sentence"), "{svg}");
+        }
+        // Without the status there is no dot to draw, so the sentence says it.
+        assert!(draw(row("Status"), false).contains("the whole sentence"));
+    }
+
+    #[test]
+    fn upstream_96_the_minimal_feed_draws_icons_and_the_full_one_sentences() {
+        use Part::*;
+        assert!(draw(row("OnPlayerLeft"), false).contains("Bee</tspan> the whole sentence"));
+        let left = draw(row("OnPlayerLeft"), true);
+        assert!(left.contains("rotate(180 12 12)") && !left.contains("the whole sentence"), "{left}");
+        let way = WristRow { traveling: true, ..row("GPS") };
+        assert_eq!(parts(&way, true), Some(vec![Name("Bee"), Icon(super::Icon::Loader), Text("short")]));
+        assert_eq!(parts(&row("GPS"), true), Some(vec![Name("Bee"), Text("short")]));
+        assert_eq!(
+            parts(&row("DisplayName"), true),
+            Some(vec![Icon(super::Icon::Pencil), Name("Bee"), Icon(super::Icon::ArrowRight), Name("short")])
+        );
+        // An older server sends no kind and a newer one may send others: both read as sentences.
+        assert!(draw(row(""), true).contains("the whole sentence"));
+        assert!(draw(row("SomethingNew"), true).contains("the whole sentence"));
+    }
+
+    // The server's table of kinds, so a kind added there gets an icon here.
+    #[test]
+    fn every_kind_of_the_servers_has_a_minimal_row() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../../server/Common/Protos/notification-kinds.json")).unwrap();
+        let kinds = table["kinds"].as_array().expect("the kinds");
+        assert!(!kinds.is_empty());
+        for kind in kinds {
+            let key = kind["key"].as_str().expect("a key");
+            let row = WristRow { status: "active".into(), ..row(key) };
+            assert!(parts(&row, true).is_some(), "{key} has no icon");
+        }
+    }
+
+    #[test]
+    fn a_row_of_parts_is_escaped_and_stays_on_the_panel() {
+        let long = WristRow {
+            short_name: "<Bee>".into(),
+            short_text: "W".repeat(5000),
+            colour: "#ff00aa".into(),
+            ..row("ChatBoxMessage")
+        };
+        let svg = draw(long.clone(), true);
+        assert!(svg.contains("&lt;Bee&gt;") && svg.contains("#ff00aa") && svg.contains("W…"), "{svg}");
+        let pixels = crate::vr::svg::render(&svg, SIZE, SIZE).expect("renders");
+        let edge = SIZE - PAD_X as u32 + 1;
+        let over = (0..30).any(|y| (edge..SIZE).any(|x| pixels[((y * SIZE + x) * 4 + 3) as usize] > 0));
+        assert!(!over, "nothing in the right padding");
+        // A name that takes the whole row leaves out what comes after it.
+        let name = WristRow { short_name: "W".repeat(5000), status: "busy".into(), ..row("Status") };
+        assert!(!draw(name, true).contains("#ff2c2c"));
+    }
+
     #[test]
     fn the_wrist_panel_shows_the_feed_devices_and_clock() {
         let feed = WristFeed {
@@ -336,6 +559,7 @@ mod tests {
                     friend: true,
                     favorite: i == 0,
                     colour: if i == 1 { "#ff00aa".into() } else { String::new() },
+                    ..WristRow::default()
                 })
                 .collect(),
             background: true,

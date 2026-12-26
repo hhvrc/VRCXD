@@ -175,6 +175,10 @@ message ClientHello {
     AgentFolders folders = 7;
     // The PC's offset from UTC in minutes, for the local dates the original puts in saved file names.
     sint32 utc_offset_minutes = 8;
+    // A preference among accounts identified by running game logs, never proof of login.
+    string preferred_game_account = 9;
+    // Allow toasts from other games running on this PC, never their headset or audio.
+    bool secondary_game_toasts = 10;
 }
 
 message AgentFolders {
@@ -1268,6 +1272,10 @@ message HudEntry {
     bool favorite = 7;
     // The name's custom tag colour, or empty.
     string colour = 8;
+    // ChangeStatus rows retain text as a fallback for older agents.
+    string status = 9;
+    string previous_status = 10;
+    string status_description = 11;
 }
 
 message HudTimeout {
@@ -1315,6 +1323,14 @@ message WristRow {
     bool favorite = 5;
     // The name's custom tag colour, or empty.
     string colour = 6;
+    // Older agents render name and text. New agents can draw icons without parsing a sentence.
+    string kind = 7;
+    string status = 8;
+    // A previous dot replaces the description when only the status changed.
+    string previous_status = 9;
+    string short_name = 10;
+    string short_text = 11;
+    bool traveling = 12;
 }
 
 // Hands an instance to the VRChat already running on this PC.

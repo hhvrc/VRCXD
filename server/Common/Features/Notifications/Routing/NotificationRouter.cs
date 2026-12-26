@@ -92,7 +92,8 @@ public sealed class NotificationRouter : IDisposable
 
     public void Dispose() => _events.Dispose();
 
-    private sealed record WristEntry(DateTimeOffset At, string Name, string Text, bool Friend, bool Favorite, string? UserId);
+    private sealed record WristEntry(DateTimeOffset At, string Name, string Text, bool Friend, bool Favorite, string? UserId,
+        string Kind, string Status, string PreviousStatus, string ShortName, string ShortText, bool Traveling);
 
     /// <summary>What is remembered of an account between batches. Lost on a restart: the wrist feed then fills again from what happens.</summary>
     private sealed class AccountState
@@ -115,7 +116,7 @@ public sealed class NotificationRouter : IDisposable
 
     private sealed record ClientRow(string ClientId, string? AccountId, DateTimeOffset? GameStartedAt, bool GameNoVr);
 
-    private sealed record UserRow(string Id, string DisplayName, string Status, string? StatusDescription, string TrustLevel, string? IconUrl, string? ProfilePicOverride, string? CurrentAvatarThumbnailImageUrl);
+    private sealed record UserRow(string Id, string DisplayName, string Status, string? StatusDescription, string TrustLevel, string? IconUrl, string? ProfilePicOverride, string? CurrentAvatarThumbnailImageUrl, string? PreviousStatus);
 
     /// <summary>Whether an event is the router's business at all. Most are not (now playing positions, content changes) and cost nothing here.</summary>
     private static bool IsRelevant(ServerEvent e) =>
@@ -355,8 +356,14 @@ public sealed class NotificationRouter : IDisposable
                 moderated = (await db.PlayerModerations.AsNoTracking()
                     .Where(m => accountIds.Contains(m.OwnerUserId) && userIds.Contains(m.TargetUserId) && (m.Type == PlayerModerationTypes.Block || m.Type == PlayerModerationTypes.Mute))
                     .Select(m => new { m.OwnerUserId, m.TargetUserId, m.Type }).ToListAsync(ct)).Select(m => (m.OwnerUserId, m.TargetUserId, m.Type)).ToList();
+            var statusIds = relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.User && e.User.Changed.Contains("status"))
+                .Select(e => e.User.UserId).Distinct().ToArray();
             users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
-                .Select(u => new UserRow(u.Id, u.DisplayName, u.Status, u.StatusDescription, u.TrustLevel, u.IconUrl, u.ProfilePicOverride, u.CurrentAvatarThumbnailImageUrl))
+                .Select(u => new UserRow(u.Id, u.DisplayName, u.Status, u.StatusDescription, u.TrustLevel, u.IconUrl, u.ProfilePicOverride, u.CurrentAvatarThumbnailImageUrl,
+                    statusIds.Contains(u.Id) ? db.UserStatusChanges.Where(c => c.UserId == u.Id)
+                        .OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id)
+                        .Select(c => c.Status == u.Status && c.Status != c.PreviousStatus && (c.StatusDescription ?? "") == (c.PreviousStatusDescription ?? "")
+                            && (c.StatusDescription ?? "") == (u.StatusDescription ?? "") ? c.PreviousStatus : null).FirstOrDefault() : null))
                 .ToDictionaryAsync(u => u.Id, StringComparer.Ordinal, ct);
             if (accounts.Values.Any(a => a.Settings.NotificationTtsNickName))
                 nicknames = (await db.UserMemos.AsNoTracking().Where(m => userIds.Contains(m.UserId)).Select(m => new { m.UserId, m.Memo }).ToListAsync(ct))
@@ -432,7 +439,7 @@ public sealed class NotificationRouter : IDisposable
                         if (u.Changed.Contains("display_name") && previousNames.GetValueOrDefault(u.UserId) is { } change && change.PreviousDisplayName != change.DisplayName)
                             candidates.Add(new(account.Id, about with { Kind = "DisplayName", DisplayName = change.DisplayName, PreviousDisplayName = change.PreviousDisplayName }));
                         if (u.Changed.Contains("status"))
-                            candidates.Add(new(account.Id, about with { Kind = "Status", Status = user.Status, StatusDescription = user.StatusDescription ?? "" }));
+                            candidates.Add(new(account.Id, about with { Kind = "Status", Status = user.Status, StatusDescription = user.StatusDescription ?? "", PreviousStatus = user.PreviousStatus }));
                         // A new UserBioChange row: the original's Bio feed entry, which it notifies of since 8be7d6ce.
                         if (u.Changed.Contains("bio"))
                             candidates.Add(new(account.Id, about with { Kind = "Bio" }));
@@ -539,7 +546,11 @@ public sealed class NotificationRouter : IDisposable
             var e = candidate.Event;
             var state = State(account.Id);
             var found = DesktopOf(account.Id);
-            var desktop = found?.Desktop;
+            // A second game may opt into desktop toasts, never the primary account's
+            // headset, audio, wrist feed or other PC-wide actions.
+            var secondary = found?.Row?.AccountId != account.Id
+                ? clients.FirstOrDefault(c => _desktops.AcceptsSecondaryToasts(c.ClientId, account.Id)) : null;
+            var desktop = secondary is null ? found?.Desktop : _desktops.Get(secondary.ClientId);
             // The original forgets a once-only entry after a minute.
             foreach (var key in state.Played.Where(p => p.Value < now - NotificationDecider.Freshness).Select(p => p.Key).ToList()) state.Played.Remove(key);
             var leaving = ownLeaves.Where(l => l.AccountId == account.Id && l.At <= e.CreatedAt).Select(l => (DateTimeOffset?)l.At).DefaultIfEmpty(state.LeavingAt).Max();
@@ -557,8 +568,8 @@ public sealed class NotificationRouter : IDisposable
                 EnteredAt = candidate.EnteredAt ?? state.EnteredAt ?? stays.GetValueOrDefault(account.Id)?.JoinedAt,
                 LeavingAt = leaving,
                 GameRunning = desktop?.GameRunning ?? false,
-                SteamVrRunning = desktop?.SteamVrRunning ?? false,
-                GameNoVr = found?.Row?.GameNoVr ?? false,
+                SteamVrRunning = secondary is null && desktop?.SteamVrRunning == true,
+                GameNoVr = secondary is not null || found?.Row?.GameNoVr == true,
                 HmdAfk = desktop?.HmdAfk ?? false,
                 LastPlayedAt = NotificationDecider.DedupeKey(e) is { } dedupe && state.Played.TryGetValue(dedupe, out var last) ? last : null,
                 LastAlarmAt = state.LastAlarmAt,
@@ -571,7 +582,9 @@ public sealed class NotificationRouter : IDisposable
             var delivered = new List<string>();
             if (decision.Goes(NotificationChannels.Wrist))
             {
-                var entry = new WristEntry(e.CreatedAt, message.Title, message.Body, context.IsFriend, context.IsFavoriteOn(NotificationChannels.Wrist), e.UserId);
+                var labels = NotificationDecider.WristLabels(e, message);
+                var entry = new WristEntry(e.CreatedAt, message.Title, message.Body, context.IsFriend, context.IsFavoriteOn(NotificationChannels.Wrist), e.UserId,
+                    e.TravelingElsewhere ? "GPS" : e.Kind, e.Status ?? "", e.PreviousStatus ?? "", labels.Name, labels.Text, e.TravelingElsewhere);
                 // A travelling friend is pinned above the feed until they arrive; everything else is a row.
                 if (e.Kind == "OnPlayerJoining" && e.UserId is not null) state.Travellers[e.UserId] = entry;
                 else
@@ -605,10 +618,10 @@ public sealed class NotificationRouter : IDisposable
                     AlarmVolume = Unsigned.Of(account.Settings.NotificationAlarmVolume),
                     // The XSOverlay switch is "WayVR Notifications" on Linux, as the original's VrTab
                     // labels it, and the agent sends the same message there. OVR Toolkit is a Windows program.
-                    Xsoverlay = decision.Goes(NotificationChannels.XsOverlay),
-                    OvrtoolkitHud = decision.Goes(NotificationChannels.OvrToolkit) && account.Settings.OvrtHudNotifications && onWindows,
-                    OvrtoolkitWrist = decision.Goes(NotificationChannels.OvrToolkit) && account.Settings.OvrtWristNotifications && onWindows,
-                    SteamvrOverlay = decision.Goes(NotificationChannels.Overlay) && desktop.Can(Capability.Openvr),
+                    Xsoverlay = secondary is null && decision.Goes(NotificationChannels.XsOverlay),
+                    OvrtoolkitHud = secondary is null && decision.Goes(NotificationChannels.OvrToolkit) && account.Settings.OvrtHudNotifications && onWindows,
+                    OvrtoolkitWrist = secondary is null && decision.Goes(NotificationChannels.OvrToolkit) && account.Settings.OvrtWristNotifications && onWindows,
+                    SteamvrOverlay = secondary is null && decision.Goes(NotificationChannels.Overlay) && desktop.Can(Capability.Openvr),
                     // Seconds and 0 to 1, as the original's displayXSNotification passes them.
                     Timeout = Unsigned.Of(account.Settings.NotificationTimeout / 1000),
                     Opacity = account.Settings.NotificationOpacity / 100.0,
@@ -800,6 +813,8 @@ public sealed class NotificationRouter : IDisposable
         {
             Time = r.At.ToOffset(offset).ToString(settings.Hour12 ? "hh:mm tt" : "HH:mm", CultureInfo.InvariantCulture),
             Name = r.Name, Text = r.Text, Friend = r.Friend, Favorite = r.Favorite,
+            Kind = r.Kind, Status = r.Status, PreviousStatus = r.PreviousStatus,
+            ShortName = r.ShortName, ShortText = r.ShortText, Traveling = r.Traveling,
             Colour = r.UserId is not null ? tagColours.GetValueOrDefault(r.UserId, "") : "",
         }));
         return feed;

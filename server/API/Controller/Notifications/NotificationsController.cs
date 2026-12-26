@@ -9,7 +9,7 @@ using VRCX.Common.Utils.Pagination;
 
 namespace VRCX.API.Controller.Notifications;
 
-public sealed record NotificationResponseBody(string ResponseType, string ResponseData);
+public sealed record NotificationResponseBody(string ResponseType, string ResponseData, bool ReportFailure = false);
 
 public sealed record InviteResponseBody(int ResponseSlot);
 
@@ -94,14 +94,14 @@ public sealed class NotificationsController(NotificationQueries queries, Notific
         Done(await actions.HideAsync(accountId, notificationId, cancellationToken));
 
     /// <summary>Answer a notification with one of the responses VRChat offered on it.</summary>
-    /// <response code="204">Answered, or VRChat refused and the notification was hidden, as the original does</response>
+    /// <response code="204">Answered, or hidden after a refusal when reportFailure is false</response>
     /// <response code="409">No live session</response>
     [HttpPost("{accountId}/notifications/{notificationId}/respond")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public async Task<IActionResult> RespondToNotification([FromRoute] string accountId, [FromRoute] string notificationId, [FromBody] NotificationResponseBody body, CancellationToken cancellationToken) =>
-        Done(await actions.RespondAsync(accountId, notificationId, body.ResponseType, body.ResponseData, cancellationToken));
+        Done(await actions.RespondAsync(accountId, notificationId, body.ResponseType, body.ResponseData, body.ReportFailure, cancellationToken));
 
     /// <summary>Answer an invite or invite request with a saved message, then hide it.</summary>
     /// <response code="200">Sent but hiding failed</response>

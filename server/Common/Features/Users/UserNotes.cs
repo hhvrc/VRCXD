@@ -1,12 +1,33 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Errors;
+using VRCX.Common.Features.Accounts;
+using VRCX.Common.Features.Memos;
 using VRCX.Common.Services;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Users;
 
 /// <summary>The stored copies of the notes an account keeps on users on VRChat.</summary>
-public sealed class UserNotes(VrcxContext db)
+public sealed class UserNotes(VrcxContext db, AccountSessionRunner sessions)
 {
+    /// <summary>Clear only the exact note the user reviewed and already has in a memo.</summary>
+    public Task<Result<bool>> ClearCopiedAsync(string accountId, string userId, string expected, CancellationToken ct) =>
+        sessions.ReadAsync(accountId, async client =>
+        {
+            if (string.IsNullOrWhiteSpace(expected) || !await db.UserNotes.AsNoTracking()
+                .AnyAsync(n => n.OwnerUserId == accountId && n.TargetUserId == userId && n.Note == expected, ct)) return false;
+            var current = await client.GetUserAsync(userId, ct);
+            if (current?.Id != userId || current.Note is null || VrchatText.ReplaceBioSymbols(current.Note) != expected) return false;
+            var memo = await db.UserMemos.AsNoTracking().Where(m => m.UserId == userId).Select(m => m.Memo).SingleOrDefaultAsync(ct);
+            if (memo is null || !MemoStore.ContainsNote(memo, expected)) return false;
+
+            // VRChat has no conditional write. Keep the live read and the single write close together.
+            var saved = await client.SaveUserNoteAsync(userId, "", ct);
+            if (saved.Note.Length != 0 || saved.TargetUserId != userId) return false;
+            await SavedAsync(accountId, userId, "", saved, ct);
+            return true;
+        }, ct);
+
     /// <summary>
     /// VRChat saved the account's note on a user: the stored copy follows. A user the server has
     /// never stored gets no row; the next sync adds both.

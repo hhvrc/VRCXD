@@ -22,6 +22,7 @@ public sealed record NotificationEvent
     public string? GroupName { get; init; }
     public string? Status { get; init; }
     public string? StatusDescription { get; init; }
+    public string? PreviousStatus { get; init; }
     public string? TrustLevel { get; init; }
     public string? Title { get; init; }
     public string? Message { get; init; }
@@ -289,6 +290,32 @@ public static class NotificationDecider
         // playNotyTTS: the nickname, else the name playNoty picked.
         var spoken = Message(e, message, !string.IsNullOrEmpty(context.Nickname) ? context.Nickname : NameOf(e)) ?? shown;
         return new NotificationMessage(shown.Title, shown.Body, Text(shown.Title, shown.Body, e.Kind), Text(spoken.Title, spoken.Body, e.Kind));
+    }
+
+    /// <summary>The fields beside the original Vr.vue minimal feed icons.</summary>
+    public static (string Name, string Text) WristLabels(NotificationEvent e, NotificationMessage message)
+    {
+        var name = message.Title;
+        var details = e.ResponseMessage ?? e.RequestMessage ?? e.InviteMessage ?? e.Message ?? "";
+        return e.Kind switch
+        {
+            "Status" => (name, e.StatusDescription ?? ""),
+            "DisplayName" => (name, e.DisplayName ?? ""),
+            "TrustLevel" => (name, e.TrustLevel ?? ""),
+            "PortalSpawn" when name.Length == 0 => ("", message.Body),
+            "GPS" or "Location" or "PortalSpawn" or "OnPlayerJoining" when !string.IsNullOrEmpty(e.Location) =>
+                (name, DisplayLocation(e.Location, e.WorldName, e.GroupName)),
+            "Online" when !string.IsNullOrEmpty(e.WorldName) => (name, DisplayLocation(e.Location, e.WorldName, e.GroupName)),
+            "invite" => (name, $"{DisplayLocation(e.DetailsWorldId, e.DetailsWorldName)} {details}".Trim()),
+            "requestInvite" or "inviteResponse" or "requestInviteResponse" or "boop" or "groupChange" => (name, details),
+            "VideoPlay" => (e.DisplayName ?? "", e.VideoName ?? ""),
+            "AvatarChange" => (name, e.Data ?? ""),
+            "ChatBoxMessage" => (name, e.Text ?? ""),
+            "External" => (e.DisplayName ?? name, message.Body),
+            "Event" or "instance.closed" => (message.Body, ""),
+            _ when e.Kind.StartsWith("group.", StringComparison.Ordinal) => (message.Body, ""),
+            _ => (name, ""),
+        };
     }
 
     /// <summary>The original's displayLocation (legacy/src/shared/utils/locationParser.js).</summary>

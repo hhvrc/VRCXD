@@ -19,6 +19,38 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class VrchatRequestBudgetTests
 {
     [Test]
+    public async Task Clearing_one_copied_note_verifies_the_live_text_and_memo_before_one_write()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_copy", "Example");
+        app.Vrchat.UserNote("usr_copy", "Original");
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+        async Task<bool> Clear(string expectedNote)
+        {
+            using var response = await app.Api.PostAsJsonAsync(app.AccountPath("user-notes/usr_copy/clear-copied"), new { expectedNote });
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<bool>();
+        }
+
+        await Assert.That(await Clear("Old")).IsFalse();
+        await Assert.That(app.Vrchat.Calls).IsEmpty();
+        app.Vrchat.Json("users/usr_copy", """{"id":"usr_copy","note":"Original","displayName":"Example"}""");
+        await Assert.That(await Clear("Original")).IsFalse();
+        await app.Api.PutAsJsonAsync("/1/users/usr_copy/memo", new { memo = "Other\nOriginal" });
+        app.Vrchat.Json("users/usr_copy", """{"id":"usr_copy","note":"Revised","displayName":"Example"}""");
+        await Assert.That(await Clear("Original")).IsFalse();
+        await Assert.That(app.Vrchat.Calls.Count(c => c == "POST userNotes")).IsEqualTo(0);
+        app.Vrchat.ClearRequests();
+        app.Vrchat.Json("users/usr_copy", """{"id":"usr_copy","note":"Original","displayName":"Example"}""");
+        app.Vrchat.Json("userNotes", """{"id":"unt_copy","userId":"usr_me","targetUserId":"usr_copy","note":""}""");
+        await Assert.That(await Clear("Original")).IsTrue();
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[] { "GET users/usr_copy", "POST userNotes" });
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("user-notes"))).GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await app.GetJsonAsync("/1/users/usr_copy/memo")).GetProperty("memo").GetString()).IsEqualTo("Other\nOriginal");
+    }
+
+    [Test]
     public async Task Concurrent_game_clients_share_one_player_refresh_per_tick()
     {
         await using var app = await VrcxScenario.StartAsync();

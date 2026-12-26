@@ -4,6 +4,7 @@
 	import { SUBTEXT_MUTED } from '#lib/details.js';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import ActionDialogs, { type Confirming, type Prompting } from '#lib/components/dialogs/action-dialogs.svelte';
+	import CustomLogs from '#lib/components/settings/custom-logs.svelte';
 	import DatabaseCleanup from '#lib/components/settings/database-cleanup.svelte';
 	import LegacyImport from '#lib/components/settings/legacy-import.svelte';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
@@ -135,6 +136,7 @@
 			<SettingsSwitch label={`${m.view_settings_advanced_advanced_cache_debug_disable_gamelog()} ${m.view_settings_advanced_advanced_cache_debug_disable_gamelog_notice()}`} checked={settings.gameLogDisabled} onchange={toggleGameLog} />
 			<SettingsSwitch label={m.view_settings_advanced_advanced_cache_debug_udon_exception_logging()} description="Written to the server's log" checked={settings.udonExceptionLogging} onchange={(v) => saveSettings({ udonExceptionLogging: v })} />
 		</SettingsGroup>
+		<CustomLogs />
 		<SettingsGroup title={m.view_settings_advanced_photon_header()}>
 			{#if agentCan('ipc_waiting')}
 				<p class="text-sm text-destructive">{m.ipc_waiting()}</p>

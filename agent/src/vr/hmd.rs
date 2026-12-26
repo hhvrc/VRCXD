@@ -4,7 +4,8 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::svg::{FONTS, ellipsis, escape, name_colour};
+use super::icons::{Icon, status_dot};
+use super::svg::{FONTS, ellipsis, escape, name_colour, text_width};
 use crate::proto::{HudEntry, HudFeed, HudTimeout, NowPlayingPie};
 
 /// The HMD half of the original's texture.
@@ -252,15 +253,55 @@ fn hud_svg(lines: &[HudLine]) -> String {
         let marks = format!("{}{}", if e.master { "👑" } else { "" }, if e.moderator { "⚔️" } else { "" });
         let combo =
             if line.combo > 1 { format!(r##"<tspan fill="#71717a"> x{}</tspan>"##, line.combo) } else { String::new() };
+        // A changed status is two dots and an arrow, with the new description after them.
+        let (text, right, combo) = if e.status.is_empty() || e.previous_status.is_empty() {
+            (e.text.as_str(), SIZE as f32 - 4.0, combo)
+        } else {
+            let (dots, left) = status_change_svg(line, y);
+            out += &dots;
+            ("ChangeStatus", left, String::new())
+        };
         out += &format!(
             r#"<text x="{}" y="{y}" font-size="32" text-anchor="end" {OUTLINE}>{}<tspan font-weight="bold" fill="{name_color}">{}</tspan><tspan fill="{text_color}"> {}</tspan>{combo}</text>"#,
-            SIZE - 4,
+            right,
             escape(&marks),
             escape(&ellipsis(&e.display_name, 24)),
-            escape(&ellipsis(&e.text, 40)),
+            escape(&ellipsis(text, 40)),
         );
     }
     out
+}
+
+/// The end of a ChangeStatus line: the old status's dot, an arrow, the new one's dot, then the
+/// description and the count. The line is right-aligned, so it is laid out from its right end; also
+/// returns where the text before it ends.
+fn status_change_svg(line: &HudLine, y: f32) -> (String, f32) {
+    // Vr.vue's sizes and margins on this line.
+    const DOT: f32 = 20.0;
+    const ARROW: f32 = 16.0;
+    const GAP: f32 = 10.0;
+    let mut x = SIZE as f32 - 4.0;
+    let mut out = String::new();
+    let count = if line.combo > 1 { format!("x{}", line.combo) } else { String::new() };
+    let description = ellipsis(line.entry.status_description.trim(), 27);
+    for (text, colour) in [(count, "#71717a"), (description, "#a1a1aa")] {
+        if !text.is_empty() {
+            out += &format!(
+                r#"<text x="{x}" y="{y}" font-size="32" text-anchor="end" fill="{colour}" {OUTLINE}>{}</text>"#,
+                escape(&text)
+            );
+            x -= text_width(&text, 32.0, 400) + GAP;
+        }
+    }
+    // Centred on the letters, which stand about 22px above the baseline.
+    let middle = y - 11.0;
+    x -= DOT;
+    out += &status_dot(&line.entry.status, x, middle - DOT / 2.0, DOT);
+    x -= 4.0 + ARROW;
+    out += &Icon::ArrowRight.svg(x, middle - ARROW / 2.0, ARROW, "#fff");
+    x -= 4.0 + DOT;
+    out += &status_dot(&line.entry.previous_status, x, middle - DOT / 2.0, DOT);
+    (out, x - GAP)
 }
 
 /// The timeout HUD: "(Ns) name" in red at 40px above the icon in the bottom right.
@@ -387,6 +428,32 @@ mod tests {
         let at = |x: u32, y: u32| pixels[((y * SIZE + x) * 4 + 3) as usize];
         assert_eq!(at(600, 600), 255);
         assert_eq!(at(10, 10), 0);
+    }
+
+    #[test]
+    fn a_changed_status_is_dots_on_the_hud() {
+        let entry = HudEntry {
+            display_name: "Bee".into(),
+            text: "ChangeStatus active → busy <afk>".into(),
+            status: "busy".into(),
+            previous_status: "active".into(),
+            status_description: "<afk>".into(),
+            ..HudEntry::default()
+        };
+        let draw = |entry: &HudEntry, combo| hud_svg(&[HudLine { entry: entry.clone(), combo, until: Instant::now() }]);
+        let svg = draw(&entry, 2);
+        assert!(svg.contains("> ChangeStatus<") && svg.contains(">&lt;afk&gt;<"), "{svg}");
+        assert!(!svg.contains("active →") && svg.matches("x2").count() == 1, "{svg}");
+        // The old status is left of the new one.
+        let x = |colour: &str| -> f32 {
+            let before = &svg[..svg.find(colour).expect(colour)];
+            let at = before.rfind("<g transform=\"translate(").expect("a dot") + 24;
+            before[at..].split(' ').next().unwrap().trim_start_matches('(').parse().expect("a position")
+        };
+        assert!(x("#67c23a") < x("#ff2c2c") && x("#ff2c2c") < SIZE as f32);
+        // An older server, or a change of the description alone, sends no statuses.
+        let older = HudEntry { status: String::new(), previous_status: String::new(), ..entry };
+        assert!(draw(&older, 2).contains("ChangeStatus active → busy &lt;afk&gt;</tspan><tspan fill=\"#71717a\"> x2"));
     }
 
     #[test]

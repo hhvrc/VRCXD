@@ -177,7 +177,12 @@ public sealed class LiveSocketHandler(
                                 try { await SendAsync(socket, new ServerMessage { Action = action }, token); }
                                 finally { sendLock.Release(); }
                             });
-                            session = new GameLogSession { ClientId = message.Hello.ClientId, ClientName = message.Hello.ClientName, ConcurrentLogs = message.Hello.Capabilities.Contains(Capability.ConcurrentLogs) };
+                            session = new GameLogSession
+                            {
+                                ClientId = message.Hello.ClientId, ClientName = message.Hello.ClientName,
+                                ConcurrentLogs = message.Hello.Capabilities.Contains(Capability.ConcurrentLogs),
+                                PreferredGameAccount = message.Hello.PreferredGameAccount,
+                            };
                             await gameLog.ResumeAsync(session, ct);
                             if (desktopConnection is not null) await desktops.SetOwnerAsync(session.ClientId, desktopConnection, session.AccountId, ct);
                             var resume = new GameLogResume { AccountId = session.AccountId ?? "", CurrentInstanceLocation = session.CurrentInstanceLocation ?? "", ConcurrentLogs = true };

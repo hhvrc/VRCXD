@@ -21,15 +21,15 @@ This review covers the 8 open pull requests and 36 open issues in vrcx-team/VRCX
 | --- | --- |
 | 1995 | Discord can show an instance's 18+ requirement. It is off by default and private presence still clears it. |
 | 1991 | The long-running store is PostgreSQL. The original's SQLite connection and WAL setup are absent. |
-| 1989 | The agent follows the logs of all running clients at once, and the server keeps their stays apart, in one account or in several. Desktop actions, Discord, the pipe and the overlay follow one client per PC. |
-| 1988, 1225 | User Notes includes non-friends, search, last seen and a multi-select copy to memos. Existing memo text is preserved. VRChat notes remain in place and the copy does not free note slots. |
+| 1989 | The agent follows the logs of all running clients at once, and the server keeps their stays apart, in one account or in several. Shared PC actions, Discord, the pipe and overlays follow the first active account or the preferred running account. Desktop toasts for secondary games are opt-in. |
+| 1988, 1225 | User Notes includes non-friends, search, last seen and a multi-select copy to memos. Existing memo text is preserved. Copying leaves the VRChat note in place. A separate confirmation can free one slot after checking the live note and the memo. |
 | 1987, 1921, 1705, 1686 | The original's desktop window and embedded renderer are absent. See the [desktop review](upstream-desktop-review.md). |
 | 1985 | Launch actions wrap to keep the mode selector reachable with long translations. |
 | 1984 | Set a minimum visit length or keep requests only from players in the current game-log instance. Without a current game-log room, visit history applies. Optional filters also decline by minimum account age, minimum trust rank and words in the bio or pronouns. They read stored data only, and a missing detail never declines. |
 | 1982 | Move a favorite between groups from its picker. VRChat uses two requests. If adding fails, the client attempts to restore the original group. |
 | 1981 | A verified user can already change Display Age Verification in the profile. |
-| 1977 | Bulk delete applies to the selected local notification log entries. Selected friend requests can be accepted, and selected friend requests, invites and invite requests declined, on VRChat one request at a time after a confirmation. No bulk replies or group responses. |
-| 1974 | Per-world patterns in the PC configuration can emit bounded custom game events. There is no web rule editor. |
+| 1977 | Bulk delete applies to the selected local notification log entries. Selected friend requests can be accepted, and selected friend requests, invites and invite requests declined, on VRChat one request at a time after a confirmation. Selected invites or invite requests can share a saved reply. Supported group responses use each notification’s own data. Ownership transfers, links and boops remain individual. |
+| 1974 | Per-world patterns in the PC configuration can emit bounded custom game events. Settings → Advanced edits and previews rules locally. Export the rules to the PC configuration before leaving the page. |
 | 1970, 1930 | Bio changes and channel-specific notification filters are supported. A channel can count its own favorite groups; one without follows the account's selection. |
 | 1968, 645 | The profile is remembered per account and passed on launch. Steam configuration files are left alone. |
 | 1960, 1361 | The Linux agent uses its own TLS stack and reads the Proton registry file directly. |
@@ -55,4 +55,4 @@ The [desktop review](upstream-desktop-review.md) covers 263 desktop, overlay and
 
 The remaining support and obsolete items include discontinued endpoints, the removed world persistence service, migrations between original SQLite installations, one-off service failures, configuration questions and declined proposals. The ledger records the reason for each. Some items are feature differences even where upstream closed them. Accounting coverage does not imply every feature is implemented.
 
-Of 1,448 closed items requiring a decision, 894 now have direct tests and 8 have a linked fix with tests. That raises test coverage from 741 to 902 items (62.3%). The remaining 546 have documented exclusions. No closed item is awaiting triage.
+Of 1,448 closed items requiring a decision, 896 now have direct tests and 8 have a linked fix with tests. That raises test coverage from 741 to 904 items (62.4%). The remaining 544 have documented exclusions. No closed item is awaiting triage.

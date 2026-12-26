@@ -49,8 +49,12 @@ public static class PhotonHud
     public static HudEntry Entry(PhotonFeedEntry e, bool isFriend, bool isFavorite, string? colour = null)
     {
         var (text, color) = Line(e);
+        var changed = e.Type == "ChangeStatus" && e.Status != e.PreviousStatus;
         return new HudEntry
         {
+            Status = changed ? e.Status ?? "" : "",
+            PreviousStatus = changed ? e.PreviousStatus ?? "" : "",
+            StatusDescription = changed && e.StatusDescription != e.PreviousStatusDescription ? e.StatusDescription ?? "" : "",
             DisplayName = e.DisplayName, Text = text, Color = color, Master = e.IsMaster, Moderator = e.IsModerator == true,
             Friend = isFriend, Favorite = isFavorite, Colour = colour ?? "",
         };

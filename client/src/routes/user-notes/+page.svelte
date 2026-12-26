@@ -18,7 +18,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { copyNotesToMemos, filterNotedUsers, loadNotedUsers, selectedShown, type NotedUser } from '#lib/people/user-notes.js';
+	import { clearCopiedNote, memoHasNote, copyNotesToMemos, filterNotedUsers, loadNotedUsers, selectedShown, type NotedUser } from '#lib/people/user-notes.js';
 
 	// Everyone the account has a VRChat note on (upstream issue 1988), with copying notes into
 	// memos in bulk (upstream issue 1225).
@@ -26,6 +26,7 @@
 	const UNSEEN_DAYS = [0, 30, 90, 180, 365];
 
 	let rows = $state<NotedUser[]>([]);
+	let revision = 0;
 	let loading = $state(false);
 	let copying = $state(false);
 	let error = $state('');
@@ -44,17 +45,18 @@
 	async function load() {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
+		const request = ++revision;
 		loading = true;
 		try {
 			const data = await loadNotedUsers(account);
 			// Another account may have been picked while this one was read.
-			if (account !== vrchatAuth.ownerUserId) return;
+			if (request !== revision || account !== vrchatAuth.ownerUserId) return;
 			rows = data;
 			error = '';
 		} catch (err) {
-			error = ApiError.from(err).message;
+			if (request === revision) error = ApiError.from(err).message;
 		} finally {
-			loading = false;
+			if (request === revision) loading = false;
 		}
 	}
 
@@ -66,6 +68,33 @@
 
 	function selectShown() {
 		selected = chosen.length === shown.length ? new Set() : new Set(shown.map((row) => row.userId));
+	}
+
+	function confirmClear(row: NotedUser) {
+		const account = vrchatAuth.ownerUserId;
+		if (!account || !memoHasNote(row)) return;
+		confirming = {
+			title: m.view_user_notes_clear(),
+			confirmText: m.view_user_notes_clear(),
+			destructive: true,
+			description: m.view_user_notes_clear_confirm({ name: row.displayName, note: row.note }),
+			run: async () => {
+				confirming = undefined;
+				if (account !== vrchatAuth.ownerUserId || copying) return;
+				copying = true;
+				notice = '';
+				try {
+					const cleared = await clearCopiedNote(account, row);
+					if (account !== vrchatAuth.ownerUserId) return;
+					notice = cleared ? m.view_user_notes_cleared() : m.view_user_notes_clear_changed();
+					await load();
+				} catch (err) {
+					if (account === vrchatAuth.ownerUserId) error = ApiError.from(err).message;
+				} finally {
+					copying = false;
+				}
+			}
+		};
 	}
 
 	function confirmCopy() {
@@ -81,6 +110,7 @@
 				notice = '';
 				try {
 					const result = await copyNotesToMemos(account, userIds);
+					if (account !== vrchatAuth.ownerUserId) return;
 					notice = m.view_user_notes_copied({ copied: result.copied, unchanged: result.unchanged, tooLong: result.tooLong.length });
 					selected = new Set();
 					await load();
@@ -96,6 +126,9 @@
 	$effect(() => {
 		vrchatAuth.ownerUserId;
 		untrack(() => {
+			revision++;
+			confirming = undefined;
+			error = '';
 			rows = [];
 			selected = new Set();
 			notice = '';
@@ -138,6 +171,9 @@
 
 {#snippet memoCell(row: NotedUser)}
 	<span class="line-clamp-3 wrap-break-word whitespace-pre-wrap">{row.memo ?? ''}</span>
+	{#if memoHasNote(row)}
+		<Button variant="outline" size="sm" disabled={copying || loading} onclick={() => confirmClear(row)}>{m.view_user_notes_clear()}</Button>
+	{/if}
 {/snippet}
 
 {#snippet friendCell(row: NotedUser)}

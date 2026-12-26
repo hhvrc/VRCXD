@@ -18,6 +18,7 @@
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import DateCell from '#lib/components/common/date-cell.svelte';
+	import InviteMessageDialog from '#lib/components/invite/invite-message-dialog.svelte';
 	import InviteResponseDialog from '#lib/components/invite/invite-response-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
@@ -42,7 +43,7 @@
 	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
-	import { canBulk, canDeleteLog, canSelectRow, countByType, filterNotificationLog, mergeNotificationLog, selectedLogRows, type BulkAction } from '#lib/notifications/notification-log.js';
+	import { canBulk, canDeleteLog, canSelectRow, canSend, countByType, countLabels, filterNotificationLog, groupChoices, mergeNotificationLog, selectedLogRows, stillOpen, type BulkAction, type BulkRequest, type GroupChoice, type ReplyKind } from '#lib/notifications/notification-log.js';
 	import { acceptNotification, bulkSummary, deleteNotification, deleteNotifications, hideNotification, inviteAndHide, loadNotificationLog, refreshNotifications, respondToNotification, runBulk } from '#lib/notifications/notifications-api.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 
@@ -55,6 +56,10 @@
 	// as read.
 
 	const FILTER_TYPES = NOTIFICATION_FILTER_TYPES.map((value) => ({ value, label: NOTIFICATION_LABELS[value] }));
+
+	const REPLY_KINDS: ReplyKind[] = ['invite', 'requestInvite'];
+	/** How many senders or groups a confirmation names before it only counts the rest. */
+	const NAMED = 10;
 
 	/** The table as last read over REST. */
 	let restRows = $state.raw<Notification[]>([]);
@@ -80,17 +85,29 @@
 	/** The ids picked for a bulk action (upstream #1977). Only the ones the filters list count. */
 	let selected = $state.raw<ReadonlySet<string>>(new Set());
 	let deleting = $state.raw<{ current: number; total: number } | undefined>();
-	/** The accept or decline under way, which Stop, an account switch and leaving the page end. */
-	let bulk = $state.raw<{ action: BulkAction; current: number; total: number; controller: AbortController; stopping?: boolean } | undefined>();
+	/** The bulk run under way, which Stop, an account switch and leaving the page end. */
+	let bulk = $state.raw<{ request: BulkRequest; current: number; total: number; controller: AbortController; stopping?: boolean } | undefined>();
 	/** What the last run left undone. It stays until the next one, since a toast is gone before a long reason is read. */
 	let bulkProblem = $state('');
+	/** The rows a saved message is being picked for, as they were counted when the picker opened. */
+	let replying = $state.raw<{ kind: ReplyKind; targets: Notification[]; excluded: number } | undefined>();
+	/** Kept apart, so the picker does not change its title while it closes. */
+	let replyKind = $state<ReplyKind>('invite');
+	/** Rows a bulk reply was, or may have been, sent for. One whose hiding failed stays listed as open, and must not get a second message. */
+	let replied = $state.raw<ReadonlySet<string>>(new Set());
 	const busy = $derived(!!deleting || !!bulk);
 	const selectable = $derived(shown.filter((row) => canSelectRow(row, account, now)));
 	const picked = $derived(selectable.filter((row) => selected.has(row.id)));
 	const pickedToDelete = $derived(selectedLogRows(shown, selected));
 	const pickedToAccept = $derived(picked.filter((row) => canBulk('accept', row, account, now)));
 	const pickedToDecline = $derived(picked.filter((row) => canBulk('decline', row, account, now)));
+	const pickedReplies = $derived(REPLY_KINDS.map((kind) => ({ kind, rows: picked.filter((row) => canReply(kind, row)) })).filter((group) => group.rows.length));
+	const pickedResponses = $derived(groupChoices(picked, account, now));
 	const allPicked = $derived(selectable.length > 0 && picked.length === selectable.length);
+
+	function canReply(kind: ReplyKind, row: Notification) {
+		return !replied.has(row.id) && canSend({ reply: kind, slot: 0, photo: null }, row, account, now);
+	}
 
 	function pick(row: Notification, value: boolean) {
 		const next = new Set(selected);
@@ -180,32 +197,77 @@
 				return question({ count: targets.length }) + '\n\n' + countByType(targets) + excludedLine(excluded);
 			},
 			destructive: action === 'decline',
-			run: () => act(async () => {
-				if (busy) return;
-				const owner = account;
-				const controller = new AbortController();
-				const show = (current: number) => (bulk = { action, current, total: targets.length, controller });
-				bulkProblem = '';
-				show(0);
-				try {
-					const outcome = await runBulk(action, targets, {
-						signal: controller.signal,
-						// The topic's row is the newest, so one answered in VRChat or another tab is not sent.
-						isOpen: (row) => rows.some((r) => r.id === row.id && canBulk(action, r, owner)),
-						onprogress: (current) => { if (bulk?.controller === controller) show(current); },
-						onhandled: (row) => { if (owner === account) pick(row, false); }
-					});
-					if (owner !== account) return;
-					const summary = bulkSummary(outcome);
-					if (outcome.failed.length || outcome.unsent) {
-						bulkProblem = summary;
-						toast.warning(summary);
-					} else toast.success(summary);
-				} finally {
-					if (bulk?.controller === controller) bulk = undefined;
-				}
-			})
+			run: () => sendBulk(action, targets)
 		};
+	}
+
+	/** Sends what a confirmation counted, with progress and Stop, and says how it went. */
+	function sendBulk(request: BulkRequest, targets: Notification[]) {
+		return act(async () => {
+			if (busy) return;
+			const owner = account;
+			const isReply = typeof request === 'object' && 'reply' in request;
+			const controller = new AbortController();
+			const show = (current: number) => (bulk = { request, current, total: targets.length, controller });
+			bulkProblem = '';
+			show(0);
+			try {
+				const outcome = await runBulk(request, targets, {
+					signal: controller.signal,
+					// The topic's row is the newest, so one answered in VRChat or another tab is not sent.
+					isOpen: (row) => stillOpen(request, row, rows.find((r) => r.id === row.id), owner),
+					onprogress: (current) => { if (bulk?.controller === controller) show(current); },
+					onhandled: (row) => {
+						if (owner !== account) return;
+						pick(row, false);
+						if (isReply) replied = new Set(replied).add(row.id);
+					}
+				});
+				if (owner !== account) return;
+				const summary = bulkSummary(outcome);
+				const { unhidden } = outcome;
+				if (outcome.failed.length || outcome.uncertain.length || unhidden.length || outcome.unsent) {
+					bulkProblem = summary;
+					// Only the hiding is tried again, never the message.
+					const retry = { label: m.notification_retry_hide(), onClick: () => { if (owner === account) void sendBulk('decline', unhidden); } };
+					toast.warning(summary, unhidden.length ? { action: retry } : undefined);
+				} else toast.success(summary);
+			} finally {
+				if (bulk?.controller === controller) bulk = undefined;
+			}
+		});
+	}
+
+	function pickReply(kind: ReplyKind, targets: Notification[]) {
+		if (busy) return;
+		replyKind = kind;
+		replying = { kind, targets, excluded: picked.length - targets.length };
+	}
+
+	/** The picker closes at once; the run's progress and Stop are in the toolbar. */
+	async function sendReplies(slot: number, photo: Blob | null) {
+		if (replying) void sendBulk({ reply: replying.kind, slot, photo }, replying.targets);
+	}
+
+	function respondPicked(choice: GroupChoice) {
+		// What is answered is what the dialog counted, also when rows arrive while it is open.
+		const targets = choice.rows;
+		const excluded = picked.length - targets.length;
+		if (busy) return;
+		confirming = {
+			get description() {
+				const question = m.view_notification_bulk_respond_confirm({ count: targets.length, type: notificationLabel(choice.type), response: choice.text });
+				return question + '\n\n' + countLabels(targets.map((row) => groupLabel(row) || notificationGroupId(row)), NAMED) + excludedLine(excluded);
+			},
+			destructive: choice.destructive,
+			run: () => sendBulk({ respond: choice.key }, targets)
+		};
+	}
+
+	function progressText({ request, current, total }: { request: BulkRequest; current: number; total: number }) {
+		if (request === 'accept') return m.view_notification_bulk_accept_progress({ current, total });
+		if (request === 'decline') return m.view_notification_bulk_decline_progress({ current, total });
+		return m.view_notification_bulk_send_progress({ current, total });
 	}
 
 	function removePicked() {
@@ -250,6 +312,8 @@
 		boop = undefined;
 		restRows = [];
 		selected = new Set();
+		replying = undefined;
+		replied = new Set();
 		deleting = undefined;
 		bulk = undefined;
 		bulkProblem = '';
@@ -456,12 +520,18 @@
 						<div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
 							<span aria-live="polite">
 								{#if deleting}{m.view_notification_delete_selected_progress(deleting)}
-								{:else if bulk}{bulk.action === 'accept' ? m.view_notification_bulk_accept_progress(bulk) : m.view_notification_bulk_decline_progress(bulk)}
+								{:else if bulk}{progressText(bulk)}
 								{:else}{m.view_notification_selected_count({ count: picked.length })}{/if}
 							</span>
 							{#if bulk}<Button size="sm" variant="outline" disabled={bulk.stopping} onclick={stopBulk}>{m.view_notification_bulk_stop()}</Button>{/if}
 							{#if pickedToAccept.length}<Button size="sm" disabled={busy} onclick={() => bulkPicked('accept')}>{m.view_notification_bulk_accept({ count: pickedToAccept.length })}</Button>{/if}
 							{#if pickedToDecline.length}<Button size="sm" variant="destructive" disabled={busy} onclick={() => bulkPicked('decline')}>{m.view_notification_bulk_decline({ count: pickedToDecline.length })}</Button>{/if}
+							{#each pickedReplies as { kind, rows: targets } (kind)}
+								<Button size="sm" variant="secondary" disabled={busy} onclick={() => pickReply(kind, targets)}>{kind === 'invite' ? m.view_notification_bulk_reply_invite({ count: targets.length }) : m.view_notification_bulk_reply_request({ count: targets.length })}</Button>
+							{/each}
+							{#each pickedResponses as choice (choice.key)}
+								<Button size="sm" variant={choice.destructive ? 'destructive' : 'secondary'} disabled={busy} onclick={() => respondPicked(choice)}>{m.view_notification_bulk_respond({ type: notificationLabel(choice.type), response: choice.text, count: choice.rows.length })}</Button>
+							{/each}
 							{#if pickedToDelete.length}<Button size="sm" variant="destructive" disabled={busy} onclick={removePicked}>{m.view_notification_delete_selected()}</Button>{/if}
 							<Button size="sm" variant="outline" disabled={busy} onclick={() => (selected = new Set())}>{m.dialog_group_member_moderation_clear_selection()}</Button>
 						</div>
@@ -477,6 +547,12 @@
 <ActionDialogs bind:confirming />
 <InviteResponseDialog bind:target={inviteTarget} type="response" onsent={load} />
 <InviteResponseDialog bind:target={requestTarget} type="requestResponse" onsent={load} />
+<InviteMessageDialog
+	bind:open={() => !!replying, (open) => { if (!open) replying = undefined; }}
+	type={replyKind === 'invite' ? 'response' : 'requestResponse'}
+	bulk={replying ? m.view_notification_bulk_reply_confirm({ count: replying.targets.length }) + '\n\n' + countLabels(replying.targets.map((row) => row.senderDisplayName || row.senderUserId || row.id), NAMED) + excludedLine(replying.excluded) : ''}
+	send={sendReplies}
+/>
 <BoopDialog
 	bind:open={() => !!boop, (open) => { if (!open) boop = undefined; }}
 	name={boop?.senderDisplayName ?? ''}

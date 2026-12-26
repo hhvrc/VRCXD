@@ -11,6 +11,19 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class NotificationEndpointTests
 {
     [Test]
+    public async Task A_bulk_response_reports_a_refusal_without_hiding_the_notification()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+        app.Vrchat.Status("notifications/not_group/respond", HttpStatusCode.ServiceUnavailable);
+        using var response = await app.Api.PostAsJsonAsync(app.AccountPath("notifications/not_group/respond"),
+            new { responseType = "accept", responseData = "yes", reportFailure = true });
+        await Assert.That((int)response.StatusCode).IsGreaterThanOrEqualTo(500);
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[] { "POST notifications/not_group/respond" });
+    }
+
+    [Test]
     public async Task The_list_of_an_unknown_account_answers_account_not_found()
     {
         await using var app = await VrcxScenario.StartAsync();

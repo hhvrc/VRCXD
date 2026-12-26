@@ -1,5 +1,5 @@
 import type { Notification } from '#lib/api/types.js';
-import { canDecline, isNotificationExpired, notificationLabel } from './notification-meta.js';
+import { canDecline, isNotificationExpired, notificationLabel, type NotificationResponse } from './notification-meta.js';
 
 // The Notifications page's rows from its two sources: the table as read over REST when the page
 // opened, and the notifications topic's rows, which the server keeps current.
@@ -37,7 +37,7 @@ export function selectedLogRows(listed: Notification[], selected: ReadonlySet<st
 	return listed.filter((row) => selected.has(row.id) && canDeleteLog(row));
 }
 
-/** The bulk actions that reach VRChat. Invites, replies and group responses each need an answer of their own, so they stay one at a time. */
+/** The bulk actions that need nothing but the row. */
 export type BulkAction = 'accept' | 'decline';
 
 /** Whether a bulk action takes a row: the rows that show the same button of their own, so still open and from somebody else. */
@@ -46,16 +46,80 @@ export function canBulk(action: BulkAction, row: Notification, account: string |
 	return action === 'accept' ? row.type === 'friendRequest' : canDecline(row);
 }
 
+/** The two kinds a saved message answers. Each has its own set of messages, so they are never answered in one run. */
+export type ReplyKind = 'invite' | 'requestInvite';
+
+/** Everything a bulk run can send: an action, one saved message to every row, or the same button of every group row. */
+export type BulkRequest = BulkAction | { reply: ReplyKind; slot: number; photo: Blob | null } | { respond: string };
+
+/**
+ * The group notices whose responses can be sent in bulk. Taking over a group (group.transfer) is
+ * left to its own row, and so is what is not a group's.
+ */
+const GROUP_RESPONSE_TYPES: ReadonlySet<string> = new Set(['group.invite', 'group.joinRequest', 'group.announcement', 'group.informative', 'group.event.created', 'group.event.starting']);
+
+/** What makes two rows' buttons the same one: the notice's type, and all of the response the user sees. Its data is the row's own. */
+const responseKey = (row: Notification, response: NotificationResponse) => JSON.stringify([row.type, response.type, response.text, response.icon ?? '']);
+
+/**
+ * The response a group row offers under this key, with that row's own data. A link only opens
+ * something and a reply needs a text, so neither is one; nor is a response the row lists twice,
+ * since the two cannot be told apart.
+ */
+export function groupResponse(row: Notification, key: string): NotificationResponse | undefined {
+	if (!GROUP_RESPONSE_TYPES.has(row.type)) return undefined;
+	const offered = (row.responses ?? []).filter((r) => r.type !== 'link' && r.icon !== 'reply' && responseKey(row, r) === key);
+	return offered.length === 1 ? offered[0] : undefined;
+}
+
+/** Whether a bulk request takes a row: it is open, from somebody else, and shows that same button of its own. */
+export function canSend(request: BulkRequest, row: Notification, account: string | null | undefined, now = Date.now()): boolean {
+	if (typeof request === 'string') return canBulk(request, row, account, now);
+	if (!account || row.senderUserId === account || isNotificationExpired(row, now)) return false;
+	return 'reply' in request ? row.type === request.reply : !!groupResponse(row, request.respond);
+}
+
+/**
+ * Whether a confirmed row may still be sent, from the row as it is listed now. A group response
+ * whose data changed since is not the one that was confirmed.
+ */
+export function stillOpen(request: BulkRequest, confirmed: Notification, current: Notification | undefined, account: string | null | undefined): boolean {
+	if (!current || !canSend(request, current, account)) return false;
+	if (typeof request === 'string' || 'reply' in request) return true;
+	return groupResponse(current, request.respond)?.data === groupResponse(confirmed, request.respond)?.data;
+}
+
+export type GroupChoice = { key: string; type: string; text: string; destructive: boolean; rows: Notification[] };
+
+/** The group responses the picked rows offer, each with the rows that offer it, in the order they are listed. */
+export function groupChoices(rows: Notification[], account: string | null | undefined, now = Date.now()): GroupChoice[] {
+	const choices = new Map<string, GroupChoice>();
+	for (const row of rows) {
+		for (const response of row.responses ?? []) {
+			const key = responseKey(row, response);
+			if (!canSend({ respond: key }, row, account, now)) continue;
+			const choice = choices.get(key) ?? { key, type: row.type, text: response.text, destructive: response.icon === 'ban' || response.icon === 'cancel', rows: [] };
+			choice.rows.push(row);
+			choices.set(key, choice);
+		}
+	}
+	return [...choices.values()];
+}
+
 /** Whether a row gets a checkbox: at least one bulk action takes it. */
 export const canSelectRow = (row: Notification, account: string | null | undefined, now = Date.now()): boolean =>
 	canDeleteLog(row) || canBulk('accept', row, account, now) || canBulk('decline', row, account, now);
 
-/** What a confirmation lists before anything is sent: how many rows of each type, in the order they are listed. */
-export function countByType(rows: Notification[]): string {
+/** One line per label with how often it comes, in the order they are listed, and after `max` lines how many labels are left. */
+export function countLabels(labels: string[], max = Infinity): string {
 	const counts = new Map<string, number>();
-	for (const row of rows) counts.set(row.type, (counts.get(row.type) ?? 0) + 1);
-	return [...counts].map(([type, count]) => `${notificationLabel(type)}: ${count}`).join('\n');
+	for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+	const lines = [...counts].map(([label, count]) => `${label}: ${count}`);
+	return (lines.length > max ? [...lines.slice(0, max), `+${lines.length - max}`] : lines).join('\n');
 }
+
+/** What a confirmation lists before anything is sent: how many rows of each type. */
+export const countByType = (rows: Notification[]): string => countLabels(rows.map((row) => notificationLabel(row.type)));
 
 /** Like the original's table, search within the selected types. Also match the title and raw type. */
 export function filterNotificationLog(rows: Notification[], types: readonly string[], search: string): Notification[] {

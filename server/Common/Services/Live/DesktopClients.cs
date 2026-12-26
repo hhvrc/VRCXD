@@ -41,6 +41,7 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
     private sealed class Connection(ClientHello hello, Func<ClientAction, CancellationToken, Task> send)
     {
         public string? Name { get; } = hello.ClientName;
+        public bool SecondaryGameToasts { get; } = hello.SecondaryGameToasts;
         public IReadOnlyList<string> Capabilities { get; } =
             hello.Capabilities.Where(c => c != Capability.Unspecified).Select(DesktopClient.CapabilityName).Distinct().ToList();
         public string? Os { get; } = string.IsNullOrEmpty(hello.Os) ? null : hello.Os;
@@ -211,6 +212,11 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
     /// (game_log_clients.account_id), but a second client on it may play in another (upstream #1989).
     /// </summary>
     public bool IsPlaying(string accountId) => _connections.Values.Any(c => c.EffectiveGameRunning && c.Playing.Any(p => p.AccountId == accountId));
+
+    /// <summary>A PC that explicitly accepts desktop toasts for a secondary running account.</summary>
+    public bool AcceptsSecondaryToasts(string clientId, string accountId) =>
+        _connections.TryGetValue(clientId, out var c) && c.SecondaryGameToasts && c.EffectiveGameRunning
+        && c.Playing.Any(p => p.AccountId == accountId);
 
     /// <summary>The instance the account's game is in on whichever PC runs it; null when none does or it is in none.</summary>
     public string? PlayingLocation(string accountId) =>

@@ -76,7 +76,7 @@ public sealed class MemoStore(VrcxContext db, FriendWriter friends)
         {
             memos.TryGetValue(userId, out var memo);
             var kept = string.IsNullOrWhiteSpace(memo?.Memo) ? null : memo.Memo;
-            if (kept is not null && Lines(kept).Contains(Lines(text), StringComparison.Ordinal))
+            if (kept is not null && ContainsNote(kept, text))
             {
                 unchanged++;
                 continue;
@@ -94,6 +94,8 @@ public sealed class MemoStore(VrcxContext db, FriendWriter friends)
         await db.SaveChangesAsync(cancellationToken);
         return new MemoCopyResult(copied, unchanged, [.. tooLong]);
     }
+
+    public static bool ContainsNote(string memo, string note) => Lines(memo).Contains(Lines(note), StringComparison.Ordinal);
 
     /// <summary>The text between line breaks, whichever kind they are, so a match is of whole lines.</summary>
     private static string Lines(string text) => $"\n{text.ReplaceLineEndings("\n")}\n";

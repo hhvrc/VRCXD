@@ -23,10 +23,13 @@
 	let {
 		open = $bindable(false),
 		type,
+		bulk,
 		send
 	}: {
 		open?: boolean;
 		type: MessageType;
+		/** Set when the message goes to several at once: who gets it, said before it is sent. How that went is the caller's to report. */
+		bulk?: string;
 		/** Sends the chosen slot, with the picture when one is attached. */
 		send: (slot: number, photo: Blob | null) => Promise<unknown>;
 	} = $props();
@@ -116,7 +119,7 @@
 		try {
 			const attached = canAttach ? photo : null;
 			await send(slot, attached);
-			toast.success(SENT[type][attached ? 1 : 0]);
+			if (bulk === undefined) toast.success(SENT[type][attached ? 1 : 0]);
 			confirming = undefined;
 			editing = undefined;
 			open = false;
@@ -215,6 +218,10 @@
 	<Dialog.Content class="bg-background sm:max-w-125" showCloseButton={false}>
 		<Dialog.Header><Dialog.Title>{HEADERS[type]}</Dialog.Title></Dialog.Header>
 		<span class="text-sm">{m.dialog_invite_message_confirmation()}</span>
+		{#if bulk}
+			<p class="text-sm break-words text-muted-foreground">{confirming?.message}</p>
+			<p class="text-sm break-words whitespace-pre-line">{bulk}</p>
+		{/if}
 		{#if error}<p class="text-sm text-destructive">{error}</p>{/if}
 		<Dialog.Footer>
 			<Button variant="secondary" class="mr-2" onclick={() => (confirming = undefined)}>{m.dialog_invite_message_cancel()}</Button>
@@ -228,6 +235,7 @@
 		<Dialog.Header><Dialog.Title>{EDIT_HEADERS[type]}</Dialog.Title></Dialog.Header>
 		<span class="text-sm">{m.dialog_edit_invite_message_description()}</span>
 		<textarea bind:value={draft} rows="2" maxlength="64" class="mt-2 w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm"></textarea>
+		{#if bulk}<p class="text-sm break-words whitespace-pre-line">{bulk}</p>{/if}
 		{#if error}<p class="text-sm text-destructive">{error}</p>{/if}
 		<Dialog.Footer>
 			<Button variant="secondary" class="mr-2" onclick={() => (editing = undefined)}>{m.dialog_invite_message_cancel()}</Button>

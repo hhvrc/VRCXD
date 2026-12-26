@@ -9,12 +9,14 @@ on:
     branches: [master, develop]
     paths:
       - 'client/**'
+      - 'agent/src/custom_logs.rs'
       - 'server/Common/Protos/**'
       - '.github/workflows/client.yml'
       - '.github/actions/ghcr-image/**'
   pull_request:
     paths:
       - 'client/**'
+      - 'agent/src/custom_logs.rs'
       - 'server/Common/Protos/**'
       - '.github/workflows/client.yml'
       - '.github/actions/ghcr-image/**'
