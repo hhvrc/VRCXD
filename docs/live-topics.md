@@ -27,7 +27,8 @@ until a new snapshot arrives.
 `TopicClosed` explains streams the server cannot continue. `UNKNOWN_TOPIC`, `UNKNOWN_ACCOUNT` and
 `BAD_REQUEST` are terminal for that subscription. `OVERFLOW` means the connection fell behind, and
 `ERROR` means the topic could not produce a valid stream. The browser waits one second before
-resubscribing after `OVERFLOW` or `ERROR`.
+resubscribing after `OVERFLOW` or `ERROR`. Each failure before a snapshot doubles that topic’s
+wait up to 30 seconds. A valid snapshot resets it.
 
 ## Server
 

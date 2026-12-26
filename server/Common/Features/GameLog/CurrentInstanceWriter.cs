@@ -88,8 +88,13 @@ public sealed class CurrentInstanceWriter(
         Announce(changes);
     }
 
-    // The user dialog stores memberships in bulk, outside the change tracker.
-    public void MembershipsChanged(string userId) => topic.Changed(new CurrentInstanceChanges { Memberships = { userId } });
+    // The user dialog and the group reads store memberships in bulk, outside the change tracker.
+    public void MembershipsChanged(params IEnumerable<string> userIds)
+    {
+        var changes = new CurrentInstanceChanges();
+        changes.Memberships.UnionWith(userIds);
+        topic.Changed(changes);
+    }
 
     /// <summary>
     /// Stays were written without a change tracker (the import of an original VRCX database, which

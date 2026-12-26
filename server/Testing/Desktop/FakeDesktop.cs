@@ -182,6 +182,8 @@ public static class GameLog
     public static LogEntry AvatarChange(string displayName, string avatarName) => new() { AvatarChange = new LogAvatarChange { DisplayName = displayName, AvatarName = avatarName } };
     public static LogEntry UdonException(string text) => new() { UdonException = new LogText { Text = text } };
     public static LogEntry Quit() => new() { VrcQuit = new LogNoData() };
+    /// <summary>The agent's word that the client writing this log is gone without a quit line.</summary>
+    public static LogEntry Closed() => new() { LogClosed = new LogNoData() };
     public static LogEntry OpenVrInit() => new() { OpenvrInit = new LogNoData() };
     public static LogEntry DesktopMode() => new() { DesktopMode = new LogNoData() };
     public static LogEntry Screenshot(string path) => new() { Screenshot = new LogText { Text = path } };

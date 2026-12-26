@@ -4,14 +4,14 @@ import type { HotWorld, HotWorldFriend, PopularGroup, PopularGroupFriend } from 
 
 export type HotMode = 'worlds' | 'groups';
 
-/** A row of either ranking. Visits and the trend are only known for worlds. */
-export type HotItem = { id: string; name: string; uniqueFriends: number; visitCount?: number; trend?: HotWorld['trend'] };
+/** A row of either ranking. Only worlds have a trend; only groups have friends known to be members. */
+export type HotItem = { id: string; name: string; uniqueFriends: number; visitCount: number; memberCount?: number; trend?: HotWorld['trend'] };
 export type RankedHotItem = HotItem & { rank: number };
-export type HotFriend = { userId: string; displayName: string; visitCount?: number };
+export type HotFriend = { userId: string; displayName: string; visitCount: number; isMember?: boolean };
 
 /**
  * What the original's HotWorlds.vue holds: the top 20 worlds friends moved into over some days, or
- * the 20 groups most of them are in (upstream #1980), and who is behind the row picked. An answer
+ * the 20 groups most of them are in or visited (upstream #1980), and who is behind the row picked. An answer
  * that arrives after the view moved on is dropped, so a slow one cannot fill the other ranking.
  */
 export class HotWorldsView {
@@ -51,7 +51,7 @@ export class HotWorldsView {
 		this.loading = true;
 		this.error = '';
 		try {
-			const items = this.mode === 'groups' ? await popularGroups() : await hotWorlds(this.days);
+			const items = this.mode === 'groups' ? await popularGroups(this.days) : await hotWorlds(this.days);
 			if (load === this.#load) this.items = items;
 		} catch (err) {
 			if (load !== this.#load) return;
@@ -70,7 +70,7 @@ export class HotWorldsView {
 		const id = encodeURIComponent(item.id);
 		try {
 			const friends = this.mode === 'groups'
-				? await api.get<PopularGroupFriend[]>(ownPath(`/popular-groups/${id}/friends`))
+				? await api.get<PopularGroupFriend[]>(ownPath(`/popular-groups/${id}/friends`), { days: this.days })
 				: await api.get<HotWorldFriend[]>(ownPath(`/hot-worlds/${id}/friends`), { days: this.days });
 			if (pick === this.#pick) this.friends = friends;
 		} catch {
@@ -93,7 +93,7 @@ async function hotWorlds(days: number): Promise<HotItem[]> {
 	return worlds.map((w) => ({ id: w.worldId, name: w.worldName, uniqueFriends: w.uniqueFriends, visitCount: w.visitCount, trend: w.trend }));
 }
 
-async function popularGroups(): Promise<HotItem[]> {
-	const groups = await api.get<PopularGroup[]>(ownPath('/popular-groups'), { limit: 20 });
-	return groups.map((g) => ({ id: g.groupId, name: g.groupName, uniqueFriends: g.uniqueFriends }));
+async function popularGroups(days: number): Promise<HotItem[]> {
+	const groups = await api.get<PopularGroup[]>(ownPath('/popular-groups'), { days, limit: 20 });
+	return groups.map((g) => ({ id: g.groupId, name: g.groupName, uniqueFriends: g.uniqueFriends, visitCount: g.visitCount, memberCount: g.memberCount }));
 }

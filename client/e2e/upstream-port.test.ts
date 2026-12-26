@@ -79,6 +79,29 @@ test('the notification alarm has its own group, between desktop notifications an
 	expect(alarm).toBeLessThan(texts.indexOf('Text-To-Speech'));
 });
 
+test('upstream #1930 a favorite group override applies only to the selected channel', async ({ page }) => {
+	await page.goto('/settings');
+	await waitForSidebar(page);
+	await page.getByRole('tab', { name: 'Notifications' }).click();
+	await page.getByRole('button', { name: 'Notification Filters', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Notification Filters' });
+	const separate = dialog.getByRole('switch', { name: 'Separate Favorite Groups' });
+	await expect(separate).not.toBeChecked();
+	const saved = page.waitForResponse((r) => r.url().endsWith('/notification-settings') && r.request().method() === 'PUT');
+	await separate.click();
+	const response = await saved;
+	expect(response.ok()).toBe(true);
+	expect((await response.json()).settings.favoriteGroups.desktop).toBeInstanceOf(Array);
+	await expect(separate).toBeChecked();
+	await dialog.getByText('Browser', { exact: true }).click();
+	await expect(separate).not.toBeChecked();
+	await dialog.getByText('Desktop', { exact: true }).click();
+	await expect(separate).toBeChecked();
+	const restored = page.waitForResponse((r) => r.url().endsWith('/notification-settings') && r.request().method() === 'PUT');
+	await separate.click();
+	expect((await restored).ok()).toBe(true);
+});
+
 // A system with many speech packs used to put the last voice beyond the viewport.
 test('upstream #281 #1381 a long TTS menu lets the last installed voice be selected', async ({ page }) => {
 	await page.setViewportSize({ width: 1000, height: 620 });
@@ -215,5 +238,36 @@ test('upstream #1984 friend request filters preserve the visit threshold when cu
 	await current.click();
 	await expect.poll(() => saves.at(-1)).toMatchObject({
 		autoDeclineFriendRequests: true, autoDeclineBriefVisits: true, autoDeclineVisitMinutes: 5, autoDeclineOutsideInstance: true
+	});
+});
+
+test('upstream #1984 friend request sender filters are off until set and save what is entered', async ({ page }) => {
+	const path = `/1/accounts/${ACCOUNT_ID}/settings`;
+	const saves: Record<string, unknown>[] = [];
+	await page.route((url) => url.pathname === path, async (route) => {
+		if (route.request().method() !== 'PUT') return route.continue();
+		const body = route.request().postDataJSON();
+		saves.push(body);
+		await route.fulfill({ json: body });
+	});
+	await page.goto('/settings');
+	await waitForSidebar(page);
+	await page.getByRole('tab', { name: 'Social', exact: true }).click();
+	const age = page.getByRole('spinbutton', { name: 'Minimum account age in days' });
+	await expect(page.getByRole('switch', { name: 'Auto-decline Spam Friend Requests' })).toBeVisible();
+	await expect(age).toHaveCount(0);
+	await page.getByRole('switch', { name: 'Auto-decline Spam Friend Requests' }).click();
+	await expect(age).toHaveValue('0');
+	await expect.poll(() => saves.at(-1)).toMatchObject({ autoDeclineMinAccountAgeDays: 0, autoDeclineMinTrustLevel: 'Off', autoDeclineKeywords: [] });
+
+	await age.fill('30');
+	await age.blur();
+	await page.getByRole('combobox', { name: 'Minimum trust rank' }).click();
+	await page.getByRole('option', { name: 'Known User', exact: true }).click();
+	const words = page.getByRole('textbox', { name: 'Blocked words in bio or pronouns' });
+	await words.fill('free nitro\n\n crypto ');
+	await words.blur();
+	await expect.poll(() => saves.at(-1)).toMatchObject({
+		autoDeclineMinAccountAgeDays: 30, autoDeclineMinTrustLevel: 'Known User', autoDeclineKeywords: ['free nitro', 'crypto']
 	});
 });

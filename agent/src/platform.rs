@@ -464,8 +464,28 @@ mod imp {
         true
     }
 
-    pub fn is_file_unlocked(_path: &Path) -> bool {
-        true
+    /// Whether no Wine program has the file open: neither VRChat nor the wineserver, which holds
+    /// every file its programs do. What cannot be looked into counts as having it open.
+    pub fn is_file_unlocked(path: &Path) -> bool {
+        let servers = processes_named("wineserver");
+        if servers.is_empty() {
+            return processes_named(crate::game::GAME_PROCESS).is_empty();
+        }
+        servers
+            .into_iter()
+            .chain(processes_named(crate::game::GAME_PROCESS))
+            .all(|pid| has_open(pid, path) == Some(false))
+    }
+
+    /// Whether the process has the file open, by device and inode: the path it shows as may be
+    /// another one inside Steam's container. `None` when that cannot be read.
+    pub fn has_open(pid: u32, path: &Path) -> Option<bool> {
+        use std::os::unix::fs::MetadataExt;
+        let file = std::fs::metadata(path).ok()?;
+        let same = |fd: std::fs::DirEntry| {
+            std::fs::metadata(fd.path()).is_ok_and(|open| (open.dev(), open.ino()) == (file.dev(), file.ino()))
+        };
+        Some(std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?.filter_map(Result::ok).any(same))
     }
 
     pub fn url_handler_command(_scheme: &str) -> Option<String> {
@@ -702,7 +722,7 @@ pub(crate) mod tests {
     // is named VRChat.exe, and it was looked for without the ".exe".
     #[cfg(target_os = "linux")]
     #[test]
-    fn upstream_1474_1444_protons_vrchat_process_is_seen_as_the_game() {
+    fn upstream_1474_1444_702_protons_vrchat_process_is_seen_as_the_game() {
         use std::os::unix::process::CommandExt;
         let dir = tempfile::tempdir().unwrap();
         // A link, so the process is named as Proton's is without copying a program.
@@ -766,6 +786,21 @@ pub(crate) mod tests {
 
         let pictures = super::pictures_dir().expect("a Pictures folder");
         assert!(pictures.is_absolute());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_1989_a_log_is_open_while_a_process_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, other) = (dir.path().join("log"), dir.path().join("other"));
+        std::fs::write(&other, "").unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        let me = std::process::id();
+        assert_eq!(super::has_open(me, &path), Some(true));
+        assert_eq!(super::has_open(me, &other), Some(false));
+        drop(file);
+        assert_eq!(super::has_open(me, &path), Some(false));
+        assert_eq!(super::has_open(u32::MAX, &path), None);
     }
 
     // Clicking a link on Linux started another copy of the app instead of handing it over.

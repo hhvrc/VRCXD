@@ -106,7 +106,7 @@ test('upstream #1842 Edit Note and Memo in the user menu opens the editor and ke
 });
 
 // A boop's emoji grid did not show which one was chosen.
-test('upstream #1849 the chosen emoji is outlined in the Boop dialog', async ({ page }) => {
+test('upstream #1849 #1653 the chosen emoji is outlined in the Boop dialog', async ({ page }) => {
 	await patched(page, me, (body) => Object.assign(body, { isBoopingEnabled: true, isVrcPlus: true }));
 	const popup = await openUser(page);
 	await userMenu(page, popup, 'Send Boop');
@@ -120,6 +120,10 @@ test('upstream #1849 the chosen emoji is outlined in the Boop dialog', async ({ 
 	await emojis.first().click();
 	await expect(emojis.first()).toHaveAttribute('aria-pressed', 'true');
 	await expect.poll(() => border(emojis.first())).not.toBe(plain);
+	await page.setViewportSize({ width: 640, height: 360 });
+	await expect.poll(() => dialog.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toBeHidden();
 });
 
 // Request Invite With Message worked once and then not again until a restart.

@@ -4,29 +4,52 @@ import { getStoredOrFresh } from '#lib/api/stored-or-fresh.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 type Label = { id: string; name: string; imageUrl?: string };
-type Lookup = { id: string; resolve: (label: Label | undefined) => void; reject: (error: unknown) => void };
-const pending: Lookup[] = [];
+type Lookup = { id: string; account: string; resolve: (label: Label | undefined) => void; reject: (error: unknown) => void };
 
 // A single render can ask for every world and group in a long list. Keep each URL
 // small enough for a proxy and read just the labels, without the full group roster.
-function labelFor(id: string): Promise<Label | undefined> {
-	return new Promise((resolve, reject) => {
-		pending.push({ id, resolve, reject });
-		if (pending.length === 1) queueMicrotask(flushLabels);
-	});
+function labelBatch(refresh = false): (id: string) => Promise<Label | undefined> {
+	const pending: Lookup[] = [];
+	let running = false;
+	const flush = async () => {
+		if (running) return;
+		running = true;
+		try {
+			while (pending.length) {
+				const nextAccount = refresh ? pending.findIndex((item) => item.account !== pending[0].account) : -1;
+				const batch = pending.splice(0, nextAccount < 0 ? 50 : Math.min(nextAccount, 50));
+				const ids = batch.map((entry) => entry.id).join(',');
+				try {
+					const account = batch[0].account;
+					const rows = refresh && account !== vrchatAuth.ownerUserId
+						? []
+						: await api.get<Label[]>('/1/locations/labels', refresh ? { ids, refresh, account } : { ids });
+					const labels = new Map(rows.map((row) => [row.id, row]));
+					for (const entry of batch) entry.resolve(labels.get(entry.id));
+				} catch (error) {
+					for (const entry of batch) entry.reject(error);
+				}
+			}
+		} finally {
+			running = false;
+		}
+	};
+	return (id) =>
+		new Promise((resolve, reject) => {
+			pending.push({ id, account: vrchatAuth.ownerUserId, resolve, reject });
+			if (!running && pending.length === 1) queueMicrotask(flush);
+		});
 }
 
-function flushLabels() {
-	while (pending.length) {
-		const batch = pending.splice(0, 50);
-		const ids = batch.map((entry) => entry.id).join(',');
-		api.get<Label[]>('/1/locations/labels', { ids }).then((rows) => {
-			const labels = new Map(rows.map((row) => [row.id, row]));
-			for (const entry of batch) entry.resolve(labels.get(entry.id));
-		}).catch((error) => {
-			for (const entry of batch) entry.reject(error);
-		});
-	}
+// Each refresh batch can already occupy six VRChat requests. Keep one in flight
+// per page, while letting stored labels through on their own queue.
+const storedLabel = labelBatch();
+const freshLabel = labelBatch(true);
+
+/** A user's name, and their icon or else their avatar's picture. */
+async function userLabel(id: string, account: string): Promise<Label> {
+	const user = await getStoredOrFresh<Record<string, string>>(`/1/users/${encodeURIComponent(id)}`, account);
+	return { id, name: user.displayName, imageUrl: user.userIcon || user.currentAvatarThumbnailImageUrl };
 }
 
 // World, group and user names for anything that only has an id, like the original's getWorldName and
@@ -36,12 +59,7 @@ class NameCache {
 	#images = new SvelteMap<string, string>();
 	#asked = new Map<string, Promise<void>>();
 
-	constructor(
-		private readonly path: string,
-		private readonly field = 'name',
-		/** Where its picture is, first one that is set: a world's thumbnail, a group's icon, a user's icon or avatar. */
-		private readonly imageFields: readonly string[] = ['thumbnailImageUrl']
-	) {}
+	constructor(private readonly source: 'labels' | 'users') {}
 
 	get(id: string | null | undefined): string | undefined {
 		if (!id) return undefined;
@@ -77,30 +95,27 @@ class NameCache {
 	}
 
 	async #fetch(id: string) {
-		const url = `/1/${this.path}/${encodeURIComponent(id)}`;
 		try {
 			const account = vrchatAuth.ownerUserId;
-			if (this.path !== 'users') {
-				const label = await labelFor(id);
-				if (label) {
-					if (label.name) this.#names.set(id, label.name);
-					if (label.imageUrl) this.#images.set(id, label.imageUrl);
-					return;
-				}
-				if (account !== vrchatAuth.ownerUserId) return;
+			const label = this.source === 'users' ? await userLabel(id, account) : await storedLabel(id);
+			if (label) {
+				this.#keep(label);
+				return;
 			}
-			const found = this.path === 'users'
-				? await getStoredOrFresh<Record<string, string>>(url, account)
-				: await api.get<Record<string, string>>(url, { refresh: true, account });
-			if (found[this.field]) this.#names.set(id, found[this.field]);
-			const image = this.imageFields.map((field) => found[field]).find(Boolean);
-			if (image) this.#images.set(id, image);
+			if (this.source === 'users' || account !== vrchatAuth.ownerUserId) return;
+			const fresh = await freshLabel(id);
+			if (fresh) this.#keep(fresh);
 		} catch {
 			// Unknown to VRChat too. Whoever asked keeps showing the id.
 		}
 	}
+
+	#keep(label: Label) {
+		if (label.name) this.#names.set(label.id, label.name);
+		if (label.imageUrl) this.#images.set(label.id, label.imageUrl);
+	}
 }
 
-export const worldNames = new NameCache('worlds');
-export const groupNames = new NameCache('groups', 'name', ['iconUrl']);
-export const userNames = new NameCache('users', 'displayName', ['userIcon', 'currentAvatarThumbnailImageUrl']);
+export const worldNames = new NameCache('labels');
+export const groupNames = new NameCache('labels');
+export const userNames = new NameCache('users');

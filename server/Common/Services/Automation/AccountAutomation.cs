@@ -9,6 +9,7 @@ using VRCX.Common.Services.Presence;
 using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
+using TrustLevel = VRCX.Vrchat.Models.TrustLevel;
 using VrchatNotification = VRCX.Vrchat.Models.Notification;
 
 namespace VRCX.Common.Services.Automation;
@@ -44,6 +45,7 @@ public sealed class AccountAutomation(
     DesktopClients desktops,
     IGameClientState clientState,
     VRCX.Common.Features.StatusAutomation.StatusAutomationRunner statusRules,
+    TimeProvider time,
     ILogger<AccountAutomation> logger)
 {
     /// <summary>Applies the account's auto status rules. Returns the status it changed to, or null when nothing changed.</summary>
@@ -157,7 +159,8 @@ public sealed class AccountAutomation(
 
     /// <summary>
     /// The original's handleAutoDeclineFriendRequest: with the setting on, a friend request from someone
-    /// the game log has never seen in an instance is hidden. Returns whether it was.
+    /// the game log has never seen in an instance is hidden. The account's optional filters (upstream
+    /// #1984) hide requests that rule would keep. Returns whether it was hidden.
     /// </summary>
     public async Task<bool> DeclineFriendRequestAsync(string accountId, VrchatNotification request, CancellationToken ct)
     {
@@ -192,7 +195,7 @@ public sealed class AccountAutomation(
         }
         else
             seen = await VRCX.Common.Features.GameLog.GameLogScope.SeenBy(candidates, db.InstanceVisits, accountId).AnyAsync(ct);
-        if (seen) return false;
+        if (seen && !await IsFilteredSenderAsync(db, settings, senderId, ct)) return false;
         if (sessions.Get(accountId) is not { } client) return false;
 
         await client.HideNotificationAsync(request.Id, ct);
@@ -200,6 +203,59 @@ public sealed class AccountAutomation(
         await db.SaveChangesAsync(ct);
         logger.LogInformation("Auto declined friend request from {Sender} for {Account}", senderName, accountId);
         return true;
+    }
+
+    /// <summary>
+    /// Whether what is stored about the sender matches one of the account's friend request filters.
+    /// VRChat is not asked, so a sender is judged only on what is known: a detail never read, or one
+    /// a partial user object may have left out, matches nothing. The sender is found by id alone,
+    /// since a display name can have changed hands.
+    /// </summary>
+    private async Task<bool> IsFilteredSenderAsync(VrcxContext db, AccountSettings settings, string? senderId, CancellationToken ct)
+    {
+        var minRank = TrustLevel.Rank(settings.AutoDeclineMinTrustLevel);
+        if (senderId is null || (settings.AutoDeclineMinAccountAgeDays <= 0 && minRank == 0 && settings.AutoDeclineKeywords.Length == 0)) return false;
+        var sender = await db.Users.AsNoTracking().Where(u => u.Id == senderId)
+            .Select(u => new { u.DateJoined, u.TrustLevel, u.Tags, u.IsStub, u.UpdatedAt, u.LastFullFetchAt, u.Bio, u.Pronouns })
+            .FirstOrDefaultAsync(ct);
+        if (sender is null) return false;
+
+        if (settings.AutoDeclineMinAccountAgeDays > 0 && sender.DateJoined is { } joined
+            && joined.AddDays(settings.AutoDeclineMinAccountAgeDays) > DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime)) return true;
+
+        // Visitor is also what a row says when no tags were sent. It counts only when there are
+        // tags, or when the last thing stored was the complete user.
+        var rankKnown = !sender.IsStub && (sender.Tags.Length > 0 || sender.LastFullFetchAt == sender.UpdatedAt);
+        if (rankKnown && TrustLevel.Rank(sender.TrustLevel) < minRank) return true;
+
+        if (settings.AutoDeclineKeywords.Length == 0) return false;
+        var bio = Searchable(sender.Bio);
+        var pronouns = Searchable(sender.Pronouns);
+        return settings.AutoDeclineKeywords.Select(Searchable).Any(k => k.Length > 0
+            && (bio.Contains(k, StringComparison.OrdinalIgnoreCase) || pronouns.Contains(k, StringComparison.OrdinalIgnoreCase)));
+
+        // VRChat swaps punctuation for look-alikes, and spam writes in styled letters: both compare as plain text.
+        static string Searchable(string? text)
+        {
+            // Invariant globalization leaves FormKC unchanged. Fold the repeating sets of
+            // mathematical Latin letters and digits explicitly, along with fullwidth ASCII.
+            var result = new System.Text.StringBuilder();
+            foreach (var rune in VrchatText.ReplaceBioSymbols(text).EnumerateRunes())
+            {
+                var code = rune.Value;
+                if (code is >= 0x1D400 and <= 0x1D6A3)
+                {
+                    var letter = (code - 0x1D400) % 52;
+                    result.Append((char)((letter < 26 ? 'A' : 'a') + letter % 26));
+                }
+                else if (code is >= 0x1D7CE and <= 0x1D7FF)
+                    result.Append((char)('0' + (code - 0x1D7CE) % 10));
+                else if (code is >= 0xFF01 and <= 0xFF5E)
+                    result.Append((char)(code - 0xFEE0));
+                else result.Append(rune.ToString());
+            }
+            return result.ToString();
+        }
     }
 
     /// <summary>
@@ -266,7 +322,8 @@ public sealed class AccountAutomation(
             .ToListAsync(ct);
         foreach (var clientId in clientIds.Where(clients.IsConnected))
             if ((await clientState.GetAsync(clientId, ct))?.CurrentInstanceLocation is { } location) return location;
-        return null;
+        // A second client on a PC that is another account's.
+        return desktops.PlayingLocation(accountId);
     }
 
     /// <summary>The key the instance type filter stores, as in the original's dialog.</summary>

@@ -18,12 +18,15 @@ public sealed class LocationQueries(VrcxContext db)
     /// <summary>Labels for a page of locations without loading group memberships or world authors.</summary>
     public Task<List<LocationLabel>> LabelsAsync(string ids, CancellationToken ct)
     {
-        var keys = ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var keys = Ids(ids);
         return db.Worlds.Where(w => keys.Contains(w.Id)).Select(w => new { w.Id, w.Name, ImageUrl = w.ThumbnailImageUrl })
             .Concat(db.Groups.Where(g => keys.Contains(g.Id)).Select(g => new { g.Id, g.Name, ImageUrl = g.IconUrl }))
             .Select(row => new LocationLabel(row.Id, row.Name, row.ImageUrl))
             .ToListAsync(ct);
     }
+
+    /// <summary>The ids of a comma-separated query value.</summary>
+    internal static string[] Ids(string ids) => ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>
     /// World and group names for location tags, from the stored worlds and groups: one query for the

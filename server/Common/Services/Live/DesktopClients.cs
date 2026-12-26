@@ -27,6 +27,9 @@ public sealed record DesktopClient(
         string.Concat(capability.ToString().Select((c, i) => char.IsUpper(c) ? (i > 0 ? "_" : "") + char.ToLowerInvariant(c) : c.ToString()));
 }
 
+/// <summary>Where one VRChat client running on a PC is, by its own log: its account, its instance, and the other players its log has there.</summary>
+public sealed record PlayedInstance(string? AccountId, string? Location, IReadOnlySet<string> Present);
+
 /// <summary>
 /// The desktop apps holding a live socket, and the way to ask one to do something on its PC.
 /// Only the latest connection of a client id counts, so a reconnect replaces the old socket.
@@ -55,6 +58,7 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
         public bool SteamVrRunning { get; set; }
         public bool HmdAfk { get; set; }
         public string LaunchArguments { get; set; } = "";
+        public IReadOnlyList<PlayedInstance> Playing { get; set; } = [];
         /// <summary>The account turned its game log off: the game counts as not running here, as the original's runUpdateIsGameRunningFlow does.</summary>
         public bool GameLogDisabled { get; set; }
         public bool EffectiveGameRunning => GameRunning && !GameLogDisabled;
@@ -195,6 +199,26 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
 
     /// <summary>The connected apps whose PC reports the game running.</summary>
     public IReadOnlyList<string> GameRunningIds => _connections.Where(c => c.Value.EffectiveGameRunning).Select(c => c.Key).ToList();
+
+    /// <summary>Where the VRChat clients on this PC are now, the last to enter first.</summary>
+    public void SetPlaying(string clientId, IReadOnlyList<PlayedInstance> playing)
+    {
+        if (_connections.TryGetValue(clientId, out var current)) current.Playing = playing;
+    }
+
+    /// <summary>
+    /// Whether a connected PC runs the game in this account. A PC is one account's
+    /// (game_log_clients.account_id), but a second client on it may play in another (upstream #1989).
+    /// </summary>
+    public bool IsPlaying(string accountId) => _connections.Values.Any(c => c.EffectiveGameRunning && c.Playing.Any(p => p.AccountId == accountId));
+
+    /// <summary>The instance the account's game is in on whichever PC runs it; null when none does or it is in none.</summary>
+    public string? PlayingLocation(string accountId) =>
+        _connections.Values.Where(c => c.EffectiveGameRunning).SelectMany(c => c.Playing).FirstOrDefault(p => p.AccountId == accountId && p.Location is not null)?.Location;
+
+    /// <summary>Where the clients on the other PCs are: their logs say who leaves those instances.</summary>
+    public IEnumerable<PlayedInstance> PlayedElsewhere(string clientId) =>
+        _connections.Where(c => c.Key != clientId && c.Value.EffectiveGameRunning).SelectMany(c => c.Value.Playing);
 
     public object Attach(ClientHello hello, Func<ClientAction, CancellationToken, Task> send)
     {

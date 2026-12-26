@@ -184,6 +184,7 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
     /// </summary>
     private async Task QuestGameLogAsync(VrcxContext db, User me, string? tag, DateTimeOffset now, List<ServerEvent> published, CancellationToken ct)
     {
+        if (desktops.IsPlaying(me.Id)) return;
         var clientIds = await db.GameLogClients.AsNoTracking().Where(c => c.AccountId == me.Id).Select(c => c.ClientId).ToListAsync(ct);
         if (clientIds.Any(id => desktops.Get(id)?.GameRunning == true)) return;
 

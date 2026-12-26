@@ -33,10 +33,12 @@ public sealed class CurrentLocations(VrcxContext db, IPresenceCache presence, De
     {
         // Whether the game runs is asked in the same query as the stay, so this is still one round trip.
         var running = desktops.GameRunningIds;
+        // A second client on a PC that is another account's.
+        var playing = desktops.IsPlaying(accountId);
         var stay = await db.InstanceVisits.AsNoTracking()
             .Where(v => v.UserId == accountId && v.LeftAt == null && v.Source == VisitSource.GameLog)
             .OrderByDescending(v => v.JoinedAt)
-            .Select(v => new { v.InstanceLocation, v.JoinedAt, GameRunning = db.GameLogClients.Any(c => c.AccountId == accountId && running.Contains(c.ClientId)) })
+            .Select(v => new { v.InstanceLocation, v.JoinedAt, GameRunning = playing || db.GameLogClients.Any(c => c.AccountId == accountId && running.Contains(c.ClientId)) })
             .FirstOrDefaultAsync(cancellationToken);
         var own = (await presence.GetManyAsync([accountId], cancellationToken)).GetValueOrDefault(accountId);
         var arrived = own?.LocationSince ?? own?.PresenceChangedAt;

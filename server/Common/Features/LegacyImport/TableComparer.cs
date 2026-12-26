@@ -108,6 +108,9 @@ public static partial class TableComparer
         }
         Flush(spec, result, file, server, spec.PairWindow ?? window, offsets, sampling, onDiffering, uptime ?? ServerUptime.None);
         sampling.Finish(result);
+        if (result.DurationOnly > 0)
+            result.Notes.Add($"{result.DurationOnly} of {result.Differs} differing presence pairs differ only in duration. VRCX starts timing existing visits again when it starts. The server can remember an earlier arrival.");
+
         if (offsets.Count > 0)
         {
             offsets.Sort();
@@ -188,6 +191,7 @@ public static partial class TableComparer
             if (kind is not null) kind.Matched++;
             return;
         }
+        if (result.Target == "presence_events" && differing is ["duration"]) result.DurationOnly++;
         result.Differs++;
         if (kind is not null) kind.Differs++;
         if (s.Key is { } key) onDiffering?.Invoke(new DifferingPair(key, f.UserId, f.At, values));

@@ -253,6 +253,33 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
+    public async Task Concurrent_clients_keep_both_visits_but_only_count_elapsed_playtime_once()
+    {
+        var now = new DateTimeOffset(2026, 6, 10, 12, 0, 0, TimeSpan.Zero);
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { StartTime = now });
+        await app.LoginAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            var hall = World(db, "wrld_hall", "Hall");
+            var park = World(db, "wrld_park", "Park");
+            Stay(db, app.AccountId!, hall, now.AddMinutes(-60), null);
+            Stay(db, app.AccountId!, park, now.AddMinutes(-40), now.AddMinutes(-20));
+            db.GameLogClients.Add(new GameLogClient
+            {
+                ClientId = "pc", FirstSeenAt = now, LastSeenAt = now,
+                OpenLogs = [new OpenGameLog { AccountId = app.AccountId, Location = hall, FileName = "first.txt" }],
+            });
+            await db.SaveChangesAsync();
+        }
+        var own = await app.GetJsonAsync(app.AccountPath("social/me?" + Between(now.AddDays(-1), now)));
+        var totals = own.GetProperty("totals");
+        await Assert.That(totals.GetProperty("visits").GetInt32()).IsEqualTo(2);
+        await Assert.That(totals.GetProperty("playtimeMs").GetInt64()).IsEqualTo(Minutes(60));
+        await Assert.That(Bucket(own.GetProperty("byHour"), "11")).IsEqualTo(Minutes(60));
+        await Assert.That(own.GetProperty("topWorlds")[0].GetProperty("timeMs").GetInt64()).IsEqualTo(Minutes(60));
+    }
+
+    [Test]
     public async Task A_stay_still_open_counts_up_to_now()
     {
         // Midday, so the half hour before now is the same UTC day: a stay that began yesterday and is

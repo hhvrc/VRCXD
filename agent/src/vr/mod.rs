@@ -1,13 +1,15 @@
 //! The original's VR process (Dotnet/Overlay/Cef/VRCXVRCef.cs ThreadLoop): joins SteamVR as a
 //! background app while the settings and the game want it, says whether the headset is worn
 //! (IsHmdAfk), keeps the device battery rows the wrist feed shows and draws the HMD and wrist
-//! overlays.
+//! overlays. On Linux without SteamVR, `xr` can draw them through OpenXR instead.
 
 pub mod hmd;
 mod openvr;
 pub mod svg;
 mod system;
 pub mod wrist;
+#[cfg(target_os = "linux")]
+mod xr;
 
 use std::ffi::CStr;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -117,16 +119,36 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>, runtime: Handle) {
     let mut session: Option<Session> = None;
     let mut next_init = Instant::now();
     let mut inputs = Inputs { game: game.subscribe(), settings: Settings::subscribe(), no_vr: GAME_NO_VR.subscribe() };
+    #[cfg(target_os = "linux")]
+    let mut openxr = xr::Host::new();
+    let mut rest = true;
     loop {
-        std::thread::sleep(Duration::from_millis(100));
+        // Not while OpenXR shows something: the headset sets the pace of its frames.
+        if std::mem::replace(&mut rest, true) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
         let (settings, status, no_vr) = inputs.read();
         if !wanted(&settings, status, no_vr) {
             if session.take().is_some() {
                 info!("OpenVR off");
                 stopped(&game);
             }
+            #[cfg(target_os = "linux")]
+            openxr.stop(&game);
             inputs.wait(&runtime);
             continue;
+        }
+        #[cfg(target_os = "linux")]
+        match openxr.turn(&settings, status, &game) {
+            xr::Turn::OpenVr => {}
+            turn => {
+                // The setting was turned on, or SteamVR went, while OpenVR was in use.
+                if session.take().is_some() {
+                    info!("OpenVR off");
+                }
+                rest = turn == xr::Turn::Idle;
+                continue;
+            }
         }
         if session.as_ref().is_some_and(|s| restarted(s.server, status.vr_pid)) {
             info!("SteamVR was restarted; joining it again");
@@ -347,6 +369,22 @@ fn wrist_hand_allowed(settings: &Settings, left: bool) -> bool {
     }
 }
 
+/// How long the wrist panel stays after the button is let go, as the original's.
+const WRIST_SHOWN_FOR: Duration = Duration::from_secs(10);
+
+/// What the wrist panel shows beside the feed, as of now.
+fn wrist_live(feed: &crate::proto::WristFeed) -> wrist::Live {
+    let now = chrono::Local::now();
+    wrist::Live {
+        clock: now.format(if feed.hour12 { "%m/%d/%Y %I:%M:%S %p" } else { "%m/%d/%Y %H:%M:%S" }).to_string(),
+        now_ms: now.timestamp_millis(),
+        cpu: feed.cpu_usage.then(|| system::cpu_percent().round() as u32),
+        pc_uptime_ms: if feed.pc_uptime { system::uptime().map(|u| u.as_millis() as i64) } else { None },
+        playing: hmd::now_playing(now.timestamp_millis() as f64 / 1000.0),
+        devices: devices(),
+    }
+}
+
 impl WristOverlay {
     fn frame(&mut self, vr: &openvr::System<'_>, settings: &Settings, held: Option<Held>) {
         let Some(overlay) = vr.overlay() else { return };
@@ -357,21 +395,13 @@ impl WristOverlay {
         let Some(handle) = self.overlay.get(overlay, |_| {}) else { return };
         let now = Instant::now();
         if let Some(held) = held {
-            self.until = Some(now + Duration::from_secs(10));
+            self.until = Some(now + WRIST_SHOWN_FOR);
             overlay.set_transform_relative(handle, held.device, &wrist_transform(held.left));
         }
         let show = !overlay.dashboard_visible() && self.until.is_some_and(|until| now <= until);
         if show {
             let (feed, changed) = wrist::feed();
-            let now = chrono::Local::now();
-            let live = wrist::Live {
-                clock: now.format(if feed.hour12 { "%m/%d/%Y %I:%M:%S %p" } else { "%m/%d/%Y %H:%M:%S" }).to_string(),
-                now_ms: now.timestamp_millis(),
-                cpu: feed.cpu_usage.then(|| system::cpu_percent().round() as u32),
-                pc_uptime_ms: if feed.pc_uptime { system::uptime().map(|u| u.as_millis() as i64) } else { None },
-                playing: hmd::now_playing(now.timestamp_millis() as f64 / 1000.0),
-                devices: devices(),
-            };
+            let live = wrist_live(&feed);
             if changed || self.drawn.as_ref() != Some(&live) {
                 if let Some(mut rgba) = svg::render(&wrist::svg(&feed, &live), wrist::SIZE, wrist::SIZE) {
                     overlay.set_raw(handle, &mut rgba, wrist::SIZE, wrist::SIZE);

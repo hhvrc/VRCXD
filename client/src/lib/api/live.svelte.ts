@@ -21,6 +21,7 @@ import { debounce } from '#lib/helpers/debounce.js';
 // ServerHello (onHello) and read their snapshots and deltas through onTopicMessage.
 
 export type LiveState = {
+	/** The server has said hello on the socket that is open now. */
 	connected: boolean;
 	error: string;
 	serverVersion: string;
@@ -29,7 +30,7 @@ export type LiveState = {
 	 * status bar's uptime is the server's, not the page's.
 	 */
 	serverStartedAt: number;
-	/** Bumped each time the socket opens again after the first time: whatever came meanwhile was missed. */
+	/** Bumped each time the socket is back after being lost, or after a first try that failed: whatever came meanwhile was missed. */
 	reconnects: number;
 };
 
@@ -54,12 +55,23 @@ const reconnectListeners = new Set<() => void>();
 
 /**
  * Called each time the socket is back after having been open before (a dropped connection, the
- * server restarting, a dead socket found by the heartbeat, or the last page closing it), since the
- * events in between were never seen. Not called for the first connection. Returns the unsubscribe.
+ * server restarting, a dead socket found by the heartbeat, or the last page closing it), or after
+ * the first tries to open it failed, since the events in between were never seen. Not called for a
+ * connection that works the first time. It waits for the server's hello: a server that accepts a
+ * socket and dies before that has not answered, and is not asked for everything again on each try.
+ * Runs before the hello's own listeners. Returns the unsubscribe.
  */
 export function onReconnect(listener: () => void): () => void {
 	reconnectListeners.add(listener);
 	return () => reconnectListeners.delete(listener);
+}
+
+const lostListeners = new Set<() => void>();
+
+/** Called when the open socket is gone, before any retry: what it carried is no longer current. Returns the unsubscribe. */
+export function onLost(listener: () => void): () => void {
+	lostListeners.add(listener);
+	return () => lostListeners.delete(listener);
 }
 
 const helloListeners = new Set<(hello: ServerHello) => void>();
@@ -104,7 +116,8 @@ let socket: WebSocket | undefined;
 let wanted = 0;
 let retryDelay = 1000;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
-let everOpened = false;
+/** The page has been without a socket it wanted, so the next hello is a reconnect. */
+let missed = false;
 let keepalive: Keepalive | undefined;
 
 function apply(event: ServerEvent) {
@@ -139,9 +152,6 @@ function connect() {
 
 	ws.onopen = () => {
 		opened = true;
-		live.connected = true;
-		live.error = '';
-		retryDelay = 1000;
 		const hello = create(ClientMessageSchema, {
 			message: {
 				case: 'hello',
@@ -154,18 +164,14 @@ function connect() {
 			() => ws.send(PING),
 			() => drop(ws)
 		);
-		const again = everOpened;
-		everOpened = true;
-		if (again) {
-			live.reconnects += 1;
-			for (const listener of reconnectListeners) listener();
-		}
 	};
 	ws.onmessage = (message: MessageEvent<ArrayBuffer>) => {
+		// A socket closed here can still deliver what was on its way, older than the new socket's.
+		if (socket !== ws) return;
 		messageCount += 1;
 		// Something changed on the server: a read asked for from here on must not join one sent before.
 		stopSharingGets();
-		if (socket === ws) keepalive?.received();
+		keepalive?.received();
 		const decoded = fromBinary(ServerMessageSchema, new Uint8Array(message.data));
 		switch (decoded.message.case) {
 			case 'hello': {
@@ -173,7 +179,16 @@ function connect() {
 				live.serverVersion = hello.serverVersion;
 				// Sent as a duration, so the server's clock need not agree with this one.
 				live.serverStartedAt = Date.now() - Number(hello.uptimeMs);
-				helloSeen = socket === ws;
+				helloSeen = true;
+				live.connected = true;
+				live.error = '';
+				// Only now: a server that takes sockets and drops them at once is still down.
+				retryDelay = 1000;
+				if (missed) {
+					missed = false;
+					live.reconnects += 1;
+					for (const listener of reconnectListeners) listener();
+				}
 				for (const listener of helloListeners) listener(hello);
 				break;
 			}
@@ -190,6 +205,7 @@ function connect() {
 		}
 	};
 	ws.onerror = () => {
+		if (socket !== ws) return;
 		live.error = 'Live connection failed';
 	};
 	ws.onclose = (event) => {
@@ -210,6 +226,8 @@ function lost() {
 	keepalive?.stop();
 	keepalive = undefined;
 	live.connected = false;
+	missed = true;
+	for (const listener of lostListeners) listener();
 	if (wanted <= 0) return;
 	clearTimeout(retryTimer);
 	retryTimer = setTimeout(open, retryDelay);
@@ -231,13 +249,22 @@ function drop(ws: WebSocket) {
 	lost();
 }
 
+function online() {
+	if (!wanted || socket) return;
+	clearTimeout(retryTimer);
+	retryTimer = undefined;
+	open();
+}
+
 function close() {
+	if (typeof window !== 'undefined') window.removeEventListener('online', online);
 	if (retryTimer) clearTimeout(retryTimer);
 	retryTimer = undefined;
 	keepalive?.stop();
 	keepalive = undefined;
 	const ws = socket;
 	socket = undefined;
+	if (helloSeen) missed = true;
 	helloSeen = false;
 	ws?.close(1000, 'bye');
 	live.connected = false;
@@ -251,6 +278,7 @@ let closeTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function connectLive(): () => void {
 	wanted += 1;
+	if (wanted === 1 && typeof window !== 'undefined') window.addEventListener('online', online);
 	if (closeTimer) {
 		clearTimeout(closeTimer);
 		closeTimer = undefined;
@@ -270,12 +298,16 @@ export function connectLive(): () => void {
 
 /**
  * Reloads a page's item when the server says it changed, from any path: the pipeline, a sync, a
- * refresh on another page, or the scheduled refreshes. At most once every 30 seconds, because a
- * reload can itself fetch from VRChat and move live counts again.
+ * refresh on another page, or the scheduled refreshes; and once after a reconnect, since a change in
+ * between was missed. At most once every 30 seconds, because a reload can itself fetch from VRChat
+ * and move live counts again.
  */
 export function onItemChanged(kind: 'user' | 'world' | 'group' | 'avatar', id: () => string | undefined, reload: () => unknown): () => void {
 	// The page has just loaded the item, so the first reload waits out the interval from now too.
-	const run = debounce(reload, { wait: 1000, maxWait: 30_000, minInterval: 30_000, lastRun: Date.now() });
+	// A held reload is for the item that changed: the page may show another one by the time it is due.
+	let changed: string | undefined;
+	const reloadChanged = () => changed === id() && reload();
+	const run = debounce(reloadChanged, { wait: 1000, maxWait: 30_000, minInterval: 30_000, lastRun: Date.now() });
 	const unsubscribe = onLiveEvent((event) => {
 		const target = id();
 		if (!target) return;
@@ -283,11 +315,18 @@ export function onItemChanged(kind: 'user' | 'world' | 'group' | 'avatar', id: (
 			kind === 'user'
 				? event.event.case === 'user' && event.event.value.userId === target
 				: event.event.case === 'content' && event.event.value.kind === kind && event.event.value.id === target;
-		if (matches) run();
+		if (!matches) return;
+		changed = target;
+		run();
+	});
+	const unsubscribeReconnect = onReconnect(() => {
+		changed = id();
+		if (changed) run();
 	});
 	return () => {
 		run.cancel();
 		unsubscribe();
+		unsubscribeReconnect();
 	};
 }
 

@@ -177,10 +177,11 @@ public sealed class LiveSocketHandler(
                                 try { await SendAsync(socket, new ServerMessage { Action = action }, token); }
                                 finally { sendLock.Release(); }
                             });
-                            session = new GameLogSession { ClientId = message.Hello.ClientId, ClientName = message.Hello.ClientName };
+                            session = new GameLogSession { ClientId = message.Hello.ClientId, ClientName = message.Hello.ClientName, ConcurrentLogs = message.Hello.Capabilities.Contains(Capability.ConcurrentLogs) };
                             await gameLog.ResumeAsync(session, ct);
                             if (desktopConnection is not null) await desktops.SetOwnerAsync(session.ClientId, desktopConnection, session.AccountId, ct);
-                            var resume = new GameLogResume { AccountId = session.AccountId ?? "", CurrentInstanceLocation = session.CurrentInstanceLocation ?? "" };
+                            var resume = new GameLogResume { AccountId = session.AccountId ?? "", CurrentInstanceLocation = session.CurrentInstanceLocation ?? "", ConcurrentLogs = true };
+                            resume.OpenLogs.AddRange(session.Running.Select(l => l.FileName).Where(name => name.Length > 0));
                             if (session.LastEntryAt is { } last) resume.LastEntryAt = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(last);
                             reply = new ServerMessage { GameLogResume = resume };
                             // The original's IPCAnnounceStart once signed in: programs on the pipe learn VRCX is up.
@@ -204,11 +205,13 @@ public sealed class LiveSocketHandler(
                         await ingestLock.WaitAsync(ct);
                         try { batch = await gameLog.HandleBatchAsync(session, message.GameLog.Entries, ct); }
                         finally { ingestLock.Release(); }
-                        if (session.GameRunning == false && session.CurrentInstanceLocation is not null) ScheduleQuietClose();
+                        if (session.GameRunning == false && session.Logs.Any(l => l.CurrentInstanceLocation is not null)) ScheduleQuietClose();
                         reply = new ServerMessage { GameLogAck = new GameLogAck { Accepted = Unsigned.Of(batch.Accepted) } };
                         if (desktopConnection is not null)
                         {
-                            mediaSaver.Queue(session.ClientId, session.AccountId, message.GameLog.Entries);
+                            // What a client loaded is saved by the settings, and with the session, of the account it runs in.
+                            foreach (var log in message.GameLog.Entries.GroupBy(e => session.Find(e.FileName)?.AccountId))
+                                mediaSaver.Queue(session.ClientId, log.Key, [.. log]);
                             photon.Track(session);
                             discordPresence.Changed(session.ClientId, session.AccountId, session.CurrentInstanceLocation);
                         }
@@ -273,7 +276,7 @@ public sealed class LiveSocketHandler(
                         // Closed without logging its quit: maybe start it again where it was (decided after a wait).
                         if (wasRunning == true && desktopConnection is not null && message.GameState is { HasClosedGracefully: true, ClosedGracefully: false })
                         {
-                            var (crashedClient, crashedAccount, crashedAt) = (session.ClientId, session.AccountId, session.CurrentInstanceLocation);
+                            var (crashedClient, crashedAccount, crashedAt) = (session.ClientId, session.AccountId, session.CurrentInstanceLocation ?? session.CrashedIn);
                             _ = Task.Run(() => crashRelaunch.GameCrashedAsync(crashedClient, crashedAccount, crashedAt, CancellationToken.None), CancellationToken.None);
                         }
                         if (wasRunning == true && session.LastEntryAt is { } read && time.GetUtcNow() - read > CaughtUpWithin)

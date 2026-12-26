@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225215701_DesktopAlarms";
+    public override string LastMigrationId => "20261226045823_ConcurrentGameLogs";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -739,6 +739,13 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("last_seen_at");
 
+                b.Property<string>("OpenLogs")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("open_logs")
+                    .HasDefaultValueSql("'[]'::jsonb");
+
                 b.HasKey("ClientId")
                     .HasName("game_log_clients_pkey");
 
@@ -1247,7 +1254,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("UserId", "JoinedAt");
 
-                b.HasIndex("UserId", "Source")
+                b.HasIndex("UserId", "Source", "InstanceLocation")
                     .IsUnique()
                     .HasFilter("left_at IS NULL");
 

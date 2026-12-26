@@ -26,7 +26,7 @@ public sealed class StatusAutomationReader(DesktopClients desktops, IPresenceCac
     public async Task<StatusRuleContext> ContextAsync(VrcxContext db, string accountId, StatusAutomationSettings settings, CancellationToken ct)
     {
         var clientIds = await db.GameLogClients.AsNoTracking().Where(c => c.AccountId == accountId).Select(c => c.ClientId).ToListAsync(ct);
-        var gameRunning = clientIds.Any(id => desktops.Get(id) is { GameRunning: true });
+        var gameRunning = desktops.IsPlaying(accountId) || clientIds.Any(id => desktops.Get(id) is { GameRunning: true });
 
         var list = await new GameLogQueries(db, presence, desktops).PlayerListAsync(accountId, ct);
         var location = VrchatLocation.Parse(list.Location);

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Errors;
@@ -16,7 +17,9 @@ public sealed record FeedDestination(string AccountId, Guid Id, string Revision,
 
     // Normalize in the shared kind order so a JSON key reorder is not a filter change.
     public static string Filters(NotificationSettings settings) => string.Join(',', NotificationKinds.For(NotificationChannels.Webhook)
-        .Select(k => settings.Channels.GetValueOrDefault(NotificationChannels.Webhook)?.GetValueOrDefault(k.Key) ?? NotificationKinds.Default(k, NotificationChannels.Webhook)));
+        .Select(k => settings.Channels.GetValueOrDefault(NotificationChannels.Webhook)?.GetValueOrDefault(k.Key) ?? NotificationKinds.Default(k, NotificationChannels.Webhook)))
+        // The favorite groups the webhook has of its own are part of its filter.
+        + (settings.FavoriteGroups?.GetValueOrDefault(NotificationChannels.Webhook) is { } groups ? "|" + JsonSerializer.Serialize(groups.Order(StringComparer.Ordinal)) : "");
 
     public bool Accepts(string kind) => EventKinds is null || EventKinds.Contains(kind);
 

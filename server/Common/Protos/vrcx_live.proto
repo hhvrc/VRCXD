@@ -228,6 +228,9 @@ enum Capability {
     // launch_vrchat with a profile. Apart from CAPABILITY_LAUNCH because an older agent would ignore
     // the field and start VRChat in another profile, so signed in to another account.
     CAPABILITY_LAUNCH_PROFILE = 21;
+    // The agent follows the logs of several VRChat clients at once, says when one is closed
+    // (log_closed), and sends their entries in the order of their times (upstream #1989).
+    CAPABILITY_CONCURRENT_LOGS = 22;
 }
 
 // The open tab owns playback until it relinquishes it or disconnects.
@@ -285,6 +288,9 @@ message LogEntry {
         LogPlayer user_authenticated = 30;
         // A ProTV "nowplaying {json}" line (https://protv.dev/guides/nowplaying): the JSON.
         LogText now_playing = 31;
+        // The VRChat that wrote file_name is gone without logging its quit (it crashed or was
+        // ended) while another may still run. No line of the log: the agent found it out.
+        LogNoData log_closed = 32;
     }
 }
 
@@ -887,6 +893,11 @@ message GameLogResume {
     google.protobuf.Timestamp last_entry_at = 1;
     string account_id = 2;
     string current_instance_location = 3;
+    // The server keeps the state of each log apart by its file name, so an agent with
+    // CAPABILITY_CONCURRENT_LOGS may send several at once.
+    bool concurrent_logs = 4;
+    // The logs whose VRChat the server believes still runs.
+    repeated string open_logs = 5;
 }
 
 message ServerHello {

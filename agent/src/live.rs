@@ -21,8 +21,8 @@ use crate::game::{self, GameStatus, LaunchReport};
 use crate::log_watcher::LogWatcher;
 use crate::proto::log_entry::Entry;
 use crate::proto::{
-    ActionResult, ClientHello, ClientMessage, GameLogBatch, GameState, IpcPacket, LogEntry, Ping, ProtocolVersion,
-    ServerMessage, client_message, ipc_packet, server_message,
+    ActionResult, ClientHello, ClientMessage, GameLogBatch, GameLogResume, GameState, IpcPacket, LogEntry, Ping,
+    ProtocolVersion, ServerMessage, client_message, ipc_packet, server_message,
 };
 use crate::status::Status;
 
@@ -94,6 +94,10 @@ struct Shipper {
     /// Whether the newest quit or join line read says VRChat quit on its own (the original's
     /// VrcClosedGracefully: set by the quit line, cleared by a join).
     closed_gracefully: bool,
+    /// Whether the logs of the clients running said desktop mode, as last passed on.
+    no_vr: Option<bool>,
+    /// For the quit fix (`game::quit`), whose action runs apart from this.
+    client_live: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// `launch` is what the game watcher read of the game's process (`game::launch_report`).
@@ -168,6 +172,8 @@ impl Shipper {
             held: Vec::new(),
             status: Status::default(),
             closed_gracefully: false,
+            no_vr: None,
+            client_live: std::sync::Arc::default(),
         }
     }
 
@@ -185,8 +191,12 @@ impl Shipper {
             };
         }
 
-        let ctx =
-            actions::Context { config: self.config.clone(), results: results_tx, ipc_out: channels.ipc_out.clone() };
+        let ctx = actions::Context {
+            config: self.config.clone(),
+            results: results_tx,
+            ipc_out: channels.ipc_out.clone(),
+            client_live: self.client_live.clone(),
+        };
         let hello = ClientHello {
             protocol_version: ProtocolVersion::ProtocolVersion1 as u32,
             client_id: self.config.client_id.clone(),
@@ -252,7 +262,7 @@ impl Shipper {
                             channels.server_version.send_replace(hello.server_version);
                         }
                         Some(server_message::Message::GameLogResume(resume)) => {
-                            self.resume(resume.last_entry_at);
+                            self.resume(resume);
                             resumed = true;
                             next_poll = Instant::now();
                         }
@@ -324,12 +334,20 @@ impl Shipper {
         }
     }
 
-    fn resume(&mut self, last_entry_at: Option<prost_types::Timestamp>) {
-        if self.watcher.is_some() {
-            return;
+    fn resume(&mut self, resume: GameLogResume) {
+        if let Some(watcher) = &self.watcher {
+            if watcher.concurrent() == resume.concurrent_logs {
+                return;
+            }
+            // Another version of the server, which takes the logs the other way: read again from
+            // where it has them, what was not acknowledged included.
+            self.watcher = None;
+            self.pending.clear();
+            self.held.clear();
         }
         // Lines at or before this are stored already; unset means send everything.
-        let till = last_entry_at
+        let till = resume
+            .last_entry_at
             .and_then(|t| chrono::DateTime::from_timestamp(t.seconds, t.nanos.max(0) as u32))
             .unwrap_or(chrono::DateTime::UNIX_EPOCH);
         let Some(dir) = self.config.log_dir() else { return };
@@ -338,7 +356,9 @@ impl Shipper {
         for problem in problems {
             warn!("customLogs: {problem}");
         }
-        self.watcher = Some(LogWatcher::new(dir, till).with_custom_logs(rules));
+        let watcher = LogWatcher::new(dir, till).with_custom_logs(rules);
+        self.watcher =
+            Some(if resume.concurrent_logs { watcher.with_concurrent_logs(resume.open_logs) } else { watcher });
     }
 
     /// Reads new lines into batches; whether everything was read. `game_running` is whether any
@@ -362,6 +382,10 @@ impl Shipper {
         let Some(watcher) = self.watcher.as_mut() else { return true };
         let read = watcher.poll(max_bytes, game_running);
         let caught_up = watcher.caught_up();
+        let concurrent = watcher.concurrent();
+        let live = watcher.any_client_live();
+        let no_vr = watcher.game_no_vr();
+        self.client_live.store(live, std::sync::atomic::Ordering::Relaxed);
         for entry in &read {
             match entry.entry {
                 Some(Entry::VrcQuit(_)) => self.closed_gracefully = true,
@@ -369,15 +393,28 @@ impl Shipper {
                 _ => {}
             }
         }
+        // One client quit, but the one that ran on until no game did has not: it crashed.
+        if concurrent && !game_running && live {
+            self.closed_gracefully = false;
+        }
         if disabled {
             self.held.clear();
             return caught_up;
         }
-        for entry in &read {
-            match entry.entry {
-                Some(Entry::DesktopMode(_)) => crate::vr::set_game_no_vr(true),
-                Some(Entry::OpenvrInit(_)) => crate::vr::set_game_no_vr(false),
-                _ => {}
+        if concurrent {
+            if no_vr != self.no_vr {
+                self.no_vr = no_vr;
+                if let Some(no_vr) = no_vr {
+                    crate::vr::set_game_no_vr(no_vr);
+                }
+            }
+        } else {
+            for entry in &read {
+                match entry.entry {
+                    Some(Entry::DesktopMode(_)) => crate::vr::set_game_no_vr(true),
+                    Some(Entry::OpenvrInit(_)) => crate::vr::set_game_no_vr(false),
+                    _ => {}
+                }
             }
         }
         // The server answers a restarted agent with the time of the newest entry it stored, and
@@ -388,7 +425,14 @@ impl Shipper {
         let more_coming = !caught_up && !read.is_empty();
         let mut entries = std::mem::take(&mut self.held);
         entries.extend(read);
-        if more_coming || second_completes_in(&entries, now).is_some() {
+        if concurrent {
+            // A line of one client says nothing about how far another one's log was written, so
+            // every second waits until it is over, and takes its place before the later ones held.
+            entries.sort_by_key(|e| e.created_at.map(|t| t.seconds));
+            let going_on = |e: &LogEntry| second_completes_in(std::slice::from_ref(e), now).is_some();
+            self.held = entries.split_off(entries.iter().position(going_on).unwrap_or(entries.len()));
+        }
+        if self.held.is_empty() && (more_coming || second_completes_in(&entries, now).is_some()) {
             self.held = entries.split_off(last_second_start(&entries));
         }
         self.pending.extend(batches(entries, BATCH_SIZE));
@@ -397,7 +441,8 @@ impl Shipper {
 
     /// How long until what is held may be sent, when it is the clock it waits for.
     fn held_for(&self, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
-        second_completes_in(&self.held, now)
+        // The first of them is the first to be ready.
+        second_completes_in(self.held.get(..1)?, now)
     }
 }
 
@@ -605,6 +650,77 @@ mod tests {
         assert!(shipper.poll_at(BYTES_PER_POLL, true, at(2100), false));
         assert_eq!(sent(&shipper), vec![1, 2, 2]);
         assert_eq!(seconds(&shipper.held).len(), 1);
+    }
+
+    #[test]
+    fn upstream_1989_with_two_clients_a_second_waits_until_it_is_over_in_both_logs() {
+        use chrono::TimeZone;
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let log =
+            |n: u32| std::fs::File::create(dir.path().join(format!("output_log_2021-06-23_12-00-0{n}.txt"))).unwrap();
+        let line = |second: u32| format!("2021.06.23 12:02:{second:02} Log        -  [Behaviour] OnPlayerJoined Bob\n");
+        let second_2 = chrono::Local.with_ymd_and_hms(2021, 6, 23, 12, 2, 2).unwrap().with_timezone(&chrono::Utc);
+        let at = |millis: i64| second_2 + chrono::Duration::milliseconds(millis);
+        let (mut first, mut second) = (log(1), log(2));
+        let mut shipper = Shipper::new(Config::default());
+        shipper.watcher =
+            Some(LogWatcher::new(dir.path().into(), chrono::DateTime::UNIX_EPOCH).with_concurrent_logs([]));
+
+        first.write_all([line(2), line(3)].concat().as_bytes()).unwrap();
+        shipper.poll_at(BYTES_PER_POLL, true, at(1100), false);
+        assert!(shipper.pending.is_empty(), "the other log may still get a line of second 2");
+        second.write_all(line(2).as_bytes()).unwrap();
+        shipper.poll_at(BYTES_PER_POLL, true, at(1600), false);
+        shipper.poll_at(BYTES_PER_POLL, true, at(2600), false);
+        let sent: Vec<i64> = shipper.pending.iter().flat_map(|b| seconds(b)).collect();
+        let base = second_2.timestamp();
+        assert_eq!(sent.iter().filter(|s| **s == base).count(), 2);
+        assert!(sent.is_sorted());
+    }
+
+    // One client quit from its menu, then the other crashed: that is still a crash.
+    #[test]
+    fn upstream_1989_the_last_client_decides_whether_the_game_quit_on_its_own() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let log =
+            |n: u32| std::fs::File::create(dir.path().join(format!("output_log_2021-06-23_12-00-0{n}.txt"))).unwrap();
+        const QUIT: &str = "2021.06.23 12:03:00 Log        -  VRCApplication: HandleApplicationQuit at 60.5\n";
+        const JOIN: &str = "2021.06.23 12:02:00 Log        -  [Behaviour] OnPlayerJoined Bob\n";
+        let (mut first, mut second) = (log(1), log(2));
+        first.write_all(JOIN.as_bytes()).unwrap();
+        second.write_all(JOIN.as_bytes()).unwrap();
+        let mut shipper = Shipper::new(Config::default());
+        shipper.watcher =
+            Some(LogWatcher::new(dir.path().into(), chrono::DateTime::UNIX_EPOCH).with_concurrent_logs([]));
+        let live = |shipper: &Shipper| shipper.client_live.load(std::sync::atomic::Ordering::Relaxed);
+
+        first.write_all(QUIT.as_bytes()).unwrap();
+        shipper.poll_at(BYTES_PER_POLL, true, chrono::Utc::now(), false);
+        assert!(live(&shipper), "the quit fix must leave the other client alone");
+        shipper.poll_at(BYTES_PER_POLL, false, chrono::Utc::now(), false);
+        assert!(!shipper.closed_gracefully);
+
+        second.write_all(QUIT.as_bytes()).unwrap();
+        shipper.poll_at(BYTES_PER_POLL, false, chrono::Utc::now(), false);
+        assert!(shipper.closed_gracefully && !live(&shipper));
+    }
+
+    #[test]
+    fn upstream_1989_a_server_that_takes_logs_the_other_way_starts_the_reading_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shipper =
+            Shipper::new(Config { vrchat_log_dir: dir.path().display().to_string(), ..Default::default() });
+        let concurrent = |shipper: &Shipper| shipper.watcher.as_ref().map(LogWatcher::concurrent);
+        shipper.resume(GameLogResume::default());
+        assert_eq!(concurrent(&shipper), Some(false));
+        shipper.pending.push_back(vec![entry_at(1)]);
+        shipper.resume(GameLogResume::default());
+        assert_eq!(shipper.pending.len(), 1, "a reconnect sends it again");
+        shipper.resume(GameLogResume { concurrent_logs: true, ..Default::default() });
+        assert_eq!(concurrent(&shipper), Some(true));
+        assert!(shipper.pending.is_empty(), "read again from the file");
     }
 
     #[test]

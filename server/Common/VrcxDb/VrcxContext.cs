@@ -510,8 +510,9 @@ public class VrcxContext : DbContext
             entity.HasIndex(x => x.JoinedAt);
             entity.HasIndex(x => x.LeftAt).HasFilter("left_at IS NOT NULL");
             entity.HasIndex(x => new { x.InstanceLocation, x.UserId });
-            // At most one open visit per user per source.
-            entity.HasIndex(x => new { x.UserId, x.Source }).IsUnique().HasFilter("left_at IS NULL");
+            // At most one open visit per user per source in an instance. Not one in all: an account
+            // runs two VRChat clients in two instances (upstream #1989).
+            entity.HasIndex(x => new { x.UserId, x.Source, x.InstanceLocation }).IsUnique().HasFilter("left_at IS NULL");
         });
 
         modelBuilder.Entity<UserNote>(entity =>
@@ -1205,6 +1206,7 @@ public class VrcxContext : DbContext
             entity.Property(x => x.LastEntryAt).HasColumnName("last_entry_at");
             entity.Property(x => x.FirstSeenAt).HasColumnName("first_seen_at");
             entity.Property(x => x.LastSeenAt).HasColumnName("last_seen_at");
+            entity.Property(x => x.OpenLogs).HasColumnName("open_logs").HasJsonbConversion(() => []).HasDefaultValueSql("'[]'::jsonb");
 
             entity.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId)
                 .OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_game_log_clients_account_id");

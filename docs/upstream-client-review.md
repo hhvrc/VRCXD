@@ -27,10 +27,9 @@ favorite group visibility was always in English (#1645).
 
 ## What stays not applicable
 
-96 entries. They are restyles and theme CSS, Vue refactors and file moves, README and tooling
-changes, and pages the port does not have. Four could still get a test:
+92 entries. They are restyles and theme CSS, Vue refactors and file moves, README and tooling
+changes, and pages the port does not have. Browser tests cover the group moderation panel on short screens (#1580) and long world names when inviting from New Instance (#1671).
 
-- #1580, #1653 and #1671: layout of the group moderation, boop and new instance dialogs.
-- #721: bulk selection on the invite page.
+#721 now covers invite ordering and bulk selection. #1653 checks the Boop dialog on a short screen.
 
 The port supports custom CSS. The original window animations (#453) and the specific bundled theme that conflicted with custom CSS (#625) remain outside this client.

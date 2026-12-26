@@ -100,7 +100,7 @@
 					<TabsPrimitive.Content value="logs" class="flex min-h-0 flex-1 flex-col"><LogsTab onexport={() => (logsExportOpen = true)} /></TabsPrimitive.Content>
 				</TabsPrimitive.Root>
 			</div>
-			<aside class="flex min-h-0 w-80 shrink-0 flex-col border-l pl-4">
+			<aside class="flex min-h-0 w-80 shrink-0 flex-col overflow-y-auto border-l pl-4">
 				<BulkActions />
 			</aside>
 		</div>

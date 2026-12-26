@@ -157,6 +157,36 @@ describe('the friend list from the friends topic', () => {
 		expect(sidebarData.friends.map((f) => f.userId)).toEqual(['usr_alice']);
 	});
 
+	test('a list whose connection is lost stays, and is said to be waiting after the same time however often the retries fail', async () => {
+		topic.send([alice]);
+		topic.send([alice], 'connecting');
+		await vi.advanceTimersByTimeAsync(FRIENDS_TOPIC_WAIT_MS - 1);
+		topic.send([alice], 'connecting');
+		expect(sidebarData.error).toBe('');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(sidebarData.error).not.toBe('');
+		expect(sidebarData.friends).toHaveLength(1);
+		topic.send([alice, bob]);
+		expect(sidebarData.error).toBe('');
+		// A short loss is not worth a word.
+		topic.send([alice, bob], 'connecting');
+		await vi.advanceTimersByTimeAsync(1000);
+		topic.send([alice, bob]);
+		await vi.advanceTimersByTimeAsync(FRIENDS_TOPIC_WAIT_MS * 2);
+		expect(sidebarData.error).toBe('');
+	});
+
+	test('the refresh button reads once, also when its own events asked for the same', async () => {
+		post.mockImplementationOnce(async () => {
+			sidebarData.apply(ev({ case: 'user', value: create(UserChangedSchema, { userId: me(), changed: ['status'] }) }));
+			sidebarData.favoritesChanged();
+			return {};
+		});
+		await sidebarData.refresh();
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect([asked('/me'), asked('/favorites')]).toEqual([1, 1]);
+	});
+
 	test('a subscription the server refuses stops the wait: whoever waits for the list gets an empty one', async () => {
 		const waiting = sidebarData.ensureFriends();
 		topic.send(undefined, 'closed');
@@ -337,9 +367,11 @@ test('a read started before a saved edit cannot undo it', async () => {
 	await settle();
 	put.mockResolvedValueOnce({ displayName: 'updated' });
 	await sidebarData.saveMe({ status: 'busy' });
-	slow.resolve({ displayName: 'old' });
+	slow.resolve({ displayName: 'old', currentLocation: 'wrld_moved:1' });
 	await load;
-	expect(sidebarData.me?.displayName).toBe('updated');
+	// The edit's answer has no location, so where the read found the account still counts.
+	expect(sidebarData.me).toMatchObject({ displayName: 'updated', currentLocation: 'wrld_moved:1' });
+	expect(sidebarData.currentLocation).toBe('wrld_moved:1');
 });
 
 test('only the selected desktop can trigger an own location refresh', async () => {

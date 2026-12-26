@@ -1027,31 +1027,10 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// </summary>
     public async Task SyncFriendGroupsAsync(VrcxContext db, string userId, IReadOnlyList<LimitedUserGroup> listed, DateTimeOffset at, CancellationToken ct)
     {
-        // The converter that strips NULs does not see the parameters of raw SQL.
-        static string? Text(string? value) => value is null ? null : NulStripping.Strip(value);
         var groups = listed.Where(g => !string.IsNullOrEmpty(g.GroupId)).DistinctBy(g => g.GroupId).ToArray();
         if (groups.Length > 0)
         {
-            // No row for the owner: this answer has only their id, and a stub would be one more user to fetch.
-            // A group read in full keeps what that said, as in SyncUserGroupsAsync.
-            await db.Database.ExecuteSqlAsync($"""
-                INSERT INTO groups (id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, first_seen_at,
-                    links, languages, tags, badges, is_verified, is_stub)
-                SELECT id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, {at},
-                    ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], false, false
-                FROM unnest({groups.Select(r => r.GroupId).ToArray()}, {groups.Select(r => VrchatText.GroupName(r.Name) is { Length: > 0 } name ? name : r.GroupId).ToArray()},
-                            {groups.Select(r => Text(r.ShortCode)).ToArray()}, {groups.Select(r => Text(r.Discriminator)).ToArray()},
-                            {groups.Select(r => VrchatText.ReplaceBioSymbolsOrNull(Text(r.Description))).ToArray()},
-                            {groups.Select(r => Text(r.IconUrl)).ToArray()}, {groups.Select(r => Text(r.BannerUrl)).ToArray()},
-                            {groups.Select(r => Text(r.Privacy)).ToArray()}, {groups.Select(r => r.MemberCount).ToArray()})
-                    AS g(id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count)
-                ORDER BY id
-                ON CONFLICT (id) DO UPDATE SET
-                    name = excluded.name, short_code = excluded.short_code, discriminator = excluded.discriminator,
-                    description = excluded.description, icon_url = excluded.icon_url, banner_url = excluded.banner_url,
-                    privacy = excluded.privacy, member_count = excluded.member_count, is_stub = false
-                WHERE groups.is_stub OR groups.fetched_at IS NULL
-                """, ct);
+            await StoreGroupSummariesAsync(db, groups, at, ct);
             // is_representing is not taken from the list: it marks every group when the user represents none (upstream #1301).
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
@@ -1074,6 +1053,76 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             UPDATE group_members SET left_at = {at}
             WHERE user_id = {userId} AND left_at IS NULL AND fetched_at < {at}
                 AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+            """, ct);
+    }
+
+    /// <summary>Stores what a group read says of the group itself, without which <see cref="SyncGroupMembersAsync"/> keeps none of its members.</summary>
+    public Task StoreGroupSummaryAsync(VrcxContext db, Vrc.Group api, DateTimeOffset at, CancellationToken ct) =>
+        StoreGroupSummariesAsync(db, [new LimitedUserGroup
+        {
+            GroupId = api.Id, Name = api.Name, ShortCode = api.ShortCode, Discriminator = api.Discriminator, Description = api.Description,
+            IconUrl = api.IconUrl, BannerUrl = api.BannerUrl, Privacy = api.Privacy, MemberCount = api.MemberCount,
+        }], at, ct);
+
+    // One statement whatever the number of groups. It leaves fetched_at empty, so an account's own sync still reads the group in full.
+    private static async Task StoreGroupSummariesAsync(VrcxContext db, IReadOnlyList<LimitedUserGroup> groups, DateTimeOffset at, CancellationToken ct)
+    {
+        // The converter that strips NULs does not see the parameters of raw SQL.
+        static string? Text(string? value) => value is null ? null : NulStripping.Strip(value);
+        // No row for the owner: this answer has only their id, and a stub would be one more user to fetch.
+        // A group read in full keeps what that said, as in SyncUserGroupsAsync.
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO groups (id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, first_seen_at,
+                links, languages, tags, badges, is_verified, is_stub)
+            SELECT id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, {at},
+                ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], false, false
+            FROM unnest({groups.Select(r => r.GroupId).ToArray()}, {groups.Select(r => VrchatText.GroupName(r.Name) is { Length: > 0 } name ? name : r.GroupId).ToArray()},
+                        {groups.Select(r => Text(r.ShortCode)).ToArray()}, {groups.Select(r => Text(r.Discriminator)).ToArray()},
+                        {groups.Select(r => VrchatText.ReplaceBioSymbolsOrNull(Text(r.Description))).ToArray()},
+                        {groups.Select(r => Text(r.IconUrl)).ToArray()}, {groups.Select(r => Text(r.BannerUrl)).ToArray()},
+                        {groups.Select(r => Text(r.Privacy)).ToArray()}, {groups.Select(r => r.MemberCount).ToArray()})
+                AS g(id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count)
+            ORDER BY id
+            ON CONFLICT (id) DO UPDATE SET
+                name = excluded.name, short_code = excluded.short_code, discriminator = excluded.discriminator,
+                description = excluded.description, icon_url = excluded.icon_url, banner_url = excluded.banner_url,
+                privacy = excluded.privacy, member_count = excluded.member_count, is_stub = false
+            WHERE groups.is_stub OR groups.fetched_at IS NULL
+            """, ct);
+    }
+
+    /// <summary>
+    /// Members of a group as VRChat listed them to an account at <paramref name="at"/>, in one statement;
+    /// answers how many rows it wrote. Only people already stored are kept, and a new row only for a
+    /// membership the account would see on their profile: a group's moderators are shown hidden ones
+    /// too, which only correct a row there is. A group whose privacy is not known (never seen, or a stub)
+    /// stores nothing. A page is not the whole list, so nobody is marked as left. An older answer and an
+    /// account of this server are treated as in <see cref="SyncFriendGroupsAsync"/>.
+    /// </summary>
+    public async Task<int> SyncGroupMembersAsync(VrcxContext db, string accountId, string groupId, IReadOnlyList<Vrc.GroupMember> listed, DateTimeOffset at, CancellationToken ct)
+    {
+        var members = listed.Where(m => !string.IsNullOrEmpty(m.UserId)).DistinctBy(m => m.UserId).ToArray();
+        if (members.Length == 0) return 0;
+        return await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
+            SELECT {groupId}, m.user_id, m.membership_id, m.membership_status, m.visibility, false, {at}, {at}
+            FROM unnest({members.Select(m => m.UserId).ToArray()}, {members.Select(m => m.Id).ToArray()},
+                        {members.Select(m => m.MembershipStatus ?? GroupMemberStatusValues.Member).ToArray()},
+                        {members.Select(m => m.Visibility).ToArray()}) AS m(user_id, membership_id, membership_status, visibility)
+            JOIN users ON users.id = m.user_id
+            WHERE EXISTS (SELECT 1 FROM groups WHERE groups.id = {groupId} AND NOT groups.is_stub)
+                AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = m.user_id)
+                AND (EXISTS (SELECT 1 FROM group_members known WHERE known.group_id = {groupId} AND known.user_id = m.user_id)
+                    OR (m.membership_status = {GroupMemberStatusValues.Member} AND (m.visibility = 'visible' OR (m.visibility = 'friends'
+                        AND EXISTS (SELECT 1 FROM friendships f WHERE f.owner_user_id = {accountId} AND f.friend_user_id = m.user_id AND f.ended_at IS NULL)))))
+            ORDER BY m.user_id
+            ON CONFLICT (group_id, user_id) DO UPDATE SET
+                membership_id = coalesce(excluded.membership_id, group_members.membership_id),
+                membership_status = excluded.membership_status,
+                visibility = coalesce(excluded.visibility, group_members.visibility),
+                left_at = NULL, fetched_at = excluded.fetched_at
+            WHERE group_members.fetched_at <= excluded.fetched_at
+                AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
             """, ct);
     }
 

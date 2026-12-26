@@ -18,6 +18,12 @@ public sealed partial class ActivityQueries
                    (LEAST(o.ends_at, {2}) AT TIME ZONE 'UTC') + make_interval(mins => {4}) AS ends_at
             FROM own o
             WHERE o.ends_at >= {1}
+        ),
+        -- Two simultaneous clients make two visits, but only one hour of play per hour.
+        playing AS (
+            SELECT lower(span) AS starts_at, upper(span) AS ends_at
+            FROM (SELECT unnest(range_agg(tsrange(starts_at, ends_at))) AS span
+                  FROM stays WHERE ends_at > starts_at) merged
         )
         """;
 
@@ -74,7 +80,7 @@ public sealed partial class ActivityQueries
         streaks AS (
             SELECT min(d) AS first_day, max(d) AS last_day, count(*)::int AS length FROM islands GROUP BY island
         )
-        SELECT (SELECT COALESCE(sum(EXTRACT(EPOCH FROM (ends_at - starts_at))), 0)::float8 FROM stays) AS "Seconds",
+        SELECT (SELECT COALESCE(sum(EXTRACT(EPOCH FROM (ends_at - starts_at))), 0)::float8 FROM playing) AS "Seconds",
                (SELECT count(*)::int FROM stays) AS "Visits",
                (SELECT COALESCE(sum(begins), 0)::int FROM runs) AS "Sessions",
                (SELECT count(DISTINCT instance_location)::int FROM stays) AS "Instances",
@@ -96,7 +102,7 @@ public sealed partial class ActivityQueries
     }
 
     // {5} the kinds of bucket wanted. Weeks are ISO 8601's (Monday first), as are the weekday numbers.
-    private const string BucketsSql = WithStays + ", " + SlicesHead + "    FROM stays s" + SlicesTail + """
+    private const string BucketsSql = WithStays + ", " + SlicesHead + "    FROM playing s" + SlicesTail + """
 
         SELECT 'year' AS "Kind", to_char(h, 'YYYY') AS "Key", sum(sec)::float8 AS "Seconds" FROM slices WHERE 'year' = ANY({5}) GROUP BY 2
         UNION ALL SELECT 'month', to_char(h, 'YYYY-MM'), sum(sec)::float8 FROM slices WHERE 'month' = ANY({5}) GROUP BY 2
@@ -160,7 +166,7 @@ public sealed partial class ActivityQueries
     private static List<string> OwnCaveats(CoverageRow coverage, TimeWindow window)
     {
         var caveats = GameLogCaveats(coverage, window);
-        caveats.Add("A stay whose end was never logged counts up to the account's next stay, at most 24 hours.");
+        caveats.Add("A stay without a logged end counts until the next stay or, for a running client, until now, up to 24 hours. Simultaneous visits count once toward total playtime.");
         return caveats;
     }
 

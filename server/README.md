@@ -99,7 +99,7 @@ notification sender) but have never fetched it. Stubs never produce history when
 | `video_plays`, `portal_spawns`, `sticker_spawns`, `resource_loads` | Game-log facts that are not presence. |
 | `server_runs` | One row per start of the server: `started_at`, a heartbeat every 30 s, `stopped_at` on a clean stop (null after a crash, then the last heartbeat is the end). The only record of when VRCXD was down; the import check reads it. Rows older than 400 days go at start. |
 | `account_webhooks` | One row per named destination with its account, optional event filter, address (encrypted with the keys in `VRCX__KEYS__DIR`), its masked form, format, switch, what it carries (session alerts, notifications), and the last delivery. |
-| `game_log_clients` | One row per log-shipping PC: which account plays there, which instance it is in, and how far its log was stored (what a reconnect resumes from). |
+| `game_log_clients` | One row per log-shipping PC: which account plays there, the logs of the VRChat clients running on it with the account, instance and players of each (`open_logs`), and how far its logs were stored (what a reconnect resumes from). |
 
 Postgres-native enums (`[PgEnum]`, registered through `NpgsqlEnumExtensions`): `user_state`,
 `presence_kind`, `visit_source`, `favorite_type`, `instance_access_type`. VRChat vocabularies
@@ -172,10 +172,11 @@ with stable `type` strings (`Login.InvalidCredentials`, `User.NotFound`, …). O
 | `GET /1/users/{id}[?refresh=true&account=]`, `GET /1/users/{id}/history` | A user and everything that changed about them |
 | `GET`/`PUT`/`DELETE /1/users/{id}/memo`, `GET /1/users/search?q=` | VRCXD's own memo; a live VRChat user search |
 | `GET /1/worlds/{id}`, `/1/avatars/{id}`, `/1/groups/{id}`, `/1/instances/{location}` | Same `refresh` semantics |
+| `GET /1/locations/labels?ids=[&refresh=true&account=]` | Names and pictures of a page of worlds and groups. `refresh` reads only the ones never fetched from VRChat |
 | `GET /1/accounts/{id}/feed?types=&search=&vip=&from=&to=&limit=` | The feed: friends' moves (GPS), online/offline, status, bio and avatar changes |
 | `GET /1/accounts/{id}/activity?from=&to=`, `/activity/dates` | Instance activity from the game log, for the chart |
 | `GET /1/accounts/{id}/hot-worlds?days=`, `/hot-worlds/{worldId}/friends?days=` | Worlds friends moved into most, and who |
-| `GET /1/accounts/{id}/popular-groups`, `/popular-groups/{groupId}/friends` | Groups most current friends are in, and who, from stored memberships only: friends whose groups were opened in the user dialog, and friends who are accounts of this server. No request to VRChat |
+| `GET /1/accounts/{id}/popular-groups`, `/popular-groups/{groupId}/friends` | Groups most current friends are in or, over the last `days` (30), were in the instances of, and who. Memberships come from the groups opened in the user dialog, the group member pages, searches and lookups somebody made, and the accounts of this server; visits from friends' stored moves into Group Public and Group Plus instances. A private group and a members-only instance count only for an account in the group. No request to VRChat |
 | `GET /1/accounts/{id}/social/summary`, `/social/me`, `/social/me/timeline?bucket=`, `/social/me/streaks` | The social aggregates (below): a period in one answer, and the account's own playtime, top worlds, buckets and streaks |
 | `GET /1/accounts/{id}/social/copresence?audience=&orderBy=&worldId=`, `/social/fading-friends`, `/social/recall?name=&world=&withUserId=`, `/social/users/{userId}/companions` | Who the account spent time with, who it sees less of, finding people it met, and who someone comes with |
 | `GET /1/accounts/{id}/social/best-time?userIds=`, `/social/users/{userId}/pattern`, `/social/invites`, `/social/friend-changes`, `/social/circles` | When friends are online, invite and profile-change counts per user, and friend circles from the stored mutual links |
@@ -198,7 +199,10 @@ tab was open.
   `shared/constants/feedFilters.js`): 42 event kinds (`OnPlayerJoined`, `Online`, `GPS`, `invite`,
   `friendRequest`, `group.announcement`, `VideoPlay`, `BlockedOnPlayerJoined`, the Photon kinds,
   ...), each with the scopes its options allow in the original: Off/On, Off/VIP/Friends, or
-  Off/VIP/Friends/Everyone (VIP is a favorite friend).
+  Off/VIP/Friends/Everyone (VIP is a favorite friend). Which favorite groups count for VIP is
+  the account's Favorite Friends Groups setting, unless the channel has its own in
+  `favoriteGroups`: `{"desktop": ["friend:group_0", "local:Close"]}`, where an empty list is every
+  group and a channel left out follows the account.
 - **Channels**, each with a scope per kind: `desktop` (the PC's toast), `xsOverlay`, `ovrToolkit`,
   `overlay` (the agent's own SteamVR overlay) and `wrist` (the wrist feed) go to the PC's agent
   over `/1/ws` as `ShowNotification` and `UpdateWristFeed`. Browser toasts go to open pages

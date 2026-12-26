@@ -4,6 +4,9 @@ using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Services;
 
+/// <summary>One friend in one favorite group: VRChat's, or a local one.</summary>
+public sealed record FavoriteFriendMembership(string OwnerUserId, string TargetId, string? GroupName, bool Local);
+
 /// <summary>
 /// The original's allFavoriteFriendIds: who counts as a favorite friend (VIP) across the app. The
 /// Social tab's Favorite Friends Groups setting picks which groups count: VRChat groups as
@@ -13,6 +16,11 @@ public static class FavoriteFriends
 {
     public const string LocalPrefix = "local:";
     public const string RemotePrefix = "friend:";
+
+    /// <summary>Whether this names a group as the pickers do: "friend:group_N" or "local:Name".</summary>
+    public static bool IsGroupKey(string? key) => key is not null
+        && ((key.StartsWith(RemotePrefix, StringComparison.Ordinal) && key.Length > RemotePrefix.Length)
+            || (key.StartsWith(LocalPrefix, StringComparison.Ordinal) && key.Length > LocalPrefix.Length));
 
     public static IQueryable<string> Ids(VrcxContext db, string accountId, string[]? groups)
     {
@@ -30,6 +38,23 @@ public static class FavoriteFriends
         }
         return remote.Select(f => f.TargetId).Concat(local.Select(f => f.TargetId));
     }
+
+    /// <summary>
+    /// Which favorite groups these users are in, for each of the accounts, in one read: for a caller
+    /// that asks about several choices of groups at once (<see cref="Counts"/>).
+    /// </summary>
+    public static IQueryable<FavoriteFriendMembership> Memberships(VrcxContext db, string[] accountIds, string[] userIds) =>
+        db.Favorites.AsNoTracking()
+            .Where(f => accountIds.Contains(f.OwnerUserId) && f.Type == FavoriteType.Friend && userIds.Contains(f.TargetId))
+            .Select(f => new { f.OwnerUserId, f.TargetId, f.GroupName, Local = false })
+            .Concat(db.LocalFavorites.AsNoTracking()
+                .Where(f => accountIds.Contains(f.OwnerUserId) && f.Type == FavoriteType.Friend && userIds.Contains(f.TargetId))
+                .Select(f => new { f.OwnerUserId, f.TargetId, GroupName = (string?)f.GroupName, Local = true }))
+            .Select(f => new FavoriteFriendMembership(f.OwnerUserId, f.TargetId, f.GroupName, f.Local));
+
+    /// <summary>Whether being in this group makes a favorite friend under the picked groups, by the rule of <see cref="Ids"/>.</summary>
+    public static bool Counts(FavoriteFriendMembership membership, string[] groups) =>
+        groups.Length == 0 || (membership.GroupName is { } name && groups.Contains((membership.Local ? LocalPrefix : RemotePrefix) + name));
 
     /// <summary>
     /// Friends in exactly these groups (the Auto Status and auto-accept pickers): "friend:group_N" or

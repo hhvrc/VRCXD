@@ -120,6 +120,12 @@ public sealed record AccountSettings
     public int AutoDeclineVisitMinutes { get; init; } = 1;
     /// <summary>While the game log has a current room, keep only requests from players still there.</summary>
     public bool AutoDeclineOutsideInstance { get; init; }
+    /// <summary>Also decline requests from accounts known to be younger than this many days; 0 is off.</summary>
+    public int AutoDeclineMinAccountAgeDays { get; init; }
+    /// <summary>Also decline requests from users known to rank below this <see cref="VRCX.Vrchat.Models.TrustLevel"/>, or Off.</summary>
+    public string AutoDeclineMinTrustLevel { get; init; } = "Off";
+    /// <summary>Also decline requests from users whose stored bio or pronouns contain one of these.</summary>
+    public string[] AutoDeclineKeywords { get; init; } = [];
     /// <summary>Delete the oldest prints that aren't favorites when the account is near its print limit (the original's VRCX_autoDeleteOldPrints).</summary>
     public bool AutoDeleteOldPrints { get; init; }
     /// <summary>Start VRChat again in its last instance when it closes without quitting (the original's VRCX_relaunchVRChatAfterCrash).</summary>

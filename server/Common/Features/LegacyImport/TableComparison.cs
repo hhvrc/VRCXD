@@ -39,6 +39,7 @@ public sealed class TableComparison(string source, string target)
     public long Matched { get; set; }
     /// <summary>Of the matches, feed changes paired by identical content outside the time window.</summary>
     public long MatchedByContent { get; set; }
+    internal long DurationOnly { get; set; }
     public Dictionary<string, ComparisonCounts> PresenceByKind { get; } = [];
     public Dictionary<string, ComparisonCounts> NotificationByType { get; } = [];
     /// <summary>Paired, and at least one field differs (<see cref="Columns"/> says which and how often).</summary>

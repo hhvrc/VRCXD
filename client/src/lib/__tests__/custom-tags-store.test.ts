@@ -6,8 +6,9 @@ vi.mock('#lib/api/client.js', async () => ({
 	accountPath: (await import('./helpers/mocks.js')).accountPath
 }));
 type LiveListener = (event: { event: { case: string; value: unknown } }) => void;
-const live = vi.hoisted(() => ({ listeners: [] as LiveListener[] }));
+const live = vi.hoisted(() => ({ listeners: [] as LiveListener[], reconnect: () => {} }));
 vi.mock('#lib/api/live.svelte.js', () => ({
+	onReconnect: (listener: () => void) => (live.reconnect = listener),
 	onLiveEvent: (listener: LiveListener) => {
 		live.listeners.push(listener);
 		return () => {};
@@ -58,4 +59,20 @@ describe('customTag', () => {
 		live.listeners.forEach((l) => l({ event: { case: 'customTag', value: { accountId: 'usr_unread', userId: 'usr_a', tag: 'New', colour: 'red', cleared: false } } }));
 		expect(get).toHaveBeenCalledTimes(1);
 	});
+});
+
+test('a reconnect replaces a pending read and keeps newer tag changes', async () => {
+	const old = Promise.withResolvers<unknown>();
+	const current = Promise.withResolvers<unknown>();
+	get.mockImplementation((path) => path === TAGS('usr_gap') ? old.promise : Promise.resolve([]));
+	customTag('usr_gap', 'usr_a');
+	get.mockImplementation((path) => path === TAGS('usr_gap') ? current.promise : Promise.resolve([]));
+	live.reconnect();
+	live.listeners.forEach((l) => l({ event: { case: 'customTag', value: { accountId: 'usr_gap', userId: 'usr_a', tag: 'New', colour: '', cleared: false } } }));
+	current.resolve([{ userId: 'usr_a', tag: 'Old' }, { userId: 'usr_b', tag: 'Missed' }]);
+	await settle();
+	old.resolve([]);
+	await settle();
+	expect(customTag('usr_gap', 'usr_a')?.tag).toBe('New');
+	expect(customTag('usr_gap', 'usr_b')?.tag).toBe('Missed');
 });

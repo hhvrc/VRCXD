@@ -111,7 +111,6 @@ test('upstream #1977 picked notifications are deleted from the log together afte
 	const main = page.getByRole('main');
 	const row = (id: string) => main.getByRole('row').filter({ hasText: 'E2E bulk ' + id });
 	await expect(row('request')).toBeVisible();
-	await expect(row('request').getByRole('checkbox')).toHaveCount(0);
 
 	// The rows a search hides are left alone, also when they were picked before it.
 	await row('three').getByRole('checkbox').click();
@@ -123,7 +122,9 @@ test('upstream #1977 picked notifications are deleted from the log together afte
 	await expect(main.getByText('1 selected')).toBeVisible();
 	await main.getByPlaceholder('Search').fill('E2E bulk');
 	await row('two').getByRole('checkbox').click();
-	await expect(main.getByText('2 selected')).toBeVisible();
+	// A friend request can be picked to accept or decline it, but deleting never takes it.
+	await row('request').getByRole('checkbox').click();
+	await expect(main.getByText('3 selected')).toBeVisible();
 
 	const remove = main.getByRole('button', { name: 'Delete selected from log' });
 	await remove.click();
@@ -137,6 +138,7 @@ test('upstream #1977 picked notifications are deleted from the log together afte
 	await expect(row('three')).toBeVisible();
 	await expect(row('request')).toBeVisible();
 	await expect(remove).toHaveCount(0);
+	await expect(main.getByText('1 selected')).toBeVisible();
 });
 
 test('a switch-avatar launch asks once, closes on success and sends nothing on cancel', async ({ page }) => {

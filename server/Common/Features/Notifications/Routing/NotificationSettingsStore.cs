@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Errors;
 using VRCX.Common.Problems;
+using VRCX.Common.Services;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Notifications.Routing;
@@ -149,6 +150,9 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
                         : settings.Channels?.GetValueOrDefault(channel)?.GetValueOrDefault(kind.Key) ?? NotificationKinds.Default(kind, channel),
                     StringComparer.Ordinal),
                 StringComparer.Ordinal),
+            // Settings stored before it have none, and a null column is one left out.
+            FavoriteGroups = (settings.FavoriteGroups ?? []).Where(own => own.Value is not null)
+                .ToDictionary(own => own.Key, own => own.Value.Distinct(StringComparer.Ordinal).ToArray(), StringComparer.Ordinal),
             DesktopAlarmPcm = null,
             DesktopVoice = settings.DesktopVoice ?? "",
             NotificationAlarmSound = settings.NotificationAlarmSound ?? "",
@@ -177,6 +181,12 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
                 if (!kind.Scopes.Contains(scope))
                     return NotificationSettingsError.Invalid($"'{scope}' is not a scope of {key}; it takes {string.Join(", ", kind.Scopes)}");
             }
+        }
+        foreach (var (channel, groups) in settings.FavoriteGroups ?? [])
+        {
+            if (!NotificationChannels.All.Contains(channel)) return NotificationSettingsError.Invalid($"favoriteGroups: '{channel}' is not a channel");
+            foreach (var group in groups ?? [])
+                if (!FavoriteFriends.IsGroupKey(group)) return NotificationSettingsError.Invalid($"favoriteGroups: '{group}' is not a favorite friend group; expected friend:group_N or local:Name");
         }
         foreach (var (name, condition) in new[]
                  {
@@ -223,6 +233,8 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
                     },
                     StringComparer.Ordinal),
                 StringComparer.Ordinal),
+            // A browser never had it.
+            FavoriteGroups = [],
             DesktopToast = Known(single.DesktopToast, defaults.DesktopToast),
             BrowserToast = Known(single.BrowserToast, defaults.BrowserToast),
             NotificationTts = Known(single.NotificationTts, defaults.NotificationTts),

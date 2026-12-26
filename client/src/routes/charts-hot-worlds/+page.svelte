@@ -21,7 +21,7 @@
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's Hot Worlds chart: the top 20 worlds friends moved into over 7/30/90 days, or the
-	// groups most current friends are in, ranked by unique friends, in two columns with a bar per row,
+	// groups most current friends are in or visited, ranked by unique friends, in two columns with a bar per row,
 	// and a side sheet listing which friends. Its state is hot-worlds.svelte.ts.
 
 	const view = new HotWorldsView();
@@ -30,7 +30,7 @@
 	const maxFriends = $derived(view.items[0]?.uniqueFriends || 1);
 	const risingCount = $derived(view.items.filter((w) => w.trend === 'rising').length);
 	const coolingCount = $derived(view.items.filter((w) => w.trend === 'cooling').length);
-	const totalVisits = $derived(view.items.reduce((sum, w) => sum + (w.visitCount || 0), 0));
+	const totalVisits = $derived(view.items.reduce((sum, w) => sum + w.visitCount, 0));
 	const itemHref = (id: string) => (view.mode === 'groups' ? groupHref(id) : worldHref(id));
 
 	function barWidth(uniqueFriends: number): string {
@@ -73,13 +73,11 @@
 					<ToggleGroup.Item value="worlds">{m.dialog_user_worlds_header()}</ToggleGroup.Item>
 					<ToggleGroup.Item value="groups">{m.dialog_user_groups_header()}</ToggleGroup.Item>
 				</ToggleGroup.Root>
-				{#if view.mode === 'worlds'}
-					<ToggleGroup.Root variant="outline" type="single" value={String(view.days)} onValueChange={(value) => value && view.setDays(parseInt(value, 10))}>
-						<ToggleGroup.Item value="7">{m.view_charts_hot_worlds_period_days_7()}</ToggleGroup.Item>
-						<ToggleGroup.Item value="30">{m.view_charts_hot_worlds_period_days_30()}</ToggleGroup.Item>
-						<ToggleGroup.Item value="90">{m.view_charts_hot_worlds_period_days_90()}</ToggleGroup.Item>
-					</ToggleGroup.Root>
-				{/if}
+				<ToggleGroup.Root variant="outline" type="single" value={String(view.days)} onValueChange={(value) => value && view.setDays(parseInt(value, 10))}>
+					<ToggleGroup.Item value="7">{m.view_charts_hot_worlds_period_days_7()}</ToggleGroup.Item>
+					<ToggleGroup.Item value="30">{m.view_charts_hot_worlds_period_days_30()}</ToggleGroup.Item>
+					<ToggleGroup.Item value="90">{m.view_charts_hot_worlds_period_days_90()}</ToggleGroup.Item>
+				</ToggleGroup.Root>
 			</div>
 		</div>
 
@@ -96,13 +94,11 @@
 			</div>
 		{:else}
 			<div class="mx-auto mt-3 flex max-w-[1100px] items-center gap-3">
-				{#if view.mode === 'worlds'}
-					<div class="flex items-center gap-2 rounded-lg border px-3 py-2">
-						<MapPin class="size-3.5 text-muted-foreground" />
-						<span class="text-sm font-medium">{totalVisits.toLocaleString()}</span>
-						<span class="text-xs text-muted-foreground">{m.view_charts_hot_worlds_stats_total_visits()}</span>
-					</div>
-				{/if}
+				<div class="flex items-center gap-2 rounded-lg border px-3 py-2">
+					<MapPin class="size-3.5 text-muted-foreground" />
+					<span class="text-sm font-medium">{totalVisits.toLocaleString()}</span>
+					<span class="text-xs text-muted-foreground">{m.view_charts_hot_worlds_stats_total_visits()}</span>
+				</div>
 				{#if risingCount > 0}
 					<div class="flex items-center gap-2 rounded-lg border px-3 py-2">
 						<TrendingUp class="size-3.5 text-green-500/50" />
@@ -141,7 +137,7 @@
 									</div>
 									<div class="mt-0.5 text-xs text-muted-foreground">
 										{m.view_charts_hot_worlds_stats_line_friends({ count: world.uniqueFriends })}
-										{#if world.visitCount !== undefined}<span class="text-muted-foreground/50">({m.view_charts_hot_worlds_stats_line_visits({ count: world.visitCount })})</span>{/if}
+										<span class="text-muted-foreground/50">({#if world.memberCount !== undefined}{m.view_charts_hot_worlds_stats_line_members({ count: world.memberCount })}, {/if}{m.view_charts_hot_worlds_stats_line_visits({ count: world.visitCount })})</span>
 									</div>
 									<div class="mt-1.5 h-2 w-full overflow-hidden rounded-full {dark ? 'bg-white/[0.08]' : 'bg-black/[0.06]'}">
 										<div class="h-full rounded-full transition-all duration-500 {dark ? 'bg-white/[0.45]' : 'bg-black/[0.25]'}" style="width: {barWidth(world.uniqueFriends)}"></div>
@@ -170,12 +166,15 @@
 							<Users class="size-3" />
 							{m.view_charts_hot_worlds_stats_line_friends({ count: view.selected.uniqueFriends })}
 						</span>
-						{#if view.selected.visitCount !== undefined}
+						{#if view.selected.memberCount !== undefined}
 							<span class="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
-								<MapPin class="size-3" />
-								{m.view_charts_hot_worlds_stats_line_visits({ count: view.selected.visitCount })}
+								{m.view_charts_hot_worlds_stats_line_members({ count: view.selected.memberCount })}
 							</span>
 						{/if}
+						<span class="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
+							<MapPin class="size-3" />
+							{m.view_charts_hot_worlds_stats_line_visits({ count: view.selected.visitCount })}
+						</span>
 						{#if view.selected.trend === 'rising'}
 							<span class="inline-flex items-center gap-1 rounded-full bg-green-500/10 px-2.5 py-1 text-xs text-green-500/70">
 								<TrendingUp class="size-3" />
@@ -208,7 +207,10 @@
 										onclick={() => userDialog.open(friend.userId)}
 									>
 										<span class="min-w-0 flex-1 truncate">{friend.displayName}</span>
-										{#if friend.visitCount !== undefined}
+										{#if friend.isMember}
+											<span class="shrink-0 rounded-md bg-primary/10 px-1.5 py-0.5 text-2xs">{m.view_charts_hot_worlds_known_member()}</span>
+										{/if}
+										{#if friend.visitCount > 0}
 											<span class="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground tabular-nums">{friend.visitCount}×</span>
 										{/if}
 									</button>

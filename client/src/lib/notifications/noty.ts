@@ -154,6 +154,11 @@ export const DO_NOT_DISTURB_DURATIONS: { value: DoNotDisturbDuration; label: str
 /** The account's notification settings as the server keeps them (GET/PUT notification-settings). */
 export type NotificationSettings = {
 	channels: Record<Channel, Record<string, FilterValue>>;
+	/**
+	 * The favorite friend groups that count as Favorites on a channel ("friend:group_N" or
+	 * "local:Name", none picked is every group). A channel left out follows the Social tab's setting.
+	 */
+	favoriteGroups?: Partial<Record<Channel, string[]>>;
 	desktopToast: string;
 	afkDesktopToast: boolean;
 	browserToast: string;
@@ -182,6 +187,12 @@ export type NotificationSettings = {
 	wrist: { background: boolean; hideDevices: boolean; minimal: boolean; cpuUsage: boolean; hideUptime: boolean; pcUptime: boolean; hour12: boolean };
 	dnd: { indefinite: boolean; until?: string | null; endOnGameStart: boolean; followStatus: boolean };
 };
+
+/** The channels' own favorite groups with one channel's replaced, or taken out (null) so it follows the Social tab's setting again. */
+export function withFavoriteGroups(own: NotificationSettings['favoriteGroups'], channel: Channel, groups: string[] | null) {
+	const { [channel]: _, ...others } = own ?? {};
+	return groups ? { ...others, [channel]: groups } : others;
+}
 
 /** What the server answers: `stored` is false while the account has no settings of its own. */
 export type NotificationSettingsView = { stored: boolean; settings: NotificationSettings; doNotDisturb: boolean };

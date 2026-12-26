@@ -50,18 +50,26 @@ public sealed class HotWorldFriend
     public required DateTimeOffset LastVisit { get; init; }
 }
 
-/// <summary>A group the account's friends are in, as Hot Worlds ranks them (upstream #1980).</summary>
+/// <summary>A group the account's friends are in or were in the instances of, as Hot Worlds ranks them (upstream #1980).</summary>
 public sealed class PopularGroup
 {
     public required string GroupId { get; init; }
     public required string GroupName { get; init; }
+    /// <summary>The friends known to be members and the ones seen in the group's instances, each once.</summary>
     public required int UniqueFriends { get; init; }
+    /// <summary>How many of them are known to be members.</summary>
+    public required int MemberCount { get; init; }
+    /// <summary>How often friends moved into the group's instances over the period.</summary>
+    public required int VisitCount { get; init; }
 }
 
 public sealed class PopularGroupFriend
 {
     public required string UserId { get; init; }
     public required string DisplayName { get; init; }
+    /// <summary>Known to be a member. False says only that no answer has shown it: a visit is not a membership.</summary>
+    public required bool IsMember { get; init; }
+    public required int VisitCount { get; init; }
 }
 
 /// <summary>
@@ -69,7 +77,7 @@ public sealed class PopularGroupFriend
 /// visits (the original's gamelog_join_leave); hot worlds from friends' moves between
 /// instances (the original's feed_gps).
 /// </summary>
-public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory)
+public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory, TimeProvider time)
 {
     /// <summary>When the account's game-log stays ended: the dates the activity chart can show.</summary>
     public async Task<IReadOnlyList<DateTimeOffset>> GetActivityDatesAsync(string accountId, CancellationToken ct)
@@ -187,38 +195,72 @@ public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory)
     }
 
     /// <summary>
-    /// The groups most of the account's current friends are in, from what is stored. Upstream #1980
-    /// asks VRChat for every friend's groups; here only the friends whose groups somebody opened
-    /// (UserDialogReads.GroupsAsync) or who are accounts of this server count.
+    /// The groups most of the account's current friends are in, or were in the instances of over the
+    /// last days, from what is stored. Upstream #1980 asks VRChat for every friend's groups; here the
+    /// memberships are the ones an answer somebody asked for has shown (UserDialogReads.GroupsAsync,
+    /// GroupDiscovery) or an account of this server has synced, and the visits are the friends' moves.
     /// </summary>
-    public async Task<IReadOnlyList<PopularGroup>> GetPopularGroupsAsync(string accountId, int limit, CancellationToken ct)
+    public async Task<IReadOnlyList<PopularGroup>> GetPopularGroupsAsync(string accountId, int days, int limit, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return await FriendMemberships(db, accountId)
-            .GroupBy(m => new { m.GroupId, m.Group.Name })
-            .Select(g => new { g.Key.GroupId, g.Key.Name, Friends = g.Count() })
-            .OrderByDescending(g => g.Friends).ThenBy(g => g.Name).ThenBy(g => g.GroupId)
+        return await FriendGroups(db, accountId, time.GetUtcNow().AddDays(-days))
+            .GroupBy(s => new { s.GroupId, s.GroupName })
+            .Select(g => new
+            {
+                g.Key.GroupId, g.Key.GroupName,
+                Friends = g.Select(s => s.UserId).Distinct().Count(),
+                Members = g.Count(s => s.IsMember),
+                Visits = g.Count(s => !s.IsMember),
+            })
+            .OrderByDescending(g => g.Friends).ThenByDescending(g => g.Members).ThenBy(g => g.GroupName).ThenBy(g => g.GroupId)
             .Take(Math.Clamp(limit, 1, 200))
-            .Select(g => new PopularGroup { GroupId = g.GroupId, GroupName = g.Name, UniqueFriends = g.Friends })
+            .Select(g => new PopularGroup { GroupId = g.GroupId, GroupName = g.GroupName, UniqueFriends = g.Friends, MemberCount = g.Members, VisitCount = g.Visits })
             .ToListAsync(ct);
     }
 
-    public async Task<IReadOnlyList<PopularGroupFriend>> GetPopularGroupFriendsAsync(string accountId, string groupId, CancellationToken ct)
+    public async Task<IReadOnlyList<PopularGroupFriend>> GetPopularGroupFriendsAsync(string accountId, string groupId, int days, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return await FriendMemberships(db, accountId)
-            .Where(m => m.GroupId == groupId)
-            .OrderBy(m => m.User.DisplayName.ToLower()).ThenBy(m => m.UserId)
-            .Select(m => new PopularGroupFriend { UserId = m.UserId, DisplayName = m.User.DisplayName })
+        return await FriendGroups(db, accountId, time.GetUtcNow().AddDays(-days))
+            .Where(s => s.GroupId == groupId)
+            .GroupBy(s => new { s.UserId, s.DisplayName })
+            .Select(g => new { g.Key.UserId, g.Key.DisplayName, Members = g.Count(s => s.IsMember), Visits = g.Count(s => !s.IsMember) })
+            .OrderBy(f => f.DisplayName.ToLower()).ThenBy(f => f.UserId)
+            .Select(f => new PopularGroupFriend { UserId = f.UserId, DisplayName = f.DisplayName, IsMember = f.Members > 0, VisitCount = f.Visits })
             .ToListAsync(ct);
     }
 
-    // A friend who is an account of this server has their hidden groups stored too. VRChat shows
-    // those to nobody else, and neither does this.
-    private static IQueryable<GroupMember> FriendMemberships(VrcxContext db, string accountId)
+    private sealed class FriendGroup
     {
+        public required string GroupId { get; init; }
+        public required string GroupName { get; init; }
+        public required string UserId { get; init; }
+        public required string DisplayName { get; init; }
+        /// <summary>A membership, of which a friend has one per group; otherwise one visit.</summary>
+        public required bool IsMember { get; init; }
+    }
+
+    /// <summary>
+    /// What ties the account's current friends to groups. The rows are shared by the accounts of the
+    /// server and do not say whose session brought them, so only what VRChat would show this account
+    /// counts: a friend who is an account here has their hidden groups stored too, a private group is
+    /// only its members' to see, and so is where a friend is while they are in a members-only instance.
+    /// </summary>
+    private static IQueryable<FriendGroup> FriendGroups(VrcxContext db, string accountId, DateTimeOffset since)
+    {
+        const string member = Vrchat.Models.GroupMemberStatusValues.Member;
         var friendIds = db.Friendships.CurrentOf(accountId).Select(f => f.FriendUserId);
-        return db.GroupMembers.AsNoTracking()
-            .Where(m => m.LeftAt == null && m.MembershipStatus == Vrchat.Models.GroupMemberStatusValues.Member && (m.Visibility == "visible" || m.Visibility == "friends") && friendIds.Contains(m.UserId));
+        var mine = db.GroupMembers.Where(m => m.UserId == accountId && m.LeftAt == null && m.MembershipStatus == member).Select(m => m.GroupId);
+        var memberships = db.GroupMembers.AsNoTracking()
+            .Where(m => m.LeftAt == null && m.MembershipStatus == member && (m.Visibility == "visible" || m.Visibility == "friends") && friendIds.Contains(m.UserId))
+            .Where(m => m.Group.Privacy != "private" || mine.Contains(m.GroupId))
+            .Select(m => new FriendGroup { GroupId = m.GroupId, GroupName = m.Group.Name, UserId = m.UserId, DisplayName = m.User.DisplayName, IsMember = true });
+        var visits = db.PresenceEvents.AsNoTracking()
+            .Where(e => e.Kind == PresenceKind.Location && e.At >= since && friendIds.Contains(e.UserId)
+                && e.Instance!.Type == InstanceAccessType.Group && e.Instance.GroupId != null)
+            .Where(e => ((e.Instance!.GroupAccessType == "public" || e.Instance.GroupAccessType == "plus") && e.Instance.Group!.Privacy != "private")
+                || mine.Contains(e.Instance.GroupId!))
+            .Select(e => new FriendGroup { GroupId = e.Instance!.GroupId!, GroupName = e.Instance.Group!.Name, UserId = e.UserId, DisplayName = e.User.DisplayName, IsMember = false });
+        return memberships.Concat(visits);
     }
 }

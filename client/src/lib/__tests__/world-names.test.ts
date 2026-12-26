@@ -40,10 +40,36 @@ describe('world names for notifications', () => {
 		expect(groupNames.image('grp_one')).toBe('icon');
 	});
 
+	// Each used to be a GET /1/worlds/{id} or /1/groups/{id} of its own, which queued behind the
+	// browser's six connections.
+	test('a page of names the server has never seen is fetched in one more request', async () => {
+		const ids = Array.from({ length: 20 }, (_, i) => (i % 2 ? 'grp_new' : 'wrld_new') + i);
+		get.mockResolvedValueOnce([{ id: ids[0], name: 'Stored' }]).mockResolvedValueOnce(ids.slice(1, 19).map((id) => ({ id, name: 'Name of ' + id, imageUrl: 'picture' })));
+		const names = await Promise.all(ids.map((id) => (id.startsWith('grp_') ? groupNames : worldNames).load(id)));
+		expect(names).toEqual(['Stored', ...ids.slice(1, 19).map((id) => 'Name of ' + id), undefined]);
+		expect(get.mock.calls).toEqual([
+			['/1/locations/labels', { ids: ids.join(',') }],
+			['/1/locations/labels', { ids: ids.slice(1).join(','), refresh: true, account: 'usr_me' }]
+		]);
+		expect(groupNames.image('grp_new1')).toBe('picture');
+	});
+
 	test('a failed page does not fan out into VRChat refreshes', async () => {
 		get.mockRejectedValue(new Error('offline'));
 		await Promise.all(Array.from({ length: 51 }, (_, i) => worldNames.load('wrld_page' + i)));
 		expect(get).toHaveBeenCalledTimes(2);
+	});
+
+	test('two pages of misses never multiply the server refresh concurrency', async () => {
+		const first = Promise.withResolvers<never[]>();
+		let calls = 0;
+		get.mockImplementation((_path, query) => query.refresh && ++calls === 1 ? first.promise : Promise.resolve([]));
+		const loads = Array.from({ length: 51 }, (_, i) => worldNames.load('wrld_missing_batch' + i));
+		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+		expect(calls).toBe(1);
+		first.resolve([]);
+		await Promise.all(loads);
+		expect(calls).toBe(2);
 	});
 
 	test('no world (private, offline) asks nobody, and an unknown one is asked once', async () => {

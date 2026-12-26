@@ -65,6 +65,7 @@ pub fn capabilities() -> Vec<Capability> {
     }
     caps.push(Capability::PhotoLibrary);
     caps.push(Capability::LaunchProfile);
+    caps.push(Capability::ConcurrentLogs);
     caps.extend(folders::CAPABILITIES);
     caps.extend(vrchat_files::CAPABILITIES);
     caps.extend(cache::CAPABILITIES);
@@ -84,6 +85,8 @@ pub struct Context {
     pub config: Config,
     pub results: mpsc::Sender<ActionResult>,
     pub ipc_out: broadcast::Sender<Vec<u8>>,
+    /// Whether a VRChat client that has not logged its quit runs, as the logs last read say.
+    pub client_live: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Carries out one action in the background; one with a request id answers through `results`.
@@ -121,8 +124,9 @@ async fn run(action: Action, ctx: &Context) -> Answer {
             Answer::ok()
         }
         Action::QuitVrchat(_) => {
-            blocking(|| {
-                game::quit();
+            let another_runs = ctx.client_live.load(std::sync::atomic::Ordering::Relaxed);
+            blocking(move || {
+                game::quit(another_runs);
                 Answer::ok()
             })
             .await

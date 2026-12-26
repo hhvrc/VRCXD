@@ -26,7 +26,7 @@ public sealed partial class AccountGroupsController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> GetGroupMember([FromRoute] string accountId, [FromRoute] string groupId, [FromRoute] string userId, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => client.GetGroupMemberAsync(groupId, userId, cancellationToken));
+        ReadLiveAsync(accountId, client => discovery.MemberAsync(client, accountId, groupId, userId, cancellationToken));
 
     /// <summary>Search a group's members by name, VRChat's own index.</summary>
     /// <response code="200">The matches</response>
@@ -36,7 +36,7 @@ public sealed partial class AccountGroupsController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> SearchGroupMembers([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, [FromQuery] string query, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => client.SearchGroupMembersAsync(groupId, query, page.N, page.Offset, cancellationToken));
+        ReadLiveAsync(accountId, client => discovery.SearchMembersAsync(client, accountId, groupId, query, page.N, page.Offset, cancellationToken));
 
     /// <summary>Change a member: the manager note, visibility or announcement subscriptions. Fields left out are kept.</summary>
     /// <response code="200">The member after</response>

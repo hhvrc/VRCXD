@@ -367,6 +367,26 @@ describe('current instance store', () => {
 		expect(ws.unsubscribes()).toHaveLength(1);
 	});
 
+	test('a view whose connection was lost keeps the instance but says it is waiting, until the next snapshot', () => {
+		const view = new store.CurrentInstanceView();
+		const stop = view.follow('usr_me');
+		const first = latest();
+		first.ready();
+		first.snapshot(first.lastSubId(), 1n, HERE, [player('usr_me', 0)]);
+		first.drop();
+		vi.advanceTimersByTime(store.CURRENT_INSTANCE_WAIT_MS - 1);
+		expect(view.waiting).toBe(false);
+		latest().drop();
+		vi.advanceTimersByTime(1);
+		expect([view.waiting, view.instance.location]).toEqual([true, HERE]);
+		vi.advanceTimersByTime(5000);
+		const ws = latest();
+		ws.ready();
+		ws.snapshot(ws.lastSubId(), 1n, THERE, [player('usr_me', 0)]);
+		expect([view.waiting, view.instance.location]).toEqual([false, THERE]);
+		stop();
+	});
+
 	test('a view of a refused subscription is not waiting: no instance will come', () => {
 		const view = new store.CurrentInstanceView();
 		const stop = view.follow('usr_gone');

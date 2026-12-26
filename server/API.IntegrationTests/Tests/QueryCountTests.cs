@@ -90,6 +90,33 @@ public sealed class QueryCountTests
     }
 
     [Test]
+    public async Task A_page_of_unknown_world_and_group_labels_is_stored_in_a_fixed_number_of_commands()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        for (var i = 0; i < 20; i++)
+        {
+            app.Vrchat.World($"wrld_new{i}", $"World {i}");
+            var role = new System.Text.Json.Nodes.JsonObject { ["id"] = $"grol_new{i}", ["groupId"] = $"grp_new{i}", ["name"] = "Member", ["permissions"] = new System.Text.Json.Nodes.JsonArray() };
+            app.Vrchat.Group($"grp_new{i}", $"Group {i}").Set("ownerId", $"usr_owner{i}").Set("roles", new System.Text.Json.Nodes.JsonArray(role));
+        }
+        await app.LoginAsync();
+        async Task<int> LabelsAsync(int from, int count)
+        {
+            var ids = string.Join(",", Enumerable.Range(from, count).Select(i => $"wrld_new{i},grp_new{i}"));
+            return await app.Sql.CountAsync(async () =>
+            {
+                var labels = await app.GetJsonAsync($"/1/locations/labels?ids={ids}&refresh=true&account={app.AccountId}");
+                await Assert.That(labels.GetArrayLength()).IsEqualTo(count * 2);
+            });
+        }
+
+        var one = await LabelsAsync(0, 1);
+        // The save is batched, so nineteen of each kind take no more round trips than one.
+        await Assert.That(await LabelsAsync(1, 19)).IsLessThanOrEqualTo(one).Because(app.Sql.Describe());
+        await Assert.That(one).IsLessThanOrEqualTo(10).Because(app.Sql.Describe());
+    }
+
+    [Test]
     public async Task A_mutual_graph_saves_dense_links_in_four_commands_per_twenty_friends()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -615,6 +642,29 @@ public sealed class QueryCountTests
         await Assert.That(await db.InstanceVisits.CountAsync(v => v.InstanceLocation == "wrld_q0:900~region(eu)" && v.Source == VisitSource.GameLog && v.LeftAt == null)).IsEqualTo(21);
     }
 
+    // Upstream #1989: two clients' logs in one batch, in two accounts. The settings of both, their
+    // stays and their players are read together, so the second log costs no reads of its own.
+    [Test]
+    public async Task A_game_log_batch_of_two_clients_takes_no_more_queries_than_one_of_one()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await SeedFriendsAsync(app, 10);
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-queries-two", capabilities: GameLogCapabilities);
+        await pc.SendLogAsync(
+            GameLog.UserAuthenticated(app.AccountId!, "Me").InFile("a.txt"), GameLog.Location("wrld_q0:901~region(eu)", "World 0").InFile("a.txt"),
+            GameLog.UserAuthenticated("usr_q_second", "Second").InFile("b.txt"), GameLog.Location("wrld_q0:902~region(eu)", "World 0").InFile("b.txt"));
+        var lines = new List<LogEntry>();
+        for (var i = 0; i < 20; i++) lines.Add(GameLog.PlayerJoined($"Stranger {i}", $"usr_qt{i:D2}").InFile(i % 2 == 0 ? "a.txt" : "b.txt"));
+
+        // One more than a batch of one client: the second instance's row.
+        var trips = await app.Sql.CountAsync(() => pc.SendLogAsync(lines.ToArray()));
+
+        await Assert.That(trips).IsLessThanOrEqualTo(MaxGameLogBatchTrips + 1).Because(app.Sql.Describe());
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.InstanceVisits.CountAsync(v => v.InstanceLocation == "wrld_q0:902~region(eu)" && v.Source == VisitSource.GameLog && v.LeftAt == null)).IsEqualTo(11);
+    }
+
     private const int MaxGameLogBatchTrips = 12;
 
     // DiscordPresence and MediaSaver read settings in the background after game log batches
@@ -709,6 +759,9 @@ public sealed class QueryCountTests
             settings["desktopAlarmPcm"] = "AQIDBA==";
         }
         foreach (var column in settings["channels"]!.AsObject()) column.Value!["OnPlayerJoined"] = "Everyone";
+        // Favorite groups of its own on every channel: still the one read of who is in which group.
+        settings["favoriteGroups"] = new System.Text.Json.Nodes.JsonObject(settings["channels"]!.AsObject()
+            .Select((c, i) => KeyValuePair.Create(c.Key, (System.Text.Json.Nodes.JsonNode?)new System.Text.Json.Nodes.JsonArray($"friend:group_{i}"))));
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsync(app.AccountPath("notification-settings"), System.Net.Http.Json.JsonContent.Create(settings)), "notification settings");
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync(app.AccountPath("webhook"), new { enabled = true, format = "plain", url = "https://hooks.test/in/abcd", feedNotifications = true }), "webhook");
         await using var pc = await app.ConnectDesktopAsync("pc-notify-queries", capabilities: GameLogCapabilities);

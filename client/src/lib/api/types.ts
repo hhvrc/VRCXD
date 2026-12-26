@@ -352,8 +352,8 @@ export type HotWorld = {
 
 export type HotWorldFriend = { userId: string; displayName: string; visitCount: number; lastVisit: string };
 
-export type PopularGroup = { groupId: string; groupName: string; uniqueFriends: number };
-export type PopularGroupFriend = { userId: string; displayName: string };
+export type PopularGroup = { groupId: string; groupName: string; uniqueFriends: number; memberCount: number; visitCount: number };
+export type PopularGroupFriend = { userId: string; displayName: string; isMember: boolean; visitCount: number };
 
 export type MutualGraphFetchStatus = {
 	running: boolean;
@@ -401,6 +401,9 @@ export type AccountSettings = {
 	autoDeclineBriefVisits: boolean;
 	autoDeclineVisitMinutes: number;
 	autoDeclineOutsideInstance: boolean;
+	autoDeclineMinAccountAgeDays: number;
+	autoDeclineMinTrustLevel: string;
+	autoDeclineKeywords: string[];
 	autoDeleteOldPrints: boolean;
 	relaunchVrchatAfterCrash: boolean;
 	autoSweepVrchatCache: boolean;

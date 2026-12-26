@@ -194,7 +194,10 @@ describe('live topics', () => {
 		ws.open();
 		ws.hello();
 		ws.snapshot(ws.lastSubId(), 1n, [entry('usr_a', 1), entry('usr_b', 2)]);
+		expect(handle.status).toBe('live');
 		ws.drop();
+		// Not current from the moment the socket is gone, not only once it is back.
+		expect(handle.status).toBe('connecting');
 		vi.advanceTimersByTime(1000);
 		ws = latest();
 		ws.open();
@@ -228,6 +231,28 @@ describe('live topics', () => {
 		// Nothing holds the socket now: it closes after its grace period.
 		vi.advanceTimersByTime(6000);
 		expect(ws.closed).toBe(true);
+	});
+
+	test('repeated stream errors back off per topic until a snapshot arrives', () => {
+		const handle = topics.friendsTopic('usr_me');
+		const ws = latest();
+		ws.open();
+		ws.hello();
+		const fail = () => ws.receive({ message: { case: 'topicClosed', value: { subId: ws.lastSubId(), reason: TopicCloseReason.ERROR } } });
+		for (const wait of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+			const id = ws.lastSubId();
+			fail();
+			vi.advanceTimersByTime(wait - 1);
+			expect(ws.lastSubId()).toBe(id);
+			vi.advanceTimersByTime(1);
+			expect(ws.lastSubId()).not.toBe(id);
+		}
+		ws.snapshot(ws.lastSubId(), 1n, []);
+		const id = ws.lastSubId();
+		fail();
+		vi.advanceTimersByTime(1000);
+		expect(ws.lastSubId()).not.toBe(id);
+		handle.release();
 	});
 
 	test('an overflow subscribes again after a wait; a refusal closes it for good', () => {

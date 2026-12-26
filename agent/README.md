@@ -18,9 +18,10 @@ Windows `vrcxd-agent status` also reports whether the VRCX pipe
 is listening or waiting for another program to release it.
 
 - Ships VRChat's logs (`output_log_*.txt`) to the server over its websocket
-  (`server/Common/Protos/vrcx_live.proto`), resuming where the server's stored log ends. One
-  log is followed at a time: with two VRChat clients running, the second one's log is sent once
-  the first one's has ended.
+  (`server/Common/Protos/vrcx_live.proto`), resuming where the server's stored log ends.
+  The logs of all VRChat clients running on this PC are followed at once, their lines sent in the
+  order of their times, each with its log's name so the server keeps the clients apart. A server
+  from before that is sent one log at a time, the second one's once the first one's has ended.
 - Tells the server whether VRChat runs, so the web client can offer to start it.
 - Carries out what the web client asks of this PC: start VRChat, hand it an instance, end a hung
   copy, and write screenshot metadata (rename with the world id, the VRCX `Description` chunk,
@@ -58,7 +59,7 @@ vrcxd-agent status       # settings, and what the running agent is doing
 ```
 
 `setup` changes only the options given; `vrcxd-agent setup --help` lists them (log folder, VRChat
-folder and launch arguments, PC name, web client address, `--auto-update`). A running agent picks up new settings
+folder and launch arguments, PC name, web client address, `--auto-update`, `--openxr-overlay`). A running agent picks up new settings
 within 30 seconds. `uninstall` undoes `install`.
 
 | What | Where |
@@ -92,6 +93,36 @@ The unit uses `KillMode=process`, so stopping the agent leaves what it started r
 `vrcxd-agent install` again to update a unit an older version wrote.
 
 `VRCXD_LOG=debug` makes the logs more detailed.
+
+## VR overlays without SteamVR
+
+On Linux the agent can show its wrist feed and its in-headset notifications through OpenXR when
+Monado or WiVRn runs instead of SteamVR
+([upstream #1545](https://github.com/vrcx-team/VRCX/issues/1545)). It is off until you turn it on:
+
+```sh
+vrcxd-agent setup --openxr-overlay true
+```
+
+A running agent follows within 5 seconds of VR running. The overlay switches in the web client's
+settings still apply, under their SteamVR names: which overlays show, the hand, and the menu button
+or the grip.
+
+- The runtime must be the PC's active OpenXR runtime and offer `XR_EXTX_overlay`, which is a
+  provisional extension, and Vulkan. Monado and WiVRn do. The agent joins a runtime that is
+  already running. It never starts one, never changes which is active, and puts nothing into the game.
+- SteamVR goes first: while `vrserver` runs, the overlays are drawn through it as before.
+- Windows needs SteamVR. None of the OpenXR runtimes of SteamVR, Meta (Quest Link), Virtual Desktop,
+  Windows Mixed Reality or Varjo lets a second program draw over the game.
+- OpenXR does not report batteries, so the wrist has no device row. Whether the headset is worn is
+  known only where the runtime has `XR_EXT_user_presence`; without it nobody counts as away.
+- The wrist can be called up from Touch, Index, Vive, Windows Mixed Reality and simple
+  controllers, and those a runtime presents as one of them. A simple controller has only the
+  menu button for it.
+
+If the runtime cannot show overlays, the agent's log says why. Notifications can then go to WayVR
+instead, with the WayVR switch in the web client's notification settings; there is no such way for
+the wrist feed.
 
 ## Custom game log lines
 
@@ -183,7 +214,8 @@ checking for it, and reads the log once a second; otherwise it looks for the gam
 seconds and reads the log every 10. A ping goes to the server every 30 seconds. While the
 SteamVR overlay setting is on and SteamVR runs, a second thread joins SteamVR every 100 ms for the
 headset's proximity sensor and the device batteries; otherwise that thread sleeps until the settings
-or the game change. On Windows the notification area icon has a
+or the game change. With the OpenXR overlay it sends the runtime an empty frame every 100 ms, and
+frames at the headset's rate only while something shows; the Vulkan driver may add threads of its own. On Windows the notification area icon has a
 thread of its own, asleep until the icon is clicked.
 
 ## Build and test
@@ -217,7 +249,8 @@ screenshot chunk.
 - `src/update.rs`: updating itself from the server: when, checking the signature, the swap.
 - `src/discord.rs`: Discord Rich Presence, built by the server and shown through Discord's IPC.
 - `src/ipc.rs`: the VRCX named pipe.
-- `src/vr/`: OpenVR through its C function tables: HMD AFK and the device rows.
+- `src/vr/`: OpenVR through its C function tables: HMD AFK and the device rows. `src/vr/xr/` is the
+  OpenXR overlay on Linux; its test against a running Monado is `--ignored a_running_monado`.
 - `src/config.rs`, `src/settings.rs`, `src/status.rs`, `src/platform.rs`: the connection settings,
   the behaviour set from the web client (`agent-settings.json`), the status file, and what differs
   between Windows and Linux.

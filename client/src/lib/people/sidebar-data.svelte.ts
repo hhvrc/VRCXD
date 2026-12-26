@@ -55,7 +55,7 @@ export type GroupInstance = { location: string; groupId: string; groupName: stri
 // leaves nothing here live anyway, so that is said (error) instead of showing a list as if it were
 // current.
 
-/** How long the friend list may wait for the topic's snapshot before the wait is said to be a problem. */
+/** How long the friend list may wait for the topic's snapshot, the first or the one after a lost connection, before the wait is said to be a problem. */
 export const FRIENDS_TOPIC_WAIT_MS = 4000;
 
 class SidebarData {
@@ -178,7 +178,7 @@ class SidebarData {
 		this.#owner = owner;
 		this.#session++;
 		this.refreshing = false;
-		clearTimeout(this.#topicWait);
+		this.#stopWaiting();
 		this.#topic?.release();
 		this.#topic = undefined;
 		this.#friendsReady.resolve();
@@ -233,24 +233,31 @@ class SidebarData {
 	#followFriends(owner: string) {
 		const topic = friendsTopic(owner);
 		this.#topic = topic;
-		// Nothing else reads the list, so a socket that has not delivered it is said, not hidden.
-		this.#topicWait = setTimeout(() => {
-			if (this.#topic === topic && !this.friendsLoaded) this.error = m.sidebar_friends_waiting_for_live();
-		}, FRIENDS_TOPIC_WAIT_MS);
 		topic.listen((friends, status) => {
 			if (this.#topic !== topic) return;
 			if (status === 'live' && friends) {
-				clearTimeout(this.#topicWait);
+				this.#stopWaiting();
 				this.friends = friends;
 				this.friendsLoaded = true;
 				this.error = '';
 				this.#friendsReady.resolve();
 			} else if (status === 'closed') {
 				// The server refused the subscription (it has no such account): no list will come.
-				clearTimeout(this.#topicWait);
+				this.#stopWaiting();
 				this.#friendsReady.resolve();
+			} else {
+				// Nothing else reads the list, so a socket that does not deliver it is said, not hidden,
+				// also over a list it delivered before. Each failed retry is part of the same wait.
+				this.#topicWait ??= setTimeout(() => {
+					if (this.#topic === topic) this.error = m.sidebar_friends_waiting_for_live();
+				}, FRIENDS_TOPIC_WAIT_MS);
 			}
 		});
+	}
+
+	#stopWaiting() {
+		clearTimeout(this.#topicWait);
+		this.#topicWait = undefined;
 	}
 
 	loadFavorites(fresh = false): Promise<void> {
@@ -264,8 +271,10 @@ class SidebarData {
 		return this.#once('me', fresh, async (owner, current) => {
 			const version = this.#profileVersion;
 			const me = await api.get<Me>(accountPath(owner, '/me')).catch(() => null);
-			if (!me || !current() || version !== this.#profileVersion) return;
-			this.me = me;
+			if (!me || !current()) return;
+			// An edit saved meanwhile has the newer profile, but its answer does not say where the
+			// account is, so that much of the read still counts.
+			this.me = version === this.#profileVersion ? me : this.me && { ...this.me, currentLocation: me.currentLocation };
 			this.currentLocation = me.currentLocation ?? null;
 		});
 	}
@@ -311,7 +320,10 @@ class SidebarData {
 				if (current()) toastError(err);
 			});
 			if (!current()) return;
-			// What the refresh changed about the friends comes as the topic's deltas.
+			// What the refresh changed about the friends comes as the topic's deltas. What its events
+			// asked for is read right here, not once more when their wait is over.
+			this.#reloadFavorites.cancel();
+			this.#reloadMe.cancel();
 			await Promise.all([this.loadFavorites(true), this.loadMe(true)]);
 		} finally {
 			if (session === this.#session) this.refreshing = false;

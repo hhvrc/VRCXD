@@ -145,6 +145,8 @@ public sealed class NotificationRouterTests
         await RefusedAsync(s => s["channels"]!["desktop"]!["Location"] = "On", "not a kind of the desktop channel");
         await RefusedAsync(s => s["channels"]!["desktop"]!["Nonsense"] = "On", "not a kind");
         await RefusedAsync(s => s["channels"]!["pager"] = new JsonObject(), "not a channel");
+        await RefusedAsync(s => s["favoriteGroups"] = new JsonObject { ["pager"] = new JsonArray() }, "not a channel");
+        await RefusedAsync(s => s["favoriteGroups"] = new JsonObject { ["desktop"] = new JsonArray("Close") }, "not a favorite friend group");
         await RefusedAsync(s => s["desktopToast"] = "Sometimes", "desktopToast");
         await RefusedAsync(s => s["notificationOpacity"] = 140, "notificationOpacity");
         await RefusedAsync(s => s["notificationPosition"] = "upstairs", "notificationPosition");
@@ -1234,6 +1236,49 @@ public sealed class NotificationRouterTests
         await Assert.That((shown.Title, shown.Desktop)).IsEqualTo(("Close", true));
         await pc.PingAsync();
         await Assert.That(pc.Received.Count(m => m.Action?.ShowNotification is not null)).IsEqualTo(1);
+    }
+
+    // Someone wanted one favorites list announced on the desktop and others in game. A channel can
+    // have favorite groups of its own; one without follows the account's, as every channel did.
+    [Test, Regressions.Issue(1930)]
+    public async Task Issue_1930_a_channel_with_its_own_favorite_groups_does_not_change_the_others()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var close = app.Vrchat.Friend("usr_close", "Close");
+        var other = app.Vrchat.Friend("usr_other", "Other");
+        var local = app.Vrchat.Friend("usr_local", "Local");
+        app.Vrchat.Favorite("friend", close.Id, "group_0");
+        app.Vrchat.Favorite("friend", other.Id, "group_1");
+        await LoginAsync(app);
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync(app.AccountPath("favorites/local"), new { type = "Friend", targetId = local.Id, group = "Work" }), "local favorite");
+        await VrcxScenario.EnsureSuccessAsync(
+            await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { favoriteFriendGroups = new[] { "friend:group_0" } }), "favorite friend groups");
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "Online", "VIP");
+            s["browserToast"] = "Always";
+            s["favoriteGroups"] = new JsonObject { ["desktop"] = new JsonArray("friend:group_1", "local:Work"), ["wrist"] = new JsonArray() };
+        });
+        await using var pc = await ConnectPcAsync(app);
+
+        foreach (var friend in new[] { close, other, local }) await app.Pipeline.FriendOnlineAsync(friend, Here);
+        var routed = await RouteAsync(app, pc);
+
+        // The browser follows the account's one group, the desktop its own two, the wrist every group.
+        int On(string channel) => routed.Count(r => r.Kind == "Online" && r.Channels.Contains(channel));
+        await Assert.That((On("browser"), On("desktop"), On("wrist"))).IsEqualTo((1, 2, 3));
+        var toasts = pc.Received.Select(m => m.Action?.ShowNotification).Where(n => n is { Desktop: true }).Select(n => n!.Title).ToArray();
+        await Assert.That(toasts).IsEquivalentTo(new[] { "Other", "Local" });
+
+        async Task<string> OwnAsync() => (await SettingsAsync(app))["settings"]!["favoriteGroups"]!.ToJsonString();
+        // A local group's new name is followed, and a channel left with no group goes back to the account's.
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync(app.AccountPath("favorites/local/groups"), new { type = "Friend", name = "Work", newName = "Office" }), "rename");
+        await Assert.That(await OwnAsync()).Contains("local:Office").And.DoesNotContain("local:Work");
+        await SaveAsync(app, s => s["favoriteGroups"]!["tts"] = new JsonArray("local:Office"));
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.DeleteAsync(app.AccountPath("favorites/local/groups?type=Friend&name=Office")), "delete");
+        var left = (await SettingsAsync(app))["settings"]!["favoriteGroups"]!.AsObject();
+        await Assert.That(left.Select(g => g.Key)).IsEquivalentTo(new[] { "desktop", "wrist" });
+        await Assert.That(left["desktop"]!.ToJsonString()).IsEqualTo("[\"friend:group_1\"]");
     }
 
     // What had been announced was remembered for as long as the app ran, so memory grew all

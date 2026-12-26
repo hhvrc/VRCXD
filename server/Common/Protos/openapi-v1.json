@@ -8897,20 +8897,28 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "OK",
             "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/LocationLabel"
-                  }
-                }
-              },
               "application/json": {
                 "schema": {
                   "type": "array",
@@ -8918,13 +8926,25 @@
                     "$ref": "#/components/schemas/LocationLabel"
                   }
                 }
-              },
-              "text/json": {
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/LocationLabel"
-                  }
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
                 }
               }
             }
@@ -17911,6 +17931,19 @@
             }
           },
           {
+            "name": "days",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "description": "",
@@ -17974,6 +18007,19 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
             }
           }
         ],
@@ -21765,6 +21811,26 @@
           "autoDeclineOutsideInstance": {
             "type": "boolean",
             "description": "While the game log has a current room, keep only requests from players still there."
+          },
+          "autoDeclineMinAccountAgeDays": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Also decline requests from accounts known to be younger than this many days; 0 is off.",
+            "format": "int32"
+          },
+          "autoDeclineMinTrustLevel": {
+            "type": "string",
+            "description": "Also decline requests from users known to rank below this , or Off."
+          },
+          "autoDeclineKeywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Also decline requests from users whose stored bio or pronouns contain one of these."
           },
           "autoDeleteOldPrints": {
             "type": "boolean",
@@ -30002,6 +30068,16 @@
             },
             "description": "For each channel (\u0060desktop\u0060, \u0060xsOverlay\u0060, \u0060ovrToolkit\u0060, \u0060overlay\u0060,\n\u0060tts\u0060, \u0060wrist\u0060, \u0060browser\u0060, \u0060webhook\u0060, \u0060alarm\u0060) the scope of each event kind:\nOff, On, VIP, Friends or Everyone, as the original\u0027s filter table allows for that kind."
           },
+          "favoriteGroups": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "The favorite friend groups that count as favorites on a channel (\u0022friend:group_N\u0022 or\n\u0022local:Name\u0022; an empty list is every group). A channel not named here follows the account\u0027s\nown Favorite Friends Groups (), as the\noriginal has every notification do."
+          },
           "desktopToast": {
             "type": "string",
             "description": "When the PC shows a desktop toast: Never, Desktop Mode, Inside VR, Outside VR, Game Running, Game Closed or Always."
@@ -31325,7 +31401,9 @@
         "required": [
           "groupId",
           "groupName",
-          "uniqueFriends"
+          "uniqueFriends",
+          "memberCount",
+          "visitCount"
         ],
         "type": "object",
         "properties": {
@@ -31341,15 +31419,36 @@
               "integer",
               "string"
             ],
+            "description": "The friends known to be members and the ones seen in the group\u0027s instances, each once.",
+            "format": "int32"
+          },
+          "memberCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "How many of them are known to be members.",
+            "format": "int32"
+          },
+          "visitCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "How often friends moved into the group\u0027s instances over the period.",
             "format": "int32"
           }
         },
-        "description": "A group the account\u0027s friends are in, as Hot Worlds ranks them (upstream #1980)."
+        "description": "A group the account\u0027s friends are in or were in the instances of, as Hot Worlds ranks them (upstream #1980)."
       },
       "PopularGroupFriend": {
         "required": [
           "userId",
-          "displayName"
+          "displayName",
+          "isMember",
+          "visitCount"
         ],
         "type": "object",
         "properties": {
@@ -31358,6 +31457,18 @@
           },
           "displayName": {
             "type": "string"
+          },
+          "isMember": {
+            "type": "boolean",
+            "description": "Known to be a member. False says only that no answer has shown it: a visit is not a membership."
+          },
+          "visitCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           }
         }
       },

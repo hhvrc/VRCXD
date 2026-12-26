@@ -13,11 +13,12 @@ namespace VRCX.Common.Features.GameLog;
 /// instance at different times each see only what happened while they were there, and one
 /// account's time with a friend does not count the stays another account's PC saw.
 /// <para>
-/// An own stay runs from its join to its leave. One that was never closed (the game crashed, or
-/// the original stored no duration, which the import brings as a leave equal to the join) runs
-/// until the account's next stay began, as the import's own pairing and
-/// UserActivityQueries.OwnStaysAsync read it. A few seconds either side are allowed, as the import
-/// allows when it pairs lines to stays.
+/// An own stay runs from its join to its leave. One the original stored no duration for, which the
+/// import brings as a leave equal to the join, runs until the account's next stay began, as the
+/// import's own pairing and UserActivityQueries.OwnStaysAsync read it. One still open runs until now,
+/// whatever began after it: the account may be in two instances with two clients (upstream #1989),
+/// and a stay the game never closed is closed when the account next enters one. A few seconds
+/// either side are allowed, as the import allows when it pairs lines to stays.
 /// </para>
 /// <para>
 /// What this cannot tell apart: a row with no instance (an event logged between instances) has
@@ -53,7 +54,8 @@ public static class GameLogScope
             stays.Any(m => m.InstanceLocation == where
                 && (end == null || m.JoinedAt <= end.Value.AddSeconds(SlackSeconds))
                 && ((m.LeftAt != null && m.LeftAt > m.JoinedAt && m.LeftAt.Value.AddSeconds(SlackSeconds) >= start)
-                    || ((m.LeftAt == null || m.LeftAt <= m.JoinedAt) && !stays.Any(n => n.JoinedAt > m.JoinedAt && n.JoinedAt <= start))));
+                    || m.LeftAt == null
+                    || (m.LeftAt <= m.JoinedAt && !stays.Any(n => n.JoinedAt > m.JoinedAt && n.JoinedAt <= start))));
 
         var row = Expression.Parameter(typeof(T), "row");
         var body = new Substitute(new Dictionary<ParameterExpression, Expression>
@@ -72,7 +74,7 @@ public static class GameLogScope
     /// window function and interval arithmetic LINQ has no form for. A common table expression
     /// <c>own</c>: the account's own game-log stays that began before the window's end, each with
     /// the instant it ended. A stay stored twice by a replayed log is one stay. One whose leave
-    /// was never logged ends when the account's next stay began; the newest one, if it is still
+    /// was never logged ends when the account's next stay began; the newest one or one still tracked by a client, if it is
     /// open, runs until now. Such a guessed end is at most a day after the join, so a stay the
     /// game crashed out of does not count as playing until the next time the game ran.
     /// <para>
@@ -84,6 +86,10 @@ public static class GameLogScope
         own AS (
             SELECT s.instance_location, s.joined_at,
                    CASE WHEN s.left_at IS NOT NULL THEN s.left_at
+                        WHEN s.open AND EXISTS (
+                            SELECT 1 FROM game_log_clients c, jsonb_array_elements(c.open_logs) AS log
+                            WHERE log->>'accountId' = {0} AND log->>'location' = s.instance_location
+                        ) THEN LEAST({3}, s.joined_at + interval '24 hours')
                         ELSE LEAST(COALESCE(s.next_at, CASE WHEN s.open THEN {3} ELSE s.joined_at END), s.joined_at + interval '24 hours')
                    END AS ends_at
             FROM (

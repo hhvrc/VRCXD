@@ -171,6 +171,8 @@ pub struct GameArguments {
     running: Option<(u32, Option<Vec<String>>)>,
     /// Those of the game that exited last; `None` when not known.
     exited: Option<Vec<String>>,
+    /// More than one VRChat runs, so the watched one does not speak for the PC's mode.
+    several: bool,
 }
 
 impl GameArguments {
@@ -183,6 +185,15 @@ impl GameArguments {
             self.exited = previous;
         }
         self.running = pid.map(|pid| (pid, arguments(pid).map(|args| relaunch_arguments(&args))));
+    }
+
+    /// Which of the running games to watch: the one watched already while it runs, whatever order
+    /// the system lists them in, or a second client (upstream #1989) would look like the first
+    /// one's exit.
+    fn choose(&mut self, games: &[u32]) -> Option<u32> {
+        self.several = games.len() > 1;
+        let watched = self.running.as_ref().map(|(pid, _)| *pid).filter(|pid| games.contains(pid));
+        watched.or_else(|| games.first().copied())
     }
 
     /// What a relaunch after a crash starts the game with.
@@ -200,13 +211,14 @@ impl GameArguments {
 
     /// The running game was started with `--no-vr`. The original's `OnProcessStateChanged` adds a
     /// desktop-mode log entry for it, for when VRCX starts after the log's "VR Disabled" line.
+    /// Not said of several games: one of them may be in VR, and their logs tell.
     pub fn running_no_vr(&self) -> bool {
-        matches!(&self.running, Some((_, Some(args))) if has_no_vr(args))
+        !self.several && matches!(&self.running, Some((_, Some(args))) if has_no_vr(args))
     }
 }
 
 static GAME_ARGUMENTS: std::sync::Mutex<GameArguments> =
-    std::sync::Mutex::new(GameArguments { running: None, exited: None });
+    std::sync::Mutex::new(GameArguments { running: None, exited: None, several: false });
 
 fn game_arguments_seen() -> std::sync::MutexGuard<'static, GameArguments> {
     GAME_ARGUMENTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -360,8 +372,13 @@ pub fn running_game_processes() -> usize {
 }
 
 /// The original's quit fix: ends VRChat only when exactly one copy runs, rather than guess which
-/// one is hung.
-pub fn quit() {
+/// one is hung. `another_runs` is whether the log of a client that did not quit is still being
+/// written: then the one process left is that client, not the one that quit (upstream #1989).
+pub fn quit(another_runs: bool) {
+    if another_runs {
+        info!("quit-fix: another VRChat client runs, leaving it alone");
+        return;
+    }
     let pids = platform::processes_named(GAME_PROCESS);
     info!("quit-fix: found {} VRChat process(es)", pids.len());
     if let [pid] = pids[..]
@@ -522,7 +539,8 @@ pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
             let game = platform::processes_named(GAME_PROCESS);
             // Before the state goes out: it carries the arguments, and a crash relaunch follows it.
             let mut seen = game_arguments_seen();
-            seen.observe(game.first().copied(), platform::process_arguments);
+            let watched = seen.choose(&game);
+            seen.observe(watched, platform::process_arguments);
             // As the original's AppendDesktopMode: `--no-vr` is desktop mode even when the log's
             // "VR Disabled" line was written before the agent started and is never read by it.
             if seen.running_no_vr() {
@@ -530,23 +548,23 @@ pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
             }
             drop(seen);
             let vr = platform::process_names().into_iter().find(|(_, name)| is_vr_runtime(name));
-            (game, vr.map(|(pid, _)| pid))
+            (watched, vr.map(|(pid, _)| pid))
         })
         .await
         .unwrap_or_default();
         tx.send_if_modified(|status| {
             let next = GameStatus {
-                running: !game.is_empty(),
+                running: game.is_some(),
                 steamvr_running: vr_pid.is_some(),
                 vr_pid,
-                ran: status.ran || !game.is_empty(),
+                ran: status.ran || game.is_some(),
                 hmd_afk: status.hmd_afk && vr_pid.is_some(),
-                pid: game.first().copied(),
+                pid: game,
             };
             std::mem::replace(status, next) != next
         });
-        match game.first() {
-            Some(&pid) => {
+        match game {
+            Some(pid) => {
                 let _ =
                     tokio::task::spawn_blocking(move || platform::wait_for_exit(pid, Duration::from_secs(10))).await;
             }
@@ -658,6 +676,25 @@ mod tests {
         assert_eq!(game_arguments(url, "--profile=1 --fps=144", false, Some(&[])), vec![url, "--fps=144"]);
         // Not known: the PC's arguments as they are.
         assert_eq!(game_arguments(url, "--profile=1", false, None), vec![url, "--profile=1"]);
+    }
+
+    #[test]
+    fn upstream_1989_a_second_client_does_not_take_the_first_ones_place() {
+        let mut seen = GameArguments::default();
+        let look = |seen: &mut GameArguments, games: &[u32]| {
+            let watched = seen.choose(games);
+            seen.observe(watched, |pid| Some(owned(&["VRChat.exe", if pid == 1 { "--no-vr" } else { "--profile=2" }])));
+            watched
+        };
+        assert_eq!(look(&mut seen, &[1]), Some(1));
+        assert!(seen.running_no_vr());
+        // Listed first, but the other one still runs.
+        assert_eq!(look(&mut seen, &[2, 1]), Some(1));
+        assert_eq!(seen.after_crash(), None);
+        assert!(!seen.running_no_vr(), "the second one may be in VR");
+        assert_eq!(look(&mut seen, &[2]), Some(2));
+        assert_eq!(look(&mut seen, &[]), None);
+        assert_eq!(seen.after_crash(), Some(owned(&["--profile=2"])));
     }
 
     #[test]

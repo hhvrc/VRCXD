@@ -15,6 +15,14 @@ public sealed record NotificationSettings
     /// </summary>
     public Dictionary<string, Dictionary<string, string>> Channels { get; init; } = [];
 
+    /// <summary>
+    /// The favorite friend groups that count as favorites on a channel ("friend:group_N" or
+    /// "local:Name"; an empty list is every group). A channel not named here follows the account's
+    /// own Favorite Friends Groups (<see cref="AccountSettings.FavoriteFriendGroups"/>), as the
+    /// original has every notification do.
+    /// </summary>
+    public Dictionary<string, string[]> FavoriteGroups { get; init; } = [];
+
     /// <summary>When the PC shows a desktop toast: Never, Desktop Mode, Inside VR, Outside VR, Game Running, Game Closed or Always.</summary>
     public string DesktopToast { get; init; } = "Never";
     /// <summary>A desktop toast anyway while the headset is off in VR.</summary>

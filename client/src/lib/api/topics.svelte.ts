@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { SubscribeSchema, TopicCloseReason, UnsubscribeSchema, type TopicDelta, type TopicSnapshot } from '#lib/gen/vrcx_live_pb.js';
-import { connectLive, liveReady, onHello, onReconnect, onTopicMessage, sendLive, type TopicMessage } from '#lib/api/live.svelte.js';
+import { connectLive, liveReady, onHello, onLost, onTopicMessage, sendLive, type TopicMessage } from '#lib/api/live.svelte.js';
 
 // The client side of the live socket's topics (docs/live-topics.md): server state kept as a copy
 // here, sent as one snapshot and then deltas. subscribeTopic(topic, account, codec) hands out a
@@ -50,6 +50,7 @@ class TopicEntry<S> {
 	refs = 0;
 	subId = 0;
 	rev: bigint | undefined;
+	retryDelay = RESUBSCRIBE_DELAY_MS;
 	retry: ReturnType<typeof setTimeout> | undefined;
 	listeners = new Set<TopicListener<S>>();
 	deltaListeners = new Set<TopicDeltaListener<S>>();
@@ -97,6 +98,7 @@ function received(message: TopicMessage) {
 		case 'topicSnapshot': {
 			const value = entry.codec.snapshot(message.value.payload);
 			if (value === undefined) return;
+			entry.retryDelay = RESUBSCRIBE_DELAY_MS;
 			entry.rev = message.value.rev;
 			entry.set(value, 'live');
 			break;
@@ -122,7 +124,8 @@ function received(message: TopicMessage) {
 			if (reason === TopicCloseReason.OVERFLOW || reason === TopicCloseReason.ERROR) {
 				entry.set(entry.value, 'connecting');
 				clearTimeout(entry.retry);
-				entry.retry = setTimeout(() => subscribe(entry), RESUBSCRIBE_DELAY_MS);
+				entry.retry = setTimeout(() => subscribe(entry), entry.retryDelay);
+				entry.retryDelay = Math.min(30000, entry.retryDelay * 2);
 			} else entry.set(entry.value, 'closed');
 			break;
 		}
@@ -133,9 +136,9 @@ function wire() {
 	if (wired) return;
 	wired = true;
 	onTopicMessage(received);
-	// Opening the socket precedes its hello. Keep the last value available,
-	// but do not call it live until the new stream has sent a snapshot.
-	onReconnect(() => {
+	// Keep the last value available, but do not call it live from the moment the socket is gone
+	// until the new stream has sent a snapshot.
+	onLost(() => {
 		for (const entry of entries.values()) entry.set(entry.value, 'connecting');
 	});
 	// A new connection knows none of this page's subscriptions: every one starts over with a snapshot.

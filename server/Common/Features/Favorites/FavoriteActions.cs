@@ -220,15 +220,29 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
         }
     }
 
-    /// <summary>The original's favoriteCoordinator keeps the Favorite Friends Groups setting in step when a local group is renamed or deleted.</summary>
+    /// <summary>The original's favoriteCoordinator keeps the Favorite Friends Groups setting in step when a local group is renamed or deleted; the notification channels' own groups follow the same way.</summary>
     private async Task RenameFavoriteFriendGroupAsync(string accountId, string name, string? newName, CancellationToken ct)
     {
         var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, ct);
         var key = FavoriteFriends.LocalPrefix + name;
-        if (account is null || !account.Settings.FavoriteFriendGroups.Contains(key)) return;
-        var groups = account.Settings.FavoriteFriendGroups.Where(g => g != key).ToList();
-        if (newName is not null) groups.Insert(Array.IndexOf(account.Settings.FavoriteFriendGroups, key), FavoriteFriends.LocalPrefix + newName);
-        account.Settings = account.Settings with { FavoriteFriendGroups = groups.Distinct().ToArray() };
+        if (account is null) return;
+        if (account.Settings.FavoriteFriendGroups.Contains(key))
+            account.Settings = account.Settings with { FavoriteFriendGroups = Renamed(account.Settings.FavoriteFriendGroups) };
+        if (account.NotificationSettings is { FavoriteGroups: { } own } settings && own.Values.Any(groups => groups?.Contains(key) == true))
+        {
+            // A channel whose last group is deleted goes back to the account's groups: an empty
+            // list would be every group, and it was asked for fewer.
+            account.NotificationSettings = settings with
+            {
+                FavoriteGroups = own.Where(c => c.Value is not null).Select(c => (c.Key, Before: c.Value, After: Renamed(c.Value)))
+                    .Where(c => c.After.Length > 0 || c.Before.Length == 0)
+                    .ToDictionary(c => c.Key, c => c.After, StringComparer.Ordinal),
+            };
+        }
+
+        string[] Renamed(string[] groups) => newName is null
+            ? groups.Where(g => g != key).ToArray()
+            : groups.Select(g => g == key ? FavoriteFriends.LocalPrefix + newName : g).Distinct().ToArray();
     }
 
     private static string FavoriteTypeName(FavoriteType type) => type switch { FavoriteType.Friend => "friend", FavoriteType.World => "world", _ => "avatar" };

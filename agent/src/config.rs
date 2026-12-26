@@ -33,6 +33,10 @@ pub struct Config {
     /// app's file stays as it was.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub disable_auto_update: bool,
+    /// Draws the VR overlays through OpenXR where SteamVR is not running (`vr/xr`, Linux only). Off
+    /// unless asked for: the OpenXR extension it needs is provisional.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub openxr_overlay: bool,
     /// The user's own game log lines (`custom_logs.rs`), kept as they were written: a mistake in a
     /// rule must not make the whole file unreadable, and `setup` writes it back unchanged.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
@@ -350,6 +354,17 @@ mod tests {
         save_json_atomic(&file, &Config { disable_auto_update: true, ..Default::default() }).unwrap();
         assert!(std::fs::read_to_string(&file).unwrap().contains("disableAutoUpdate"));
         assert!(Config::load_from(&file).disable_auto_update);
+    }
+
+    #[test]
+    fn upstream_1545_the_openxr_overlay_is_off_until_asked_for_and_only_on_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("client-service.json");
+        save_json_atomic(&file, &Config::default()).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("openxrOverlay"));
+        assert!(!Config::load_from(&file).openxr_overlay);
+        std::fs::write(&file, r#"{"openxrOverlay":true}"#).unwrap();
+        assert!(Config::load_from(&file).openxr_overlay);
     }
 
     #[test]

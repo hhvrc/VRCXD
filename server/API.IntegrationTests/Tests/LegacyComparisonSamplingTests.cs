@@ -33,6 +33,7 @@ public sealed class LegacyComparisonSamplingTests
             DateTimeOffset.MinValue, DateTimeOffset.MaxValue, limit, CancellationToken.None);
 
         var result = await Run(20);
+        await Assert.That(result.Notes.Any(note => note.StartsWith("400 of 400 differing presence pairs", StringComparison.Ordinal))).IsTrue();
         await Assert.That(result.PresenceByKind.Count).IsEqualTo(3);
         await Assert.That(result.PresenceByKind["online"].Matched).IsEqualTo(400);
         await Assert.That(result.PresenceByKind["location"].Differs).IsEqualTo(400);

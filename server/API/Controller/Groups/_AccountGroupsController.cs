@@ -13,4 +13,4 @@ namespace VRCX.API.Controller.Groups;
 /// </summary>
 [Tags("Accounts")]
 [ApiVersion("1")]
-public sealed partial class AccountGroupsController(AccountSessionRunner runner, GroupQueries groupQueries) : AccountForwardController(runner);
+public sealed partial class AccountGroupsController(AccountSessionRunner runner, GroupQueries groupQueries, GroupDiscovery discovery) : AccountForwardController(runner);

@@ -2,6 +2,8 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import Info from '@lucide/svelte/icons/info';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import MultiSelect from '#lib/components/common/multi-select.svelte';
+	import SettingsSwitch from '#lib/components/settings/settings-switch.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
@@ -10,6 +12,7 @@
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { PhotonLobby } from '#lib/photon/photon.svelte.js';
 	import { notySettings } from '#lib/notifications/noty.svelte.js';
+	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 
 	// The original's FeedFiltersDialog: one Off/On/Favorites/Friends/Everyone choice per kind of
 	// event, saved as it changes. The original has one column for everything that pops up (noty)
@@ -23,6 +26,9 @@
 	const title = $derived(mode === 'wrist' ? m.dialog_shared_feed_filters_wrist() : mode === 'alarm' ? m.dialog_shared_feed_filters_alarm() : m.dialog_shared_feed_filters_notification());
 	const options = $derived(mode === 'wrist' ? WRIST_FILTER_OPTIONS : NOTY_FILTER_OPTIONS);
 	const filters = $derived(notySettings.settings.channels[channel] ?? {});
+	// Which favorite groups Favorites means on this channel: the Social tab's, as the original has it
+	// everywhere, or the channel's own. Turned on, it starts from the Social tab's.
+	const ownGroups = $derived(notySettings.settings.favoriteGroups?.[channel]);
 	// The Photon rows only while the PC runs the Photon logger, as the original showed them.
 	const lobby = new PhotonLobby();
 	$effect(() => {
@@ -72,8 +78,20 @@
 				{/each}
 			</ToggleGroup.Root>
 		{/if}
+		<div class="flex flex-col gap-1 px-2">
+			<SettingsSwitch
+				label={m.view_settings_notifications_channel_favorite_groups()}
+				description={m.view_settings_notifications_channel_favorite_groups_description()}
+				checked={!!ownGroups}
+				disabled={!notySettings.loaded || !accountSettings.settings}
+				onchange={(on) => notySettings.setFavoriteGroups(channel, on ? [...(accountSettings.settings?.favoriteFriendGroups ?? [])] : null)}
+			/>
+			{#if ownGroups}
+				<MultiSelect class="w-full" values={ownGroups} options={accountSettings.friendGroupOptions} placeholder={m.side_panel_settings_favorite_groups_placeholder()} disabled={!notySettings.loaded} onchange={(v) => notySettings.setFavoriteGroups(channel, v)} />
+			{/if}
+		</div>
 		<Tooltip.Provider>
-			<div class="h-[70vh] overflow-y-auto text-[15px]">
+			<div class="h-[60vh] overflow-y-auto text-[15px]">
 				{#each options as setting (setting.key)}
 					{@render row(setting)}
 				{/each}

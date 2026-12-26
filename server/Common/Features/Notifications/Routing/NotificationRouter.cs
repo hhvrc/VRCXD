@@ -337,7 +337,7 @@ public sealed class NotificationRouter : IDisposable
             .Where(id => id.Length > 0).Distinct().ToArray();
 
         var friends = new HashSet<(string, string)>();
-        var favorites = new HashSet<(string, string)>();
+        var favorites = Enumerable.Empty<FavoriteFriendMembership>().ToLookup(f => (f.OwnerUserId, f.TargetId));
         var moderated = new List<(string Owner, string Target, string Type)>();
         var users = new Dictionary<string, UserRow>(StringComparer.Ordinal);
         var nicknames = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -346,13 +346,11 @@ public sealed class NotificationRouter : IDisposable
             friends = (await db.Friendships.AsNoTracking()
                 .Where(f => f.EndedAt == null && accountIds.Contains(f.OwnerUserId) && userIds.Contains(f.FriendUserId))
                 .Select(f => new { f.OwnerUserId, f.FriendUserId }).ToListAsync(ct)).Select(f => (f.OwnerUserId, f.FriendUserId)).ToHashSet();
-            // One read per account, of which there are a handful; never one per user.
-            foreach (var account in accounts.Values)
-            {
-                if (!friends.Any(f => f.Item1 == account.Id)) continue;
-                foreach (var id in await FavoriteFriends.Ids(db, account.Id, account.FavoriteGroups).Where(id => userIds.Contains(id)).ToListAsync(ct))
-                    favorites.Add((account.Id, id));
-            }
+            // The groups themselves, in one read: which of them count is the account's choice, and
+            // each channel's that has its own, so more channels ask for no more reads.
+            var owners = friends.Select(f => f.Item1).Distinct().ToArray();
+            if (owners.Length > 0)
+                favorites = (await FavoriteFriends.Memberships(db, owners, userIds).ToListAsync(ct)).ToLookup(f => (f.OwnerUserId, f.TargetId));
             if (relevant.Any(e => e.EventCase == ServerEvent.EventOneofCase.Visit))
                 moderated = (await db.PlayerModerations.AsNoTracking()
                     .Where(m => accountIds.Contains(m.OwnerUserId) && userIds.Contains(m.TargetUserId) && (m.Type == PlayerModerationTypes.Block || m.Type == PlayerModerationTypes.Mute))
@@ -364,6 +362,9 @@ public sealed class NotificationRouter : IDisposable
                 nicknames = (await db.UserMemos.AsNoTracking().Where(m => userIds.Contains(m.UserId)).Select(m => new { m.UserId, m.Memo }).ToListAsync(ct))
                     .Where(m => m.Memo.Length > 0).ToDictionary(m => m.UserId, m => m.Memo.Split('\n')[0], StringComparer.Ordinal);
         }
+
+        bool IsFavorite(string accountId, string? userId, string[] groups) =>
+            userId is not null && favorites[(accountId, userId)].Any(f => FavoriteFriends.Counts(f, groups));
 
         var renamed = relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.User && e.User.Changed.Contains("display_name")).Select(e => e.User.UserId).Distinct().ToArray();
         var previousNames = renamed.Length == 0 ? [] : (await db.UserDisplayNameChanges.AsNoTracking().Where(c => renamed.Contains(c.UserId))
@@ -550,7 +551,9 @@ public sealed class NotificationRouter : IDisposable
                 AccountStatus = account.Status,
                 FriendsLoaded = account.FriendsLoaded,
                 IsFriend = e.UserId is not null && friends.Contains((account.Id, e.UserId)),
-                IsFavorite = e.UserId is not null && favorites.Contains((account.Id, e.UserId)),
+                IsFavorite = IsFavorite(account.Id, e.UserId, account.FavoriteGroups),
+                ChannelFavorites = account.Settings.FavoriteGroups.Count == 0 ? null
+                    : account.Settings.FavoriteGroups.ToDictionary(own => own.Key, own => IsFavorite(account.Id, e.UserId, own.Value), StringComparer.Ordinal),
                 EnteredAt = candidate.EnteredAt ?? state.EnteredAt ?? stays.GetValueOrDefault(account.Id)?.JoinedAt,
                 LeavingAt = leaving,
                 GameRunning = desktop?.GameRunning ?? false,
@@ -568,7 +571,7 @@ public sealed class NotificationRouter : IDisposable
             var delivered = new List<string>();
             if (decision.Goes(NotificationChannels.Wrist))
             {
-                var entry = new WristEntry(e.CreatedAt, message.Title, message.Body, context.IsFriend, context.IsFavorite, e.UserId);
+                var entry = new WristEntry(e.CreatedAt, message.Title, message.Body, context.IsFriend, context.IsFavoriteOn(NotificationChannels.Wrist), e.UserId);
                 // A travelling friend is pinned above the feed until they arrive; everything else is a row.
                 if (e.Kind == "OnPlayerJoining" && e.UserId is not null) state.Travellers[e.UserId] = entry;
                 else

@@ -37,8 +37,8 @@ not the installer.
 | #1707 crash relaunch on Linux | Fixed, above |
 | #1958 app launcher with a streamed headset | Fixed, above. Tested with a made-up game state, not with a headset |
 | #1960 OpenSSL 4 on Fedora | Not affected: the agent uses rustls. A test keeps OpenSSL out of `Cargo.lock` |
-| #1989 two VRChat clients | Partly: the logs are not mixed (tested), but the second client's is sent only after the first one's ended. Following both live is missing |
-| #1545 wrist overlay outside SteamVR | Missing: it needs an OpenXR overlay. Notifications reach WayVR |
+| #1989 two VRChat clients | Yes: both logs are followed live and the server keeps the account, instance and players of each apart (tested). Desktop actions, Discord, the pipe and the overlay follow one client, the PC's first running account |
+| #1545 wrist overlay outside SteamVR | Linux has opt-in OpenXR support for compatible runtimes. Monado passed the simulated headset and controller test. WiVRn and physical hardware are unverified. Windows requires SteamVR. Notifications can also reach WayVR. |
 | #1883 AppStream metadata | Not applicable: there is no Linux package |
 | #1987 Alt+Tab, #1921 blank screen, #1705 memory leak, #1686 slow on macOS | Not applicable: the original's window and browser shell |
 
@@ -59,7 +59,7 @@ Some of these need a decision or work in another part:
   agent's has neither. This is a real difference, and needs a change to the proto.
 - #11 now has a server test for friend and moderation messages on the SteamVR channel.
 - #8 is now classified as obsolete because its log trigger is gone.
-- #702: an empty player list because the running game was not seen. The test for #1474 covers the
+- #702: an empty player list because the running game was not seen. The test for #1474 now also carries #702 and covers the
   same fault on Linux.
 
 ## Checks

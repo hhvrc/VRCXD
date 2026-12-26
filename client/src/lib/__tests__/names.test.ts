@@ -35,14 +35,14 @@ describe('names by id', () => {
 	});
 
 	test('a name the server has never seen is fetched through it from VRChat', async () => {
-		get.mockResolvedValueOnce([]).mockResolvedValueOnce({ name: 'Fetched' });
+		get.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'wrld_789', name: 'Fetched' }]);
 		worldNames.get('wrld_789');
 		await vi.waitFor(() => expect(worldNames.get('wrld_789')).toBe('Fetched'));
-		expect(get).toHaveBeenLastCalledWith('/1/worlds/wrld_789', { refresh: true, account: 'usr_me' });
+		expect(get).toHaveBeenLastCalledWith('/1/locations/labels', { ids: 'wrld_789', refresh: true, account: 'usr_me' });
 	});
 
 	test('when nobody knows the id it stays without a name, and is not asked for again', async () => {
-		get.mockResolvedValueOnce([]).mockResolvedValueOnce({});
+		get.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
 		worldNames.get('wrld_111');
 		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
 		await Promise.resolve();
@@ -64,5 +64,13 @@ describe('names by id', () => {
 		userNames.get('usr_1');
 		expect(get).toHaveBeenCalledWith('/1/users/usr_1');
 		await vi.waitFor(() => expect(userNames.get('usr_1')).toBe('Alice'));
+	});
+
+	test('a user\'s picture is their icon, or else their avatar', async () => {
+		get.mockResolvedValueOnce({ displayName: 'Icon', userIcon: 'icon', currentAvatarThumbnailImageUrl: 'avatar' }).mockResolvedValueOnce({ displayName: 'None', userIcon: '', currentAvatarThumbnailImageUrl: 'avatar' });
+		await userNames.load('usr_icon');
+		await userNames.load('usr_none');
+		expect(userNames.image('usr_icon')).toBe('icon');
+		expect(userNames.image('usr_none')).toBe('avatar');
 	});
 });

@@ -25,7 +25,7 @@
 
 <SettingsItem {label} {description}>
 	<Select.Root type="single" {value} {disabled} onValueChange={(v) => onchange(v as T)}>
-		<Select.Trigger size="sm">{selected ?? options.find((o) => o.value === value)?.label ?? value}</Select.Trigger>
+		<Select.Trigger size="sm" aria-label={label}>{selected ?? options.find((o) => o.value === value)?.label ?? value}</Select.Trigger>
 		<Select.Content>
 			{#each options as option (option.value)}<Select.Item value={option.value} label={option.label} />{/each}
 		</Select.Content>

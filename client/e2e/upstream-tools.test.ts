@@ -107,7 +107,7 @@ test('upstream #146 #620 #1941 Discord Names lists what statuses and bios say, l
 });
 
 // A group's ban list could not be taken out of the app, or brought into another group.
-test('upstream #1675 a ban list is exported as CSV and imported again from it', async ({ page }) => {
+test('upstream #1675 #1580 a ban list is exported as CSV and imported again from it', async ({ page }) => {
 	const banned = [
 		{ userId: 'usr_00000000-0000-4000-8000-000000000001', user: { displayName: 'E2E Banned One' } },
 		{ userId: 'usr_00000000-0000-4000-8000-000000000002', user: { displayName: 'E2E Banned Two' } }
@@ -122,6 +122,10 @@ test('upstream #1675 a ban list is exported as CSV and imported again from it', 
 	await page.getByRole('main').getByRole('button', { name: 'Manage' }).click();
 	await page.getByRole('menuitem', { name: 'Moderation Tools' }).click();
 	const tool = page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: 'Bans' }) });
+	await page.setViewportSize({ width: 1100, height: 540 });
+	const lastAction = tool.locator('aside button').last();
+	await lastAction.scrollIntoViewIfNeeded();
+	await expect(lastAction).toBeInViewport({ ratio: 0.99 });
 	await tool.getByRole('tab', { name: 'Bans' }).click();
 	await tool.getByRole('button', { name: 'Refresh' }).click();
 	await expect(tool.getByText('E2E Banned Two')).toBeVisible();

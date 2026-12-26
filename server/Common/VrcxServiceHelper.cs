@@ -341,6 +341,7 @@ public static class VrcxServiceHelper
         services.AddScoped<VRCX.Common.Features.Moderation.ModerationQueries>();
         services.AddScoped<VRCX.Common.Features.Moderation.ModerationActions>();
         services.AddScoped<VRCX.Common.Features.Locations.LocationQueries>();
+        services.AddScoped<VRCX.Common.Features.Locations.LocationLabelRefresh>();
         services.AddScoped<VRCX.Common.Features.Locations.CurrentLocations>();
         services.AddScoped<FriendQueries>();
         services.AddScoped<FriendActions>();
@@ -353,6 +354,7 @@ public static class VrcxServiceHelper
         services.AddScoped<VRCX.Common.Features.Users.UserDialogReads>();
         services.AddScoped<VRCX.Common.Features.Content.ContentQueries>();
         services.AddScoped<VRCX.Common.Features.Groups.GroupQueries>();
+        services.AddScoped<VRCX.Common.Features.Groups.GroupDiscovery>();
         services.AddScoped<VRCX.Common.Features.Search.SearchStore>();
         services.AddScoped<VRCX.Common.Features.Search.AvatarDatabaseSearch>();
         services.AddHttpClient(VRCX.Common.Features.Search.AvatarDatabaseSearch.ClientName, VRCX.Common.Features.Search.AvatarDatabaseSearch.Configure);

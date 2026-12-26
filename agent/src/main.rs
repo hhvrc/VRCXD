@@ -84,6 +84,10 @@ enum Command {
         /// Whether the agent updates itself to its server's version while VRChat is closed (on by default).
         #[arg(long)]
         auto_update: Option<bool>,
+        /// Whether the VR overlays are drawn through OpenXR when SteamVR is not running (Linux with
+        /// Monado or WiVRn; off by default).
+        #[arg(long)]
+        openxr_overlay: Option<bool>,
     },
     /// Show the settings and what the running agent is doing.
     Status,
@@ -153,6 +157,7 @@ fn main() -> ExitCode {
             vrchat_path,
             web_address,
             auto_update,
+            openxr_overlay,
         } => {
             let mut config = Config::load();
             let fields = [
@@ -171,6 +176,12 @@ fn main() -> ExitCode {
             }
             if let Some(auto_update) = auto_update {
                 config.disable_auto_update = !auto_update;
+            }
+            if let Some(openxr_overlay) = openxr_overlay {
+                config.openxr_overlay = openxr_overlay;
+                if openxr_overlay && !cfg!(target_os = "linux") {
+                    println!("The OpenXR overlay is for Linux: here the VR overlays need SteamVR.");
+                }
             }
             if !config.server_address.is_empty()
                 && let Err(e) = live::socket_url(&config.server_address)
@@ -214,6 +225,11 @@ fn main() -> ExitCode {
                 } else {
                     "to the server's version, while VRChat is closed"
                 }
+            );
+            #[cfg(target_os = "linux")]
+            println!(
+                "VR overlays     {}",
+                if config.openxr_overlay { "SteamVR, or OpenXR when it is not running" } else { "SteamVR" }
             );
             match status::Status::read() {
                 Some(s) if instance_lock().is_err() => {

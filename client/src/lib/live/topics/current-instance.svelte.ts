@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { subscribeTopic, type TopicHandle } from '#lib/api/topics.svelte.js';
 import { CURRENT_INSTANCE_TOPIC, currentInstanceCodec, NO_INSTANCE, type CurrentInstance } from '#lib/live/topics/current-instance.js';
 
@@ -28,9 +29,9 @@ export class CurrentInstanceView {
 		return this.#topic?.value !== undefined;
 	}
 
-	/** Followed for a while with nothing delivered: the live connection is not there yet. */
+	/** Without the topic for a while, from the start or since the connection was lost: `instance` is not known to be current. */
 	get waiting(): boolean {
-		return this.#overdue && !this.loaded && this.#topic?.status !== 'closed';
+		return this.#overdue && this.#topic?.status !== 'closed';
 	}
 
 	/** Follows the account's topic until the returned function is called; call it from an effect. */
@@ -38,9 +39,23 @@ export class CurrentInstanceView {
 		const topic = currentInstanceTopic(account);
 		this.#topic = topic;
 		this.#overdue = false;
-		const timer = setTimeout(() => {
-			if (this.#topic === topic) this.#overdue = true;
-		}, CURRENT_INSTANCE_WAIT_MS);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		// Untracked: listen reads the topic's runes at once, and an effect that calls this would follow
+		// again, with a new subscription, on every delta.
+		untrack(() =>
+			topic.listen((_, status) => {
+				if (status === 'connecting') {
+					// Each failed retry is part of the same wait.
+					timer ??= setTimeout(() => {
+						if (this.#topic === topic) this.#overdue = true;
+					}, CURRENT_INSTANCE_WAIT_MS);
+					return;
+				}
+				clearTimeout(timer);
+				timer = undefined;
+				this.#overdue = false;
+			})
+		);
 		return () => {
 			clearTimeout(timer);
 			topic.release();

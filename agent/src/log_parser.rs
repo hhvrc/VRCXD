@@ -48,6 +48,11 @@ impl LogContext {
     pub fn with_custom_logs(custom: CustomLogs) -> Self {
         Self { custom, ..Self::default() }
     }
+
+    /// The time of the newest line read, sent or not.
+    pub fn last_line_time(&self) -> Option<DateTime<Utc>> {
+        self.last_line_time
+    }
 }
 
 /// What one parser made of a message: not its line, its line with nothing to send, or an entry.
@@ -72,7 +77,7 @@ fn prefixed(f: fn(LogText) -> Entry, msg: &str, prefix: &str) -> Parsed {
 
 /// VRChat writes local time, `yyyy.MM.dd HH:mm:ss`. `previous` is the time of the file's line
 /// before this one, which tells the two passes of a repeated hour apart.
-fn line_time(line: &str, previous: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+pub fn line_time(line: &str, previous: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
     let stamp = line.get(..19)?;
     let naive = NaiveDateTime::parse_from_str(stamp, "%Y.%m.%d %H:%M:%S").ok()?;
     match Local.from_local_datetime(&naive) {

@@ -78,6 +78,21 @@ test('upstream #1191 New Instance from both world menus retains the favorites pa
 	}
 });
 
+test('upstream #1671 a long world name leaves the invitation buttons inside the dialog', async ({ page }) => {
+	const { alpha } = await openWorlds(page);
+	const name = 'World'.repeat(50);
+	await page.route('**/worlds/wrld_menu_0/live*', (route) => route.fulfill({ json: { name } }));
+	await alpha.getByRole('button', { name: 'Manage' }).click();
+	await page.getByRole('menuitem', { name: 'New Instance', exact: true }).click();
+	const create = page.getByRole('dialog', { name: 'New Instance' });
+	await create.getByRole('tab', { name: 'Legacy' }).click();
+	await create.getByRole('button', { name: 'Invite', exact: true }).click();
+	const invite = page.getByRole('dialog', { name: 'Invite', exact: true });
+	await expect(invite.getByText(name, { exact: false }).first()).toBeVisible();
+	await expect(invite.getByRole('button', { name: 'Invite With Message' })).toBeInViewport({ ratio: 1 });
+	expect(await invite.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 for (const group of ['Mine', 'remote']) {
 	test(`retry a partial bulk deletion in ${group} without repeating the first request`, async ({ page }) => {
 		const { main, grid, deletes } = await openWorlds(page, false, true);

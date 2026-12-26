@@ -59,6 +59,8 @@ public sealed record NotificationContext
     /// <summary>The event's user is a friend, and a favorite friend, of the account.</summary>
     public bool IsFriend { get; init; }
     public bool IsFavorite { get; init; }
+    /// <summary>Whether the user is a favorite on each channel with favorite groups of its own; the others go by <see cref="IsFavorite"/>.</summary>
+    public IReadOnlyDictionary<string, bool>? ChannelFavorites { get; init; }
     /// <summary>When the account's game entered its instance (the original's lastLocation.date).</summary>
     public DateTimeOffset? EnteredAt { get; init; }
     /// <summary>When the account's game began leaving for another instance (lastLocationDestinationTime).</summary>
@@ -74,6 +76,9 @@ public sealed record NotificationContext
     public DateTimeOffset? LastAlarmAt { get; init; }
     /// <summary>The first line of the account's memo on the user, for speech.</summary>
     public string? Nickname { get; init; }
+
+    /// <summary>Whether the event's user is a favorite as <paramref name="channel"/> counts them.</summary>
+    public bool IsFavoriteOn(string channel) => ChannelFavorites is not null && ChannelFavorites.TryGetValue(channel, out var own) ? own : IsFavorite;
 }
 
 /// <summary>A notification's text in each form a channel wants.</summary>
@@ -145,12 +150,12 @@ public static class NotificationDecider
         string? played = null;
         if (!e.TravelingElsewhere && Queued(e, kind, context))
         {
-            var wanted = NotificationChannels.Silenced.Where(c => ScopePasses(Scope(settings, c, kind), kind.Source, context)).ToList();
+            var wanted = NotificationChannels.Silenced.Where(c => ScopePasses(settings, c, kind, context)).ToList();
             if (wanted.Count > 0 && Plays(e, settings, context, out played))
                 channels.UnionWith(wanted.Where(c => ConditionMet(c, settings, context)));
             // playFilteredNoty: the alarm column is asked the queue's same rule beside the noty
             // column, and neither answer depends on the other.
-            if (ScopePasses(Scope(settings, NotificationChannels.Alarm, kind), kind.Source, context) && Alarms(e, settings, context))
+            if (ScopePasses(settings, NotificationChannels.Alarm, kind, context) && Alarms(e, settings, context))
                 channels.Add(NotificationChannels.Alarm);
         }
 
@@ -166,12 +171,17 @@ public static class NotificationDecider
     /// anyone (the sender of an invite need not be a friend to be worth hearing of); the feed queue
     /// knows no On; the game log queue takes all five.
     /// </summary>
-    private static bool ScopePasses(string scope, NotificationSource source, NotificationContext context) => source switch
+    private static bool ScopePasses(NotificationSettings settings, string channel, NotificationKind kind, NotificationContext context)
     {
-        NotificationSource.Feed => scope == NotificationScopes.Everyone || (scope == NotificationScopes.Friends && context.IsFriend) || (scope == NotificationScopes.Vip && context.IsFavorite),
-        NotificationSource.GameLog => scope is NotificationScopes.On or NotificationScopes.Everyone || (scope == NotificationScopes.Friends && context.IsFriend) || (scope == NotificationScopes.Vip && context.IsFavorite),
-        _ => scope is NotificationScopes.On or NotificationScopes.Friends || (scope == NotificationScopes.Vip && context.IsFavorite),
-    };
+        var scope = Scope(settings, channel, kind);
+        if (scope == NotificationScopes.Vip) return context.IsFavoriteOn(channel);
+        return kind.Source switch
+        {
+            NotificationSource.Feed => scope == NotificationScopes.Everyone || (scope == NotificationScopes.Friends && context.IsFriend),
+            NotificationSource.GameLog => scope is NotificationScopes.On or NotificationScopes.Everyone || (scope == NotificationScopes.Friends && context.IsFriend),
+            _ => scope is NotificationScopes.On or NotificationScopes.Friends,
+        };
+    }
 
     /// <summary>queueGameLogNoty's own drops, before any scope is asked. The other queues have none for the kinds that reach here.</summary>
     private static bool Queued(NotificationEvent e, NotificationKind kind, NotificationContext context)
@@ -261,10 +271,11 @@ public static class NotificationDecider
     {
         if (!string.IsNullOrEmpty(e.UserId) && e.UserId == context.AccountId) return false;
         var scope = Scope(settings, NotificationChannels.Wrist, kind);
-        if (e.Kind == "OnPlayerJoining") return scope != NotificationScopes.Off && !(scope == NotificationScopes.Vip && !context.IsFavorite);
+        var favorite = context.IsFavoriteOn(NotificationChannels.Wrist);
+        if (e.Kind == "OnPlayerJoining") return scope != NotificationScopes.Off && !(scope == NotificationScopes.Vip && !favorite);
         return scope is NotificationScopes.On or NotificationScopes.Everyone
             || (scope == NotificationScopes.Friends && context.IsFriend)
-            || (scope == NotificationScopes.Vip && context.IsFavorite);
+            || (scope == NotificationScopes.Vip && favorite);
     }
 
     private static NotificationMessage? Render(NotificationEvent e, NotificationContext context)

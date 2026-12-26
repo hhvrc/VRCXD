@@ -3,16 +3,21 @@
 //! VRChat finishes it), a file shorter than what was read starts over, and files last written before
 //! the server's resume point are skipped.
 //!
-//! Unlike the Qt app and the original, which read every file on every pass, one file is followed at
-//! a time and the next is opened only when the followed one has ended. The server keeps one account
-//! and one instance per PC, so with two VRChat clients running, lines taken from both logs in turn
-//! made that account and instance flip between the two. The second client's log is sent whole once
-//! the first client's has ended.
+//! Every VRChat client writes a log of its own (upstream #1989). The original reads all of them into
+//! one state, so with two clients running, the account and instance flip between the two. Here the
+//! server keeps the state of each log apart, by its file name, and the watcher follows all of them
+//! at once. It hands their entries over in the order of their times, whichever file they are in: the
+//! server's resume point is one time for the whole PC, so nothing older may come after what was
+//! sent. A log whose VRChat is gone without a quit line gets a `log_closed` entry, since the game
+//! may still run on in another client.
+//!
+//! A server older than that keeps one account and one instance per PC. For it, one file is followed
+//! at a time and the next is opened only when the followed one has ended.
 //!
 //! Sizes come from `std::fs::metadata`, which on Windows asks the open file rather than the folder
 //! listing, so a log VRChat still holds open shows its real length.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -24,7 +29,8 @@ use tracing::warn;
 
 use crate::custom_logs::{CustomLogs, Rules};
 use crate::log_parser::{LogContext, is_quit_line, parse_line};
-use crate::proto::LogEntry;
+use crate::proto::log_entry::Entry;
+use crate::proto::{LogEntry, LogNoData};
 
 /// A followed file is left only once nothing was written to it for this long: VRChat still writes
 /// a few lines after the one that says it quits.
@@ -33,6 +39,8 @@ const SETTLED: Duration = Duration::seconds(2);
 /// for this long is taken as finished. A running VRChat is rarely silent for that long, and if it
 /// was, its later lines are still sent, after the log followed in its place.
 const SILENT: Duration = Duration::minutes(5);
+/// How much of one file is read before looking again at which of them is furthest behind.
+const TURN_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Default)]
 struct FileState {
@@ -42,6 +50,28 @@ struct FileState {
     /// The file said VRChat quits, or was read to its end while no VRChat ran.
     ended: bool,
     ctx: LogContext,
+    /// The rest is for following several files at once.
+    /// The file's own last lines say VRChat quits.
+    quit: bool,
+    /// Nothing writes the file any more, though it does not say VRChat quit.
+    closed: bool,
+    /// Seen fully read and still open while VRChat ran: the log of a running client.
+    live: bool,
+    /// Something of this file was handed over, so the server knows it.
+    sent: bool,
+    /// How the client started, once its log says so.
+    no_vr: Option<bool>,
+    /// The time of the first line, until lines are read.
+    starts: Option<DateTime<Utc>>,
+    /// Entries read, waiting for the other files to come as far.
+    queue: VecDeque<LogEntry>,
+}
+
+impl FileState {
+    /// How far into the log's time this file was read.
+    fn progress(&self) -> DateTime<Utc> {
+        self.ctx.last_line_time().or(self.starts).unwrap_or(DateTime::UNIX_EPOCH)
+    }
 }
 
 struct LogFile {
@@ -60,6 +90,10 @@ pub struct LogWatcher {
     current: Option<String>,
     caught_up: bool,
     custom_logs: Arc<Rules>,
+    /// Follow every file at once: the server keeps their states apart.
+    concurrent: bool,
+    /// The logs the server has as those of running clients, until the first poll has seen them.
+    open_logs: HashSet<String>,
 }
 
 /// Whether the file has bytes the watcher has not looked at.
@@ -80,6 +114,25 @@ fn ended(file: &LogFile, state: &FileState, game_running: bool, now: DateTime<Ut
         || !game_running
         || if cfg!(windows) { crate::platform::is_file_unlocked(&file.path) } else { silent >= SILENT };
     closed && silent >= SETTLED
+}
+
+/// The time of the file's first line that carries one, looked for in its first few kilobytes.
+fn first_line_time(path: &Path) -> Option<DateTime<Utc>> {
+    let mut head = Vec::new();
+    File::open(path).ok()?.take(4096).read_to_end(&mut head).ok()?;
+    String::from_utf8_lossy(&head).lines().find_map(|line| crate::log_parser::line_time(line, None))
+}
+
+fn entry_time(entry: &LogEntry) -> DateTime<Utc> {
+    entry.created_at.and_then(|t| DateTime::from_timestamp(t.seconds, 0)).unwrap_or(DateTime::UNIX_EPOCH)
+}
+
+fn log_closed(file_name: &str, at: DateTime<Utc>) -> LogEntry {
+    LogEntry {
+        created_at: Some(prost_types::Timestamp { seconds: at.timestamp(), nanos: 0 }),
+        file_name: file_name.to_owned(),
+        entry: Some(Entry::LogClosed(LogNoData {})),
+    }
 }
 
 /// Whether this is a name VRChat gives a log, `output_log_2025-01-01_00-00-00.txt`. A copy somebody
@@ -165,7 +218,10 @@ fn read_new_lines(
             if line.is_empty() {
                 continue;
             }
-            state.ended |= is_quit_line(line);
+            if is_quit_line(line) {
+                state.ended = true;
+                state.quit = true;
+            }
             if let Some((dt, entry)) = parse_line(&mut state.ctx, line, till, now) {
                 out.push(LogEntry {
                     created_at: Some(prost_types::Timestamp { seconds: dt.timestamp(), nanos: 0 }),
@@ -187,7 +243,40 @@ fn read_new_lines(
 impl LogWatcher {
     /// Lines at or before `till` are skipped: pass the newest entry the server already has.
     pub fn new(dir: PathBuf, till: DateTime<Utc>) -> Self {
-        Self { dir, till, files: HashMap::new(), current: None, caught_up: false, custom_logs: Arc::default() }
+        Self {
+            dir,
+            till,
+            files: HashMap::new(),
+            current: None,
+            caught_up: false,
+            custom_logs: Arc::default(),
+            concurrent: false,
+            open_logs: HashSet::new(),
+        }
+    }
+
+    /// Follows every log at once, for a server that keeps them apart. `open_logs` are those it has
+    /// as the logs of running clients: they are looked at however long ago they were written, and
+    /// one that is not there any more is reported closed.
+    pub fn with_concurrent_logs(self, open_logs: impl IntoIterator<Item = String>) -> Self {
+        Self { concurrent: true, open_logs: open_logs.into_iter().collect(), ..self }
+    }
+
+    pub fn concurrent(&self) -> bool {
+        self.concurrent
+    }
+
+    /// Whether a client that has not said it quits is known to run.
+    pub fn any_client_live(&self) -> bool {
+        self.files.values().any(|s| s.live && !s.quit)
+    }
+
+    /// Whether the PC's game runs in desktop mode: only when every running client does, since one in
+    /// VR is what the headset's overlay is for. `None` while one of them has not said.
+    pub fn game_no_vr(&self) -> Option<bool> {
+        let mut live = self.files.values().filter(|s| s.live && !s.quit).peekable();
+        live.peek()?;
+        live.try_fold(true, |all, s| s.no_vr.map(|no_vr| all && no_vr))
     }
 
     /// Also sends the lines the user's own rules match.
@@ -195,20 +284,23 @@ impl LogWatcher {
         Self { custom_logs: Arc::new(rules), ..self }
     }
 
-    /// Whether the last poll read everything it may read now: the followed file to its end. Other
-    /// files may be waiting for that one to end.
+    /// Whether the last poll read everything it may read now. For a server that takes one log at a
+    /// time that is the followed file to its end; other files may be waiting for that one to end.
     pub fn caught_up(&self) -> bool {
         self.caught_up
     }
 
-    /// Reads what was appended to the followed file since the last call and, when that file has
-    /// ended, goes on with the oldest file that has something unread. `game_running` is whether any
-    /// VRChat runs on this PC.
+    /// Reads what was appended since the last call: to every file, or, for a server that takes one
+    /// log at a time, to the followed file and, when that has ended, to the oldest file that has
+    /// something unread. `game_running` is whether any VRChat runs on this PC.
     pub fn poll(&mut self, max_bytes: u64, game_running: bool) -> Vec<LogEntry> {
         self.poll_at(max_bytes, game_running, Utc::now())
     }
 
     fn poll_at(&mut self, max_bytes: u64, game_running: bool, now: DateTime<Utc>) -> Vec<LogEntry> {
+        if self.concurrent {
+            return self.poll_all(max_bytes, game_running, now, &crate::platform::is_file_unlocked);
+        }
         let mut entries = Vec::new();
         let mut remaining = max_bytes;
         if remaining == 0 {
@@ -250,6 +342,118 @@ impl LogWatcher {
             }
             self.current = None;
         };
+        entries
+    }
+
+    /// Reads all files, always the one furthest behind in time, and hands over the entries every
+    /// file has been read past. `unlocked` is whether no VRChat has the file open any more.
+    fn poll_all(
+        &mut self,
+        max_bytes: u64,
+        game_running: bool,
+        now: DateTime<Utc>,
+        unlocked: &dyn Fn(&Path) -> bool,
+    ) -> Vec<LogEntry> {
+        let mut remaining = max_bytes;
+        let mut files = list_log_files(&self.dir);
+        // One deleted, truncated or replaced starts over.
+        self.files.retain(|name, state| files.iter().any(|f| &f.name == name && f.length >= state.position));
+        files.retain(|f| {
+            f.modified >= self.till || self.files.contains_key(&f.name) || self.open_logs.contains(&f.name)
+        });
+        for file in &files {
+            let custom_logs = &self.custom_logs;
+            let state = self.files.entry(file.name.clone()).or_insert_with(|| FileState {
+                ctx: LogContext::with_custom_logs(CustomLogs::new(custom_logs.clone())),
+                ..FileState::default()
+            });
+            if state.position == 0 && state.starts.is_none() {
+                state.starts = first_line_time(&file.path);
+            }
+        }
+
+        // A file that cannot be read now is tried again at the next poll and holds up no other.
+        let mut unreadable = HashSet::new();
+        let horizon = loop {
+            // Of files as far behind, the one that became active first.
+            let behind = files
+                .iter()
+                .filter(|f| !unreadable.contains(&f.name) && unread(&self.files, f))
+                .min_by_key(|f| self.files[&f.name].progress());
+            let Some(file) = behind else { break None };
+            let Some(state) = self.files.get_mut(&file.name) else { break None };
+            if remaining == 0 {
+                break Some(state.progress());
+            }
+            state.length = file.length;
+            let turn = remaining.min(TURN_BYTES);
+            let (mut left, before) = (turn, state.position);
+            let mut read = Vec::new();
+            read_new_lines(file, state, self.till, &mut read, &mut left);
+            remaining -= turn - left;
+            if state.position == before && !state.waiting_for_complete_line {
+                unreadable.insert(file.name.clone());
+            }
+            if state.position > before {
+                state.closed = false;
+            }
+            for entry in &read {
+                match entry.entry {
+                    Some(Entry::DesktopMode(_)) => state.no_vr = Some(true),
+                    Some(Entry::OpenvrInit(_)) => state.no_vr = Some(false),
+                    _ => {}
+                }
+            }
+            state.queue.extend(read);
+        };
+        self.caught_up = horizon.is_none();
+
+        for file in &files {
+            if unread(&self.files, file) {
+                continue;
+            }
+            let Some(state) = self.files.get_mut(&file.name) else { continue };
+            if state.closed && game_running {
+                // Closed when the last game ended; another one runs now.
+                state.live = false;
+            }
+            if state.quit || state.closed {
+                continue;
+            }
+            // What still reaches a file just written is waited for.
+            if now - file.modified >= SETTLED && (!game_running || unlocked(&file.path)) {
+                state.closed = true;
+                if state.sent || !state.queue.is_empty() || self.open_logs.contains(&file.name) {
+                    let last = state.ctx.last_line_time().unwrap_or(self.till);
+                    // A client seen running was in its instance until now; an old log until its last line.
+                    state.queue.push_back(log_closed(&file.name, if state.live { now } else { last }));
+                }
+                // While no game runs it stays known which client ended without quitting.
+                state.live &= !game_running;
+            } else if game_running {
+                state.live = true;
+            }
+        }
+
+        let mut entries = Vec::new();
+        for name in self.open_logs.drain().filter(|name| !files.iter().any(|f| &f.name == name)) {
+            entries.push(log_closed(&name, self.till));
+        }
+        loop {
+            // In the files' order for the same second; within a file always in its own order.
+            let next = files
+                .iter()
+                .filter_map(|f| Some((f, entry_time(self.files.get(&f.name)?.queue.front()?))))
+                .min_by_key(|(_, at)| *at);
+            let Some((file, at)) = next else { break };
+            // The second the reading stopped in may go on in that file.
+            if horizon.is_some_and(|horizon| at >= horizon) {
+                break;
+            }
+            let Some(state) = self.files.get_mut(&file.name) else { break };
+            state.sent = true;
+            entries.extend(state.queue.pop_front());
+        }
         entries
     }
 }
@@ -390,6 +594,140 @@ mod tests {
 
         second.write_all(joined(4, "e").as_bytes()).unwrap();
         assert_eq!(sources(&watcher.poll(u64::MAX, true)), "2");
+    }
+
+    /// Polls as if only the files in `open` were still held by a VRChat.
+    fn poll_held(watcher: &mut LogWatcher, open: &[&Path], now: DateTime<Utc>, budget: u64) -> Vec<LogEntry> {
+        watcher.poll_all(budget, !open.is_empty(), now, &|path| !open.contains(&path))
+    }
+
+    /// Each entry as its file's last digit and what it is: the player's name, `Q`uit or `X` (closed).
+    fn told(entries: &[LogEntry]) -> Vec<String> {
+        let what = |e: &LogEntry| match &e.entry {
+            Some(Entry::PlayerJoined(p)) => p.display_name.clone(),
+            Some(Entry::VrcQuit(_)) => "Q".into(),
+            Some(Entry::LogClosed(_)) => "X".into(),
+            other => format!("{other:?}"),
+        };
+        entries.iter().map(|e| format!("{}{}", sources(std::slice::from_ref(e)), what(e))).collect()
+    }
+
+    // With two VRChats running, the second one's log was sent only once the first one's had ended.
+    #[test]
+    fn upstream_1989_two_live_logs_are_followed_at_once_in_the_order_of_their_times() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [1, 2].map(|n| dir.path().join(format!("output_log_2025-01-04_00-00-0{n}.txt")));
+        let mut first = live(&paths[0]);
+        let mut second = live(&paths[1]);
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH).with_concurrent_logs([]);
+        first.write_all([joined(1, "a"), joined(5, "d")].concat().as_bytes()).unwrap();
+        second.write_all([joined(2, "b"), joined(3, "c")].concat().as_bytes()).unwrap();
+        assert_eq!(told(&watcher.poll(u64::MAX, true)), ["1a", "2b", "2c", "1d"]);
+        assert!(watcher.caught_up() && watcher.any_client_live());
+
+        // One quits: that says nothing of the other, which goes on.
+        first.write_all(QUIT.as_bytes()).unwrap();
+        second.write_all(joined(7, "e").as_bytes()).unwrap();
+        assert_eq!(told(&watcher.poll(u64::MAX, true)), ["2e", "1Q"]);
+        assert!(watcher.any_client_live());
+        second.write_all(QUIT.as_bytes()).unwrap();
+        assert_eq!(told(&watcher.poll(u64::MAX, true)), ["2Q"]);
+        assert!(!watcher.any_client_live());
+    }
+
+    #[test]
+    fn upstream_1989_a_client_that_crashes_is_told_closed_once_and_the_other_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [1, 2].map(|n| dir.path().join(format!("output_log_2025-01-04_00-00-0{n}.txt")));
+        append(&paths[0], &joined(1, "a"));
+        append(&paths[1], &joined(2, "b"));
+        let (one, two) = (paths[0].as_path(), paths[1].as_path());
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH).with_concurrent_logs([]);
+        // Silent for hours, as a client left in an idle world, but still held open: it runs.
+        let later = Utc::now() + Duration::hours(5);
+        assert_eq!(told(&poll_held(&mut watcher, &[one, two], later, u64::MAX)), ["1a", "2b"]);
+
+        let closed = poll_held(&mut watcher, &[two], later, u64::MAX);
+        assert_eq!(told(&closed), ["1X"]);
+        assert_eq!(entry_time(&closed[0]).timestamp(), later.timestamp(), "it ran until now");
+        assert!(watcher.any_client_live());
+        assert!(poll_held(&mut watcher, &[two], later, u64::MAX).is_empty());
+
+        // The other one crashes too, and no game runs: that is what a relaunch goes by.
+        assert_eq!(told(&poll_held(&mut watcher, &[], later, u64::MAX)), ["2X"]);
+        assert!(watcher.any_client_live(), "the last one ended without quitting");
+    }
+
+    #[test]
+    fn upstream_1989_an_old_crash_is_closed_before_the_session_that_followed_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = [1, 2].map(|n| dir.path().join(format!("output_log_2025-01-04_00-00-0{n}.txt")));
+        append(&paths[0], &joined(1, "a"));
+        append(&paths[1], &joined(9, "b"));
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH).with_concurrent_logs([]);
+        let entries = poll_held(&mut watcher, &[&paths[1]], Utc::now() + Duration::hours(1), u64::MAX);
+        assert_eq!(told(&entries), ["1a", "1X", "2b"]);
+        assert_eq!(entries[0].created_at, entries[1].created_at, "at its last line");
+    }
+
+    // The resume point is one time for the PC: an entry older than one handed over would be lost to
+    // an agent restarted between the two.
+    #[test]
+    fn upstream_1989_a_backlog_read_in_parts_never_goes_back_in_time() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in [1, 2, 3] {
+            let lines: String = (0..15).map(|i| joined(i * 3 + n, "p")).collect();
+            append(&dir.path().join(format!("output_log_2025-01-04_00-00-0{n}.txt")), &lines);
+        }
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH).with_concurrent_logs([]);
+        let mut all = Vec::new();
+        for _ in 0..200 {
+            all.extend(watcher.poll(joined(1, "p").len() as u64 * 2, true));
+            if watcher.caught_up() {
+                break;
+            }
+        }
+        assert!(watcher.caught_up());
+        assert_eq!(all.len(), 45);
+        assert!(all.is_sorted_by_key(entry_time));
+    }
+
+    #[test]
+    fn upstream_1989_logs_the_server_has_open_are_looked_at_however_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = |n: u32| format!("output_log_2025-01-04_00-00-0{n}.txt");
+        append(&dir.path().join(name(1)), &joined(1, "a"));
+        append(&dir.path().join(name(2)), &joined(1, "b"));
+        // Everything is stored already, and both files were last written before that. The third is gone.
+        let till = Utc::now() + Duration::minutes(1);
+        let watch =
+            |open: &[u32]| LogWatcher::new(dir.path().into(), till).with_concurrent_logs(open.iter().map(|n| name(*n)));
+        let later = till + Duration::hours(1);
+        let held = dir.path().join(name(2));
+        let mut watcher = watch(&[1, 2, 3]);
+        assert_eq!(told(&poll_held(&mut watcher, &[&held], later, u64::MAX)), ["3X", "1X"]);
+        assert!(watcher.any_client_live());
+        // Not of interest to the server: nothing to say.
+        assert!(poll_held(&mut watch(&[]), &[&held], later, u64::MAX).is_empty());
+    }
+
+    #[test]
+    fn upstream_1989_the_pc_is_in_desktop_mode_only_when_every_client_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |second: u32, what: &str| format!("2021.06.23 12:02:{second:02} Log        -  {what}\r\n");
+        let mut first = live(&dir.path().join("output_log_2025-01-04_00-00-01.txt"));
+        let mut second = live(&dir.path().join("output_log_2025-01-04_00-00-02.txt"));
+        let mut watcher = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH).with_concurrent_logs([]);
+        first.write_all(mode(1, "VR Disabled").as_bytes()).unwrap();
+        second.write_all(joined(1, "a").as_bytes()).unwrap();
+        watcher.poll(u64::MAX, true);
+        assert_eq!(watcher.game_no_vr(), None, "the second has not said");
+        second.write_all(mode(2, "Initializing VRSDK.").as_bytes()).unwrap();
+        watcher.poll(u64::MAX, true);
+        assert_eq!(watcher.game_no_vr(), Some(false));
+        second.write_all(QUIT.as_bytes()).unwrap();
+        watcher.poll(u64::MAX, true);
+        assert_eq!(watcher.game_no_vr(), Some(true));
     }
 
     #[test]

@@ -33,7 +33,7 @@ public sealed partial class AccountGroupsController
 
         return await ReadLiveAsync(accountId, async client =>
         {
-            var group = await client.GetGroupAsync(groupId, true, cancellationToken)
+            var group = await discovery.GroupAsync(client, groupId, cancellationToken)
                 ?? throw new VrchatApiException(HttpStatusCode.NotFound, "GET", $"groups/{groupId}", "Group not found");
             JsonElement? instances = null;
             try
@@ -71,7 +71,7 @@ public sealed partial class AccountGroupsController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> GetGroupMembers([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken, [FromQuery] string? sort = null, [FromQuery] string? roleId = null) =>
-        ReadLiveAsync(accountId, client => client.GetGroupMembersAsync(groupId, page.N, page.Offset, string.IsNullOrEmpty(sort) ? null : sort, string.IsNullOrEmpty(roleId) ? null : roleId, cancellationToken));
+        ReadLiveAsync(accountId, client => discovery.MembersAsync(client, accountId, groupId, page.N, page.Offset, string.IsNullOrEmpty(sort) ? null : sort, string.IsNullOrEmpty(roleId) ? null : roleId, cancellationToken));
 
     /// <summary>Invite a user to a group, the original's InviteGroupDialog sends one of these per user.</summary>
     /// <response code="204">Invited</response>

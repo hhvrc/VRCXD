@@ -15,14 +15,14 @@ vi.mock('../api/vrchat-auth.svelte.js', () => ({ ownPath: (rest = '') => rest, v
 const { HotWorldsView } = await import('../activity/hot-worlds.svelte.js');
 
 const world = { worldId: 'wrld_a', worldName: 'Club', visitCount: 9, uniqueFriends: 3, lastVisited: '', trend: 'rising' };
-const groups = ['a', 'b', 'c'].map((id, i) => ({ groupId: `grp_${id}`, groupName: id, uniqueFriends: 5 - i }));
+const groups = ['a', 'b', 'c'].map((id, i) => ({ groupId: `grp_${id}`, groupName: id, uniqueFriends: 5 - i, memberCount: 2 - i, visitCount: 7 }));
 
 beforeEach(() => {
 	server.calls.length = 0;
 	server.answer = (path) => {
 		if (path === '/hot-worlds') return [world];
 		if (path === '/popular-groups') return groups;
-		return [{ userId: 'usr_a', displayName: 'Alice' }];
+		return [{ userId: 'usr_a', displayName: 'Alice', isMember: true, visitCount: 0 }];
 	};
 });
 
@@ -33,11 +33,15 @@ test('upstream #1739 #1980 the Groups view ranks groups and lists the friends in
 	expect(view.items).toEqual([{ id: 'wrld_a', name: 'Club', uniqueFriends: 3, visitCount: 9, trend: 'rising' }]);
 	await view.setMode('groups');
 	expect(view.columns.map((column) => column.map((g) => [g.rank, g.id]))).toEqual([[[1, 'grp_a'], [2, 'grp_b']], [[3, 'grp_c']]]);
-	expect(view.items[0]).toEqual({ id: 'grp_a', name: 'a', uniqueFriends: 5 });
+	expect(view.items[0]).toEqual({ id: 'grp_a', name: 'a', uniqueFriends: 5, memberCount: 2, visitCount: 7 });
 
 	await view.open(view.columns[0][0]);
-	expect(view.friends).toEqual([{ userId: 'usr_a', displayName: 'Alice' }]);
+	expect(view.friends).toEqual([{ userId: 'usr_a', displayName: 'Alice', isMember: true, visitCount: 0 }]);
 	expect(server.calls.map((c) => c.path)).toEqual(['/hot-worlds', '/popular-groups', '/popular-groups/grp_a/friends']);
+	// A visit counts over the days picked, for the ranking and for who is in it alike.
+	await view.setDays(90);
+	await view.open(view.columns[0][0]);
+	expect(server.calls.slice(1).map((c) => c.query)).toEqual([{ days: 30, limit: 20 }, { days: 30 }, { days: 90, limit: 20 }, { days: 90 }]);
 	await view.setMode('worlds');
 	expect([view.selected, view.friends]).toEqual([null, []]);
 });

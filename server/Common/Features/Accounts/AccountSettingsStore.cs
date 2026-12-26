@@ -5,6 +5,7 @@ using VRCX.Common.Features.Feed;
 using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Live.Photon;
 using VRCX.Common.VrcxDb;
+using VRCX.Vrchat.Models;
 
 namespace VRCX.Common.Features.Accounts;
 
@@ -16,7 +17,8 @@ namespace VRCX.Common.Features.Accounts;
 /// </summary>
 public sealed class AccountSettingsStore(
     VrcxContext db, AccountDesktop desktop, AgentSettingsPush agentSettings, DiscordPresenceService discordPresence, PhotonService photon,
-    VRCX.Common.Features.GameLog.CurrentInstanceWriter currentInstance, YouTubeLookup youTube)
+    VRCX.Common.Features.GameLog.CurrentInstanceWriter currentInstance, YouTubeLookup youTube,
+    DesktopClients desktops)
 {
     /// <summary>
     /// The original's YouTube API dialog test: looks up one known video with the key, whether or not
@@ -39,12 +41,17 @@ public sealed class AccountSettingsStore(
         var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, cancellationToken);
         if (account is null) return AccountError.AccountNotFound;
         var pc = await desktop.FindAsync(accountId, cancellationToken);
-        // As the original: the game log is not turned off while VRChat runs.
-        if (body.GameLogDisabled && !account.Settings.GameLogDisabled && pc is { GameRunning: true }) return SettingsError.GameRunning;
+        // As the original: the game log is not turned off while VRChat runs, a second client on
+        // another account's PC included.
+        if (body.GameLogDisabled && !account.Settings.GameLogDisabled && (pc is { GameRunning: true } || desktops.IsPlaying(account.UserId))) return SettingsError.GameRunning;
         var gameLogChanged = body.GameLogDisabled != account.Settings.GameLogDisabled;
         account.Settings = body with
         {
             AutoDeclineVisitMinutes = Math.Clamp(body.AutoDeclineVisitMinutes, 1, 1440),
+            AutoDeclineMinAccountAgeDays = Math.Clamp(body.AutoDeclineMinAccountAgeDays, 0, 3650),
+            // Nobody ranks below a visitor, so that and anything unknown is off.
+            AutoDeclineMinTrustLevel = TrustLevel.Rank(body.AutoDeclineMinTrustLevel) > 0 ? body.AutoDeclineMinTrustLevel : "Off",
+            AutoDeclineKeywords = Keywords(body.AutoDeclineKeywords),
             YoutubeApiKey = body.YoutubeApiKey?.Trim() ?? "",
             // VRChat's limit, which the original's inputs enforce too.
             AutoStateChangeAloneDesc = Clip(body.AutoStateChangeAloneDesc),
@@ -63,6 +70,10 @@ public sealed class AccountSettingsStore(
         discordPresence.AccountChanged(accountId);
         photon.SettingsChanged(accountId);
         return account.Settings;
+
+        // A keyword longer than a bio (512) can never match. It is dropped, not cut, since the cut one would match more.
+        static string[] Keywords(string?[]? keywords) => (keywords ?? []).Select(k => k?.Trim() ?? "")
+            .Where(k => k.Length is > 0 and <= 512).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
 
         static string Clip(string? text) => text is { Length: > 32 } ? text[..32] : text ?? "";
     }

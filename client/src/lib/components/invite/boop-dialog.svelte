@@ -43,10 +43,10 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class={SMALL_DIALOG} showCloseButton={false}>
+	<Dialog.Content class={[SMALL_DIALOG, 'max-h-[85dvh] grid-cols-1 overflow-y-auto']} showCloseButton={false}>
 		<Dialog.Header>
 			<Dialog.Title>{m.dialog_user_actions_send_boop()}</Dialog.Title>
-			<Dialog.Description>{name}</Dialog.Description>
+			<Dialog.Description class="truncate">{name}</Dialog.Description>
 		</Dialog.Header>
 		<OptionPicker {options} bind:values={() => (emoji ? [emoji] : []), (values) => (emoji = values[0] ?? '')} placeholder={m.dialog_boop_dialog_select_default_emoji()} />
 		{#if isVrcPlus}

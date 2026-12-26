@@ -5,6 +5,7 @@ import { inviteToLocation } from '#lib/people/invites-api.js';
 import { toast } from 'svelte-sonner';
 import { m } from '#lib/paraglide/messages.js';
 import { toastError } from '#lib/helpers/feedback.js';
+import type { BulkAction } from './notification-log.js';
 import { isNotificationExpired, type NotificationResponse } from './notification-meta.js';
 
 // The notifications list as REST serves it, in one place so pages and components do not ask for
@@ -63,6 +64,76 @@ export async function deleteNotifications(rows: Notification[], ondeleted: (row:
 		if (ownPath() !== account) return;
 		ondeleted(row);
 	}
+}
+
+export type BulkOutcome = {
+	total: number;
+	done: number;
+	/** Answered, expired or gone by the time their turn came, so nothing was sent. */
+	skipped: number;
+	failed: { row: Notification; message: string }[];
+	/** Never tried: the run was stopped, or a failure ended it. */
+	unsent: number;
+};
+
+/**
+ * Whether only this one row was refused: VRChat answered it with a 4xx (the server passes that on
+ * as Vrchat.Upstream and names the status in the detail), or the server does not know the row. A
+ * 429, an outage or a lost session would refuse the rest too, so sending them only adds requests.
+ */
+function refusedAlone(err: ApiError): boolean {
+	if (err.type === 'Notification.NotFound') return true;
+	if (err.type !== 'Vrchat.Upstream') return false;
+	const status = Number(/ returned (\d{3})\b/.exec(err.problem?.detail ?? '')?.[1]);
+	return status >= 400 && status < 500 && status !== 429;
+}
+
+/**
+ * Accept or decline several notifications on VRChat: one request each, the next only once the last
+ * is answered, and none sent again. The server holds what VRChat's Retry-After asks for, so no
+ * pace is added here. A row VRChat refuses is noted and the rest go on; anything that would refuse
+ * them all ends the run. `isOpen` is asked right before each request, since a row can be answered
+ * elsewhere meanwhile, and `onhandled` hears each row that needs nothing more. Aborting, or
+ * switching accounts, sends nothing further.
+ */
+export async function runBulk(
+	action: BulkAction,
+	rows: Notification[],
+	{ isOpen, onprogress, onhandled, signal }: { isOpen: (row: Notification) => boolean; onprogress?: (current: number) => void; onhandled?: (row: Notification) => void; signal?: AbortSignal }
+): Promise<BulkOutcome> {
+	const send = action === 'accept' ? acceptNotification : hideNotification;
+	const account = ownPath();
+	const outcome: BulkOutcome = { total: rows.length, done: 0, skipped: 0, failed: [], unsent: rows.length };
+	for (const row of rows) {
+		if (signal?.aborted || ownPath() !== account) break;
+		outcome.unsent--;
+		onprogress?.(rows.length - outcome.unsent);
+		if (isNotificationExpired(row) || !isOpen(row)) {
+			outcome.skipped++;
+			onhandled?.(row);
+			continue;
+		}
+		try {
+			await send(row);
+		} catch (err) {
+			const error = ApiError.from(err);
+			outcome.failed.push({ row, message: error.message });
+			if (refusedAlone(error)) continue;
+			break;
+		}
+		outcome.done++;
+		onhandled?.(row);
+	}
+	return outcome;
+}
+
+/** What a finished run says: what was done, then what was not and why. */
+export function bulkSummary({ total, done, skipped, failed, unsent }: BulkOutcome): string {
+	const parts = [m.view_notification_bulk_done({ done, total })];
+	if (skipped) parts.push(m.view_notification_bulk_skipped({ count: skipped }));
+	if (failed.length) parts.push(m.view_notification_bulk_failed({ count: failed.length, reason: [...new Set(failed.map((f) => f.message))].slice(0, 3).join('; ') }));
+	if (unsent) parts.push(m.view_notification_bulk_unsent({ count: unsent }));
+	return parts.join(' ');
 }
 
 /** Answer with one of the responses VRChat lists on the notification. */

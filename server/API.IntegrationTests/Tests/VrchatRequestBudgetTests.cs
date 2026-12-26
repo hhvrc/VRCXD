@@ -18,21 +18,30 @@ namespace VRCX.API.IntegrationTests.Tests;
 // GET /me on every sidebar reload, and the user dialog's live tabs on every open.
 public sealed class VrchatRequestBudgetTests
 {
+    private sealed class ProfileTick(DateTimeOffset at) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = at;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     [Test]
     public async Task A_background_profile_read_is_due_once_after_a_day()
     {
         await using var app = await VrcxScenario.StartAsync();
         var friend = app.Vrchat.Friend("usr_daily", "Daily");
         await app.LoginAsync();
-        var loop = ActivatorUtilities.CreateInstance<ProfileRefreshService>(app.Services);
-        await using var db = app.CreateDbContext();
+        // The scenario clock can run milliseconds ahead of wall time during login.
+        // Hold the tick still so the second query is exactly at the daily boundary.
         var now = app.Time.GetUtcNow();
-        await db.Users.Where(u => u.Id == friend.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now));
+        var tick = new ProfileTick(now.AddMinutes(-1));
+        var loop = ActivatorUtilities.CreateInstance<ProfileRefreshService>(app.Services, tick);
+        await using var db = app.CreateDbContext();
+        var fetched = now.AddDays(-1);
+        await db.Users.Where(u => u.Id == friend.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, fetched));
         app.Vrchat.ClearRequests();
 
-        app.Time.Advance(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(59));
         await Assert.That(await loop.RefreshOneAsync(app.AccountId!, CancellationToken.None)).IsNull();
-        app.Time.Advance(TimeSpan.FromMinutes(1));
+        tick.Now = now;
         await Assert.That(await loop.RefreshOneAsync(app.AccountId!, CancellationToken.None)).IsEqualTo(friend.Id);
         await Assert.That(await loop.RefreshOneAsync(app.AccountId!, CancellationToken.None)).IsNull();
         await Assert.That(app.Vrchat.CountOf("GET", $"profile/{friend.Id}")).IsEqualTo(1);
@@ -100,6 +109,49 @@ public sealed class VrchatRequestBudgetTests
             "GET worlds/favorites?n=50&offset=0", "GET worlds/favorites?n=50&offset=50",
             "GET worlds/wrld_refresh"
         }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Refreshed_labels_ask_VRChat_once_for_each_unknown_id_and_never_for_a_known_one()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.World("wrld_label_known", "Known");
+        app.Vrchat.World("wrld_label_new", "New World");
+        app.Vrchat.Group("grp_label_new", "New Group");
+        app.Vrchat.Fail("GET", "groups/grp_label_private", HttpStatusCode.Forbidden);
+        await app.LoginAsync();
+        var known = $"/1/locations/labels?ids=wrld_label_known&refresh=true&account={app.AccountId}";
+        await app.GetJsonAsync(known);
+        app.Vrchat.ClearRequests();
+
+        // One VRChat refuses and one it does not have leave the others their names.
+        var url = $"/1/locations/labels?ids=wrld_label_known,wrld_label_new,wrld_label_new,grp_label_new,grp_label_private,wrld_label_gone&refresh=true&account={app.AccountId}";
+        for (var i = 0; i < 2; i++)
+        {
+            var labels = await app.GetJsonAsync(url);
+            await Assert.That(labels.EnumerateArray().Select(l => l.GetProperty("name").GetString()!)).IsEquivalentTo(new[] { "Known", "New World", "New Group" });
+        }
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[]
+        {
+            "GET worlds/wrld_label_new", "GET groups/grp_label_new?includeRoles=true",
+            "GET groups/grp_label_private?includeRoles=true", "GET worlds/wrld_label_gone"
+        });
+    }
+
+    [Test]
+    public async Task Refreshed_labels_need_a_session_only_when_something_is_unknown()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            db.Worlds.Add(new VRCX.Common.VrcxDb.World { Id = "wrld_label_stored", Name = "Stored" });
+            await db.SaveChangesAsync();
+        }
+        var stored = await app.GetJsonAsync("/1/locations/labels?ids=wrld_label_stored&refresh=true");
+        await Assert.That(stored.GetArrayLength()).IsEqualTo(1);
+        using var refused = await app.Api.GetAsync("/1/locations/labels?ids=wrld_label_stored,wrld_label_unknown&refresh=true");
+        await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(app.Vrchat.Calls).IsEmpty();
     }
 
     [Test]

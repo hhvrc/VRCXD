@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Notification } from '../api/types.js';
-import { canDeleteLog, selectedLogRows } from '../notifications/notification-log.js';
+import { canBulk, canDeleteLog, canSelectRow, countByType, selectedLogRows } from '../notifications/notification-log.js';
 
 const warning = vi.hoisted(() => vi.fn());
 vi.mock('svelte-sonner', () => ({ toast: { warning } }));
@@ -152,5 +152,98 @@ describe('upstream #1977 deleting several notifications from the log', () => {
 		});
 		expect(done).toEqual(['not_1']);
 		expect(calls).toEqual([path('not_1')]);
+	});
+});
+
+describe('upstream #1977 accepting or declining several notifications on VRChat', () => {
+	const rows = ['fr_1', 'fr_2', 'fr_3'].map((id) => row({ id, type: 'friendRequest', senderUserId: `usr_${id}` }));
+	const path = (id: string, action = 'hide') => ({ request: `POST /1/accounts/usr_me/notifications/${id}/${action}`, body: {} });
+	const isOpen = () => true;
+	const refused = (status: number) =>
+		new ApiError(502, { type: 'Vrchat.Upstream', title: 'VRChat returned an error', status: 502, detail: `VRChat PUT auth/user/notifications/x returned ${status}` }, `refused ${status}`);
+
+	test('accept takes only open friend requests; decline takes what has a Decline button of its own', () => {
+		const past = new Date(Date.now() - 1000).toISOString();
+		const taken = (action: 'accept' | 'decline', fields: Partial<Notification>) => canBulk(action, row({ senderUserId: 'usr_a', ...fields }), 'usr_me');
+		expect(taken('accept', { type: 'friendRequest' })).toBe(true);
+		for (const type of ['invite', 'requestInvite', 'ignoredFriendRequest', 'group.invite', 'boop']) expect(taken('accept', { type })).toBe(false);
+		for (const type of ['friendRequest', 'ignoredFriendRequest', 'invite', 'requestInvite']) expect(taken('decline', { type })).toBe(true);
+		for (const type of ['group.invite', 'group.announcement', 'boop', 'inviteResponse', 'message']) expect(taken('decline', { type })).toBe(false);
+		for (const fields of [{ hidden: true }, { expiresAt: past }, { senderUserId: 'usr_me' }]) {
+			expect(taken('accept', { type: 'friendRequest', ...fields })).toBe(false);
+			expect(taken('decline', { type: 'friendRequest', ...fields })).toBe(false);
+		}
+		expect(canBulk('decline', rows[0], undefined)).toBe(false);
+	});
+
+	test('a row can be picked when some bulk action takes it', () => {
+		expect(canSelectRow(rows[0], 'usr_me')).toBe(true);
+		expect(canSelectRow(row({ ...rows[0], hidden: true }), 'usr_me')).toBe(false);
+		expect(canSelectRow(row({ type: 'group.announcement', hidden: true }), 'usr_me')).toBe(true);
+	});
+
+	test('the confirmation counts each type', () => {
+		expect(countByType([rows[0], row({ type: 'invite' }), rows[1]])).toBe('Friend Request: 2\nInvite: 1');
+	});
+
+	test.each([['accept', 'accept'], ['decline', 'hide']] as const)('%s sends one request at a time', async (action, route) => {
+		const answers: (() => void)[] = [];
+		const wait = async (url: string, body?: unknown) => {
+			calls.push({ request: `POST ${url}`, body });
+			await new Promise<void>((resolve) => answers.push(resolve));
+			return {};
+		};
+		for (let i = 0; i < rows.length; i++) vi.mocked(api.post).mockImplementationOnce(wait as typeof api.post);
+		const progress: number[] = [];
+		const run = notifications.runBulk(action, rows, { isOpen, onprogress: (n) => progress.push(n) });
+		for (let i = 0; i < rows.length; i++) {
+			await vi.waitFor(() => expect(answers).toHaveLength(i + 1));
+			expect(calls).toHaveLength(i + 1);
+			answers[i]();
+		}
+		expect(await run).toEqual({ total: 3, done: 3, skipped: 0, failed: [], unsent: 0 });
+		expect(calls).toEqual(rows.map((n) => path(n.id, route)));
+		expect(progress).toEqual([1, 2, 3]);
+	});
+
+	test('one VRChat refuses is reported and not sent again, and the rest go on', async () => {
+		const handled: string[] = [];
+		vi.mocked(api.post).mockRejectedValueOnce(refused(404));
+		const outcome = await notifications.runBulk('decline', rows, { isOpen, onhandled: (n) => handled.push(n.id) });
+		expect(outcome).toEqual({ total: 3, done: 2, skipped: 0, failed: [{ row: rows[0], message: 'refused 404' }], unsent: 0 });
+		expect(handled).toEqual(['fr_2', 'fr_3']);
+		expect(calls).toEqual([path('fr_2'), path('fr_3')]);
+		expect(notifications.bulkSummary(outcome)).toBe('Done: 2 of 3. Failed: 1, still selected (refused 404).');
+	});
+
+	test.each([
+		['a rate limit', refused(429)],
+		['a VRChat outage', refused(503)],
+		['a lost session', new ApiError(409, { type: 'Vrchat.SessionExpired', title: '', status: 409 }, 'log in again')],
+		['an unreachable server', new ApiError(0, undefined, 'unreachable')]
+	])('%s ends the run', async (_, error) => {
+		vi.mocked(api.post).mockRejectedValueOnce(error);
+		const outcome = await notifications.runBulk('accept', rows, { isOpen });
+		expect(outcome).toMatchObject({ done: 0, failed: [{ row: rows[0] }], unsent: 2 });
+		expect(calls).toEqual([]);
+		expect(notifications.bulkSummary(outcome)).toContain('Not sent: 2, still selected.');
+	});
+
+	test('a row answered elsewhere since the confirmation is not sent', async () => {
+		const handled: string[] = [];
+		const outcome = await notifications.runBulk('accept', rows, { isOpen: (n) => n.id !== 'fr_2', onhandled: (n) => handled.push(n.id) });
+		expect(outcome).toMatchObject({ done: 2, skipped: 1, unsent: 0 });
+		expect(handled).toEqual(['fr_1', 'fr_2', 'fr_3']);
+		expect(calls).toEqual([path('fr_1', 'accept'), path('fr_3', 'accept')]);
+	});
+
+	test('stopping, or switching accounts, sends nothing further', async () => {
+		const controller = new AbortController();
+		expect(await notifications.runBulk('decline', rows, { isOpen, signal: controller.signal, onhandled: () => controller.abort() })).toMatchObject({ done: 1, failed: [], unsent: 2 });
+		expect(calls).toEqual([path('fr_1')]);
+
+		calls.length = 0;
+		expect(await notifications.runBulk('decline', rows, { isOpen, onhandled: () => (auth.account = 'usr_other') })).toMatchObject({ done: 1, unsent: 2 });
+		expect(calls).toEqual([path('fr_1')]);
 	});
 });

@@ -28,6 +28,7 @@
 	import Location from '#lib/components/instance/location.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { notySettings } from '#lib/notifications/noty.svelte.js';
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -257,6 +258,12 @@
 		chosen = [];
 	}
 
+	/** Renames or deletes a local group. The server changes the notification channels' own groups with it, so they are read again: the next save from this page sends them whole. */
+	async function changeLocalGroup(work: () => Promise<unknown>) {
+		await work();
+		if (type === 'friend') void notySettings.load();
+	}
+
 	const refresh = () => act(() => api.post(`${base}/refresh`, {}));
 
 	function renameRemote(slot: Slot) {
@@ -280,7 +287,7 @@
 			value: name,
 			save: (next) => {
 				if (selected?.kind === 'local' && selected.key === name) selected = { kind: 'local', key: next };
-				return act(() => api.put(`${base}/local/groups`, { type: TYPE_ENUM[type], name, newName: next }), m.prompt_change_favorite_group_name_message_success());
+				return act(() => changeLocalGroup(() => api.put(`${base}/local/groups`, { type: TYPE_ENUM[type], name, newName: next })), m.prompt_change_favorite_group_name_message_success());
 			}
 		};
 	}
@@ -291,7 +298,7 @@
 			destructive: true,
 			run: () => {
 				if (selected?.kind === 'local' && selected.key === name) selected = null;
-				return act(() => api.delete(`${base}/local/groups`, { type: TYPE_ENUM[type], name }));
+				return act(() => changeLocalGroup(() => api.delete(`${base}/local/groups`, { type: TYPE_ENUM[type], name })));
 			}
 		};
 	}

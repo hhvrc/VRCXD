@@ -37,6 +37,11 @@ class FakeSocket {
 	open() {
 		this.onopen?.();
 	}
+	/** Opened, and the server has answered with its hello. */
+	ready() {
+		this.open();
+		this.receive({ message: { case: 'hello', value: { serverVersion: 'test' } } });
+	}
 	receive(message: Parameters<typeof create<typeof ServerMessageSchema>>[1]) {
 		const bytes = toBinary(ServerMessageSchema, create(ServerMessageSchema, message));
 		this.onmessage?.({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer });
@@ -62,11 +67,13 @@ beforeEach(async () => {
 	cookie.ready = true;
 	cookie.asked = 0;
 	cookie.getsStopped = 0;
+	vi.stubGlobal('window', new EventTarget());
 	vi.stubGlobal('WebSocket', FakeSocket);
 	vi.stubGlobal('location', { href: 'http://vrcx.test/feed' });
 	live = await import('../api/live.svelte.js');
 	disconnect = live.connectLive();
-	latest().open();
+	latest().ready();
+	cookie.getsStopped = 0;
 });
 
 afterEach(() => {
@@ -74,6 +81,16 @@ afterEach(() => {
 	vi.advanceTimersByTime(10_000);
 	vi.unstubAllGlobals();
 	vi.useRealTimers();
+});
+
+test('returning online bypasses backoff and keeps a healthy connection', () => {
+	latest().onclose?.({ code: 1006 });
+	window.dispatchEvent(new Event('online'));
+	expect(FakeSocket.all).toHaveLength(2);
+	latest().ready();
+	window.dispatchEvent(new Event('online'));
+	vi.advanceTimersByTime(2000);
+	expect(FakeSocket.all).toHaveLength(2);
 });
 
 describe('live socket hello', () => {
@@ -159,13 +176,80 @@ describe('live socket reconnects', () => {
 		expect(live.live.reconnects).toBe(0);
 		latest().drop();
 		vi.advanceTimersByTime(1000);
-		latest().open();
+		latest().ready();
 		expect(heard).toHaveBeenCalledTimes(1);
 		expect(live.live.reconnects).toBe(1);
 		latest().drop();
-		vi.advanceTimersByTime(2000);
-		latest().open();
+		vi.advanceTimersByTime(1000);
+		latest().ready();
 		expect(heard).toHaveBeenCalledTimes(2);
+	});
+
+	test('a first connection that needed a retry is a reconnect: the pages read what they show before it was up', async () => {
+		vi.resetModules();
+		const fresh = await import('../api/live.svelte.js');
+		const heard = vi.fn();
+		fresh.onReconnect(heard);
+		const stop = fresh.connectLive();
+		latest().drop();
+		await vi.advanceTimersByTimeAsync(1000);
+		cookie.resolve();
+		await vi.advanceTimersByTimeAsync(0);
+		latest().ready();
+		expect(heard).toHaveBeenCalledTimes(1);
+		stop();
+	});
+
+	test('a server that accepts sockets and drops them unanswered is not back: no reads, and the backoff grows', () => {
+		const heard = vi.fn();
+		live.onReconnect(heard);
+		latest().drop();
+		for (const delay of [1000, 2000, 4000]) {
+			const before = FakeSocket.all.length;
+			vi.advanceTimersByTime(delay - 1);
+			expect(FakeSocket.all).toHaveLength(before);
+			vi.advanceTimersByTime(1);
+			expect(FakeSocket.all).toHaveLength(before + 1);
+			latest().open();
+			expect(live.live.connected).toBe(false);
+			latest().drop();
+		}
+		expect(heard).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(8000);
+		latest().ready();
+		expect(heard).toHaveBeenCalledTimes(1);
+		expect(live.live.connected).toBe(true);
+		// Back for real: the next loss starts from a second again.
+		latest().drop();
+		const before = FakeSocket.all.length;
+		vi.advanceTimersByTime(1000);
+		expect(FakeSocket.all).toHaveLength(before + 1);
+	});
+
+	test('the reads after a reconnect do not join GETs sent while the socket was down', () => {
+		let stopped = 0;
+		live.onReconnect(() => (stopped = cookie.getsStopped));
+		latest().drop();
+		vi.advanceTimersByTime(1000);
+		latest().ready();
+		expect(stopped).toBe(1);
+	});
+
+	test('what a closed socket still delivers is ignored', () => {
+		const heard = vi.fn();
+		live.onLiveEvent(heard);
+		const old = latest();
+		disconnect();
+		vi.advanceTimersByTime(5000);
+		expect(old.closed).toBe(true);
+		disconnect = live.connectLive();
+		old.receive(presence('usr_old'));
+		old.receive({ message: { case: 'hello', value: { serverVersion: 'old' } } });
+		expect(heard).not.toHaveBeenCalled();
+		expect([live.live.connected, live.liveReady()]).toEqual([false, false]);
+		latest().ready();
+		latest().receive(presence('usr_new'));
+		expect(heard).toHaveBeenCalledTimes(1);
 	});
 
 	test('watchLive reads again once after a reconnect, as well as for its events', () => {
@@ -176,7 +260,7 @@ describe('live socket reconnects', () => {
 		expect(run).toHaveBeenCalledTimes(1);
 		latest().drop();
 		vi.advanceTimersByTime(1000);
-		latest().open();
+		latest().ready();
 		vi.advanceTimersByTime(750);
 		expect(run).toHaveBeenCalledTimes(2);
 		stop();
@@ -194,5 +278,50 @@ describe('live socket reconnects', () => {
 		stop();
 		vi.advanceTimersByTime(5000);
 		expect(run).toHaveBeenCalledTimes(3);
+	});
+});
+
+describe('onItemChanged', () => {
+	const user = (userId: string) => ({ message: { case: 'event' as const, value: { event: { case: 'user' as const, value: { userId, changed: ['status'] } } } } });
+
+	test('a reload held for one item is dropped when the page shows another by then', () => {
+		let shown: string | undefined = 'usr_a';
+		const reload = vi.fn();
+		const stop = live.onItemChanged('user', () => shown, reload);
+		latest().receive(user('usr_a'));
+		shown = 'usr_b';
+		vi.advanceTimersByTime(30_000);
+		expect(reload).not.toHaveBeenCalled();
+		// The item shown now still reloads when it changes itself, also while the other's was held.
+		shown = 'usr_a';
+		latest().receive(user('usr_a'));
+		shown = 'usr_b';
+		latest().receive(user('usr_b'));
+		vi.advanceTimersByTime(30_000);
+		expect(reload).toHaveBeenCalledTimes(1);
+		stop();
+	});
+
+	test('a reconnect reloads the open item once, and nothing when none is open', () => {
+		let shown: string | undefined;
+		const reload = vi.fn();
+		const stop = live.onItemChanged('user', () => shown, reload);
+		const reconnect = () => {
+			latest().drop();
+			vi.advanceTimersByTime(1000);
+			latest().ready();
+			latest().receive({ message: { case: 'pong', value: {} } });
+		};
+		reconnect();
+		vi.advanceTimersByTime(30_000);
+		expect(reload).not.toHaveBeenCalled();
+		shown = 'usr_a';
+		reconnect();
+		vi.advanceTimersByTime(30_000);
+		expect(reload).toHaveBeenCalledTimes(1);
+		stop();
+		reconnect();
+		vi.advanceTimersByTime(60_000);
+		expect(reload).toHaveBeenCalledTimes(1);
 	});
 });

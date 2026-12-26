@@ -17,6 +17,7 @@ import {
 	browserNotificationSettings,
 	notificationTestResult,
 	presentation,
+	withFavoriteGroups,
 	type Channel,
 	type DoNotDisturbDuration,
 	type FilterValue,
@@ -148,9 +149,17 @@ class NotySettings {
 		this.save((s) => ({ channels: { ...s.channels, [channel]: { ...s.channels[channel], [kind]: value } } }));
 	}
 
-	/** The channel's column back to the original's defaults: the server fills in what is left out. */
+	/** The favorite groups that count as Favorites on this channel alone; null follows the Social tab's setting. */
+	setFavoriteGroups(channel: Channel, groups: string[] | null) {
+		this.save((s) => ({ favoriteGroups: withFavoriteGroups(s.favoriteGroups, channel, groups) }));
+	}
+
+	/** The channel's column back to the original's defaults, with no favorite groups of its own: the server fills in what is left out. */
 	resetChannel(channel: Channel) {
-		this.save((s) => ({ channels: { ...s.channels, [channel]: {} } }));
+		this.save((s) => ({
+			channels: { ...s.channels, [channel]: {} },
+			...(s.favoriteGroups?.[channel] && { favoriteGroups: withFavoriteGroups(s.favoriteGroups, channel, null) })
+		}));
 	}
 
 	async setDoNotDisturb(duration: DoNotDisturbDuration) {

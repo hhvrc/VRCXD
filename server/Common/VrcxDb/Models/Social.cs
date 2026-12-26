@@ -223,6 +223,20 @@ public sealed class GameLogClient
     public DateTimeOffset? LastGameStoppedAt { get; set; }
     /// <summary>VRChat on this PC last started in desktop mode (its log's desktop-mode line) rather than with OpenVR (the original's isGameNoVR).</summary>
     public bool GameNoVr { get; set; }
+    /// <summary>The logs of the VRChat clients running on this PC: what a reconnect goes on from, in the same save as the resume point.</summary>
+    public List<OpenGameLog> OpenLogs { get; set; } = [];
+}
+
+/// <summary>The log of one running VRChat client, in <see cref="GameLogClient.OpenLogs"/>: whose it is and where it is.</summary>
+public sealed class OpenGameLog
+{
+    public string FileName { get; set; } = "";
+    public string? AccountId { get; set; }
+    public string? Location { get; set; }
+    public DateTimeOffset? EnteredAt { get; set; }
+    public bool? NoVr { get; set; }
+    /// <summary>The players its log has in the instance.</summary>
+    public List<string> Present { get; set; } = [];
 }
 
 /// <summary>Game log: someone dropped a portal.</summary>

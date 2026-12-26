@@ -88,6 +88,35 @@ describe('upstream #1038 #1042 resetting a notification filter column', () => {
 	});
 });
 
+// Someone wanted one favorites list announced on the desktop and others in game.
+describe('upstream #1930 favorite groups of a channel', () => {
+	const saved = () => (puts.at(-1) as NotificationSettings).favoriteGroups;
+
+	test('upstream #1930 a channel gets its own groups, keeps an empty choice, and follows the account again', async () => {
+		notySettings.setFavoriteGroups('desktop', ['friend:group_0']);
+		await settled();
+		expect(puts).toEqual([{ ...settings, favoriteGroups: { desktop: ['friend:group_0'] } }]);
+		stored.view = { stored: true, settings: { ...settings, favoriteGroups: { desktop: ['friend:group_0'] } }, doNotDisturb: false };
+		await notySettings.load();
+
+		notySettings.setFavoriteGroups('wrist', []);
+		await settled();
+		expect(saved()).toEqual({ desktop: ['friend:group_0'], wrist: [] });
+
+		notySettings.setFavoriteGroups('desktop', null);
+		await settled();
+		expect(saved()).toEqual({ wrist: [] });
+	});
+
+	test('upstream #1930 resetting a channel drops its own groups and leaves the others', async () => {
+		stored.view = { stored: true, settings: { ...settings, channels: { desktop: { Online: 'VIP' } }, favoriteGroups: { desktop: [], tts: ['local:Close'] } }, doNotDisturb: false };
+		await notySettings.load();
+		notySettings.resetChannel('desktop');
+		await settled();
+		expect(puts).toEqual([{ ...settings, channels: { desktop: {} }, favoriteGroups: { tts: ['local:Close'] } }]);
+	});
+});
+
 describe('alarm volume slider', () => {
 	// The slider moving is shown and heard at once but not saved; letting it go saves once.
 	test('hearing a volume while dragging shows it and sets what sounds, without a save', async () => {

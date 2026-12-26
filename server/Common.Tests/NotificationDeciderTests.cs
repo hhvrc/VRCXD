@@ -1,4 +1,6 @@
 using VRCX.Common.Features.Notifications.Routing;
+using VRCX.Common.Features.Notifications.Webhooks;
+using VRCX.Common.Services;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Tests;
@@ -92,6 +94,72 @@ public class NotificationDeciderTests
         await Assert.That(alarm.Goes(NotificationChannels.Alarm)).IsEqualTo(toast).Because($"alarm for {kindKey}={scope}, friend {friend}, favorite {favorite}");
         await Assert.That(NotificationChannels.Silenced.Any(alarm.Goes)).IsFalse();
         if (toast) await Assert.That(alarm.Message).IsNotNull();
+    }
+
+    // Friends in one favorites list should reach the desktop while the game is closed, without
+    // everyone the other channels count as a favorite: each channel can have groups of its own.
+    [Test, Issue(1930)]
+    public async Task Issue_1930_each_channel_can_count_its_own_favorites()
+    {
+        // One kind of each queue, and the travelling friend the wrist pins.
+        foreach (var kind in new[] { "Online", "OnPlayerJoined", "invite", "TrustLevel", "OnPlayerJoining" })
+            foreach (var channel in NotificationChannels.All)
+                foreach (var own in new[] { true, false })
+                {
+                    var settings = Open(channels =>
+                    {
+                        foreach (var column in channels.Values) column[kind] = "VIP";
+                    });
+                    var decision = NotificationDecider.Decide(Event(kind), settings,
+                        Context(friend: true, favorite: !own, change: c => c with { ChannelFavorites = new Dictionary<string, bool> { [channel] = own } }));
+
+                    foreach (var each in NotificationChannels.All)
+                        await Assert.That(decision.Goes(each)).IsEqualTo(each == channel ? own : !own).Because($"{each} for {kind}, {channel} having its own");
+                }
+
+        // Only the Favorites scope asks: the others read as they did.
+        var friends = NotificationDecider.Decide(Event("Online"), With("Online", "Friends"),
+            Context(friend: true, favorite: true, change: c => c with { ChannelFavorites = new Dictionary<string, bool> { ["desktop"] = false } }));
+        await Assert.That(friends.Goes(NotificationChannels.Desktop)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_channels_favorite_groups_are_checked_and_read_as_the_accounts_are()
+    {
+        static NotificationSettings Own(string channel, params string[] groups) => NotificationKinds.Defaults() with { FavoriteGroups = new() { [channel] = groups } };
+
+        await Assert.That(NotificationSettingsStore.Validate(Own("desktop", "friend:group_0", "local:Close"))).IsNull();
+        await Assert.That(NotificationSettingsStore.Validate(Own("alarm"))).IsNull();
+        await Assert.That(NotificationSettingsStore.Validate(Own("pager", "friend:group_0"))!.Detail!).Contains("not a channel");
+        foreach (var wrong in new[] { "group_0", "local:", "friend:", "" })
+            await Assert.That(NotificationSettingsStore.Validate(Own("desktop", wrong))!.Detail!).Contains("not a favorite friend group");
+
+        // Settings stored before there were any have none; an empty choice is kept apart from no choice.
+        var before = System.Text.Json.JsonSerializer.Deserialize<NotificationSettings>("""{"channels":{}}""", System.Text.Json.JsonSerializerOptions.Web)!;
+        await Assert.That(NotificationSettingsStore.Normalize(before).FavoriteGroups).IsEmpty();
+        var none = System.Text.Json.JsonSerializer.Deserialize<NotificationSettings>("""{"favoriteGroups":{"tts":null,"alarm":[]}}""", System.Text.Json.JsonSerializerOptions.Web)!;
+        await Assert.That(NotificationSettingsStore.Validate(none)).IsNull();
+        await Assert.That(NotificationSettingsStore.Normalize(none).FavoriteGroups.Keys).IsEquivalentTo(new[] { "alarm" });
+
+        // As FavoriteFriends.Ids: no group picked is every group, and a local group is not VRChat's of the same name.
+        var remote = new FavoriteFriendMembership(Me, "usr_alice", "group_0", Local: false);
+        await Assert.That(FavoriteFriends.Counts(remote, [])).IsTrue();
+        await Assert.That(FavoriteFriends.Counts(remote, ["friend:group_0"])).IsTrue();
+        await Assert.That(FavoriteFriends.Counts(remote, ["local:group_0", "friend:group_1"])).IsFalse();
+        await Assert.That(FavoriteFriends.Counts(remote with { Local = true }, ["local:group_0"])).IsTrue();
+        await Assert.That(FavoriteFriends.Counts(remote with { GroupName = null }, ["friend:group_0"])).IsFalse();
+        await Assert.That(FavoriteFriends.Counts(remote with { GroupName = null }, [])).IsTrue();
+    }
+
+    [Test]
+    public async Task A_change_of_the_webhooks_own_groups_is_a_change_of_its_filter()
+    {
+        static string Filters(params string[]? groups) => FeedDestination.Filters(NotificationKinds.Defaults() with { FavoriteGroups = groups is null ? [] : new() { ["webhook"] = groups } });
+
+        await Assert.That(Filters(null)).IsEqualTo(FeedDestination.Filters(NotificationKinds.Defaults() with { FavoriteGroups = new() { ["desktop"] = ["local:Close"] } }));
+        await Assert.That(Filters()).IsNotEqualTo(Filters(null));
+        await Assert.That(Filters("local:Close")).IsNotEqualTo(Filters());
+        await Assert.That(Filters("local:Close", "friend:group_0")).IsEqualTo(Filters("friend:group_0", "local:Close"));
     }
 
     // Friend log and moderation notices should reach SteamVR without a desktop toast.

@@ -26,6 +26,20 @@ each. It allows one read for the friend list and four SQL commands per
 batch. Cancellation saves the answers received so far. A later individual
 refresh takes precedence over a queued answer for the same friend.
 
+## World and group labels
+
+A page asks for up to 50 stored labels together. The names and pictures it
+finds can render before the second request for missing labels finishes. The
+browser queues refresh batches separately from stored reads. A refresh
+checks the database again, skips complete records and has at most six
+VRChat requests in flight. A refusal leaves just that label unresolved.
+
+The mixed-page test in `world-names.test.ts` covers 20 IDs in two HTTP
+requests. `QueryCountTests` compares one world and one group with 19 of
+each, including the group roles. `VrchatRequestBudgetTests` checks the
+calls for missing, refused, already stored and repeated IDs. These are
+request counts. End-to-end latency still depends on VRChat and the network.
+
 ## Favorite Worlds
 
 To repeat, use `VrcxScenario` to seed 100 worlds as remote favorites in two

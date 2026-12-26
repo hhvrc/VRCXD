@@ -5,6 +5,7 @@
 	import Emoji from '#lib/components/common/emoji.svelte';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { untrack } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import Check from '@lucide/svelte/icons/check';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
@@ -41,8 +42,8 @@
 	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
-	import { canDeleteLog, filterNotificationLog, mergeNotificationLog, selectedLogRows } from '#lib/notifications/notification-log.js';
-	import { acceptNotification, deleteNotification, deleteNotifications, hideNotification, inviteAndHide, loadNotificationLog, refreshNotifications, respondToNotification } from '#lib/notifications/notifications-api.js';
+	import { canBulk, canDeleteLog, canSelectRow, countByType, filterNotificationLog, mergeNotificationLog, selectedLogRows, type BulkAction } from '#lib/notifications/notification-log.js';
+	import { acceptNotification, bulkSummary, deleteNotification, deleteNotifications, hideNotification, inviteAndHide, loadNotificationLog, refreshNotifications, respondToNotification, runBulk } from '#lib/notifications/notifications-api.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 
 	// The original's Notifications table. Declining marks a row hidden, and deleting takes it off this
@@ -76,12 +77,20 @@
 
 	const shown = $derived(filterNotificationLog(rows, types, search));
 
-	/** The ids picked for a bulk delete (upstream #1977). Only the ones the filters list count. */
+	/** The ids picked for a bulk action (upstream #1977). Only the ones the filters list count. */
 	let selected = $state.raw<ReadonlySet<string>>(new Set());
 	let deleting = $state.raw<{ current: number; total: number } | undefined>();
-	const deletable = $derived(shown.filter(canDeleteLog));
-	const picked = $derived(selectedLogRows(shown, selected));
-	const allPicked = $derived(deletable.length > 0 && picked.length === deletable.length);
+	/** The accept or decline under way, which Stop, an account switch and leaving the page end. */
+	let bulk = $state.raw<{ action: BulkAction; current: number; total: number; controller: AbortController; stopping?: boolean } | undefined>();
+	/** What the last run left undone. It stays until the next one, since a toast is gone before a long reason is read. */
+	let bulkProblem = $state('');
+	const busy = $derived(!!deleting || !!bulk);
+	const selectable = $derived(shown.filter((row) => canSelectRow(row, account, now)));
+	const picked = $derived(selectable.filter((row) => selected.has(row.id)));
+	const pickedToDelete = $derived(selectedLogRows(shown, selected));
+	const pickedToAccept = $derived(picked.filter((row) => canBulk('accept', row, account, now)));
+	const pickedToDecline = $derived(picked.filter((row) => canBulk('decline', row, account, now)));
+	const allPicked = $derived(selectable.length > 0 && picked.length === selectable.length);
 
 	function pick(row: Notification, value: boolean) {
 		const next = new Set(selected);
@@ -150,15 +159,65 @@
 		return act(() => deleteNotification(row));
 	};
 
+	/** A confirmation's line for the picked rows the action does not take, so its count is not read as all of them. */
+	const excludedLine = (count: number) => (count > 0 ? '\n\n' + m.view_notification_bulk_excluded({ count }) : '');
+
+	/** The request under way still finishes, so the button says it was heard until it does. */
+	function stopBulk() {
+		if (!bulk) return;
+		bulk.controller.abort();
+		bulk = { ...bulk, stopping: true };
+	}
+
+	function bulkPicked(action: BulkAction) {
+		// What is answered is what the dialog counted, also when rows arrive while it is open.
+		const targets = action === 'accept' ? pickedToAccept : pickedToDecline;
+		const excluded = picked.length - targets.length;
+		if (!targets.length || busy) return;
+		confirming = {
+			get description() {
+				const question = action === 'accept' ? m.view_notification_bulk_accept_confirm : m.view_notification_bulk_decline_confirm;
+				return question({ count: targets.length }) + '\n\n' + countByType(targets) + excludedLine(excluded);
+			},
+			destructive: action === 'decline',
+			run: () => act(async () => {
+				if (busy) return;
+				const owner = account;
+				const controller = new AbortController();
+				const show = (current: number) => (bulk = { action, current, total: targets.length, controller });
+				bulkProblem = '';
+				show(0);
+				try {
+					const outcome = await runBulk(action, targets, {
+						signal: controller.signal,
+						// The topic's row is the newest, so one answered in VRChat or another tab is not sent.
+						isOpen: (row) => rows.some((r) => r.id === row.id && canBulk(action, r, owner)),
+						onprogress: (current) => { if (bulk?.controller === controller) show(current); },
+						onhandled: (row) => { if (owner === account) pick(row, false); }
+					});
+					if (owner !== account) return;
+					const summary = bulkSummary(outcome);
+					if (outcome.failed.length || outcome.unsent) {
+						bulkProblem = summary;
+						toast.warning(summary);
+					} else toast.success(summary);
+				} finally {
+					if (bulk?.controller === controller) bulk = undefined;
+				}
+			})
+		};
+	}
+
 	function removePicked() {
 		// What is deleted is what the dialog counted, also when rows arrive while it is open.
-		const targets = picked;
-		if (!targets.length || deleting) return;
+		const targets = pickedToDelete;
+		const excluded = picked.length - targets.length;
+		if (!targets.length || busy) return;
 		confirming = {
-			get description() { return m.view_notification_delete_selected_confirm({ count: targets.length }); },
+			get description() { return m.view_notification_delete_selected_confirm({ count: targets.length }) + excludedLine(excluded); },
 			destructive: true,
 			run: () => act(async () => {
-				if (deleting) return;
+				if (busy) return;
 				const owner = account;
 				let current = 0;
 				deleting = { current, total: targets.length };
@@ -192,6 +251,8 @@
 		restRows = [];
 		selected = new Set();
 		deleting = undefined;
+		bulk = undefined;
+		bulkProblem = '';
 		loadError = '';
 		if (!owner) return;
 		untrack(() => {
@@ -199,6 +260,7 @@
 				if (owner === account && !loadError) void notificationCenter.markAllSeen();
 			});
 		});
+		return () => untrack(() => bulk?.controller.abort());
 	});
 
 	const columns: Column<Notification>[] = [
@@ -216,12 +278,12 @@
 </script>
 
 {#snippet selectHeader()}
-	<Checkbox checked={allPicked} disabled={!deletable.length || !!deleting} aria-label={m.view_notification_select_all()} onCheckedChange={(value) => (selected = new Set(value ? deletable.map((row) => row.id) : []))} />
+	<Checkbox checked={allPicked} disabled={!selectable.length || busy} aria-label={m.view_notification_select_all()} onCheckedChange={(value) => (selected = new Set(value ? selectable.map((row) => row.id) : []))} />
 {/snippet}
 
 {#snippet selectCell(row: Notification)}
-	{#if canDeleteLog(row)}
-		<Checkbox checked={selected.has(row.id)} disabled={!!deleting} aria-label={m.view_notification_select_row()} onCheckedChange={(value) => pick(row, value)} />
+	{#if canSelectRow(row, account, now)}
+		<Checkbox checked={selected.has(row.id)} disabled={busy} aria-label={m.view_notification_select_row()} onCheckedChange={(value) => pick(row, value)} />
 	{/if}
 {/snippet}
 
@@ -390,13 +452,21 @@
 							<RefreshButton class="flex-none" label={m.dialog_note_export_refresh()} hint="tooltip" loading={refreshing} onclick={refresh} />
 						</div>
 					</div>
-					{#if picked.length || deleting}
-						<div class="mb-2 flex items-center gap-2 text-sm">
-							<span aria-live="polite">{deleting ? m.view_notification_delete_selected_progress(deleting) : m.view_notification_selected_count({ count: picked.length })}</span>
-							<Button size="sm" variant="destructive" disabled={!!deleting} onclick={removePicked}>{m.view_notification_delete_selected()}</Button>
-							<Button size="sm" variant="outline" disabled={!!deleting} onclick={() => (selected = new Set())}>{m.dialog_group_member_moderation_clear_selection()}</Button>
+					{#if picked.length || busy}
+						<div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
+							<span aria-live="polite">
+								{#if deleting}{m.view_notification_delete_selected_progress(deleting)}
+								{:else if bulk}{bulk.action === 'accept' ? m.view_notification_bulk_accept_progress(bulk) : m.view_notification_bulk_decline_progress(bulk)}
+								{:else}{m.view_notification_selected_count({ count: picked.length })}{/if}
+							</span>
+							{#if bulk}<Button size="sm" variant="outline" disabled={bulk.stopping} onclick={stopBulk}>{m.view_notification_bulk_stop()}</Button>{/if}
+							{#if pickedToAccept.length}<Button size="sm" disabled={busy} onclick={() => bulkPicked('accept')}>{m.view_notification_bulk_accept({ count: pickedToAccept.length })}</Button>{/if}
+							{#if pickedToDecline.length}<Button size="sm" variant="destructive" disabled={busy} onclick={() => bulkPicked('decline')}>{m.view_notification_bulk_decline({ count: pickedToDecline.length })}</Button>{/if}
+							{#if pickedToDelete.length}<Button size="sm" variant="destructive" disabled={busy} onclick={removePicked}>{m.view_notification_delete_selected()}</Button>{/if}
+							<Button size="sm" variant="outline" disabled={busy} onclick={() => (selected = new Set())}>{m.dialog_group_member_moderation_clear_selection()}</Button>
 						</div>
 					{/if}
+					{#if bulkProblem}<p class="mb-2 text-sm break-words text-destructive" role="alert">{bulkProblem}</p>{/if}
 					{#if loadError}<p class="mb-2 text-sm text-destructive">{loadError}</p>{/if}
 				{/snippet}
 			</DataTable>
