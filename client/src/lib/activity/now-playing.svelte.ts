@@ -1,4 +1,4 @@
-import { onLiveEvent } from '#lib/api/live.svelte.js';
+import { onLiveEvent, onReconnect } from '#lib/api/live.svelte.js';
 import { gameLogTopic } from '#lib/live/topics/game-log.svelte.js';
 import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
 import { applyPosition, applySpec, elapsed, fromGameLogRow, isOver, type NowPlaying, type Seek } from './now-playing.js';
@@ -16,6 +16,7 @@ export class NowPlayingState {
 	#seek: Seek | null = null;
 
 	clear() {
+		this.#seek = null;
 		this.playing = null;
 	}
 
@@ -40,6 +41,12 @@ export class NowPlayingState {
 		// The topic says when the video changed: its snapshot, or a delta with current_video_play. A
 		// state whose video is the row already shown (a player joined) leaves what plays alone.
 		let shown: { video: GameLogRow | undefined } | undefined;
+		// A producer may have stopped or sought while disconnected. Its events are
+		// not replayed, so let the next game log snapshot establish playback.
+		const stopReconnect = onReconnect(() => {
+			shown = undefined;
+			this.clear();
+		});
 		const stopTopic = topic.listen((state) => {
 			if (!state || (shown && shown.video === state.currentVideoPlay)) return;
 			shown = { video: state.currentVideoPlay };
@@ -66,9 +73,11 @@ export class NowPlayingState {
 			}
 		});
 		return () => {
+			stopReconnect();
 			unsubscribe();
 			stopTopic();
 			topic.release();
+			this.clear();
 		};
 	}
 }

@@ -71,14 +71,51 @@ describe('the page settings keep their keys and stored form', () => {
 
 	// A status preset needs to restore both the dot and the message.
 	test('upstream #252 social status presets keep each status and its text together', async () => {
-		const { statusPresets } = await import('../settings/status-presets.svelte.js');
-		expect(statusPresets.add('join me', 'Available')).toBe('ok');
-		expect(statusPresets.add('busy', 'Available')).toBe('ok');
-		expect(statusPresets.add('busy', 'Available')).toBe('exists');
-		statusPresets.remove(0);
-		const remaining = [{ status: 'busy', statusDescription: 'Available' }];
-		expect(statusPresets.list).toEqual(remaining);
-		expect(store.get('VRCX_statusPresets')).toBe(JSON.stringify(remaining));
+		const { StatusPresets } = await import('../settings/account-settings.svelte.js');
+		const { api } = await import('../api/client.js');
+		const presets = new StatusPresets();
+		const first = { status: 'join me', statusDescription: 'Available' };
+		const second = { status: 'busy', statusDescription: 'Available' };
+		store.set('VRCX_statusPresets', JSON.stringify([first, second]));
+		const put = vi.spyOn(api, 'put').mockResolvedValueOnce({ outcome: 'ok', presets: [first] })
+			.mockResolvedValueOnce({ outcome: 'exists', presets: [first] })
+			.mockResolvedValueOnce({ outcome: 'ok', presets: [] });
+		const stop = presets.start('usr_one');
+		expect(presets.local).toEqual([first, second]);
+		expect(put).not.toHaveBeenCalled();
+		expect(await presets.change(first)).toBe('ok');
+		expect(put).toHaveBeenCalledWith('/1/accounts/usr_one/settings/status-presets', { ...first, remove: false });
+		expect(presets.list).toEqual([first]);
+		expect(store.get('VRCX_statusPresets')).toBe(JSON.stringify([second]));
+		expect(await presets.change(first)).toBe('exists');
+		await presets.change(first, true);
+		expect(presets.list).toEqual([]);
+		stop();
+		put.mockRestore();
+	});
+
+	test('a late status preset response cannot replace a save or cross accounts', async () => {
+		const { StatusPresets } = await import('../settings/account-settings.svelte.js');
+		const { api } = await import('../api/client.js');
+		const presets = new StatusPresets();
+		const preset = { status: 'busy', statusDescription: 'Away' };
+		const get = vi.spyOn(api, 'get');
+		const put = vi.spyOn(api, 'put').mockResolvedValue({ outcome: 'ok', presets: [preset] });
+		const delayed = Promise.withResolvers<unknown>();
+		get.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce([preset]);
+		const stop = presets.start('usr_one');
+		const load = presets.refresh();
+		await presets.change(preset);
+		delayed.resolve([]);
+		await load;
+		expect(presets.list).toEqual([preset]);
+		const reconnect = presets.refresh();
+		stop();
+		presets.start('usr_two');
+		await reconnect;
+		expect(presets.list).toEqual([]);
+		get.mockRestore();
+		put.mockRestore();
 	});
 
 	test('Instance Activity', () => {

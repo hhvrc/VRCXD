@@ -219,9 +219,12 @@ public sealed class DesktopAlarm
     public required byte[] Pcm { get; set; }
 }
 
+public sealed record StatusPreset(string Status, string StatusDescription);
+
 /// <summary>A VRChat account logged into this server. The owner side of every owner-scoped table.</summary>
 public sealed class Account
 {
+    public StatusPreset[]? StatusPresets { get; set; }
     public required string UserId { get; set; }
     public User User { get; set; } = null!;
     public string? Username { get; set; }

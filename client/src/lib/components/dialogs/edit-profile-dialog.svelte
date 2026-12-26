@@ -41,7 +41,8 @@
 	import { profileBackgrounds } from '#lib/settings/profile-backgrounds.js';
 	import { sidebarData, type Me } from '#lib/people/sidebar-data.svelte.js';
 	import { OFFLINE_STATUS, USER_STATUSES } from '#lib/people/user-status.js';
-	import { getStatusClass, MAX_PRESETS, statusPresets, type StatusPreset } from '#lib/settings/status-presets.svelte.js';
+	import { getStatusClass } from '#lib/settings/status-presets.svelte.js';
+	import { MAX_PRESETS, statusPresets, type StatusPreset } from '#lib/settings/account-settings.svelte.js';
 	import { languageClass, languagesOf } from '#lib/people/user-display.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -124,8 +125,8 @@
 		draft.statusDescription = preset.statusDescription;
 	}
 
-	function handleSavePreset() {
-		const result = statusPresets.add(draft.status, draft.statusDescription);
+	async function handleSavePreset() {
+		const result = await statusPresets.change({ status: draft.status, statusDescription: draft.statusDescription }).catch(toastError);
 		if (result === 'ok') toast.success(m.dialog_social_status_preset_saved());
 		else if (result === 'exists') toast.info(m.dialog_social_status_preset_exists());
 		else if (result === 'limit') toast.warning(m.dialog_social_status_preset_limit({ max: MAX_PRESETS }));
@@ -438,36 +439,39 @@
 					</DropdownMenu.Root>
 				</div>
 
-				{#if statusPresets.list.length}
-					<div class="space-y-2">
-						<span class="block text-xs text-muted-foreground">{m.dialog_social_status_presets()}</span>
-						<div class="flex flex-wrap gap-1.5">
-							{#each statusPresets.list as preset, index (index)}
-								<div
-									class="group inline-flex max-w-50 cursor-pointer items-center gap-1.5 rounded-full border bg-background py-1 pr-1.5 pl-2.5 text-xs transition-colors hover:bg-accent"
-									role="button"
-									tabindex="0"
-									onclick={() => applyPreset(preset)}
-									onkeydown={(e) => e.key === 'Enter' && applyPreset(preset)}>
-									<i class={['x-user-status flex-none', getStatusClass(preset.status)]}></i>
-									<span class="truncate">{preset.statusDescription || getStatusLabel(preset.status)}</span>
-									<button
-										type="button"
-										class="inline-flex size-4 flex-none cursor-pointer items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted"
-										aria-label={m.dialog_world_actions_delete()}
-										onclick={(e) => {
-											e.stopPropagation();
-											statusPresets.remove(index);
-										}}>
-										<X class="size-3" />
-									</button>
-								</div>
-							{/each}
+				{#each [{ items: statusPresets.list, local: false }, { items: statusPresets.local, local: true }] as { items, local }}
+					{#if items.length}
+						<div class="space-y-2">
+							<span class="block text-xs text-muted-foreground">{local ? m.dialog_social_status_browser_presets() : m.dialog_social_status_presets()}</span>
+							<div class="flex flex-wrap gap-1.5">
+								{#each items as preset, index (index)}
+									<div
+										class="group inline-flex max-w-50 cursor-pointer items-center gap-1.5 rounded-full border bg-background py-1 pr-1.5 pl-2.5 text-xs transition-colors hover:bg-accent"
+										role="button"
+										tabindex="0"
+										onclick={() => applyPreset(preset)}
+										onkeydown={(e) => e.key === 'Enter' && applyPreset(preset)}>
+										<i class={['x-user-status flex-none', getStatusClass(preset.status)]}></i>
+										<span class="truncate">{preset.statusDescription || getStatusLabel(preset.status)}</span>
+										<button
+											type="button"
+											class="inline-flex size-4 flex-none cursor-pointer items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted"
+											disabled={statusPresets.busy}
+											aria-label={m.dialog_world_actions_delete()}
+											onclick={(e) => {
+												e.stopPropagation();
+												if (local) statusPresets.forgetLocal(preset);
+												else void statusPresets.change(preset, true).catch(toastError);
+											}}>
+											<X class="size-3" />
+										</button>
+									</div>
+								{/each}
+							</div>
 						</div>
-					</div>
-				{/if}
-
-				<Button variant="outline" disabled={loading} onclick={handleSavePreset}>
+					{/if}
+				{/each}
+				<Button variant="outline" disabled={loading || statusPresets.busy} onclick={handleSavePreset}>
 					<Bookmark class="size-4" />
 					{m.dialog_social_status_save_preset()}
 				</Button>

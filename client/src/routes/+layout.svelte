@@ -36,8 +36,8 @@
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { loadInstanceCategoriesAndVibes } from '#lib/instances/instance-launch.svelte.js';
 	import { followDesktop } from '#lib/agent/desktop.svelte.js';
-	import { connectLive, live } from '#lib/api/live.svelte.js';
-	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
+	import { connectLive, live, onReconnect } from '#lib/api/live.svelte.js';
+	import { accountSettings, statusPresets } from '#lib/settings/account-settings.svelte.js';
 	import { navNotify } from '#lib/nav/nav-notify.svelte.js';
 	import { startNoty } from '#lib/notifications/noty.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
@@ -73,7 +73,15 @@
 		startNoty();
 		// The original's login flow loads the instance categories and vibes the instance tooltip names.
 		void loadInstanceCategoriesAndVibes();
-		return disconnect;
+		const stopPresets = statusPresets.start(vrchatAuth.ownerUserId);
+		const refresh = () => statusPresets.refresh().catch((error) => console.error('Failed to load status presets', error));
+		void refresh();
+		const stopReconnect = onReconnect(refresh);
+		return () => {
+			stopReconnect();
+			stopPresets();
+			disconnect();
+		};
 	});
 
 	// The original's tray icon notification dot (Tray Notification Dot), on the browser tab's icon:

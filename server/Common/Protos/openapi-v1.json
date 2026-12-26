@@ -5590,6 +5590,84 @@
         }
       }
     },
+    "/1/accounts/{accountId}/settings/status-presets": {
+      "get": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusPreset"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusPresetBody"
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusPresetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetChange"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/accounts/{accountId}/settings": {
       "get": {
         "tags": [
@@ -31694,6 +31772,24 @@
           }
         }
       },
+      "PresetChange": {
+        "required": [
+          "presets",
+          "outcome"
+        ],
+        "type": "object",
+        "properties": {
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StatusPreset"
+            }
+          },
+          "outcome": {
+            "type": "string"
+          }
+        }
+      },
       "PreviousInstancePlayerResponse": {
         "required": [
           "userId",
@@ -33307,6 +33403,40 @@
           }
         },
         "description": "The invite-request auto-reply a rule claimed, and which rule."
+      },
+      "StatusPreset": {
+        "required": [
+          "status",
+          "statusDescription"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "statusDescription": {
+            "type": "string"
+          }
+        }
+      },
+      "StatusPresetBody": {
+        "required": [
+          "status",
+          "statusDescription"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "statusDescription": {
+            "type": "string"
+          },
+          "remove": {
+            "type": "boolean",
+            "default": false
+          }
+        }
       },
       "StatusRule": {
         "type": "object",

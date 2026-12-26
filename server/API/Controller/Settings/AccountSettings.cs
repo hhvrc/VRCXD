@@ -1,6 +1,8 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Problems;
 using VRCX.Common.Features.Feed;
 using VRCX.Common.VrcxDb;
@@ -12,8 +14,34 @@ namespace VRCX.API.Controller.Settings;
 public sealed record YouTubeKeyTestBody(string? ApiKey);
 public sealed record YouTubeKeyTestResponse(bool Valid);
 
+public sealed record StatusPresetBody(string Status, string StatusDescription, bool Remove = false) : IValidatableObject
+{
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (Status is not ("active" or "join me" or "ask me" or "busy" or "offline"))
+            yield return new ValidationResult("Choose a valid status.", [nameof(Status)]);
+        if (StatusDescription is null || StatusDescription.Length > 32 || StatusDescription.Any(char.IsControl))
+            yield return new ValidationResult("Use up to 32 characters.", [nameof(StatusDescription)]);
+    }
+}
+
 public sealed partial class AccountSettingsController
 {
+    /// <summary>The account's saved status and description pairs.</summary>
+    [HttpGet("{accountId}/settings/status-presets")]
+    [ProducesResponseType<StatusPreset[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> GetPresets([FromRoute] string accountId, CancellationToken ct) =>
+        Answer(await settings.PresetsAsync(accountId, ct));
+
+    /// <summary>Add or remove one preset without changing the account's live status.</summary>
+    [HttpPut("{accountId}/settings/status-presets")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType<PresetChange>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> ChangePreset([FromRoute] string accountId, [FromBody] StatusPresetBody body, CancellationToken ct) =>
+        Answer(await settings.ChangePresetAsync(accountId, new StatusPreset(body.Status, body.StatusDescription), body.Remove, ct));
+
     /// <summary>The account's app settings.</summary>
     /// <response code="200">The settings</response>
     /// <response code="404">No such account</response>

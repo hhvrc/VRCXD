@@ -1,3 +1,4 @@
+import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 import { toast } from 'svelte-sonner';
 import { accountPath, api, ApiError } from '#lib/api/client.js';
 import type { AccountSettings, Favorites } from '#lib/api/types.js';
@@ -136,3 +137,74 @@ class AccountSettingsState {
 }
 
 export const accountSettings = new AccountSettingsState();
+
+export type StatusPreset = { status: string; statusDescription: string };
+type Change = { presets: StatusPreset[]; outcome: 'ok' | 'exists' | 'limit' };
+
+const STORAGE_KEY = 'VRCX_statusPresets';
+export const MAX_PRESETS = 10;
+
+function same(a: StatusPreset, b: StatusPreset) {
+	return a.status === b.status && a.statusDescription === b.statusDescription;
+}
+
+// Previous versions shared presets across the entire browser. Only an explicit save
+// in Edit Profile moves a pair into the current account.
+export class StatusPresets {
+	list = $state<StatusPreset[]>([]);
+	local = $state<StatusPreset[]>([]);
+	busy = $state(false);
+	private session?: { path: string; read: number };
+
+	start(owner: string) {
+		this.list = [];
+		this.busy = false;
+		const old = readSetting<unknown>(STORAGE_KEY, []);
+		this.local = Array.isArray(old) ? old.filter((p) => typeof p?.status === 'string' && typeof p.statusDescription === 'string') : [];
+		const session = this.session = { path: accountPath(owner, '/settings/status-presets'), read: 0 };
+		return () => {
+			if (this.session !== session) return;
+			this.session = undefined;
+			this.list = [];
+			this.local = [];
+			this.busy = false;
+		};
+	}
+
+	async refresh() {
+		const session = this.session;
+		if (!session) return;
+		const read = ++session.read;
+		try {
+			const presets = await api.get<StatusPreset[]>(session.path);
+			if (this.session === session && read === session.read) this.list = presets;
+		} catch (error) {
+			if (this.session === session && read === session.read) throw error;
+		}
+	}
+
+	forgetLocal(preset: StatusPreset) {
+		this.local = this.local.filter((p) => !same(p, preset));
+		storeSetting(STORAGE_KEY, this.local);
+	}
+
+	async change(preset: StatusPreset, remove = false) {
+		const session = this.session;
+		if (!session || this.busy) return;
+		this.busy = true;
+		try {
+			const result = await api.put<Change>(session.path, { ...preset, remove });
+			if (this.session !== session) return;
+			session.read++;
+			this.list = result.presets;
+			if (!remove && result.outcome !== 'limit' && this.local.some((p) => same(p, preset))) this.forgetLocal(preset);
+			return result.outcome;
+		} catch (error) {
+			if (this.session === session) throw error;
+		} finally {
+			if (this.session === session) this.busy = false;
+		}
+	}
+}
+
+export const statusPresets = new StatusPresets();

@@ -8,8 +8,10 @@ import type { GameLogState } from '../live/topics/game-log.js';
 
 const get = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get } }));
-const hooks = vi.hoisted(() => ({ events: [] as ((event: ServerEvent) => void)[] }));
-vi.mock('#lib/api/live.svelte.js', () => ({ onLiveEvent: (listener: (event: ServerEvent) => void) => (hooks.events.push(listener), () => (hooks.events = hooks.events.filter((l) => l !== listener))) }));
+const hooks = vi.hoisted(() => ({ reconnect: new Set<() => void>(), events: [] as ((event: ServerEvent) => void)[] }));
+vi.mock('#lib/api/live.svelte.js', () => ({
+	onReconnect: (listener: () => void) => (hooks.reconnect.add(listener), () => hooks.reconnect.delete(listener)),
+	onLiveEvent: (listener: (event: ServerEvent) => void) => (hooks.events.push(listener), () => (hooks.events = hooks.events.filter((l) => l !== listener))) }));
 
 type Listener = (value: GameLogState | undefined, status: string) => void;
 const topic = vi.hoisted(() => ({
@@ -58,6 +60,7 @@ beforeEach(() => {
 	topic.accounts = [];
 	topic.released = 0;
 	hooks.events = [];
+	hooks.reconnect.clear();
 	get.mockReset();
 });
 
@@ -121,6 +124,25 @@ describe('now playing from the game log topic', () => {
 		expect(player.playing?.clock).toBeDefined();
 		topic.send(state(play('https://youtu.be/z')));
 		expect(player.playing?.url).toBe('https://example.com/v');
+	});
+
+	test('reconnecting drops a missed producer stop and accepts even the same video row', () => {
+		const video = play();
+		topic.value = state(video);
+		const player = new NowPlayingState();
+		const stop = player.follow('usr_me');
+		send({ case: 'nowPlayingSpec', value: create(NowPlayingSpecSchema, {
+			accountId: 'usr_me', videoUrl: 'https://example.com/v', paused: true, loggedAt: timestampFromMs(Date.now())
+		}) });
+		expect(player.playing?.clock?.paused).toBe(true);
+		for (const reconnect of hooks.reconnect) reconnect();
+		expect(player.playing).toBeNull();
+		topic.send(state(video));
+		expect(player.playing?.url).toBe(video.videoUrl);
+		stop();
+		expect(hooks.reconnect.size).toBe(0);
+		expect(player.playing).toBeNull();
+		expect(get).not.toHaveBeenCalled();
 	});
 
 	test('a cleared spec shows the topic\'s video again, and one for another account is ignored', () => {

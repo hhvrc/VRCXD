@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226054506_FavoriteTags";
+    public override string LastMigrationId => "20261226123229_StatusPresets";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -129,6 +129,10 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("jsonb")
                     .HasColumnName("status_automation_state");
+
+                b.Property<string>("StatusPresets")
+                    .HasColumnType("jsonb")
+                    .HasColumnName("status_presets");
 
                 b.Property<bool>("TwoFactorEnabled")
                     .HasColumnType("boolean")

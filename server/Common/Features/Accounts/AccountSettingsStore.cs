@@ -9,6 +9,8 @@ using VRCX.Vrchat.Models;
 
 namespace VRCX.Common.Features.Accounts;
 
+public sealed record PresetChange(StatusPreset[] Presets, string Outcome);
+
 /// <summary>
 /// The per-account app settings the original kept in its config: what the server should ask the
 /// desktop app to do with screenshots and a quitting game, and what to log. A save reaches what
@@ -26,6 +28,29 @@ public sealed class AccountSettingsStore(
     /// </summary>
     public async Task<bool> YouTubeKeyWorksAsync(string? apiKey, CancellationToken cancellationToken) =>
         !string.IsNullOrWhiteSpace(apiKey) && await youTube.LookupAsync("dQw4w9WgXcQ", apiKey.Trim(), cancellationToken) is not null;
+
+    public async Task<Result<StatusPreset[]>> PresetsAsync(string accountId, CancellationToken ct)
+    {
+        var row = await db.Accounts.Where(a => a.UserId == accountId).Select(a => new { a.StatusPresets }).SingleOrDefaultAsync(ct);
+        return row is null ? AccountError.AccountNotFound : row.StatusPresets ?? Array.Empty<StatusPreset>();
+    }
+
+    public async Task<Result<PresetChange>> ChangePresetAsync(string accountId, StatusPreset preset, bool remove, CancellationToken ct)
+    {
+        // Two browsers may edit different presets at once. Read the latest list under the account lock.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var account = await db.Accounts.FromSql($"SELECT * FROM accounts WHERE user_id = {accountId} FOR UPDATE").SingleOrDefaultAsync(ct);
+        if (account is null) return AccountError.AccountNotFound;
+        var presets = account.StatusPresets ?? [];
+        if (remove) presets = presets.Where(p => p != preset).ToArray();
+        else if (presets.Contains(preset)) return new PresetChange(presets, "exists");
+        else if (presets.Length >= 10) return new PresetChange(presets, "limit");
+        else presets = [.. presets, preset];
+        account.StatusPresets = presets;
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return new PresetChange(presets, "ok");
+    }
 
     /// <summary>The account's app settings.</summary>
     public async Task<Result<AccountSettings>> GetAsync(string accountId, CancellationToken cancellationToken) =>

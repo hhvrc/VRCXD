@@ -48,3 +48,27 @@ test.describe('upstream #792 finding the instances shared with a user', () => {
 		});
 	}
 });
+
+test('upstream #252 a selected browser preset moves to the account and survives reload', async ({ page }) => {
+	const pair = { status: 'busy', statusDescription: 'E2E quiet time' };
+	await page.goto('/');
+	await page.evaluate((pair) => localStorage.setItem('VRCX_statusPresets', JSON.stringify([pair])), pair);
+	const open = async () => {
+		await page.reload();
+		await page.locator('.friend-row').filter({ hasText: 'E2E Tester' }).first().click({ button: 'right' });
+		await page.getByRole('menuitem', { name: 'Edit Profile', exact: true }).click();
+		return page.getByRole('dialog').filter({ hasText: 'Save as Preset' });
+	};
+	let dialog = await open();
+	await dialog.getByText(pair.statusDescription, { exact: true }).click();
+	await expect(dialog.getByPlaceholder('Status', { exact: true })).toHaveValue(pair.statusDescription);
+	await dialog.getByRole('button', { name: 'Save as Preset' }).click();
+	await expect(dialog.getByText(/On this browser/)).toHaveCount(0);
+	expect(await page.evaluate(() => localStorage.getItem('VRCX_statusPresets'))).toBe('[]');
+	dialog = await open();
+	const chip = dialog.getByRole('button', { name: /E2E quiet time/ }).first();
+	await expect(chip).toBeVisible();
+	await chip.hover();
+	await chip.getByRole('button', { name: 'Delete' }).click();
+	await expect(dialog.getByText(pair.statusDescription, { exact: true })).toHaveCount(0);
+});

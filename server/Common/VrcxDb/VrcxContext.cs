@@ -313,6 +313,9 @@ public class VrcxContext : DbContext
             entity.Property(x => x.Settings)
                 .HasColumnName("settings")
                 .HasJsonbConversion(() => new());
+            entity.Property(x => x.StatusPresets)
+                .HasColumnName("status_presets")
+                .HasJsonbConversion();
             // The status rules and what they hold, the same way.
             entity.Property(x => x.StatusAutomation)
                 .HasColumnName("status_automation")

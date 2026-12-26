@@ -84,7 +84,7 @@ notification sender) but have never fetched it. Stubs never produce history when
 | Table | What it is |
 | --- | --- |
 | `users` | Every usr_ id ever seen: profile, tags + derived `trust_level`. Public usernames are optional and come from user and friend responses. Current presence is in Redis. Shared by all accounts. |
-| `accounts` | The VRChat accounts logged into this server (FK to `users`), with the cookie jar so restarts resume sessions. The owner side of everything owner-scoped. |
+| `accounts` | The VRChat accounts logged into this server (FK to `users`), with the cookie jar so restarts resume sessions and private status presets for each account. The owner side of everything owner-scoped. |
 | `friendships` | account ↔ user over time: `started_at`, `ended_at`, `friend_number`. Unfriending ends the row; re-friending opens a new one. This *is* the friend log. |
 | `user_display_name_changes`, `user_trust_changes`, `user_status_changes`, `user_bio_changes`, `user_avatar_changes` | Written only when a stored value differs from what VRChat just returned. |
 | `presence_events` | Every online/active/offline/location transition, raw, partitioned by month. The record of presence: Redis is rebuilt from it. |

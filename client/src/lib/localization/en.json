@@ -1995,6 +1995,7 @@
 	"dialog_social_status_update": "Update",
 	"dialog_social_status_presets": "Presets",
 	"dialog_social_status_save_preset": "Save as Preset",
+	"dialog_social_status_browser_presets": "On this browser · Select a preset and save it to move it to this account.",
 	"dialog_social_status_preset_saved": "Preset saved",
 	"dialog_social_status_preset_exists": "Preset already exists",
 	"dialog_social_status_preset_limit": "Maximum {max} presets",
