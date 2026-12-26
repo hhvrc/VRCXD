@@ -34,6 +34,8 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# The owner approved the Unlicense for this Linux tray release only.
+exceptions = [{ crate = "ksni@0.3.9", allow = ["Unlicense"] }]
 
 [[licenses.clarify]]
 # The agent's own crate names no licence in Cargo.toml; it is under the repository's LICENSE.
