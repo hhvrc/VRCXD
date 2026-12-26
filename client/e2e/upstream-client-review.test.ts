@@ -205,13 +205,14 @@ test('upstream #306 dragging out of a dialog keeps it open', async ({ page }) =>
 test("upstream #703 a profile that answers late does not put its location on the next one", async ({ page }) => {
 	let release!: () => void;
 	const held = new Promise<void>((done) => (release = done));
-	let answered = 0;
-	await page.route(new RegExp(`/1/.*${friends.alice.id}`), async (route) => {
+	const alicePath = `/1/users/${friends.alice.id}`;
+	const requested = page.waitForRequest((request) => new URL(request.url()).pathname === alicePath);
+	await page.route((url) => url.pathname === alicePath, async (route) => {
 		await held;
 		await route.continue();
-		answered++;
 	});
 	await page.goto(`/user?id=${friends.alice.id}`);
+	await requested;
 	await waitForSidebar(page);
 	await page.evaluate((href) => {
 		const link = Object.assign(document.createElement('a'), { href, textContent: 'next' });
@@ -219,14 +220,22 @@ test("upstream #703 a profile that answers late does not put its location on the
 		link.click();
 	}, `/user?id=${friends.bob.id}`);
 	// The link opens Bob over Alice. Her page should still receive its own response.
-	const main = page.getByRole('dialog', { name: 'User details' });
-	await expect(main.getByRole('button', { name: friends.bob.name, exact: true })).toBeVisible();
+	const dialog = page.getByRole('dialog', { name: 'User details' });
+	const bob = dialog.getByRole('button', { name: friends.bob.name, exact: true });
+	await expect(bob).toBeVisible();
 	release();
-	await expect.poll(() => answered).toBeGreaterThan(0);
-	await expect(page.locator('main [data-slot="user-details"]').getByText(friends.alice.name).first()).toBeVisible();
-	await expect(main.getByRole('button', { name: friends.bob.name, exact: true })).toBeVisible();
-	await expect(main.getByText('E2E Lobby')).toHaveCount(0);
-	await expect(main.getByText(friends.alice.name)).toHaveCount(0);
+	const alice = page.locator('main [data-slot="user-details"]');
+	await expect(alice.getByRole('button', { name: 'E2E Lobby', exact: true, includeHidden: true })).toBeVisible();
+
+	// Bob's activity can legitimately include earlier visits to the same lobby.
+	// Only his Info tab describes where he is now.
+	const info = dialog.getByRole('tabpanel', { name: 'Info', exact: true });
+	await expect(bob).toBeVisible();
+	await expect(dialog.getByText('Offline', { exact: true }).first()).toBeVisible();
+	await expect(info).toBeVisible();
+	await expect(info.getByText('Current Instance', { exact: true })).toHaveCount(0);
+	await expect(info.getByText('E2E Lobby')).toHaveCount(0);
+	await expect(info.getByText(friends.alice.name)).toHaveCount(0);
 });
 
 // A line drawn over the image took the clicks meant for the buttons on it.

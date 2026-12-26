@@ -50,7 +50,9 @@ public static class SharedContainers
                 .WithDatabase("postgres_admin")
                 .WithUsername("vrcx")
                 .WithPassword(Guid.NewGuid().ToString("N"))
-                // Throwaway data: durability only slows the tests down.
+                // This database is disposable. initdb syncs every file before the server
+                // starts, so the runtime fsync setting alone cannot prevent startup timeouts.
+                .WithEnvironment("POSTGRES_INITDB_ARGS", "--no-sync")
                 .WithCommand("-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=500")
                 .Build();
             var redis = new RedisBuilder("redis:8-alpine")
