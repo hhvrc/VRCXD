@@ -3,7 +3,8 @@ import type { Notification } from '../api/types.js';
 import { canBulk, canDeleteLog, canSelectRow, canSend, countByType, countLabels, groupChoices, selectedLogRows, stillOpen, type BulkRequest } from '../notifications/notification-log.js';
 
 const warning = vi.hoisted(() => vi.fn());
-vi.mock('svelte-sonner', () => ({ toast: { warning } }));
+const toastedError = vi.hoisted(() => vi.fn());
+vi.mock('svelte-sonner', () => ({ toast: { warning, error: toastedError } }));
 vi.mock('#lib/helpers/feedback.js', () => ({ toastError: vi.fn() }));
 const calls = vi.hoisted(() => [] as { request: string; body?: unknown }[]);
 vi.mock('../api/client.js', async (original) => ({
@@ -16,7 +17,12 @@ vi.mock('../api/client.js', async (original) => ({
 }));
 const auth = vi.hoisted(() => ({ account: 'usr_me' }));
 vi.mock('../api/vrchat-auth.svelte.js', () => ({ ownPath: (rest = '') => `/1/accounts/${auth.account}${rest}` }));
-vi.mock('../people/invites-api.js', () => ({ inviteToLocation: vi.fn(async (userId: string, location: string) => calls.push({ request: `INVITE ${userId}`, body: location })) }));
+vi.mock('../people/invites-api.js', () => ({
+	sendInvite: vi.fn(async (userId: string, location: string) => calls.push({ request: `INVITE ${userId}`, body: location })),
+	sendBoop: vi.fn(async (userId: string, emoji: string) => calls.push({ request: `BOOP ${userId}`, body: emoji }))
+}));
+const loadName = vi.hoisted(() => vi.fn(async () => 'World'));
+vi.mock('../people/names.svelte.js', () => ({ worldNames: { load: loadName, get: () => 'World' } }));
 
 const notifications = await import('../notifications/notifications-api.js');
 const { respondAction } = await import('../notifications/notification-meta.js');
@@ -42,7 +48,7 @@ describe('notification actions', () => {
 			{ request: 'POST /1/accounts/usr_me/notifications/not%2F1/accept', body: {} },
 			{ request: 'POST /1/accounts/usr_me/notifications/not%2F1/hide', body: {} },
 			{ request: 'DELETE /1/accounts/usr_me/notifications/not%2F1' },
-			{ request: 'POST /1/accounts/usr_me/notifications/not%2F1/respond', body: { responseType: 'accept', responseData: 'x' } },
+			{ request: 'POST /1/accounts/usr_me/notifications/not%2F1/respond', body: { responseType: 'accept', responseData: 'x', reportFailure: true } },
 			{ request: 'POST /1/accounts/usr_me/notifications/refresh', body: {} }
 		]);
 	});
@@ -81,7 +87,7 @@ describe('respond action', () => {
 });
 
 const { api, ApiError } = await import('../api/client.js');
-const { inviteToLocation } = await import('../people/invites-api.js');
+const { sendBoop, sendInvite } = await import('../people/invites-api.js');
 
 test.each(['invite', 'plain', 'photo'])('a successful %s with failed cleanup can retry only the hide', async (type) => {
 	const n = row({ type: 'requestInvite', senderUserId: 'usr_a' });
@@ -102,7 +108,7 @@ test.each(['invite', 'plain', 'photo'])('a successful %s with failed cleanup can
 
 test('failed sends never hide and expired confirmations send nothing', async () => {
 	const n = row({ type: 'requestInvite', senderUserId: 'usr_a' });
-	vi.mocked(inviteToLocation).mockRejectedValueOnce(new Error('refused'));
+	vi.mocked(sendInvite).mockRejectedValueOnce(new Error('refused'));
 	await expect(notifications.inviteAndHide(n, 'wrld_a:1')).rejects.toThrow('refused');
 	n.expiresAt = new Date(Date.now()).toISOString();
 	await expect(notifications.inviteAndHide(n, 'wrld_a:1')).rejects.toThrow();
@@ -372,4 +378,124 @@ describe('upstream #1977 sending the same group response for several notificatio
 	test('a confirmation names the first groups and counts the rest', () => {
 		expect(countLabels(['A', 'B', 'A', 'C', 'D'], 2)).toBe('A: 2\nB: 1\n+2');
 	});
+});
+
+describe('upstream #1977 inviting back and booping back several at once', () => {
+	const refused = (status: number) => new ApiError(502, { type: 'Vrchat.Upstream', title: '', status: 502, detail: `VRChat POST x returned ${status}` }, `refused ${status}`);
+	const request = (id: string, sender: string) => row({ id, type: 'requestInvite', senderUserId: sender });
+	const boop = (id: string, sender: string) => row({ id, type: 'boop', senderUserId: sender });
+	const hide = (id: string) => ({ request: `POST /1/accounts/usr_me/notifications/${id}/hide`, body: {} });
+	const isOpen = () => true;
+	const here = 'wrld_1:1';
+
+	test('only open rows of the kind, from somebody else, are taken', () => {
+		expect(canSend({ invite: here }, request('a', 'usr_a'), 'usr_me')).toBe(true);
+		expect(canSend({ invite: '' }, request('a', 'usr_a'), 'usr_me')).toBe(false);
+		expect(canSend({ invite: here }, request('a', 'usr_me'), 'usr_me')).toBe(false);
+		expect(canSend({ invite: here }, row({ type: 'requestInvite' }), 'usr_me')).toBe(false);
+		expect(canSend({ invite: here }, row({ type: 'invite', senderUserId: 'usr_a' }), 'usr_me')).toBe(false);
+		expect(canSend({ boop: '' }, boop('a', 'usr_a'), 'usr_me')).toBe(true);
+		expect(canSend({ boop: '' }, row({ type: 'boop', link: 'user:usr_a' }), 'usr_me')).toBe(true);
+		expect(canSend({ boop: '' }, row({ type: 'boop' }), 'usr_me')).toBe(false);
+		const closed = { ...boop('a', 'usr_a'), hidden: true };
+		expect(canSend({ boop: '' }, closed, 'usr_me')).toBe(false);
+		expect(canSend({ boop: '', again: true }, closed, 'usr_me')).toBe(true);
+	});
+
+	test('a person who asked twice gets one invite, and both requests are hidden', async () => {
+		const outcome = await notifications.runBulk({ invite: here }, [request('a1', 'usr_a'), request('b', 'usr_b'), request('a2', 'usr_a')], { isOpen });
+		expect(outcome).toMatchObject({ done: 3, unhidden: [], unsent: 0 });
+		expect(calls).toEqual([{ request: 'INVITE usr_a', body: here }, hide('a1'), { request: 'INVITE usr_b', body: here }, hide('b'), hide('a2')]);
+	});
+
+	test('an invite that went out but could not be hidden is not reported as failed', async () => {
+		vi.mocked(api.post).mockRejectedValueOnce(refused(500));
+		const rows = [request('a', 'usr_a'), request('b', 'usr_b')];
+		expect(await notifications.runBulk({ invite: here }, rows, { isOpen })).toMatchObject({ done: 2, failed: [], unhidden: [rows[0]] });
+	});
+
+	test('leaving the instance ends the run', async () => {
+		let there = true;
+		const outcome = await notifications.runBulk({ invite: here }, [request('a', 'usr_a'), request('b', 'usr_b')], { isOpen, proceed: () => there, onhandled: () => (there = false) });
+		expect(outcome).toMatchObject({ done: 1, unsent: 1 });
+		expect(calls.map((c) => c.request)).not.toContain('INVITE usr_b');
+	});
+
+	test("switching accounts while the world's name loads sends nothing, alone or in bulk", async () => {
+		const switching = async () => ((auth.account = 'usr_other'), 'World');
+		loadName.mockImplementationOnce(switching);
+		await notifications.inviteAndHide(request('a', 'usr_a'), here);
+		auth.account = 'usr_me';
+		loadName.mockImplementationOnce(switching);
+		expect(await notifications.runBulk({ invite: here }, [request('a', 'usr_a')], { isOpen })).toMatchObject({ done: 0, unsent: 1 });
+		expect(calls).toEqual([]);
+	});
+
+	test('one invite is not sent once you left', async () => {
+		await expect(notifications.inviteAndHide(request('a', 'usr_a'), here, () => false)).rejects.toThrow('no longer in the instance');
+		expect(calls).toEqual([]);
+	});
+
+	test('a person who booped twice gets one boop, also when their other row is closed by then', async () => {
+		let sent = false;
+		const outcome = await notifications.runBulk({ boop: 'default_wave' }, [boop('a1', 'usr_a'), boop('a2', 'usr_a')], { isOpen: () => !sent, onhandled: () => (sent = true) });
+		expect(outcome).toMatchObject({ done: 2, skipped: 0 });
+		expect(calls).toEqual([{ request: 'BOOP usr_a', body: 'default_wave' }]);
+	});
+
+	test('a refused boop is tried once per person, and can be sent again though its row is closed', async () => {
+		vi.mocked(sendBoop).mockRejectedValueOnce(refused(403));
+		const rows = [boop('a1', 'usr_a'), boop('a2', 'usr_a'), boop('b', 'usr_b')];
+		const outcome = await notifications.runBulk({ boop: '' }, rows, { isOpen });
+		expect(outcome).toMatchObject({ done: 1, failed: [{ row: rows[0] }, { row: rows[1] }] });
+		expect(calls).toEqual([{ request: 'BOOP usr_b', body: '' }]);
+
+		calls.length = 0;
+		const closed = outcome.failed.map((f) => ({ ...f.row, hidden: true }));
+		expect(await notifications.runBulk({ boop: '', again: true }, closed, { isOpen })).toMatchObject({ done: 2, skipped: 0 });
+		expect(calls).toEqual([{ request: 'BOOP usr_a', body: '' }]);
+	});
+
+	test('a boop or invite that may have arrived ends the run or says so, and is not offered again', async () => {
+		vi.mocked(sendBoop).mockRejectedValueOnce(refused(503));
+		const rows = [boop('a', 'usr_a'), boop('b', 'usr_b')];
+		expect(await notifications.runBulk({ boop: '' }, rows, { isOpen })).toMatchObject({ failed: [], uncertain: [{ row: rows[0] }], unsent: 1 });
+		vi.mocked(sendInvite).mockRejectedValueOnce(new ApiError(0, undefined, 'unreachable'));
+		await expect(notifications.inviteAndHide(request('a', 'usr_a'), here)).rejects.toThrow('may have been sent');
+		expect(calls).toEqual([]);
+	});
+
+	test('one refused boop offers a retry, for the same account only; one that may have arrived does not', async () => {
+		toastedError.mockClear();
+		vi.mocked(sendBoop).mockRejectedValueOnce(refused(429));
+		await notifications.boopBack(boop('a', 'usr_a'), 'default_wave');
+		const retry = toastedError.mock.calls[0][1].action.onClick;
+		auth.account = 'usr_other';
+		retry();
+		expect(calls).toEqual([]);
+		auth.account = 'usr_me';
+		retry();
+		expect(calls).toEqual([{ request: 'BOOP usr_a', body: 'default_wave' }]);
+
+		toastedError.mockClear();
+		vi.mocked(sendBoop).mockRejectedValueOnce(refused(503));
+		await expect(notifications.boopBack(boop('b', 'usr_b'), '')).rejects.toThrow('may have been sent');
+		expect(toastedError).not.toHaveBeenCalled();
+		await expect(notifications.boopBack(row({ type: 'boop' }), '')).rejects.toThrow('who sent it');
+	});
+});
+
+test('a second click while a notification is being answered sends nothing, and a failure frees it', async () => {
+	let fail = (_: Error) => {};
+	const work = vi.fn(() => new Promise<void>((_, reject) => (fail = reject)));
+	const first = notifications.once(row({}), work);
+	await notifications.once(row({}), work);
+	expect(work).toHaveBeenCalledTimes(1);
+	expect(await notifications.runBulk('decline', [row({ type: 'invite' })], { isOpen: () => true })).toMatchObject({ done: 0, skipped: 1 });
+	expect(calls).toEqual([]);
+	fail(new Error('refused'));
+	await expect(first).rejects.toThrow('refused');
+	const later = vi.fn(async () => {});
+	await notifications.once(row({}), later);
+	expect(later).toHaveBeenCalledOnce();
 });

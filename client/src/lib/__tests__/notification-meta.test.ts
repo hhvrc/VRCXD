@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Notification } from '../api/types.js';
-import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canOpenModeration, detailsOf, notificationCategory, notificationGroupId, notificationLabel } from '../notifications/notification-meta.js';
+import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, asksBeforeResponding, boopSender, boopView, canOpenModeration, detailsOf, notificationCategory, notificationGroupId, notificationLabel, respondQuestion, stillOffers, webLink } from '../notifications/notification-meta.js';
 
 const row = (fields: Partial<Notification>): Notification => ({ id: 'not_1', version: 1, type: 'message', message: '', seen: false, hidden: false, createdAt: '', ...fields });
 
@@ -128,5 +128,40 @@ describe('notification labels', () => {
 
 	test('an unknown type shows itself', () => {
 		expect(notificationLabel('something.new')).toBe('something.new');
+	});
+});
+
+describe('answers and links that need care', () => {
+	const answer = (type: string, icon = 'check') => ({ type, icon, text: type, data: 'x' });
+
+	test('group transfers, moderation notices and blocks ask first; other answers do not', () => {
+		expect(asksBeforeResponding(row({ type: 'group.transfer' }), answer('accept'))).toBe(true);
+		expect(asksBeforeResponding(row({ type: 'moderation.warning.group' }), answer('accept'))).toBe(true);
+		expect(asksBeforeResponding(row({ type: 'group.joinRequest' }), answer('block', 'ban'))).toBe(true);
+		expect(asksBeforeResponding(row({ type: 'group.joinRequest' }), answer('accept'))).toBe(false);
+		expect(asksBeforeResponding(row({ type: 'group.announcement' }), answer('unsubscribe', 'bell-slash'))).toBe(false);
+	});
+
+	test('the question names the answer and what it answers', () => {
+		const text = respondQuestion(row({ type: 'group.transfer', title: 'Take over Example', message: 'Example is yours' }), answer('accept'));
+		expect(text).toBe('Answer this notification (Group Transfer) with "accept" on VRChat?\n\nTake over Example\nExample is yours');
+	});
+
+	test('a row that closed, or whose answer changed, no longer offers it', () => {
+		const open = row({ type: 'group.transfer', responses: [answer('accept')] });
+		expect(stillOffers(open, answer('accept'))).toBe(true);
+		expect(stillOffers({ ...open, hidden: true }, answer('accept'))).toBe(false);
+		expect(stillOffers({ ...open, responses: [{ ...answer('accept'), data: 'other' }] }, answer('accept'))).toBe(false);
+	});
+
+	test('only web addresses open outside the app', () => {
+		expect(webLink('https://example.com/a')).toBe('https://example.com/a');
+		for (const link of ['javascript:alert(1)', 'httpx://example.com', 'http://', 'vrchat://launch', 'group:grp_1', '', null]) expect(webLink(link)).toBeUndefined();
+	});
+
+	test('a boop is answered to its sender, or to the user it links to', () => {
+		expect(boopSender(row({ type: 'boop', senderUserId: 'usr_a', link: 'user:usr_b' }))).toBe('usr_a');
+		expect(boopSender(row({ type: 'boop', link: 'user:usr_b' }))).toBe('usr_b');
+		expect(boopSender(row({ type: 'boop', senderUserId: 'grp_a' }))).toBeUndefined();
 	});
 });

@@ -27,8 +27,11 @@ public sealed record DesktopClient(
         string.Concat(capability.ToString().Select((c, i) => char.IsUpper(c) ? (i > 0 ? "_" : "") + char.ToLowerInvariant(c) : c.ToString()));
 }
 
-/// <summary>Where one VRChat client running on a PC is, by its own log: its account, its instance, and the other players its log has there.</summary>
-public sealed record PlayedInstance(string? AccountId, string? Location, IReadOnlySet<string> Present);
+/// <summary>
+/// Where one VRChat client running on a PC is, by its own log: its account, its instance, and the other players its log has there.
+/// <paramref name="LogOff"/>: the account turned its game log off, so for it the game counts as not running.
+/// </summary>
+public sealed record PlayedInstance(string? AccountId, string? Location, IReadOnlySet<string> Present, bool LogOff = false);
 
 /// <summary>
 /// The desktop apps holding a live socket, and the way to ask one to do something on its PC.
@@ -198,20 +201,60 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
 
     public IReadOnlyCollection<string> ConnectedIds => _connections.Keys.ToList();
 
+    /// <summary>
+    /// Actions and notifications must reach the same PC. The caller reads the owners once per batch,
+    /// most recently seen first. A secondary game must not claim an unidentified PC.
+    /// </summary>
+    public string? SelectClient(string accountId, IReadOnlyCollection<string> connected, IReadOnlyList<(string ClientId, string? AccountId)> known)
+    {
+        string? latest = null;
+        foreach (var client in known)
+        {
+            if (client.AccountId != accountId) continue;
+            if (IsPlayingOn(client.ClientId, accountId)) return client.ClientId;
+            latest ??= client.ClientId;
+        }
+        if (latest is not null || IsPlaying(accountId)) return latest;
+        return known.FirstOrDefault(c => c.AccountId is null).ClientId
+            ?? connected.Where(id => known.All(c => c.ClientId != id)).Order(StringComparer.Ordinal).FirstOrDefault();
+    }
+
     /// <summary>The connected apps whose PC reports the game running.</summary>
     public IReadOnlyList<string> GameRunningIds => _connections.Where(c => c.Value.EffectiveGameRunning).Select(c => c.Key).ToList();
 
-    /// <summary>Where the VRChat clients on this PC are now, the last to enter first.</summary>
-    public void SetPlaying(string clientId, IReadOnlyList<PlayedInstance> playing)
+    /// <summary>Whether this is still the connection that speaks for the PC, not one a reconnect has replaced.</summary>
+    public bool IsCurrent(string clientId, object? connection) =>
+        connection is not null && _connections.TryGetValue(clientId, out var current) && ReferenceEquals(current, connection);
+
+    /// <summary>
+    /// Where the VRChat clients on this PC are now, the last to enter first. A replaced connection that is
+    /// still working through what it had received does not change what the new one said.
+    /// </summary>
+    public void SetPlaying(string clientId, object? connection, IReadOnlyList<PlayedInstance> playing)
     {
-        if (_connections.TryGetValue(clientId, out var current)) current.Playing = playing;
+        if (_connections.TryGetValue(clientId, out var current) && ReferenceEquals(current, connection)) current.Playing = playing;
     }
 
     /// <summary>
     /// Whether a connected PC runs the game in this account. A PC is one account's
     /// (game_log_clients.account_id), but a second client on it may play in another (upstream #1989).
     /// </summary>
-    public bool IsPlaying(string accountId) => _connections.Values.Any(c => c.EffectiveGameRunning && c.Playing.Any(p => p.AccountId == accountId));
+    public bool IsPlaying(string accountId) => _connections.Values.Any(c => Plays(c, accountId));
+
+    /// <summary>Whether this PC runs the game in this account.</summary>
+    public bool IsPlayingOn(string clientId, string accountId) => _connections.TryGetValue(clientId, out var c) && Plays(c, accountId);
+
+    private static bool Plays(Connection c, string accountId) => c.EffectiveGameRunning && c.Playing.Any(p => p.AccountId == accountId && !p.LogOff);
+
+    /// <summary>
+    /// Whether VRChat runs on this PC in another account than this one, or in one its log has not named
+    /// yet beside another client. VRChat has one URL pipe per PC and nothing says which client answers it,
+    /// so a link meant for this account may then reach the other one's game. An account's log being
+    /// turned off does not matter here: its game is there all the same.
+    /// </summary>
+    public bool OthersPlayOn(string clientId, string accountId) =>
+        _connections.TryGetValue(clientId, out var c) && c.GameRunning
+        && c.Playing.Any(p => p.AccountId != accountId && (p.AccountId is not null || c.Playing.Count > 1));
 
     /// <summary>A PC that explicitly accepts desktop toasts for a secondary running account.</summary>
     public bool AcceptsSecondaryToasts(string clientId, string accountId) =>
@@ -322,6 +365,10 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
         if (!_connections.TryGetValue(clientId, out var connection)) return false;
         return await PostAsync(connection, action, ct);
     }
+
+    /// <summary>The same, only while <paramref name="connection"/> is still the PC's.</summary>
+    public async Task<bool> PostAsync(string clientId, object connection, ClientAction action, CancellationToken ct) =>
+        IsCurrent(clientId, connection) && await PostAsync((Connection)connection, action, ct);
 
     private static async Task<bool> PostAsync(Connection connection, ClientAction action, CancellationToken ct)
     {

@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
+vi.mock('../settings/settings-storage.js', async (original) => {
+	const stored = new Map<string, unknown>([['VRCX_sidebarFavoriteGroups', ['group_1']]]);
+	return {
+		...(await original<typeof import('../settings/settings-storage.js')>()),
+		readSetting: (key: string, fallback: unknown) => stored.get(key) ?? fallback,
+		storeSetting: (key: string, value: unknown) => stored.set(key, value)
+	};
+});
+
 vi.mock('../api/vrchat-auth.svelte', () => {
 	const vrchatAuth = { ownerUserId: '' };
 	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
@@ -45,4 +54,21 @@ describe('sidebar favorite groups', () => {
 		expect(sidebarData.vipGroups.map((g) => g.key)).toEqual(['friend:group_1']);
 		expect([...sidebarData.vipIds]).toEqual(['usr_friend:group_1']);
 	});
+});
+
+test('only the first owner inherits legacy picks and accounts remember separate sidebar groups', () => {
+	sidebarSettings.start('usr_first');
+	expect(sidebarSettings.favoriteGroups).toEqual(['friend:group_1']);
+	sidebarSettings.setFavoriteGroupOrder(['local:MyGroup']);
+	sidebarSettings.start('usr_second');
+	expect(sidebarSettings.favoriteGroups).toEqual([]);
+	expect(sidebarSettings.favoriteGroupOrder).toEqual([]);
+	sidebarSettings.setFavoriteGroups(['friend:group_2'], allKeys);
+	sidebarSettings.start('usr_first');
+	expect(sidebarSettings.favoriteGroups).toEqual(['friend:group_1']);
+	expect(sidebarSettings.favoriteGroupOrder).toEqual(['local:MyGroup']);
+	sidebarSettings.start('usr_second');
+	expect(sidebarSettings.favoriteGroups).toEqual(['friend:group_2']);
+	sidebarSettings.start('');
+	expect(sidebarSettings.favoriteGroups).toEqual([]);
 });

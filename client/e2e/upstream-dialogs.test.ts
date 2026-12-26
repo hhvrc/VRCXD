@@ -179,14 +179,19 @@ test("upstream #1481 an account that opted out of mutual friends does not ask fo
 });
 
 // The bio had to be copied into a translator by hand. And translating it showed up in the Feed as
-// the user having changed their bio.
-test('upstream #1548 #1558 a bio is translated on the spot, without changing the bio anywhere', async ({ page }) => {
+// the user having changed their bio. Later the button did nothing, as it read another bio than the
+// one on the screen.
+test('upstream #1548 #1558 #1956 a bio is translated on the spot, without changing the bio anywhere', async ({ page }) => {
 	await page.addInitScript(() => {
 		localStorage.setItem('VRCX_translationAPI', 'true');
 		localStorage.setItem('VRCX_translationAPIKey', '"e2e-key"');
 	});
 	await patched(page, aliceProfile, (user) => (user.bio = 'Bonjour à tous'));
-	await page.route('https://translation.googleapis.com/**', (route) => route.fulfill({ json: { data: { translations: [{ translatedText: 'Hello everyone' }] } } }));
+	const asked: string[] = [];
+	await page.route('https://translation.googleapis.com/**', (route) => {
+		asked.push(route.request().postDataJSON().q);
+		return route.fulfill({ json: { data: { translations: [{ translatedText: 'Hello everyone' }] } } });
+	});
 	const writes: string[] = [];
 	page.on('request', (request) => {
 		const url = new URL(request.url());
@@ -199,6 +204,7 @@ test('upstream #1548 #1558 a bio is translated on the spot, without changing the
 
 	await popup.getByRole('button', { name: 'Translate' }).click();
 	await expect(popup.locator('pre').filter({ hasText: 'Hello everyone' })).toBeVisible();
+	expect(asked).toEqual([expect.stringContaining('Bonjour à tous')]);
 	await page.keyboard.press('Escape');
 	await expect(popup).toBeHidden();
 	expect(writes.slice(before)).toEqual([]);

@@ -94,5 +94,5 @@ public sealed partial class AccountDesktopController
     [MapToApiVersion("1")]
     public async Task<IActionResult> OpenInGame([FromRoute] string accountId, [FromBody] OpenInGameBody body, CancellationToken cancellationToken) =>
         !LaunchUrl.IsValid(body.Url) ? Problem(DesktopError.InvalidLaunchUrl)
-        : Desktop(await desktop.RequestAsync(accountId, Capability.OpenInstance, new ClientAction { OpenInstance = new OpenInstanceInGame { LaunchUrl = body.Url } }, cancellationToken));
+        : Desktop(await desktop.OpenInstanceAsync(accountId, body.Url, cancellationToken));
 }

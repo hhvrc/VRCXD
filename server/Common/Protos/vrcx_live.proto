@@ -1227,8 +1227,8 @@ message AgentSettings {
     bool overlay_menu_button = 10;
     // 0 either hand, 1 left, 2 right.
     uint32 overlay_hand = 11;
-    // The original's gameLogDisabled: the agent does not read the game log, and the server does not
-    // store what it would have sent.
+    // When game logging is off, the agent still reports sign-ins and exits so the server
+    // can switch accounts on a shared PC. It omits the rest of that game's log.
     bool game_log_disabled = 12;
 }
 
@@ -1276,6 +1276,13 @@ message HudEntry {
     string status = 9;
     string previous_status = 10;
     string status_description = 11;
+    // ChangeAvatar: public or private, or empty when unknown. text still ends in "(Public)" or "(Private)".
+    string release_status = 12;
+    // PortalSpawn: the region of the instance it leads to and whether that instance is strict, as
+    // WristRow's; location is the part of text that names the place.
+    string region = 13;
+    bool strict = 14;
+    string location = 15;
 }
 
 message HudTimeout {
@@ -1331,6 +1338,16 @@ message WristRow {
     string short_name = 10;
     string short_text = 11;
     bool traveling = 12;
+    // The place the row names, for VrLocation's flag before it and lock after it: the instance's
+    // region (us when its tag has none; empty when there is no instance to show) and whether it is
+    // strict. location is the part of text, and of short_text, that names the place.
+    string region = 13;
+    bool strict = 14;
+    string location = 15;
+    // AvatarChange: public or private, or empty when unknown (the game log does not say).
+    string release_status = 16;
+    // TrustLevel: the level before, or empty when it is not on record.
+    string previous_trust_level = 17;
 }
 
 // Hands an instance to the VRChat already running on this PC.

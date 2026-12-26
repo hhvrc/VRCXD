@@ -170,10 +170,35 @@ export function respondAction(row: Notification, response: NotificationResponse)
 	return { kind: 'respond' };
 }
 
-export function openLink(link: string | null | undefined) {
-	if (!link) return;
-	if (linkHref(link)) return;
-	if (link.startsWith('http')) window.open(link, '_blank', 'noopener,noreferrer');
+/**
+ * The web address a notification's link opens, if it is one. Whoever sent the notification chose
+ * it, so it goes through openExternalLink, which shows the address and asks first.
+ */
+export function webLink(link: string | null | undefined): string | undefined {
+	return link && /^https?:\/\//i.test(link) && URL.canParse(link) ? link : undefined;
+}
+
+/**
+ * Whether a response is asked about before it is sent. The original sends every one at once; here
+ * taking over a group, answering a moderation notice and blocking somebody wait for a confirmation.
+ */
+export const asksBeforeResponding = (row: Notification, response: NotificationResponse): boolean =>
+	row.type === 'group.transfer' || row.type.startsWith('moderation.') || response.icon === 'ban' || response.type === 'block';
+
+/** What that confirmation says: the answer, and the notification it answers. */
+export function respondQuestion(row: Notification, response: NotificationResponse): string {
+	const about = [row.senderDisplayName || detailsOf(row).groupName, row.title, row.message].filter(Boolean);
+	return [m.view_notification_respond_confirm({ type: notificationLabel(row.type), response: response.text }), [...new Set(about)].join('\n')].filter(Boolean).join('\n\n');
+}
+
+/** Whether the row, as it is now, still offers this very response. */
+export const stillOffers = (row: Notification, response: NotificationResponse): boolean =>
+	!isNotificationExpired(row) && !!row.responses?.some((r) => r.type === response.type && r.data === response.data && r.text === response.text);
+
+/** Who to boop back: the sender, or the user the boop links to, by which the server finds the boops to hide. */
+export function boopSender(row: Notification): string | undefined {
+	if (row.senderUserId && !row.senderUserId.startsWith('grp_')) return row.senderUserId;
+	return row.link?.startsWith('user:') ? row.link.slice('user:'.length) || undefined : undefined;
 }
 
 /** The original hides Decline on answers, boops, messages and group, moderation, instance and economy notices. */

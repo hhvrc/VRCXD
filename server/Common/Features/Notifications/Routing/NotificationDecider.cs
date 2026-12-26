@@ -24,6 +24,7 @@ public sealed record NotificationEvent
     public string? StatusDescription { get; init; }
     public string? PreviousStatus { get; init; }
     public string? TrustLevel { get; init; }
+    public string? PreviousTrustLevel { get; init; }
     public string? Title { get; init; }
     public string? Message { get; init; }
     /// <summary>A notification's details: where an invite leads and what was written with it.</summary>
@@ -34,6 +35,8 @@ public sealed record NotificationEvent
     public string? ResponseMessage { get; init; }
     /// <summary>A game log event's or an avatar change's text.</summary>
     public string? Data { get; init; }
+    /// <summary>Whether an avatar changed into is public or private, when the Photon stream told; the game log does not.</summary>
+    public string? ReleaseStatus { get; init; }
     /// <summary>A chatbox message's text.</summary>
     public string? Text { get; init; }
     public string? VideoName { get; init; }
@@ -316,6 +319,35 @@ public static class NotificationDecider
             _ when e.Kind.StartsWith("group.", StringComparison.Ordinal) => (message.Body, ""),
             _ => (name, ""),
         };
+    }
+
+    /// <summary>
+    /// The place a wrist row names, as it reads in the row's text, with the region and the strict
+    /// lock the original's VrLocation.vue draws around it. Empty for a row that names none.
+    /// </summary>
+    public static (string Label, string Region, bool Strict) WristPlace(NotificationEvent e)
+    {
+        var (tag, world, group) = e.Kind switch
+        {
+            "GPS" or "Location" => (e.Location, e.WorldName, e.GroupName),
+            // On the way here is only "is joining"; the original names the place of the others.
+            "OnPlayerJoining" when e.TravelingElsewhere => (e.Location, e.WorldName, e.GroupName),
+            "Online" when !string.IsNullOrEmpty(e.WorldName) => (e.Location, e.WorldName, e.GroupName),
+            "PortalSpawn" when !string.IsNullOrEmpty(e.DisplayName) => (e.Location, e.WorldName, e.GroupName),
+            "invite" => (e.DetailsWorldId, e.DetailsWorldName, null),
+            _ => (null, null, (string?)null),
+        };
+        if (string.IsNullOrEmpty(tag)) return ("", "", false);
+        var (region, strict) = InstanceMarks(tag);
+        return (DisplayLocation(tag, world, group), region, strict);
+    }
+
+    /// <summary>VrLocation.vue's flag and lock: an instance whose tag names no region is in the US.</summary>
+    public static (string Region, bool Strict) InstanceMarks(string? tag)
+    {
+        var parsed = VrchatLocation.Parse(tag);
+        if (parsed.InstanceId.Length == 0) return ("", parsed.Strict);
+        return (string.IsNullOrEmpty(parsed.Region) ? "us" : parsed.Region, parsed.Strict);
     }
 
     /// <summary>The original's displayLocation (legacy/src/shared/utils/locationParser.js).</summary>

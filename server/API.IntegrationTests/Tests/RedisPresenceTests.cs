@@ -24,6 +24,23 @@ public sealed class RedisPresenceTests
     }
 
     [Test]
+    public async Task A_second_online_report_in_private_starts_the_private_stay_even_without_a_gps_row()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        const string id = "usr_private_stay";
+        var start = DateTimeOffset.UtcNow.AddHours(-1);
+        await MoveAsync(app, id, PresenceKind.Online, "wrld_first:1", start);
+        await MoveAsync(app, id, PresenceKind.Online, "private", start.AddMinutes(10));
+        await MoveAsync(app, id, PresenceKind.Online, "private", start.AddMinutes(12));
+        await MoveAsync(app, id, PresenceKind.Location, "wrld_next:2", start.AddMinutes(17));
+
+        await using var db = app.CreateDbContext();
+        var move = await db.PresenceEvents.SingleAsync(e => e.UserId == id && e.Kind == PresenceKind.Location);
+        await Assert.That(move.PreviousLocation).IsEqualTo("private");
+        await Assert.That(move.DurationAtPrevious).IsEqualTo(TimeSpan.FromMinutes(7));
+    }
+
+    [Test]
     public async Task A_move_is_logged_in_postgres_cached_in_redis_and_leaves_the_users_row_alone()
     {
         await using var app = await VrcxScenario.StartAsync();

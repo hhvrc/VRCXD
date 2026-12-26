@@ -1020,12 +1020,13 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     }
 
     /// <summary>
-    /// <see cref="SyncUserGroupsAsync"/> for a friend's users/{id}/groups asked for at <paramref name="at"/>,
-    /// in three statements whatever the number of groups: it writes at once, so the caller brings the
-    /// transaction. An older answer never overwrites a newer one. A friend who is an account of this server is left to that account's own sync,
+    /// <see cref="SyncUserGroupsAsync"/> for the users/{id}/groups of somebody else, a stored user,
+    /// asked for by an account at <paramref name="at"/>, in three statements whatever the number of
+    /// groups: it writes at once, so the caller brings the transaction. An older answer never overwrites
+    /// a newer one. A user who is an account of this server is left to that account's own sync,
     /// which also sees the groups they hide and compares them to tell what they left.
     /// </summary>
-    public async Task SyncFriendGroupsAsync(VrcxContext db, string userId, IReadOnlyList<LimitedUserGroup> listed, DateTimeOffset at, CancellationToken ct)
+    public async Task SyncShownGroupsAsync(VrcxContext db, string accountId, string userId, IReadOnlyList<LimitedUserGroup> listed, DateTimeOffset at, CancellationToken ct)
     {
         var groups = listed.Where(g => !string.IsNullOrEmpty(g.GroupId)).DistinctBy(g => g.GroupId).ToArray();
         if (groups.Length > 0)
@@ -1049,12 +1050,40 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
                 """, ct);
         }
         // What the answer listed was just given its time, so an older row is a group it no longer lists.
+        await EndMissingMembershipsAsync(db, accountId, userId, null, at, ct);
+    }
+
+    /// <summary>
+    /// Marks as left what VRChat's answer to an account at <paramref name="at"/> did not have: the user's
+    /// memberships, or only the one of <paramref name="groupId"/>. The rows are shared by the accounts of
+    /// the server, and an answer says nothing of what VRChat would not show that account: a hidden
+    /// membership, one shown to friends when it is not one, and a private group it is not in. Those stay
+    /// for an account that can see them to end. Answers how many rows it ended.
+    /// </summary>
+    public async Task<int> EndMissingMembershipsAsync(VrcxContext db, string accountId, string userId, string? groupId, DateTimeOffset at, CancellationToken ct) =>
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE group_members m SET left_at = {at}
+            WHERE m.user_id = {userId} AND ({groupId ?? ""} = '' OR m.group_id = {groupId ?? ""})
+                AND m.left_at IS NULL AND m.fetched_at < {at}
+                AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+                AND m.visibility IS DISTINCT FROM 'hidden'
+                AND (m.visibility IS DISTINCT FROM 'friends' OR EXISTS (SELECT 1 FROM friendships f
+                    WHERE f.owner_user_id = {accountId} AND f.friend_user_id = {userId} AND f.ended_at IS NULL))
+                AND (NOT EXISTS (SELECT 1 FROM groups g WHERE g.id = m.group_id AND g.privacy = 'private')
+                    OR EXISTS (SELECT 1 FROM group_members mine WHERE mine.group_id = m.group_id AND mine.user_id = {accountId}
+                        AND mine.left_at IS NULL AND mine.membership_status = {GroupMemberStatusValues.Member}))
+            """, ct);
+
+    /// <summary>
+    /// Marks a member an account just removed from a group as left, whatever they showed of it. An
+    /// account of this server is left to its own sync, which tells it. Answers how many rows it ended.
+    /// </summary>
+    public async Task<int> EndRemovedMembershipAsync(VrcxContext db, string groupId, string userId, DateTimeOffset at, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync($"""
             UPDATE group_members SET left_at = {at}
-            WHERE user_id = {userId} AND left_at IS NULL AND fetched_at < {at}
+            WHERE group_id = {groupId} AND user_id = {userId} AND left_at IS NULL AND fetched_at <= {at}
                 AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
             """, ct);
-    }
 
     /// <summary>Stores what a group read says of the group itself, without which <see cref="SyncGroupMembersAsync"/> keeps none of its members.</summary>
     public Task StoreGroupSummaryAsync(VrcxContext db, Vrc.Group api, DateTimeOffset at, CancellationToken ct) =>
@@ -1070,7 +1099,9 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         // The converter that strips NULs does not see the parameters of raw SQL.
         static string? Text(string? value) => value is null ? null : NulStripping.Strip(value);
         // No row for the owner: this answer has only their id, and a stub would be one more user to fetch.
-        // A group read in full keeps what that said, as in SyncUserGroupsAsync.
+        // A group an account here is in keeps what its full read said, as in SyncUserGroupsAsync: the
+        // account's sync compares with that to tell a rename. Nothing reads another group in full again,
+        // so a later answer is the only news of its name and of whether it is private now.
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO groups (id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, first_seen_at,
                 links, languages, tags, badges, is_verified, is_stub)
@@ -1084,10 +1115,13 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
                 AS g(id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count)
             ORDER BY id
             ON CONFLICT (id) DO UPDATE SET
-                name = excluded.name, short_code = excluded.short_code, discriminator = excluded.discriminator,
+                name = CASE WHEN excluded.name = excluded.id THEN groups.name ELSE excluded.name END,
+                short_code = excluded.short_code, discriminator = excluded.discriminator,
                 description = excluded.description, icon_url = excluded.icon_url, banner_url = excluded.banner_url,
-                privacy = excluded.privacy, member_count = excluded.member_count, is_stub = false
-            WHERE groups.is_stub OR groups.fetched_at IS NULL
+                privacy = coalesce(excluded.privacy, groups.privacy), member_count = excluded.member_count, is_stub = false
+            WHERE groups.is_stub OR groups.fetched_at IS NULL OR (groups.fetched_at < excluded.first_seen_at
+                AND NOT EXISTS (SELECT 1 FROM accounts a JOIN group_members own ON own.user_id = a.user_id
+                    WHERE own.group_id = groups.id AND own.left_at IS NULL))
             """, ct);
     }
 
@@ -1097,7 +1131,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// membership the account would see on their profile: a group's moderators are shown hidden ones
     /// too, which only correct a row there is. A group whose privacy is not known (never seen, or a stub)
     /// stores nothing. A page is not the whole list, so nobody is marked as left. An older answer and an
-    /// account of this server are treated as in <see cref="SyncFriendGroupsAsync"/>.
+    /// account of this server are treated as in <see cref="SyncShownGroupsAsync"/>.
     /// </summary>
     public async Task<int> SyncGroupMembersAsync(VrcxContext db, string accountId, string groupId, IReadOnlyList<Vrc.GroupMember> listed, DateTimeOffset at, CancellationToken ct)
     {

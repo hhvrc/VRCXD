@@ -24,6 +24,8 @@ public sealed class GameLogStream
     public bool? NoVr { get; set; }
     /// <summary>The client quit or is gone. A log that says it is somewhere again is running again.</summary>
     public bool Ended { get; set; }
+    /// <summary>Its account turned the game log off, as the last batch found it.</summary>
+    public bool LogOff { get; set; }
     /// <summary>The original skipped a resource load repeating the previous URL.</summary>
     public string? LastResourceLoadUrl { get; set; }
     /// <summary>The video last stored: the same one again (a world re-logging it) is not a new play.</summary>
@@ -39,7 +41,7 @@ public sealed class GameLogStream
     public GameLogStream Copy() => new()
     {
         FileName = FileName, AccountId = AccountId, CurrentInstanceLocation = CurrentInstanceLocation, EnteredAt = EnteredAt,
-        Present = new(Present, StringComparer.Ordinal), NoVr = NoVr, Ended = Ended, LastResourceLoadUrl = LastResourceLoadUrl,
+        Present = new(Present, StringComparer.Ordinal), NoVr = NoVr, Ended = Ended, LogOff = LogOff, LastResourceLoadUrl = LastResourceLoadUrl,
         LastVideoUrl = LastVideoUrl, AvatarsByName = new(AvatarsByName, StringComparer.Ordinal), NowPlaying = NowPlaying,
     };
 }
@@ -65,6 +67,8 @@ public sealed class GameLogSession
 
     public required string ClientId { get; init; }
     public string? ClientName { get; set; }
+    /// <summary>The PC's connection in <see cref="DesktopClients"/>, which a reconnect replaces while this one may still be busy.</summary>
+    public object? Connection { get; init; }
     /// <summary>
     /// The agent names each line's log, sends several at once and says when one is closed. An older
     /// one sends log after log, and everything goes to one state.
@@ -155,7 +159,10 @@ public sealed class GameLogSession
     public bool TellsOfWorld(GameLogStream log) =>
         log.CurrentInstanceLocation is null || Running.First(l => l == log || l.CurrentInstanceLocation == log.CurrentInstanceLocation) == log;
 
-    /// <summary>Remembers whose PC it is for when no client runs.</summary>
+    /// <summary>
+    /// Remembers whose PC it is for when no client runs. Also done as each client ends: two that end in one
+    /// batch leave the PC to the one that ended last, whose <see cref="CrashedIn"/> it is too.
+    /// </summary>
     public void Settle() => _accountId = AccountId;
 
     /// <summary>The running logs as the game_log_clients row keeps them for a reconnect.</summary>
@@ -165,7 +172,7 @@ public sealed class GameLogSession
 
     /// <summary>Where the PC's clients are, the last to enter first, for <see cref="DesktopClients"/>.</summary>
     public IReadOnlyList<PlayedInstance> Playing() =>
-        [.. Running.OrderByDescending(l => l.EnteredAt).Select(l => new PlayedInstance(l.AccountId, l.CurrentInstanceLocation, new HashSet<string>(l.Present, StringComparer.Ordinal)))];
+        [.. Running.OrderByDescending(l => l.EnteredAt).Select(l => new PlayedInstance(l.AccountId, l.CurrentInstanceLocation, new HashSet<string>(l.Present, StringComparer.Ordinal), l.LogOff))];
 
     public (string? AccountId, DateTimeOffset? LastEntryAt, List<GameLogStream> Logs) Snapshot() =>
         (_accountId, LastEntryAt, [.. Logs.Select(l => l.Copy())]);

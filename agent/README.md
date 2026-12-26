@@ -27,6 +27,9 @@ is listening or waiting for another program to release it.
   it priority only while its log is active. Set `secondaryGameToasts` to `true` to let other
   running accounts show their enabled desktop notifications too. They cannot take over audio
   or overlays. Restart the agent to pick up changes. Older servers ignore both options.
+  An instance is not handed to the running game while another account's game runs too, since either
+  could take it; the web client sends a self invite instead. While the game log is turned off for
+  every account playing, only sign-ins and exits are sent, so the server knows whose game it is.
 - Tells the server whether VRChat runs, so the web client can offer to start it.
 - Carries out what the web client asks of this PC: start VRChat, hand it an instance, end a hung
   copy, and write screenshot metadata (rename with the world id, the VRCX `Description` chunk,

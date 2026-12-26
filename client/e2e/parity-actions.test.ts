@@ -66,3 +66,35 @@ test('upstream #1977 bulk group requests keep each response tied to its notifica
 	await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
 	await expect.poll(() => replies.slice().sort()).toEqual(['one/yes-one/true', 'two/yes-two/true']);
 });
+
+test('upstream #1977 a boop is answered from the Notifications page, and transfers and web links ask first', async ({ page }) => {
+	const base = `/1/accounts/${ACCOUNT_ID}/notifications`;
+	const row = (id: string, fields: object) => ({ id, version: 2, message: 'E2E ' + id, createdAt: new Date().toISOString(), seen: true, hidden: false, ...fields });
+	const rows = [
+		row('boop', { type: 'boop', senderUserId: 'usr_e2e_boop', senderDisplayName: 'Booper', responses: [{ type: 'reply', data: '', text: 'Reply', icon: 'reply' }] }),
+		row('transfer', { type: 'group.transfer', senderUserId: 'grp_e2e', responses: [{ type: 'accept', data: 'x', text: 'Take over', icon: 'check' }] }),
+		row('link', { type: 'group.announcement', senderUserId: 'grp_e2e', responses: [{ type: 'link', data: 'https://example.com/e2e', text: 'Read more' }] })
+	];
+	const sent: string[] = [];
+	await page.route((url) => url.pathname === base, (route) => route.fulfill({ json: { items: rows, totalPages: 1 } }));
+	await page.route((url) => url.pathname.endsWith('/boop') || url.pathname.endsWith('/respond'), (route) => {
+		sent.push(new URL(route.request().url()).pathname);
+		return route.fulfill({ status: 204 });
+	});
+	await page.goto('/notification');
+	const button = (text: string, name: string) => page.getByRole('main').getByRole('row').filter({ hasText: text }).getByRole('button', { name, exact: true });
+
+	await button('E2E boop', 'Reply').click();
+	await page.getByRole('dialog', { name: 'Send Boop' }).getByRole('button', { name: 'Send', exact: true }).click();
+	await expect.poll(() => sent).toEqual([`/1/accounts/${ACCOUNT_ID}/users/usr_e2e_boop/boop`]);
+
+	await button('E2E transfer', 'Take over').click();
+	await expect(page.getByRole('dialog')).toContainText('Take over');
+	expect(sent).toHaveLength(1);
+	await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click();
+	await expect.poll(() => sent.at(-1)).toBe(`${base}/transfer/respond`);
+
+	await button('E2E link', 'Read more').click();
+	await expect(page.getByRole('dialog')).toContainText('https://example.com/e2e');
+	expect(page.context().pages()).toHaveLength(1);
+});

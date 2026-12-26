@@ -9,6 +9,7 @@ using VRCX.Common.Live;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Images;
 using VRCX.Common.Services.Live;
+using VRCX.Common.Services.Live.Photon;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
@@ -66,6 +67,7 @@ public sealed class NotificationRouter : IDisposable
     private readonly NotificationWebhookQueue _webhookQueue;
     private readonly ImageCache _images;
     private readonly IPresenceCache _presence;
+    private readonly PhotonService _photon;
     private readonly TimeProvider _time;
     private readonly ILogger<NotificationRouter> _logger;
     private readonly LiveSubscription _events;
@@ -79,9 +81,9 @@ public sealed class NotificationRouter : IDisposable
 
     public NotificationRouter(
         IDbContextFactory<VrcxContext> dbFactory, ILiveEventBus bus, DesktopClients desktops, AccountWebhooks webhooks, NotificationWebhookQueue webhookQueue,
-        ImageCache images, IPresenceCache presence, TimeProvider time, ILogger<NotificationRouter> logger)
+        ImageCache images, IPresenceCache presence, PhotonService photon, TimeProvider time, ILogger<NotificationRouter> logger)
     {
-        (_dbFactory, _bus, _desktops, _webhooks, _webhookQueue, _images, _presence, _time, _logger) = (dbFactory, bus, desktops, webhooks, webhookQueue, images, presence, time, logger);
+        (_dbFactory, _bus, _desktops, _webhooks, _webhookQueue, _images, _presence, _photon, _time, _logger) = (dbFactory, bus, desktops, webhooks, webhookQueue, images, presence, photon, time, logger);
         // From construction on, which is at startup: an event published before the loop runs waits here.
         // Its own queue that drops nothing: a browser may lose an event, the decider may not.
         _events = bus.SubscribeLossless(IsRelevant);
@@ -93,7 +95,8 @@ public sealed class NotificationRouter : IDisposable
     public void Dispose() => _events.Dispose();
 
     private sealed record WristEntry(DateTimeOffset At, string Name, string Text, bool Friend, bool Favorite, string? UserId,
-        string Kind, string Status, string PreviousStatus, string ShortName, string ShortText, bool Traveling);
+        string Kind, string Status, string PreviousStatus, string ShortName, string ShortText, bool Traveling,
+        string Place, string Region, bool Strict, string ReleaseStatus, string PreviousTrustLevel);
 
     /// <summary>What is remembered of an account between batches. Lost on a restart: the wrist feed then fills again from what happens.</summary>
     private sealed class AccountState
@@ -116,7 +119,7 @@ public sealed class NotificationRouter : IDisposable
 
     private sealed record ClientRow(string ClientId, string? AccountId, DateTimeOffset? GameStartedAt, bool GameNoVr);
 
-    private sealed record UserRow(string Id, string DisplayName, string Status, string? StatusDescription, string TrustLevel, string? IconUrl, string? ProfilePicOverride, string? CurrentAvatarThumbnailImageUrl, string? PreviousStatus);
+    private sealed record UserRow(string Id, string DisplayName, string Status, string? StatusDescription, string TrustLevel, string? IconUrl, string? ProfilePicOverride, string? CurrentAvatarThumbnailImageUrl, string? PreviousStatus, string? PreviousTrustLevel);
 
     /// <summary>Whether an event is the router's business at all. Most are not (now playing positions, content changes) and cost nothing here.</summary>
     private static bool IsRelevant(ServerEvent e) =>
@@ -259,13 +262,13 @@ public sealed class NotificationRouter : IDisposable
         // The PCs: which connected agent is whose, and what the game is doing there.
         var connected = _desktops.ConnectedIds;
         var clients = connected.Count == 0 ? [] : await db.GameLogClients.AsNoTracking()
-            .Where(c => connected.Contains(c.ClientId)).OrderByDescending(c => c.LastSeenAt)
+            .Where(c => connected.Contains(c.ClientId)).OrderByDescending(c => c.LastSeenAt).ThenBy(c => c.ClientId)
             .Select(c => new ClientRow(c.ClientId, c.AccountId, c.GameStartedAt, c.GameNoVr)).ToListAsync(ct);
+        var clientOwners = clients.Select(c => (c.ClientId, c.AccountId)).ToList();
         (DesktopClient Desktop, ClientRow? Row)? DesktopOf(string accountId)
         {
-            // As AccountDesktop.FindAsync: the PC the account played on, else one whose log has named no account yet.
-            var row = clients.FirstOrDefault(c => c.AccountId == accountId) ?? clients.FirstOrDefault(c => c.AccountId is null);
-            var clientId = row?.ClientId ?? connected.FirstOrDefault(id => clients.All(c => c.ClientId != id));
+            var clientId = _desktops.SelectClient(accountId, connected, clientOwners);
+            var row = clients.FirstOrDefault(c => c.ClientId == clientId);
             return clientId is not null && _desktops.Get(clientId) is { } desktop ? (desktop, row) : null;
         }
 
@@ -358,12 +361,18 @@ public sealed class NotificationRouter : IDisposable
                     .Select(m => new { m.OwnerUserId, m.TargetUserId, m.Type }).ToListAsync(ct)).Select(m => (m.OwnerUserId, m.TargetUserId, m.Type)).ToList();
             var statusIds = relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.User && e.User.Changed.Contains("status"))
                 .Select(e => e.User.UserId).Distinct().ToArray();
+            var trustIds = relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.User && e.User.Changed.Contains("trust"))
+                .Select(e => e.User.UserId).Distinct().ToArray();
             users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
                 .Select(u => new UserRow(u.Id, u.DisplayName, u.Status, u.StatusDescription, u.TrustLevel, u.IconUrl, u.ProfilePicOverride, u.CurrentAvatarThumbnailImageUrl,
                     statusIds.Contains(u.Id) ? db.UserStatusChanges.Where(c => c.UserId == u.Id)
                         .OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id)
                         .Select(c => c.Status == u.Status && c.Status != c.PreviousStatus && (c.StatusDescription ?? "") == (c.PreviousStatusDescription ?? "")
-                            && (c.StatusDescription ?? "") == (u.StatusDescription ?? "") ? c.PreviousStatus : null).FirstOrDefault() : null))
+                            && (c.StatusDescription ?? "") == (u.StatusDescription ?? "") ? c.PreviousStatus : null).FirstOrDefault() : null,
+                    // The level before, unless the newest change on record is not the one to the level shown.
+                    trustIds.Contains(u.Id) ? db.UserTrustChanges.Where(c => c.UserId == u.Id)
+                        .OrderByDescending(c => c.ChangedAt).ThenByDescending(c => c.Id)
+                        .Select(c => c.TrustLevel == u.TrustLevel ? c.PreviousTrustLevel : null).FirstOrDefault() : null))
                 .ToDictionaryAsync(u => u.Id, StringComparer.Ordinal, ct);
             if (accounts.Values.Any(a => a.Settings.NotificationTtsNickName))
                 nicknames = (await db.UserMemos.AsNoTracking().Where(m => userIds.Contains(m.UserId)).Select(m => new { m.UserId, m.Memo }).ToListAsync(ct))
@@ -444,7 +453,7 @@ public sealed class NotificationRouter : IDisposable
                         if (u.Changed.Contains("bio"))
                             candidates.Add(new(account.Id, about with { Kind = "Bio" }));
                         if (u.Changed.Contains("trust"))
-                            candidates.Add(new(account.Id, about with { Kind = "TrustLevel", TrustLevel = user.TrustLevel }));
+                            candidates.Add(new(account.Id, about with { Kind = "TrustLevel", TrustLevel = user.TrustLevel, PreviousTrustLevel = user.PreviousTrustLevel }));
                     }
                     break;
                 }
@@ -520,6 +529,9 @@ public sealed class NotificationRouter : IDisposable
                 }));
             }
         }
+        // The Photon lobbies' own tables, copied once per account and only for an avatar change.
+        var photonAvatars = gameLogRows.Where(r => r.Row.Type == "AvatarChange").Select(r => r.AccountId).Distinct()
+            .ToDictionary(id => id, PhotonAvatarChanges, StringComparer.Ordinal);
         foreach (var (accountId, row) in gameLogRows)
         {
             var about = new NotificationEvent { Kind = row.Type, CreatedAt = row.CreatedAt, UserId = row.UserId, DisplayName = row.DisplayName };
@@ -528,7 +540,7 @@ public sealed class NotificationRouter : IDisposable
                 "Event" => about with { Data = row.Data ?? "" },
                 "External" => about with { Message = row.Message ?? "" },
                 "PortalSpawn" => about with { Location = row.InstanceId, WorldName = row.WorldName },
-                "AvatarChange" => about with { Data = row.Data ?? "" },
+                "AvatarChange" => about with { Data = row.Data ?? "", ReleaseStatus = ReleaseStatusOf(photonAvatars[accountId], row) },
                 _ => about with { VideoName = row.VideoName },
             }));
         }
@@ -583,8 +595,10 @@ public sealed class NotificationRouter : IDisposable
             if (decision.Goes(NotificationChannels.Wrist))
             {
                 var labels = NotificationDecider.WristLabels(e, message);
+                var place = NotificationDecider.WristPlace(e);
                 var entry = new WristEntry(e.CreatedAt, message.Title, message.Body, context.IsFriend, context.IsFavoriteOn(NotificationChannels.Wrist), e.UserId,
-                    e.TravelingElsewhere ? "GPS" : e.Kind, e.Status ?? "", e.PreviousStatus ?? "", labels.Name, labels.Text, e.TravelingElsewhere);
+                    e.TravelingElsewhere ? "GPS" : e.Kind, e.Status ?? "", e.PreviousStatus ?? "", labels.Name, labels.Text, e.TravelingElsewhere,
+                    place.Label, place.Region, place.Strict, e.ReleaseStatus ?? "", e.PreviousTrustLevel ?? "");
                 // A travelling friend is pinned above the feed until they arrive; everything else is a row.
                 if (e.Kind == "OnPlayerJoining" && e.UserId is not null) state.Travellers[e.UserId] = entry;
                 else
@@ -734,6 +748,22 @@ public sealed class NotificationRouter : IDisposable
         return new[] { iconUrl, profilePicOverride, avatarThumbnailUrl }.FirstOrDefault(url => !string.IsNullOrEmpty(url)) ?? "";
     }
 
+    /// <summary>The avatar changes the account's Photon lobby still holds, the instance before this one's included.</summary>
+    private List<PhotonFeedEntry> PhotonAvatarChanges(string accountId)
+    {
+        var lobby = _photon.Snapshot(accountId);
+        return [.. lobby.Events.Concat(lobby.PreviousEvents).Where(e => e is { Type: "ChangeAvatar", Avatar: not null })];
+    }
+
+    /// <summary>
+    /// Whether the avatar of a stored change is public or private. The row keeps only its name, which
+    /// is no key to an avatar, so this is known only for the change the Photon stream itself told of.
+    /// Its time is compared to the millisecond: Postgres keeps fewer digits than the stream sends.
+    /// </summary>
+    private static string? ReleaseStatusOf(List<PhotonFeedEntry> changes, GameLogRowResponse row) =>
+        changes.FirstOrDefault(c => c.UserId == row.UserId && c.Avatar!.Name == row.Data && (c.CreatedAt - row.CreatedAt).Duration() < TimeSpan.FromMilliseconds(1))
+            ?.Avatar!.ReleaseStatus is ("public" or "private") and var status ? status : null;
+
     /// <summary>What the original notified about from the Photon stream without storing it (PhotonUpdated.notys_json).</summary>
     private static IEnumerable<NotificationEvent> PhotonNotys(ServerEvent e)
     {
@@ -815,6 +845,7 @@ public sealed class NotificationRouter : IDisposable
             Name = r.Name, Text = r.Text, Friend = r.Friend, Favorite = r.Favorite,
             Kind = r.Kind, Status = r.Status, PreviousStatus = r.PreviousStatus,
             ShortName = r.ShortName, ShortText = r.ShortText, Traveling = r.Traveling,
+            Location = r.Place, Region = r.Region, Strict = r.Strict, ReleaseStatus = r.ReleaseStatus, PreviousTrustLevel = r.PreviousTrustLevel,
             Colour = r.UserId is not null ? tagColours.GetValueOrDefault(r.UserId, "") : "",
         }));
         return feed;

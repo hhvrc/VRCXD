@@ -36,7 +36,8 @@ public sealed record PresenceInput(
 /// game log says while VRChat runs there, else the one VRChat reports for the account, so it shows
 /// while the account plays on a headset of its own (upstream #1318). It is
 /// rebuilt when the log, the game's state, the settings or the account's reported location change,
-/// and every 30 seconds for the status and the video; only a change is sent.
+/// and every 30 seconds for the status and the video; only a change is sent. A PC has one Discord, so
+/// it shows the client that speaks for the PC (<see cref="GameLogSession.Primary"/>) and nothing of another.
 /// </summary>
 public sealed class DiscordPresenceService(
     IDbContextFactory<VrcxContext> dbFactory,
@@ -72,10 +73,25 @@ public sealed class DiscordPresenceService(
     /// <summary>getRpcWorldConfig.</summary>
     public static Rpc? RpcWorldOf(string worldId) => RpcWorlds.GetValueOrDefault(worldId);
 
-    private sealed record Tracked(string? AccountId, string? Location);
+    /// <summary>Whose presence a PC shows; <paramref name="NoVr"/> is what that client's own log says, null while it has not.</summary>
+    private sealed record Tracked(string? AccountId, string? Location, bool? NoVr);
 
-    private readonly ConcurrentDictionary<string, Tracked> _clients = new();
-    private readonly ConcurrentDictionary<string, DiscordPresence> _sent = new();
+    /// <summary>
+    /// One connection of a PC's agent. What was sent belongs to it: an agent clears its presence when the
+    /// connection drops, and one that restarted never had it, so the next connection starts over.
+    /// </summary>
+    private sealed class Pc(object connection)
+    {
+        public object Connection { get; } = connection;
+        /// <summary>One update at a time, or a slow one for the account before could be sent last.</summary>
+        public SemaphoreSlim Lock { get; } = new(1, 1);
+        /// <summary>1 while an update waits for its turn: it will read the newest state, so no second one needs to.</summary>
+        public int Waiting;
+        public volatile Tracked Now = new(null, null, null);
+        public DiscordPresence? Sent { get; set; }
+    }
+
+    private readonly ConcurrentDictionary<string, Pc> _clients = new();
 
     /// <summary>getLaunchURL.</summary>
     public static string LaunchUrl(VrchatLocation l) =>
@@ -226,54 +242,64 @@ public sealed class DiscordPresenceService(
     }
 
     /// <summary>The PC's session changed (log, game state): rebuild its presence in the background.</summary>
-    public void Changed(string clientId, string? accountId, string? location)
+    public void Changed(GameLogSession session)
     {
-        _clients[clientId] = new Tracked(accountId, location);
-        _ = Task.Run(() => UpdateAsync(clientId, CancellationToken.None), CancellationToken.None);
+        // A connection the agent has replaced no longer says whose PC it is.
+        if (session.Connection is not { } connection || !desktops.IsCurrent(session.ClientId, connection)) return;
+        var pc = _clients.AddOrUpdate(session.ClientId, _ => new Pc(connection), (_, known) => ReferenceEquals(known.Connection, connection) ? known : new Pc(connection));
+        pc.Now = new Tracked(session.AccountId, session.CurrentInstanceLocation, session.Primary?.NoVr);
+        Update(session.ClientId, pc);
     }
+
+    private void Update(string clientId, Pc pc) => _ = Task.Run(() => UpdateAsync(clientId, pc, CancellationToken.None), CancellationToken.None);
 
     /// <summary>The account's settings were saved, or VRChat says it moved: rebuild the presence of each of its PCs.</summary>
     public void AccountChanged(string accountId)
     {
-        foreach (var (clientId, tracked) in _clients)
-            if (tracked.AccountId == accountId)
-                _ = Task.Run(() => UpdateAsync(clientId, CancellationToken.None), CancellationToken.None);
+        foreach (var (clientId, pc) in _clients)
+            if (pc.Now.AccountId == accountId) Update(clientId, pc);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
         while (await timer.WaitForNextTickAsync(stoppingToken))
-            foreach (var clientId in _clients.Keys)
-                await UpdateAsync(clientId, stoppingToken);
+            foreach (var (clientId, pc) in _clients)
+                await UpdateAsync(clientId, pc, stoppingToken);
     }
 
-    private async Task UpdateAsync(string clientId, CancellationToken ct)
+    private async Task UpdateAsync(string clientId, Pc pc, CancellationToken ct)
     {
+        if (Interlocked.Exchange(ref pc.Waiting, 1) == 1) return;
+        await pc.Lock.WaitAsync(ct);
         try
         {
-            if (desktops.Get(clientId) is not { } desktop)
+            Interlocked.Exchange(ref pc.Waiting, 0);
+            if (!desktops.IsCurrent(clientId, pc.Connection) || desktops.Get(clientId) is not { } desktop)
             {
-                _clients.TryRemove(clientId, out _);
-                _sent.TryRemove(clientId, out _);
+                _clients.TryRemove(new KeyValuePair<string, Pc>(clientId, pc));
                 return;
             }
-            if (!desktop.Can(Capability.Discord) || !_clients.TryGetValue(clientId, out var tracked) || tracked.AccountId is not { } accountId) return;
-            var presence = await PresenceForAsync(clientId, accountId, tracked.Location, desktop.GameRunning, ct);
-            if (_sent.TryGetValue(clientId, out var last) && last.Equals(presence)) return;
-            // Nothing was ever shown: no need to clear.
-            if (last is null && !presence.Active) return;
-            _sent[clientId] = presence;
-            await desktops.PostAsync(clientId, new ClientAction { SetDiscordPresence = presence }, ct);
+            var tracked = pc.Now;
+            if (!desktop.Can(Capability.Discord) || tracked.AccountId is not { } accountId) return;
+            var presence = await PresenceForAsync(clientId, accountId, tracked, desktop.GameRunning, ct);
+            // Another account or instance since: the update that came with it is waiting, and this one is of the past.
+            if (pc.Now != tracked) return;
+            if (pc.Sent is { } last && last.Equals(presence)) return;
+            // Nothing was shown on this connection, and the agent cleared what the last one showed.
+            if (pc.Sent is null && !presence.Active) return;
+            if (await desktops.PostAsync(clientId, pc.Connection, new ClientAction { SetDiscordPresence = presence }, ct)) pc.Sent = presence;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "Updating Discord presence for {Client} failed", clientId);
         }
+        finally { pc.Lock.Release(); }
     }
 
-    private async Task<DiscordPresence> PresenceForAsync(string clientId, string accountId, string? loggedLocation, bool gameRunning, CancellationToken ct)
+    private async Task<DiscordPresence> PresenceForAsync(string clientId, string accountId, Tracked tracked, bool gameRunning, CancellationToken ct)
     {
+        var loggedLocation = tracked.Location;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var settings = await db.SettingsOfAsync(accountId, ct);
         if (settings is not { DiscordActive: true }) return new DiscordPresence { Active = false };
@@ -285,7 +311,8 @@ public sealed class DiscordPresenceService(
 
         var world = await db.Worlds.AsNoTracking().Where(w => w.Id == l.WorldId).Select(w => new { w.Name, w.ThumbnailImageUrl, w.Capacity, w.ReleaseStatus }).FirstOrDefaultAsync(ct);
         var group = l.GroupId is { } groupId ? await db.Groups.AsNoTracking().Where(g => g.Id == groupId).Select(g => g.Name).FirstOrDefaultAsync(ct) : null;
-        var noVr = gameRunning && await db.GameLogClients.AsNoTracking().Where(c => c.ClientId == clientId).Select(c => c.GameNoVr).FirstOrDefaultAsync(ct);
+        // The PC's own mode is of all its clients together, so it only answers while this one's log has not.
+        var noVr = gameRunning && (tracked.NoVr ?? await db.GameLogClients.AsNoTracking().Where(c => c.ClientId == clientId).Select(c => c.GameNoVr).FirstOrDefaultAsync(ct));
         var status = await db.Users.AsNoTracking().Where(u => u.Id == accountId).Select(u => u.Status).FirstOrDefaultAsync(ct);
         var input = new PresenceInput(
             l, reportedSince, world?.Name, world?.ThumbnailImageUrl, world?.Capacity ?? 0, world?.ReleaseStatus == "public", group, 0, noVr, status,

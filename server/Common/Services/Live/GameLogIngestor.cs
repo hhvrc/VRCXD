@@ -58,7 +58,7 @@ public sealed partial class GameLogIngestor(
                     .Select(v => v.InstanceLocation).FirstOrDefaultAsync(ct);
             if (location is not null) session.Logs.Add(new GameLogStream { AccountId = row.AccountId, CurrentInstanceLocation = location });
         }
-        desktops.SetPlaying(session.ClientId, session.Playing());
+        desktops.SetPlaying(session.ClientId, session.Connection, session.Playing());
         await clientState.SetAsync(session.ClientId, new GameClientLive(session.CurrentInstanceLocation, now), ct);
         // A point an earlier version left in the future would still hold the agent back.
         session.LastEntryAt = ClampResume(row.LastEntryAt);
@@ -436,7 +436,13 @@ public sealed partial class GameLogIngestor(
         // That is each account's own choice: one client's log is skipped, the other's is not.
         var settingsOf = await SettingsOfAsync(db, session, entries, ct);
         bool Disabled(GameLogStream? log) => (log?.AccountId ?? (session.Running.Any() ? null : session.AccountId)) is { } id && settingsOf.GetValueOrDefault(id)?.GameLogDisabled == true;
-        if (settingsOf.Values.Any(s => s.GameLogDisabled) && entries.All(e => Disabled(session.Find(e.FileName))))
+        void MarkLogsOff()
+        {
+            foreach (var log in session.Logs) log.LogOff = Disabled(log);
+        }
+        // A sign-in line is read even so: the client may go on in an account whose log is on.
+        if (settingsOf.Values.Any(s => s.GameLogDisabled)
+            && entries.All(e => e.EntryCase != LogEntry.EntryOneofCase.UserAuthenticated && Disabled(session.Find(e.FileName))))
         {
             var skipped = session.LastEntryAt;
             foreach (var entry in entries)
@@ -445,12 +451,16 @@ public sealed partial class GameLogIngestor(
                 // Its stay is left as it is, but the client must not count as running beside the next one.
                 if (entry.EntryCase is LogEntry.EntryOneofCase.VrcQuit or LogEntry.EntryOneofCase.LogClosed && session.Find(entry.FileName) is { } gone) gone.Ended = true;
             }
+            session.Settle();
+            MarkLogsOff();
             var row = await ClientRowAsync(db, session, ct);
+            // The client that quit may have been the PC's, which is then the other one's.
+            row.AccountId = session.AccountId;
             row.OpenLogs = session.OpenLogs();
             row.LastEntryAt = skipped;
             await db.SaveChangesAsync(ct);
             session.LastEntryAt = skipped;
-            desktops.SetPlaying(session.ClientId, session.Playing());
+            desktops.SetPlaying(session.ClientId, session.Connection, session.Playing());
             return new GameLogBatchResult(entries.Count, []);
         }
         var lookups = await BatchLookups.LoadAsync(db, session, entries, ct);
@@ -539,12 +549,15 @@ public sealed partial class GameLogIngestor(
                 // The client crashed or was ended: its own stays end, those of another client do not.
                 if (session.Find(entry.FileName) is { Ended: false } closed)
                 {
-                    session.CrashedIn = closed.CurrentInstanceLocation;
-                    // Another client plays on, so no game stop follows that would clear the pie.
-                    if (session.Running.Count() > 1) SetPie(closed, new NowPlayingPie());
+                    // Another client plays on, so no game stop follows that would clear the pie, and a crash of
+                    // that one later must not start the game in this one's instance.
+                    var playsOn = session.Running.Any(l => l != closed);
+                    session.CrashedIn = playsOn ? null : closed.CurrentInstanceLocation;
+                    if (playsOn) SetPie(closed, new NowPlayingPie());
                     await LeaveAllAsync(db, session, closed, at, published, ct);
                     ResetNowPlaying(session, closed, published);
                     closed.Ended = true;
+                    session.Settle();
                     modeChanged = true;
                 }
                 accepted++;
@@ -554,7 +567,11 @@ public sealed partial class GameLogIngestor(
             // Who plays is still taken from a log that is turned off, and that its client is gone.
             if (Disabled(log) && entry.EntryCase != LogEntry.EntryOneofCase.UserAuthenticated)
             {
-                if (entry.EntryCase == LogEntry.EntryOneofCase.VrcQuit) (log.Ended, modeChanged) = (true, true);
+                if (entry.EntryCase == LogEntry.EntryOneofCase.VrcQuit)
+                {
+                    (log.Ended, modeChanged) = (true, true);
+                    session.Settle();
+                }
                 accepted++;
                 continue;
             }
@@ -617,6 +634,7 @@ public sealed partial class GameLogIngestor(
                     }
                     await LeaveAllAsync(db, session, log, at, published, ct);
                     log.Ended = true;
+                    session.Settle();
                     modeChanged = true;
                     // The original's quit fix: VRChat tends to hang after logging its quit, so the
                     // desktop app kills it - but only for a fresh line, never while replaying old log,
@@ -827,7 +845,8 @@ public sealed partial class GameLogIngestor(
 
         session.LastEntryAt = newest;
         await clientState.SetAsync(session.ClientId, new GameClientLive(session.CurrentInstanceLocation, time.GetUtcNow()), ct);
-        desktops.SetPlaying(session.ClientId, session.Playing());
+        MarkLogsOff();
+        desktops.SetPlaying(session.ClientId, session.Connection, session.Playing());
         foreach (var e in published) bus.Publish(e);
         foreach (var (log, kinds) in storedKinds)
         {
@@ -906,7 +925,7 @@ public sealed partial class GameLogIngestor(
         }
         if (await db.GameLogClients.FindAsync([session.ClientId], ct) is { } row) row.OpenLogs = [];
         await db.SaveChangesAsync(ct);
-        desktops.SetPlaying(session.ClientId, []);
+        desktops.SetPlaying(session.ClientId, session.Connection, []);
         await clientState.SetAsync(session.ClientId, new GameClientLive(null, time.GetUtcNow()), ct);
         foreach (var e in published) bus.Publish(e);
     }

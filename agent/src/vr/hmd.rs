@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::icons::{Icon, status_dot};
+use super::icons::{FLAG_HEIGHT, FLAG_WIDTH, Icon, flag, release_colour, status_dot};
 use super::svg::{FONTS, ellipsis, escape, name_colour, text_width};
 use crate::proto::{HudEntry, HudFeed, HudTimeout, NowPlayingPie};
 
@@ -253,16 +253,29 @@ fn hud_svg(lines: &[HudLine]) -> String {
         let marks = format!("{}{}", if e.master { "👑" } else { "" }, if e.moderator { "⚔️" } else { "" });
         let combo =
             if line.combo > 1 { format!(r##"<tspan fill="#71717a"> x{}</tspan>"##, line.combo) } else { String::new() };
-        // A changed status is two dots and an arrow, with the new description after them.
-        let (text, right, combo) = if e.status.is_empty() || e.previous_status.is_empty() {
-            (e.text.as_str(), SIZE as f32 - 4.0, combo)
-        } else {
+        let (text, right, combo) = if !e.status.is_empty() && !e.previous_status.is_empty() {
+            // A changed status is two dots and an arrow, with the new description after them.
             let (dots, left) = status_change_svg(line, y);
             out += &dots;
             ("ChangeStatus", left, String::new())
+        } else if let Some(before) = e.text.strip_suffix(e.location.as_str())
+            && (!e.region.is_empty() || e.strict)
+        {
+            let (place, left) = place_svg(line, y);
+            out += &place;
+            (before.trim_end(), left, String::new())
+        } else {
+            (e.text.as_str(), SIZE as f32 - 4.0, combo)
+        };
+        // "(Public)" or "(Private)" after an avatar's name has its own colour, and is not cut off.
+        let (text, release) = match text.rsplit_once(" (") {
+            Some((text, release)) if !e.release_status.is_empty() => {
+                (text, format!(r#"<tspan fill="{}"> ({}</tspan>"#, release_colour(&e.release_status), escape(release)))
+            }
+            _ => (text, String::new()),
         };
         out += &format!(
-            r#"<text x="{}" y="{y}" font-size="32" text-anchor="end" {OUTLINE}>{}<tspan font-weight="bold" fill="{name_color}">{}</tspan><tspan fill="{text_color}"> {}</tspan>{combo}</text>"#,
+            r#"<text x="{}" y="{y}" font-size="32" text-anchor="end" {OUTLINE}>{}<tspan font-weight="bold" fill="{name_color}">{}</tspan><tspan fill="{text_color}"> {}</tspan>{release}{combo}</text>"#,
             right,
             escape(&marks),
             escape(&ellipsis(&e.display_name, 24)),
@@ -270,6 +283,41 @@ fn hud_svg(lines: &[HudLine]) -> String {
         );
     }
     out
+}
+
+/// Text of a right-aligned line that ends at `x`, and where what is before it ends. Nothing for no text.
+fn end_text(text: &str, x: f32, y: f32, colour: &str) -> (String, f32) {
+    if text.is_empty() {
+        return (String::new(), x);
+    }
+    let svg = format!(
+        r#"<text x="{x}" y="{y}" font-size="32" text-anchor="end" fill="{colour}" {OUTLINE}>{}</text>"#,
+        escape(text)
+    );
+    (svg, x - text_width(text, 32.0, 400) - 10.0)
+}
+
+/// The end of a line that names an instance (VrLocation.vue): its region's flag, the place, a lock
+/// when it is strict, and the count. Laid out from the right as a ChangeStatus line is.
+fn place_svg(line: &HudLine, y: f32) -> (String, f32) {
+    const LOCK: f32 = 16.0;
+    let count = if line.combo > 1 { format!("x{}", line.combo) } else { String::new() };
+    let (mut out, mut x) = end_text(&count, SIZE as f32 - 4.0, y, "#71717a");
+    let middle = y - 11.0;
+    if line.entry.strict {
+        x -= LOCK;
+        out += &Icon::Lock.svg(x, middle - LOCK / 2.0, LOCK, "#fff");
+        x -= 5.0;
+    }
+    let (place, left) = end_text(&ellipsis(line.entry.location.trim(), 27), x, y, "#a1a1aa");
+    out += &place;
+    x = left;
+    if !line.entry.region.is_empty() {
+        x -= FLAG_WIDTH;
+        out += &flag(&line.entry.region, x, middle - FLAG_HEIGHT / 2.0);
+        x -= 10.0;
+    }
+    (out, x)
 }
 
 /// The end of a ChangeStatus line: the old status's dot, an arrow, the new one's dot, then the
@@ -285,13 +333,9 @@ fn status_change_svg(line: &HudLine, y: f32) -> (String, f32) {
     let count = if line.combo > 1 { format!("x{}", line.combo) } else { String::new() };
     let description = ellipsis(line.entry.status_description.trim(), 27);
     for (text, colour) in [(count, "#71717a"), (description, "#a1a1aa")] {
-        if !text.is_empty() {
-            out += &format!(
-                r#"<text x="{x}" y="{y}" font-size="32" text-anchor="end" fill="{colour}" {OUTLINE}>{}</text>"#,
-                escape(&text)
-            );
-            x -= text_width(&text, 32.0, 400) + GAP;
-        }
+        let (svg, left) = end_text(&text, x, y, colour);
+        out += &svg;
+        x = left;
     }
     // Centred on the letters, which stand about 22px above the baseline.
     let middle = y - 11.0;
@@ -454,6 +498,55 @@ mod tests {
         // An older server, or a change of the description alone, sends no statuses.
         let older = HudEntry { status: String::new(), previous_status: String::new(), ..entry };
         assert!(draw(&older, 2).contains("ChangeStatus active → busy &lt;afk&gt;</tspan><tspan fill=\"#71717a\"> x2"));
+    }
+
+    #[test]
+    fn a_portal_shows_its_instances_flag_and_lock_on_the_hud() {
+        let entry = HudEntry {
+            display_name: "Bee".into(),
+            text: "PortalSpawn <Club>".into(),
+            location: "<Club>".into(),
+            region: "jp".into(),
+            strict: true,
+            ..HudEntry::default()
+        };
+        let draw = |entry: &HudEntry, combo| hud_svg(&[HudLine { entry: entry.clone(), combo, until: Instant::now() }]);
+        let svg = draw(&entry, 3);
+        assert!(svg.contains("> PortalSpawn</tspan></text>") && svg.contains(">&lt;Club&gt;<"), "{svg}");
+        assert!(svg.contains("<image") && svg.contains("M7 11V7") && svg.matches(">x3<").count() == 1, "{svg}");
+        assert!(
+            render(
+                &frame_svg(&Frame {
+                    hud: vec![HudLine { entry: entry.clone(), combo: 1, until: Instant::now() }],
+                    ..Frame::default()
+                }),
+                SIZE,
+                SIZE
+            )
+            .is_some()
+        );
+        assert!(!draw(&HudEntry { strict: false, ..entry.clone() }, 1).contains("M7 11V7"));
+        // An older server sends only the text.
+        let older = HudEntry { region: String::new(), strict: false, location: String::new(), ..entry };
+        let svg = draw(&older, 1);
+        assert!(svg.contains("> PortalSpawn &lt;Club&gt;</tspan>") && !svg.contains("<image"), "{svg}");
+    }
+
+    #[test]
+    fn a_public_or_private_avatar_is_coloured_on_the_hud() {
+        let draw = |name: &str, release: &str| {
+            let entry = HudEntry {
+                text: format!("ChangeAvatar {name}"),
+                release_status: release.into(),
+                ..HudEntry::default()
+            };
+            hud_svg(&[HudLine { entry, combo: 1, until: Instant::now() }])
+        };
+        assert!(draw("Fox (Public)", "public").contains("ChangeAvatar Fox</tspan><tspan fill=\"#67c23a\"> (Public)<"));
+        let long = draw(&format!("{} (Private)", "x".repeat(80)), "private");
+        assert!(long.contains("…</tspan><tspan fill=\"#ff9500\"> (Private)<"), "{long}");
+        // An older server, or an avatar nothing is known of: a bracket in its name is only its name.
+        assert!(draw("Fox (Red)", "").contains("ChangeAvatar Fox (Red)</tspan>"));
     }
 
     #[test]

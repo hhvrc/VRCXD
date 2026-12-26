@@ -140,8 +140,7 @@ pub async fn run(mut channels: Channels) {
                 info!("connected to {}", shipper.config.server_address);
                 shipper.status.set_state("connected");
                 let reason = shipper.session(socket, &mut channels).await;
-                actions::notify::stop_alarm();
-                crate::tray::set_dot(false);
+                connection_lost();
                 warn!("connection closed: {reason}; reconnecting in {}s", RECONNECT_DELAY.as_secs());
                 shipper.status.set_state(&format!("disconnected: {reason}"));
             }
@@ -152,6 +151,13 @@ pub async fn run(mut channels: Channels) {
         }
         tokio::time::sleep(RECONNECT_DELAY).await;
     }
+}
+
+/// Takes back what the server had this PC show: nobody would tell the agent when it stops being so.
+pub(crate) fn connection_lost() {
+    actions::notify::stop_alarm();
+    crate::tray::set_dot(false);
+    crate::discord::clear();
 }
 
 fn encode(message: client_message::Message) -> Message {
@@ -371,9 +377,11 @@ impl Shipper {
     }
 
     /// `disabled` is the original's gameLogDisabled: the lines are read to keep the watcher at the
-    /// end of the log, so none is sent later when it is turned off again, but nothing is shipped
-    /// or acted on. How VRChat closed is still noted, as the original's LogWatcher does: a log
-    /// turned off while playing would make every way of quitting look like a crash.
+    /// end of the log, so none is sent later when it is turned off again, but none is shipped or
+    /// acted on besides those that say which accounts play (`says_who_plays`): it is one account's
+    /// choice, and the server must hear when another one plays. How VRChat closed is still noted, as
+    /// the original's LogWatcher does: a log turned off while playing would make every way of
+    /// quitting look like a crash.
     fn poll_at(
         &mut self,
         max_bytes: u64,
@@ -382,7 +390,7 @@ impl Shipper {
         disabled: bool,
     ) -> bool {
         let Some(watcher) = self.watcher.as_mut() else { return true };
-        let read = watcher.poll(max_bytes, game_running);
+        let mut read = watcher.poll(max_bytes, game_running);
         let caught_up = watcher.caught_up();
         let concurrent = watcher.concurrent();
         let live = watcher.any_client_live();
@@ -399,11 +407,11 @@ impl Shipper {
         if concurrent && !game_running && live {
             self.closed_gracefully = false;
         }
+        let read_any = !read.is_empty();
         if disabled {
-            self.held.clear();
-            return caught_up;
-        }
-        if concurrent {
+            self.held.retain(says_who_plays);
+            read.retain(says_who_plays);
+        } else if concurrent {
             if no_vr != self.no_vr {
                 self.no_vr = no_vr;
                 if let Some(no_vr) = no_vr {
@@ -424,7 +432,7 @@ impl Shipper {
         // only when all of it has been read: not while the poll stopped short of the file's end
         // (though a poll that read nothing new has nothing to wait for), and not while the clock
         // says VRChat may still be writing lines stamped with it.
-        let more_coming = !caught_up && !read.is_empty();
+        let more_coming = !caught_up && read_any;
         let mut entries = std::mem::take(&mut self.held);
         entries.extend(read);
         if concurrent {
@@ -446,6 +454,11 @@ impl Shipper {
         // The first of them is the first to be ready.
         second_completes_in(self.held.get(..1)?, now)
     }
+}
+
+/// Whether a line says who signed in to a client, or that the client ended, and nothing of the game.
+fn says_who_plays(entry: &LogEntry) -> bool {
+    matches!(entry.entry, Some(Entry::UserAuthenticated(_) | Entry::VrcQuit(_) | Entry::LogClosed(_)))
 }
 
 /// How long until the second of the last entry is over and its lines surely written; `None` once
@@ -590,6 +603,28 @@ mod tests {
         assert!(shipper.poll_at(BYTES_PER_POLL, true, later, false));
         let sent: Vec<usize> = shipper.pending.iter().map(Vec::len).collect();
         assert_eq!(sent, vec![1]);
+    }
+
+    // The account that turned its log off signs out and another one signs in: with nothing sent, the
+    // PC stayed the first one's and the second one's log stayed off with it.
+    #[test]
+    fn upstream_1989_a_disabled_game_log_still_says_which_account_plays() {
+        const SIGN_IN: &str = "User Authenticated: Second (usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469)";
+        const QUIT: &str = "VRCApplication: HandleApplicationQuit at 60.5";
+        let dir = tempfile::tempdir().unwrap();
+        let text: String = [SIGN_IN, "[Behaviour] OnPlayerJoined Bob", QUIT]
+            .iter()
+            .map(|l| format!("2021.06.23 12:02:01 Log        -  {l}\n"))
+            .collect();
+        std::fs::write(dir.path().join("output_log_2021-06-23_12-00-00.txt"), text).unwrap();
+        let mut shipper = Shipper::new(Config::default());
+        shipper.watcher =
+            Some(LogWatcher::new(dir.path().into(), chrono::DateTime::UNIX_EPOCH).with_concurrent_logs([]));
+
+        shipper.poll_at(BYTES_PER_POLL, true, chrono::Utc::now(), true);
+
+        let sent: Vec<&Entry> = shipper.pending.iter().flatten().filter_map(|e| e.entry.as_ref()).collect();
+        assert!(matches!(sent[..], [Entry::UserAuthenticated(_), Entry::VrcQuit(_)]), "{sent:?}");
     }
 
     // On Linux quitting VRChat was taken for a crash and it was started again, and killing it was not.

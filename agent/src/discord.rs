@@ -31,6 +31,13 @@ pub fn set(presence: DiscordPresence) {
     PRESENCE.send_replace(presence);
 }
 
+/// The connection to the server is gone, and with it the word of who plays on this PC and where. The
+/// next one is sent the presence again when there still is one: it may be another account's by then,
+/// or that account may show none.
+pub fn clear() {
+    set(DiscordPresence::default());
+}
+
 /// The activity as DiscordRPC sends it: empty fields left out, the party only with a size, the
 /// button only with a link.
 pub fn activity(p: &DiscordPresence) -> Value {
@@ -238,6 +245,15 @@ pub async fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upstream_1989_a_lost_connection_leaves_no_presence_of_the_account_before() {
+        let mut shown = PRESENCE.subscribe();
+        set(DiscordPresence { active: true, details: "The first account".into(), ..Default::default() });
+        assert!(shown.borrow_and_update().active);
+        crate::live::connection_lost();
+        assert_eq!(*shown.borrow_and_update(), DiscordPresence::default());
+    }
 
     #[test]
     fn the_activity_leaves_out_what_is_empty() {

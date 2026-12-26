@@ -6,8 +6,9 @@ namespace VRCX.API.IntegrationTests.Tests;
 
 public sealed class FriendBackupTests
 {
-    [Test]
-    public async Task Nightly_friend_export_only_includes_current_friends_and_public_names()
+    // People forgot to export their friend list, and had an old one when they needed it.
+    [Test, Regressions.Issue(1959)]
+    public async Task Issue_1959_nightly_friend_export_only_includes_current_friends_and_public_names()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "docker-compose.yml"))) dir = dir.Parent;

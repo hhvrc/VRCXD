@@ -1,12 +1,14 @@
 import { accountPath, api, ApiError, type PagedResult } from '#lib/api/client.js';
 import type { Notification } from '#lib/api/types.js';
 import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
-import { inviteToLocation } from '#lib/people/invites-api.js';
+import { locationText, parseLocation } from '#lib/instances/location.js';
+import { sendBoop, sendInvite } from '#lib/people/invites-api.js';
+import { worldNames } from '#lib/people/names.svelte.js';
 import { toast } from 'svelte-sonner';
 import { m } from '#lib/paraglide/messages.js';
 import { toastError } from '#lib/helpers/feedback.js';
-import { groupResponse, type BulkRequest } from './notification-log.js';
-import { isNotificationExpired, type NotificationResponse } from './notification-meta.js';
+import { groupResponse, isMessage, personOf, type BulkRequest } from './notification-log.js';
+import { boopSender, isNotificationExpired, type NotificationResponse } from './notification-meta.js';
 
 // The notifications list as REST serves it, in one place so pages and components do not ask for
 // it themselves (architecture.test.ts). The account's newest notifications are not read here:
@@ -37,6 +39,21 @@ const notificationPath = (n: Notification, action = '') => {
 	if (action) checkActive(n);
 	return ownPath(`/notifications/${encodeURIComponent(n.id)}${action}`);
 };
+
+/** The notifications a request is under way for, by account: the bell and the Notifications page show the same ones. */
+const underWay = new Set<string>();
+
+/** Runs one notification's action, unless one is still under way for it: a second click sends nothing. */
+export async function once(n: Notification, work: () => Promise<unknown>): Promise<void> {
+	const key = ownPath(`/${n.id}`);
+	if (underWay.has(key)) return;
+	underWay.add(key);
+	try {
+		await work();
+	} finally {
+		underWay.delete(key);
+	}
+}
 
 /** Accept a friend request. */
 export const acceptNotification = (n: Notification): Promise<unknown> => api.post(notificationPath(n, '/accept'), {});
@@ -72,9 +89,9 @@ export type BulkOutcome = {
 	/** Answered, expired or gone by the time their turn came, so nothing was sent. */
 	skipped: number;
 	failed: { row: Notification; message: string }[];
-	/** Replies nobody confirmed or refused, which may have reached the other person. */
+	/** Messages nobody confirmed or refused, which may have reached the other person. */
 	uncertain: { row: Notification; message: string }[];
-	/** Replies that were sent, but whose notification could not be hidden. They count as done. */
+	/** Messages that were sent, but whose notification could not be hidden. They count as done. */
 	unhidden: Notification[];
 	/** Never tried: the run was stopped, or a failure ended it. */
 	unsent: number;
@@ -90,6 +107,12 @@ function mayHaveSent(err: ApiError): boolean {
 	return !(status >= 400 && status < 500);
 }
 
+/** A failed message as it is shown: when it may have arrived it says so, since trying again could send it twice. */
+function messageError(err: unknown): Error {
+	const error = ApiError.from(err);
+	return mayHaveSent(error) ? new Error(m.view_notification_maybe_sent({ reason: error.message })) : error;
+}
+
 /**
  * Whether only this one row was refused: VRChat answered it with a 4xx (the server passes that on
  * as Vrchat.Upstream and names the status in the detail), or the server does not know the row. A
@@ -102,14 +125,26 @@ function refusedAlone(err: ApiError): boolean {
 	return status >= 400 && status < 500 && status !== 429;
 }
 
-/** The one request a row of a bulk run gets. Only a reply answers whether its notification was hidden. */
-function bulkSend(request: BulkRequest, row: Notification): Promise<unknown> {
+/** The one request a row of a bulk run gets. A message answers whether its notification was hidden. `sent` says the person already got theirs. */
+async function bulkSend(request: BulkRequest, row: Notification, worldName: string, sent: boolean): Promise<unknown> {
 	if (request === 'accept') return acceptNotification(row);
 	if (request === 'decline') return hideNotification(row);
 	if ('reply' in request) return sendInviteReply(row, request.slot, request.photo);
+	if ('invite' in request) {
+		const hide = notificationPath(row, '/hide');
+		if (!sent) await sendInvite(row.senderUserId!, request.invite, worldName);
+		try {
+			await api.post(hide, {});
+		} catch {
+			return { hidden: false };
+		}
+		return undefined;
+	}
+	// The server hides every boop of that person along with the first.
+	if ('boop' in request) return sent ? undefined : sendBoop(boopSender(row)!, request.boop);
 	const response = groupResponse(row, request.respond);
 	if (!response) throw new Error(m.dialog_info_push_expired());
-	return respondToNotification(row, response, true);
+	return respondToNotification(row, response);
 }
 
 /**
@@ -118,37 +153,60 @@ function bulkSend(request: BulkRequest, row: Notification): Promise<unknown> {
  * pace is added here. A row VRChat refuses is noted and the rest go on; anything that would refuse
  * them all ends the run. `isOpen` is asked right before each request, since a row can be answered
  * elsewhere meanwhile, and `onhandled` hears each row that needs nothing more. Aborting, or
- * switching accounts, sends nothing further. A reply is a message to somebody, so one that may
- * have been sent is handled too: sending it again could send it twice.
+ * switching accounts, sends nothing further, and so does `proceed` once it says no. A reply, an
+ * invite and a boop are messages to somebody, so one that may have been sent is handled too:
+ * sending it again could send it twice. An invite or boop goes to each person once.
  */
 export async function runBulk(
 	request: BulkRequest,
 	rows: Notification[],
-	{ isOpen, onprogress, onhandled, signal }: { isOpen: (row: Notification) => boolean; onprogress?: (current: number) => void; onhandled?: (row: Notification) => void; signal?: AbortSignal }
+	{ isOpen, proceed, onprogress, onhandled, signal }: { isOpen: (row: Notification) => boolean; proceed?: () => boolean; onprogress?: (current: number) => void; onhandled?: (row: Notification) => void; signal?: AbortSignal }
 ): Promise<BulkOutcome> {
-	const isReply = typeof request === 'object' && 'reply' in request;
+	const message = isMessage(request);
+	const isBoop = typeof request === 'object' && 'boop' in request;
+	const again = isBoop && !!request.again;
 	const account = ownPath();
 	const outcome: BulkOutcome = { total: rows.length, done: 0, skipped: 0, failed: [], uncertain: [], unhidden: [], unsent: rows.length };
+	// Read before the first check, so that nothing is waited for between checking the account and sending.
+	const worldName = typeof request === 'object' && 'invite' in request ? await worldNameOf(request.invite) : '';
+	/** What became of each person's invite or boop: true once sent, or why it was refused. */
+	const people = new Map<string, true | string>();
 	for (const row of rows) {
-		if (signal?.aborted || ownPath() !== account) break;
+		if (signal?.aborted || ownPath() !== account || proceed?.() === false) break;
 		outcome.unsent--;
 		onprogress?.(rows.length - outcome.unsent);
-		if (isNotificationExpired(row) || !isOpen(row)) {
+		const person = personOf(request, row);
+		const earlier = person ? people.get(person) : undefined;
+		if (typeof earlier === 'string') {
+			outcome.failed.push({ row, message: earlier });
+			continue;
+		}
+		// The boop that answered this person closed their other rows as well.
+		const answered = isBoop && earlier;
+		if (underWay.has(ownPath(`/${row.id}`))) {
+			// The bell is answering it right now. How that goes is not known, so it stays selected.
+			outcome.skipped++;
+			continue;
+		}
+		if (!answered && ((!again && isNotificationExpired(row)) || !isOpen(row))) {
 			outcome.skipped++;
 			onhandled?.(row);
 			continue;
 		}
 		try {
-			const answer = await bulkSend(request, row);
-			if (isReply && (answer as InviteReply)?.hidden === false) outcome.unhidden.push(row);
+			let answer: unknown;
+			await once(row, async () => (answer = await bulkSend(request, row, worldName, !!earlier)));
+			if (person) people.set(person, true);
+			if (message && (answer as InviteReply)?.hidden === false) outcome.unhidden.push(row);
 		} catch (err) {
 			const error = ApiError.from(err);
-			if (isReply && mayHaveSent(error)) {
+			if (message && mayHaveSent(error)) {
 				outcome.uncertain.push({ row, message: error.message });
 				onhandled?.(row);
 				break;
 			}
 			outcome.failed.push({ row, message: error.message });
+			if (person) people.set(person, error.message);
 			if (refusedAlone(error)) continue;
 			break;
 		}
@@ -169,25 +227,72 @@ export function bulkSummary({ total, done, skipped, failed, uncertain, unhidden,
 	return parts.join(' ');
 }
 
-/** Answer with one of the responses VRChat lists on the notification. */
-export const respondToNotification = (n: Notification, response: NotificationResponse, reportFailure = false): Promise<unknown> =>
-	api.post(notificationPath(n, '/respond'), { responseType: response.type, responseData: response.data, ...(reportFailure && { reportFailure }) });
+/**
+ * Answer with one of the responses VRChat lists on the notification. The original hides the
+ * notification when VRChat refuses the answer; here the refusal is reported and the notification
+ * stays, so nobody takes a join request for accepted that was not.
+ */
+export const respondToNotification = (n: Notification, response: NotificationResponse): Promise<unknown> =>
+	api.post(notificationPath(n, '/respond'), { responseType: response.type, responseData: response.data, reportFailure: true });
 
 /** Ask the server to read the account's notifications from VRChat again. */
 export const refreshNotifications = (): Promise<unknown> => api.post(ownPath('/notifications/refresh'), {});
 
+/** The world's name for an invite, which VRChat shows in it; empty when it is unknown, as inviteToLocation sends it. */
+const worldNameOf = async (location: string) => (await worldNames.load(parseLocation(location).worldId)) ?? '';
+
+/** Where an invite goes, as its confirmation names it. */
+export function invitePlace(location: string): string {
+	const parsed = parseLocation(location);
+	return locationText(parsed, undefined, worldNames.get(parsed.worldId));
+}
+
 /**
  * The original's Invite on an invite request: invite the sender to where you are, then hide the
- * request. Nothing is sent without a location or a sender.
+ * request. Nothing is sent without a location or a sender, nor when the account was switched, or
+ * `stillThere` says you left, while the world's name was looked up.
  */
-export async function inviteAndHide(n: Notification, location: string | null | undefined): Promise<void> {
+export async function inviteAndHide(n: Notification, location: string | null | undefined, stillThere: () => boolean = () => true): Promise<void> {
 	if (!location || !n.senderUserId) return;
 	const hide = notificationPath(n, '/hide');
-	await inviteToLocation(n.senderUserId, location);
+	const worldName = await worldNameOf(location);
+	if (notificationPath(n, '/hide') !== hide) return;
+	if (!stillThere()) throw new Error(m.view_notification_invite_moved());
+	try {
+		await sendInvite(n.senderUserId, location, worldName);
+	} catch (err) {
+		throw messageError(err);
+	}
 	try {
 		await api.post(hide, {});
 	} catch {
 		offerHideRetry(n, hide);
+	}
+}
+
+/**
+ * Boop the sender of a boop back. The server hides their boops before it sends, so after a refusal
+ * the row can no longer be answered: the toast offers to send again. One that may have arrived is
+ * reported without that offer.
+ */
+export async function boopBack(n: Notification, emoji: string): Promise<void> {
+	const sender = boopSender(n);
+	if (!sender) throw new Error(m.view_notification_boop_no_sender());
+	const account = ownPath();
+	try {
+		await sendBoop(sender, emoji);
+	} catch (err) {
+		if (ownPath() !== account) return;
+		const error = ApiError.from(err);
+		if (mayHaveSent(error)) throw messageError(error);
+		toast.error(error.message, {
+			action: {
+				label: m.view_notification_boop_retry(),
+				onClick: () => {
+					if (ownPath() === account) void once(n, () => boopBack(n, emoji)).catch(toastError);
+				}
+			}
+		});
 	}
 }
 
@@ -218,6 +323,11 @@ function sendInviteReply(n: Notification, slot: number, photo: Blob | null): Pro
 
 export async function replyToInvite(n: Notification, slot: number, photo: Blob | null) {
 	const hide = notificationPath(n, '/hide');
-	const reply = await sendInviteReply(n, slot, photo);
+	let reply: InviteReply;
+	try {
+		reply = await sendInviteReply(n, slot, photo);
+	} catch (err) {
+		throw messageError(err);
+	}
 	if (reply?.hidden === false) offerHideRetry(n, hide);
 }

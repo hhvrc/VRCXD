@@ -26,7 +26,7 @@ async function verified(page: Page, ageVerified: boolean, shown = '18+') {
 
 const ownProfile = (page: Page) => page.getByRole('main');
 
-test('a verified account chooses whether its age verification is shown', async ({ page }) => {
+test('upstream #1981 a verified account chooses whether its age verification is shown', async ({ page }) => {
 	const saves = await verified(page, true);
 	await page.goto(`/user?id=${ACCOUNT_ID}`);
 	const toggle = ownProfile(page).getByRole('button', { name: /Display Age Verification/ });
@@ -38,7 +38,7 @@ test('a verified account chooses whether its age verification is shown', async (
 	expect(saves).toEqual([{ ageVerificationStatus: 'hidden' }]);
 });
 
-test('a verified account that hid its age verification turns it back on', async ({ page }) => {
+test('upstream #1981 a verified account that hid its age verification turns it back on', async ({ page }) => {
 	const saves = await verified(page, true, 'hidden');
 	await page.goto(`/user?id=${ACCOUNT_ID}`);
 	const toggle = ownProfile(page).getByRole('button', { name: /Display Age Verification/ });

@@ -27,8 +27,28 @@ class SidebarSettings {
 	divideByFriendGroup = new Setting('VRCX_sidebarDivideByFriendGroup', true);
 	cosmetics = new Setting('VRCX_sidebarCosmetics', false);
 	sortMethods = $state<string[]>(readSetting<string[]>('VRCX_sidebarSortMethods', DEFAULT_SORT));
-	favoriteGroups = $state<string[]>(withGroupKeys(readSetting<string[]>('VRCX_sidebarFavoriteGroups', [])));
-	favoriteGroupOrder = $state<string[]>(withGroupKeys(readSetting<string[]>('VRCX_sidebarFavoriteGroupOrder', [])));
+	favoriteGroups = $state<string[]>([]);
+	favoriteGroupOrder = $state<string[]>([]);
+	private owner = '';
+
+	start(owner: string) {
+		this.owner = owner;
+		this.favoriteGroups = this.readGroups('VRCX_sidebarFavoriteGroups');
+		this.favoriteGroupOrder = this.readGroups('VRCX_sidebarFavoriteGroupOrder');
+	}
+
+	private readGroups(key: string): string[] {
+		if (!this.owner) return [];
+		const scoped = key + ':' + this.owner;
+		let groups = readSetting<unknown>(scoped, null);
+		// Older builds shared the selection. Keep it for the first account that opens this browser.
+		if (groups === null && !readSetting(key + ':migrated', false)) {
+			groups = readSetting<unknown>(key, []);
+			storeSetting(scoped, groups);
+			storeSetting(key + ':migrated', true);
+		}
+		return Array.isArray(groups) ? withGroupKeys(groups.filter((key) => typeof key === 'string')) : [];
+	}
 
 	/** The original's handleSaveSidebarSortOrder: no repeats, and no gaps before a later choice. */
 	setSort(index: 0 | 1 | 2, method: string) {
@@ -47,12 +67,12 @@ class SidebarSettings {
 	setFavoriteGroups(value: string[], allKeys: string[]) {
 		const next = !value.length || (value.length >= allKeys.length && allKeys.every((k) => value.includes(k))) ? [] : value;
 		this.favoriteGroups = next;
-		storeSetting('VRCX_sidebarFavoriteGroups', next);
+		if (this.owner) storeSetting('VRCX_sidebarFavoriteGroups:' + this.owner, next);
 	}
 
 	setFavoriteGroupOrder(value: string[]) {
 		this.favoriteGroupOrder = value;
-		storeSetting('VRCX_sidebarFavoriteGroupOrder', value);
+		if (this.owner) storeSetting('VRCX_sidebarFavoriteGroupOrder:' + this.owner, value);
 	}
 }
 

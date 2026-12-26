@@ -119,7 +119,7 @@ public sealed class ContentQueries(VrcxContext db, IPresenceCache presence)
     {
         var group = await db.Groups.AsNoTracking().Include(g => g.Owner).FirstOrDefaultAsync(g => g.Id == groupId, cancellationToken);
         if (group is null) return null;
-        var known = await db.GroupMembers.AsNoTracking().CountAsync(m => m.GroupId == groupId && m.MembershipStatus == "member", cancellationToken);
+        var known = await db.GroupMembers.AsNoTracking().CountAsync(m => m.GroupId == groupId && m.LeftAt == null && m.MembershipStatus == "member", cancellationToken);
         return new StoredGroup(group, known);
     }
 

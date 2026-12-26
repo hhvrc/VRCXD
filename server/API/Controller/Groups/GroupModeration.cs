@@ -57,7 +57,7 @@ public sealed partial class AccountGroupsController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> RemoveGroupMember([FromRoute] string accountId, [FromRoute] string groupId, [FromRoute] string userId, CancellationToken cancellationToken) =>
-        RunAsync(accountId, client => client.RemoveGroupMemberAsync(groupId, userId, cancellationToken));
+        RunAsync(accountId, client => discovery.RemoveAsync(client, groupId, userId, cancellationToken));
 
     /// <summary>Give a member a role.</summary>
     /// <response code="200">The member's role ids after</response>
@@ -87,7 +87,7 @@ public sealed partial class AccountGroupsController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> GetGroupBans([FromRoute] string accountId, [FromRoute] string groupId, [FromQuery] VrchatPageQuery page, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => client.GetGroupBansAsync(groupId, page.N, page.Offset, cancellationToken));
+        ReadLiveAsync(accountId, client => discovery.BansAsync(client, accountId, groupId, page.N, page.Offset, cancellationToken));
 
     /// <summary>Ban a user from a group.</summary>
     /// <response code="200">The banned membership</response>
@@ -97,7 +97,7 @@ public sealed partial class AccountGroupsController
     [ProducesVrchatProblems]
     [MapToApiVersion("1")]
     public Task<IActionResult> BanGroupMember([FromRoute] string accountId, [FromRoute] string groupId, [FromRoute] string userId, CancellationToken cancellationToken) =>
-        ReadLiveAsync(accountId, client => client.BanGroupMemberAsync(groupId, userId, cancellationToken));
+        ReadLiveAsync(accountId, client => discovery.BanAsync(client, accountId, groupId, userId, cancellationToken));
 
     /// <summary>Lift a group ban.</summary>
     /// <response code="204">Unbanned</response>

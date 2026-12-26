@@ -152,8 +152,9 @@ public sealed class LegacyImportTests
     }
 
     // Two VRCX folders, from two PCs or two operating systems, could not be merged into one history.
-    // Importing the second brings in what only it has and nothing twice.
-    [Test, Regressions.Issue(1683)]
+    // Importing the second brings in what only it has and nothing twice. So does an old PC's history
+    // brought in after a new one has started its own.
+    [Test, Regressions.Issue(1683), Regressions.Issue(784), Regressions.Pr(906), Regressions.Issue(884)]
     public async Task Issue_1683_a_second_VRCX_database_is_merged_into_the_first()
     {
         await using var app = await VrcxScenario.StartAsync();

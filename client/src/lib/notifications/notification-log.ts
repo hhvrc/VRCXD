@@ -1,5 +1,5 @@
 import type { Notification } from '#lib/api/types.js';
-import { canDecline, isNotificationExpired, notificationLabel, type NotificationResponse } from './notification-meta.js';
+import { boopSender, canDecline, isNotificationExpired, notificationLabel, type NotificationResponse } from './notification-meta.js';
 
 // The Notifications page's rows from its two sources: the table as read over REST when the page
 // opened, and the notifications topic's rows, which the server keeps current.
@@ -50,13 +50,30 @@ export function canBulk(action: BulkAction, row: Notification, account: string |
 export type ReplyKind = 'invite' | 'requestInvite';
 
 /** Everything a bulk run can send: an action, one saved message to every row, or the same button of every group row. */
-export type BulkRequest = BulkAction | { reply: ReplyKind; slot: number; photo: Blob | null } | { respond: string };
+export type BulkRequest =
+	| BulkAction
+	| { reply: ReplyKind; slot: number; photo: Blob | null }
+	| { respond: string }
+	/** An invite to this location in answer to invite requests. */
+	| { invite: string }
+	/** This emoji, or none when empty, to whoever sent a boop. `again` sends one VRChat refused: the server hides the boop before it answers it, so its row is closed by then. */
+	| { boop: string; again?: boolean };
+
+/** Whether a request sends somebody something that a second try would send twice. */
+export const isMessage = (request: BulkRequest): boolean => typeof request === 'object' && !('respond' in request);
+
+/** Who an invite or boop goes to. One run sends each of them a single one, however many of their rows are picked. */
+export function personOf(request: BulkRequest, row: Notification): string | undefined {
+	if (typeof request === 'string') return undefined;
+	if ('invite' in request) return row.senderUserId || undefined;
+	return 'boop' in request ? boopSender(row) : undefined;
+}
 
 /**
  * The group notices whose responses can be sent in bulk. Taking over a group (group.transfer) is
  * left to its own row, and so is what is not a group's.
  */
-const GROUP_RESPONSE_TYPES: ReadonlySet<string> = new Set(['group.invite', 'group.joinRequest', 'group.announcement', 'group.informative', 'group.event.created', 'group.event.starting']);
+const GROUP_RESPONSE_TYPES: ReadonlySet<string> = new Set(['group.invite', 'group.joinRequest', 'group.announcement', 'group.informative', 'group.event.created', 'group.event.starting', 'event.announcement']);
 
 /** What makes two rows' buttons the same one: the notice's type, and all of the response the user sees. Its data is the row's own. */
 const responseKey = (row: Notification, response: NotificationResponse) => JSON.stringify([row.type, response.type, response.text, response.icon ?? '']);
@@ -75,8 +92,12 @@ export function groupResponse(row: Notification, key: string): NotificationRespo
 /** Whether a bulk request takes a row: it is open, from somebody else, and shows that same button of its own. */
 export function canSend(request: BulkRequest, row: Notification, account: string | null | undefined, now = Date.now()): boolean {
 	if (typeof request === 'string') return canBulk(request, row, account, now);
-	if (!account || row.senderUserId === account || isNotificationExpired(row, now)) return false;
-	return 'reply' in request ? row.type === request.reply : !!groupResponse(row, request.respond);
+	if (!account || row.senderUserId === account) return false;
+	if (isNotificationExpired(row, now) && !('boop' in request && request.again)) return false;
+	if ('reply' in request) return row.type === request.reply;
+	if ('invite' in request) return row.type === 'requestInvite' && !!request.invite && !!personOf(request, row);
+	if ('boop' in request) return row.type === 'boop' && !!personOf(request, row);
+	return !!groupResponse(row, request.respond);
 }
 
 /**
@@ -85,7 +106,7 @@ export function canSend(request: BulkRequest, row: Notification, account: string
  */
 export function stillOpen(request: BulkRequest, confirmed: Notification, current: Notification | undefined, account: string | null | undefined): boolean {
 	if (!current || !canSend(request, current, account)) return false;
-	if (typeof request === 'string' || 'reply' in request) return true;
+	if (typeof request === 'string' || !('respond' in request)) return true;
 	return groupResponse(current, request.respond)?.data === groupResponse(confirmed, request.respond)?.data;
 }
 

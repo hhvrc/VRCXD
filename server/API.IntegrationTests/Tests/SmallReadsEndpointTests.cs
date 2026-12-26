@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using VRCX.Common.Features.Content;
+using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
@@ -39,6 +42,32 @@ public sealed class SmallReadsEndpointTests
 
         await Assert.That(index.GetProperty("friends").EnumerateArray().Any(f => f.GetProperty("id").GetString() == bob.Id && f.GetProperty("name").GetString() == "Bob")).IsTrue();
         await Assert.That(index.GetProperty("groups").GetArrayLength()).IsEqualTo(0);
+    }
+
+    // A membership that ended keeps its row, with the time it was left.
+    [Test]
+    public async Task A_group_left_is_out_of_quick_search_and_of_the_known_members()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            var at = app.Time.GetUtcNow();
+            foreach (var (id, left) in new[] { ("grp_qs_in", (DateTimeOffset?)null), ("grp_qs_left", at) })
+            {
+                db.Groups.Add(new Group { Id = id, Name = id, FirstSeenAt = at });
+                db.GroupMembers.Add(new GroupMember { GroupId = id, UserId = app.AccountId!, FirstSeenAt = at, FetchedAt = at, LeftAt = left });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var index = await app.GetJsonAsync(app.AccountPath("quick-search"));
+
+        await Assert.That(index.GetProperty("groups").EnumerateArray().Select(g => g.GetProperty("id").GetString()!)).IsEquivalentTo(new[] { "grp_qs_in" });
+        await using var scope = app.Services.CreateAsyncScope();
+        var content = scope.ServiceProvider.GetRequiredService<ContentQueries>();
+        await Assert.That((await content.GroupAsync("grp_qs_in", default))!.KnownMembers).IsEqualTo(1);
+        await Assert.That((await content.GroupAsync("grp_qs_left", default))!.KnownMembers).IsEqualTo(0);
     }
 
     [Test]

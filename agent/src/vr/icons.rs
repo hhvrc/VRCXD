@@ -1,6 +1,6 @@
 //! The icons Vr.vue draws in the overlays' lines: its lucide icons (ISC licence, lucide.dev) as the
 //! SVG they are made of, and the coloured status dots (`i.x-user-status` in vr.css, cut to shape by
-//! images/masks/*.svg).
+//! images/masks/*.svg), and the region flags of VrLocation.vue (cut from images/flags.png).
 
 /// lucide's own drawing size.
 const VIEW: f32 = 24.0;
@@ -10,6 +10,9 @@ const JOIN_ME: &str = "#00b8ff";
 const ASK_ME: &str = "#ff9500";
 const BUSY: &str = "#ff2c2c";
 const OTHER: &str = "#808080";
+/// `--offx` in flags.css, and the height its 72 by 52 flags have at that width.
+pub const FLAG_WIDTH: f32 = 20.0;
+pub const FLAG_HEIGHT: f32 = FLAG_WIDTH / 72.0 * 52.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -20,6 +23,7 @@ pub enum Icon {
     Check,
     Circle,
     CircleX,
+    Clock,
     Footprints,
     GraduationCap,
     Heart,
@@ -27,6 +31,7 @@ pub enum Icon {
     HeartPlus,
     Info,
     Loader,
+    Lock,
     Megaphone,
     MessageSquare,
     Music,
@@ -59,6 +64,7 @@ impl Icon {
             Self::Check => r#"<path d="M20 6 9 17l-5-5"/>"#,
             Self::Circle => r#"<circle cx="12" cy="12" r="10"/>"#,
             Self::CircleX => r#"<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>"#,
+            Self::Clock => r#"<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>"#,
             Self::Footprints => {
                 r#"<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/>"#
             }
@@ -76,6 +82,7 @@ impl Icon {
             }
             Self::Info => r#"<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>"#,
             Self::Loader => r#"<path d="M21 12a9 9 0 1 1-6.219-8.56"/>"#,
+            Self::Lock => r#"<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>"#,
             Self::Megaphone => {
                 r#"<path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14"/><path d="M8 6v8"/>"#
             }
@@ -133,6 +140,28 @@ impl Icon {
     }
 }
 
+/// The colour of an avatar's release status, as Vr.vue's hud-feed writes it: a public one in the
+/// online colour, any other in the ask me one.
+pub fn release_colour(release_status: &str) -> &'static str {
+    if release_status == "public" { ONLINE } else { ASK_ME }
+}
+
+/// An instance region's flag with its top left corner at `x`, `y`. A region without a flag of its
+/// own gets the question mark flags.css falls back to.
+pub fn flag(region: &str, x: f32, y: f32) -> String {
+    let png = match region {
+        "us" | "usw" => include_bytes!("../../assets/vr/region_us.png").as_slice(),
+        "use" => include_bytes!("../../assets/vr/region_use.png"),
+        "eu" => include_bytes!("../../assets/vr/region_eu.png"),
+        "jp" => include_bytes!("../../assets/vr/region_jp.png"),
+        _ => include_bytes!("../../assets/vr/region_unknown.png"),
+    };
+    format!(
+        r#"<image x="{x}" y="{y}" width="{FLAG_WIDTH}" height="{FLAG_HEIGHT}" href="data:image/png;base64,{}"/>"#,
+        crate::actions::notify::base64(png)
+    )
+}
+
 /// A VRChat status as Vr.vue's statusClass shows it: "active" is a green disc, and the others have
 /// a shape as well as a colour. A status it does not know is the grey disc.
 pub fn status_dot(status: &str, x: f32, y: f32, size: f32) -> String {
@@ -182,6 +211,18 @@ mod tests {
     }
 
     #[test]
+    fn each_region_has_its_own_flag_and_an_unknown_one_a_question_mark() {
+        let drawn = |region: &str| draw(&flag(region, 10.0, 10.0));
+        let flags = ["us", "use", "eu", "jp", "mars"].map(drawn);
+        for (i, pixels) in flags.iter().enumerate() {
+            assert!(pixels[17 * 64 + 20][3] == 255, "flag {i} draws");
+            assert!(pixels[17 * 64 + 32][3] == 0 && pixels[27 * 64 + 20][3] == 0, "flag {i} keeps its size");
+            assert!(!flags[..i].contains(pixels), "flag {i} looks like another");
+        }
+        assert!(drawn("usw") == flags[0]);
+    }
+
+    #[test]
     fn every_icon_draws_inside_its_square() {
         use Icon::*;
         let all = [
@@ -192,6 +233,7 @@ mod tests {
             Check,
             Circle,
             CircleX,
+            Clock,
             Footprints,
             GraduationCap,
             Heart,
@@ -199,6 +241,7 @@ mod tests {
             HeartPlus,
             Info,
             Loader,
+            Lock,
             Megaphone,
             MessageSquare,
             Music,

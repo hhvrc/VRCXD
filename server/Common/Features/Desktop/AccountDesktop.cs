@@ -84,19 +84,22 @@ public sealed class AccountDesktop(VrcxContext db, DesktopClients desktops, Regi
     public async Task<bool> CheckRegistryBackupsAsync(string accountId, CancellationToken ct) =>
         await FindAsync(accountId, ct) is { } pc && pc.Can(Capability.Registry) && await registryBackups.CheckAsync(accountId, pc, ct);
 
-    /// <summary>The PC this account last played on, if connected; else a connected app whose log has not named an account yet.</summary>
+    /// <summary>
+    /// The connected PC that is this account's: of several, the one its game runs on, else the one that
+    /// connected last. Without one, an app whose log has not named an account yet, unless the account plays
+    /// on another account's PC: that one's folders, cache and pipe are its owner's, and an unrelated PC is
+    /// not where the account is.
+    /// </summary>
     public async Task<DesktopClient?> FindAsync(string accountId, CancellationToken ct)
     {
         var connected = desktops.ConnectedIds;
         if (connected.Count == 0) return null;
         var known = await db.GameLogClients.AsNoTracking()
             .Where(c => connected.Contains(c.ClientId))
-            .OrderByDescending(c => c.LastSeenAt)
+            .OrderByDescending(c => c.LastSeenAt).ThenBy(c => c.ClientId)
             .Select(c => new { c.ClientId, c.AccountId })
             .ToListAsync(ct);
-        var clientId = known.FirstOrDefault(c => c.AccountId == accountId)?.ClientId
-            ?? known.FirstOrDefault(c => c.AccountId is null)?.ClientId
-            ?? connected.FirstOrDefault(id => known.All(c => c.ClientId != id));
+        var clientId = desktops.SelectClient(accountId, connected, known.Select(c => (c.ClientId, c.AccountId)).ToList());
         return clientId is null ? null : desktops.Get(clientId);
     }
 
@@ -104,6 +107,23 @@ public sealed class AccountDesktop(VrcxContext db, DesktopClients desktops, Regi
     public async Task<Result<string?>> RequestAsync(string accountId, Capability capability, ClientAction action, CancellationToken ct, TimeSpan? timeout = null)
     {
         if (await FindAsync(accountId, ct) is not { } desktop) return DesktopError.NotConnected;
+        return await RequestAsync(desktop, capability, action, ct, timeout);
+    }
+
+    /// <summary>
+    /// Hands an instance to the VRChat running on the account's PC (the original's tryOpenInstanceInVrc).
+    /// Refused while another account's client runs there too, since that one may be the one to take the
+    /// link; the web client then sends the self invite it falls back to, which only this account gets.
+    /// </summary>
+    public async Task<Result<string?>> OpenInstanceAsync(string accountId, string launchUrl, CancellationToken ct)
+    {
+        if (await FindAsync(accountId, ct) is not { } desktop) return DesktopError.NotConnected;
+        if (desktop.Can(Capability.OpenInstance) && desktops.OthersPlayOn(desktop.ClientId, accountId)) return DesktopError.OtherAccountRunning;
+        return await RequestAsync(desktop, Capability.OpenInstance, new ClientAction { OpenInstance = new OpenInstanceInGame { LaunchUrl = launchUrl } }, ct, null);
+    }
+
+    private async Task<Result<string?>> RequestAsync(DesktopClient desktop, Capability capability, ClientAction action, CancellationToken ct, TimeSpan? timeout)
+    {
         if (!desktop.Can(capability)) return AgentError.Unsupported;
 
         var result = await desktops.RequestAsync(desktop.ClientId, action, ct, timeout);

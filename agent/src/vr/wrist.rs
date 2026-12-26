@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use crate::proto::{WristFeed, WristRow};
 
-use super::icons::{Icon, status_dot};
+use super::icons::{FLAG_HEIGHT, FLAG_WIDTH, Icon, flag, status_dot};
 use super::svg::{FONTS, ellipsis, escape, name_colour, text_width};
 use super::{Device, DeviceKind};
 
@@ -173,14 +173,67 @@ enum Part<'a> {
     Icon(Icon),
     /// A VRChat status, as its coloured dot.
     Dot(&'a str),
+    /// An instance's region, as its flag.
+    Flag(&'a str),
     Name(&'a str),
     Text(&'a str),
 }
 
-/// What Vr.vue draws for a row instead of a sentence: the status dots in both feeds, and the icons
-/// in the minimal one. None for a row drawn as its name and text, which is every other row, and
-/// also one whose kind an older server left out or a newer one added.
+/// The text with the place it names as VrLocation.vue draws one: the region's flag before it and,
+/// for a strict instance, a lock after it.
+fn placed<'a>(row: &'a WristRow, text: &'a str) -> Vec<Part<'a>> {
+    let place = row.location.trim();
+    let (before, place, after) = match text.find(place) {
+        Some(at) if !place.is_empty() => (&text[..at], place, &text[at + place.len()..]),
+        _ => ("", text, ""),
+    };
+    let mut out = vec![Part::Text(before)];
+    if !row.region.is_empty() {
+        out.push(Part::Flag(&row.region));
+    }
+    out.push(Part::Text(place));
+    if row.strict {
+        out.push(Part::Icon(Icon::Lock));
+    }
+    out.push(Part::Text(after));
+    out
+}
+
+/// Whether the avatar changed into is public or private, as the dot Vr.vue puts before its name.
+fn release_dot(row: &WristRow) -> Option<Part<'static>> {
+    match row.release_status.as_str() {
+        "public" => Some(Part::Dot("active")),
+        "private" => Some(Part::Dot("ask me")),
+        _ => None,
+    }
+}
+
+/// What Vr.vue draws for a row instead of a sentence. None for a row drawn as its name and text.
 fn parts(row: &WristRow, minimal: bool) -> Option<Vec<Part<'_>>> {
+    let marked = !row.region.is_empty() || row.strict;
+    match kind_parts(row, minimal) {
+        Some(parts) if marked => Some(
+            parts
+                .into_iter()
+                .flat_map(|part| match part {
+                    Part::Text(text) => placed(row, text),
+                    other => vec![other],
+                })
+                .collect(),
+        ),
+        None if marked => {
+            let mut parts = vec![Part::Name(&row.name)];
+            parts.extend(placed(row, &row.text));
+            Some(parts)
+        }
+        parts => parts,
+    }
+}
+
+/// The parts of a row's kind, before its place is marked: the status dots, an avatar's release dot
+/// and the group event icons in both feeds, and the icons in the minimal one. None for every other
+/// row, and also for one whose kind an older server left out or a newer one added.
+fn kind_parts(row: &WristRow, minimal: bool) -> Option<Vec<Part<'_>>> {
     use Part::{Dot, Name, Text};
     let icon = Part::Icon;
     let (name, text) = (Name(&row.short_name), Text(&row.short_text));
@@ -192,7 +245,16 @@ fn parts(row: &WristRow, minimal: bool) -> Option<Vec<Part<'_>>> {
         });
     }
     if !minimal {
-        return None;
+        return match row.kind.as_str() {
+            "AvatarChange" => {
+                let before = row.text.strip_suffix(row.short_text.as_str())?;
+                Some(vec![Name(&row.name), Text(before), release_dot(row)?, text])
+            }
+            // The full feed's only rows with a group icon, where it says the message alone.
+            "group.event.created" if !row.short_name.is_empty() => Some(vec![icon(Icon::CalendarPlus), name]),
+            "group.event.starting" if !row.short_name.is_empty() => Some(vec![icon(Icon::Clock), name]),
+            _ => None,
+        };
     }
     let after = |shown: Icon| Some(vec![icon(shown), Name(&row.short_name), Text(&row.short_text)]);
     let pair = |shown: Icon, mark: Icon| Some(vec![icon(shown), icon(mark), Name(&row.short_name)]);
@@ -222,8 +284,11 @@ fn parts(row: &WristRow, minimal: bool) -> Option<Vec<Part<'_>>> {
         "Unfriend" => after(Icon::ThumbsDown),
         // The new name is a name as well, so it is drawn as one.
         "DisplayName" => Some(vec![icon(Icon::Pencil), name, icon(Icon::ArrowRight), Name(&row.short_text)]),
-        // The original has the old level before the arrow; the server does not send it.
-        "TrustLevel" => Some(vec![icon(Icon::GraduationCap), name, icon(Icon::ArrowRight), text]),
+        // The old level is empty when the server has none on record.
+        "TrustLevel" => {
+            let before = Text(&row.previous_trust_level);
+            Some(vec![icon(Icon::GraduationCap), name, before, icon(Icon::ArrowRight), text])
+        }
         "Bio" => after(Icon::NotebookPen),
         "boop" => after(Icon::HeartHandshake),
         "groupChange" | "group.invite" | "group.joinRequest" | "group.transfer" => after(Icon::Tag),
@@ -232,7 +297,9 @@ fn parts(row: &WristRow, minimal: bool) -> Option<Vec<Part<'_>>> {
         "group.event.starting" => after(Icon::CalendarCheck),
         "instance.closed" => after(Icon::CircleX),
         "PortalSpawn" => after(Icon::Music),
-        "AvatarChange" => after(Icon::Footprints),
+        "AvatarChange" => Some(
+            [Some(icon(Icon::Footprints)), Some(name), release_dot(row), Some(text)].into_iter().flatten().collect(),
+        ),
         "ChatBoxMessage" => after(Icon::MessageSquare),
         "Event" => after(Icon::TriangleAlert),
         // Both the sender and the message are names in the original.
@@ -263,7 +330,7 @@ fn parts_svg(row: &WristRow, parts: &[Part<'_>], top: f32, baseline: f32) -> Str
     );
     let right = SIZE as f32 - PAD_X;
     let mut x = PAD_X + text_width(&row.time, 14.0, 600) + 6.0;
-    for part in parts {
+    for (i, part) in parts.iter().enumerate() {
         let (text, weight, colour) = match *part {
             Part::Icon(_) if x + ICON_SIZE > right => break,
             Part::Icon(icon) => {
@@ -277,13 +344,21 @@ fn parts_svg(row: &WristRow, parts: &[Part<'_>], top: f32, baseline: f32) -> Str
                 x += DOT_SIZE + 3.0;
                 continue;
             }
+            Part::Flag(_) if x + FLAG_WIDTH > right => break,
+            Part::Flag(region) => {
+                out += &flag(region, x, top + (ROW_HEIGHT - FLAG_HEIGHT) / 2.0);
+                x += FLAG_WIDTH + 5.0;
+                continue;
+            }
             Part::Name(name) => (name.trim(), 600, name_colour(&row.colour, row.favorite, row.friend)),
             Part::Text(text) => (text.trim(), 400, TEXT_SECONDARY),
         };
         if text.is_empty() {
             continue;
         }
-        let (text, width) = fit(text, weight, right - x);
+        // A long world name leaves the lock after it its place.
+        let lock = if parts.get(i + 1) == Some(&Part::Icon(Icon::Lock)) { ICON_SIZE + 5.0 } else { 0.0 };
+        let (text, width) = fit(text, weight, right - x - lock);
         if x + width > right {
             break;
         }
@@ -513,6 +588,98 @@ mod tests {
         // An older server sends no kind and a newer one may send others: both read as sentences.
         assert!(draw(row(""), true).contains("the whole sentence"));
         assert!(draw(row("SomethingNew"), true).contains("the whole sentence"));
+    }
+
+    #[test]
+    fn a_place_has_its_regions_flag_before_it_and_a_lock_after_a_strict_one() {
+        use Part::*;
+        let place = "Club friends+";
+        let gps = WristRow {
+            text: format!("is in {place}"),
+            short_text: place.into(),
+            location: place.into(),
+            region: "eu".into(),
+            strict: true,
+            ..row("GPS")
+        };
+        let lock = Icon(super::Icon::Lock);
+        assert_eq!(
+            parts(&gps, false),
+            Some(vec![Name("Bee"), Text("is in "), Flag("eu"), Text(place), lock.clone(), Text("")])
+        );
+        assert_eq!(parts(&gps, true), Some(vec![Name("Bee"), Text(""), Flag("eu"), Text(place), lock, Text("")]));
+        for minimal in [false, true] {
+            let svg = draw(gps.clone(), minimal);
+            let at = |what: &str| svg.find(what).unwrap_or_else(|| panic!("{what} in {svg}"));
+            assert!(at("<image") < at(place) && at(place) < at("M7 11V7"));
+            // However long the world's name, the lock is still on the row.
+            let long = "W".repeat(5000);
+            let wide = WristRow { text: long.clone(), short_text: long.clone(), location: long, ..gps.clone() };
+            assert!(draw(wide, minimal).contains("M7 11V7"));
+        }
+        // What was written with an invite comes after the place, and an instance that is not strict has no lock.
+        let invite = WristRow {
+            text: format!("has invited you to {place} , hi"),
+            strict: false,
+            kind: "invite".into(),
+            ..gps.clone()
+        };
+        assert_eq!(
+            parts(&invite, false),
+            Some(vec![Name("Bee"), Text("has invited you to "), Flag("eu"), Text(place), Text(" , hi")])
+        );
+        // An older server marks nothing, so the row stays a sentence.
+        let older = WristRow { region: String::new(), strict: false, location: String::new(), ..gps };
+        assert!(draw(older, false).contains("Bee</tspan> is in Club friends+"));
+    }
+
+    #[test]
+    fn an_avatar_change_shows_whether_the_avatar_is_public() {
+        use Part::*;
+        let change = |release: &str| WristRow {
+            text: "changed into avatar Fox".into(),
+            short_text: "Fox".into(),
+            release_status: release.into(),
+            ..row("AvatarChange")
+        };
+        for (release, dot) in [("public", "active"), ("private", "ask me")] {
+            assert_eq!(
+                parts(&change(release), false),
+                Some(vec![Name("Bee"), Text("changed into avatar "), Dot(dot), Text("Fox")])
+            );
+            assert_eq!(
+                parts(&change(release), true),
+                Some(vec![Icon(super::Icon::Footprints), Name("Bee"), Dot(dot), Text("Fox")])
+            );
+        }
+        // The game log does not say, and a guess would be wrong half the time.
+        assert_eq!(parts(&change(""), false), None);
+        assert_eq!(parts(&change(""), true), Some(vec![Icon(super::Icon::Footprints), Name("Bee"), Text("Fox")]));
+    }
+
+    #[test]
+    fn the_old_trust_level_is_before_the_arrow() {
+        let trust =
+            WristRow { previous_trust_level: "New User".into(), short_text: "User".into(), ..row("TrustLevel") };
+        let svg = draw(trust.clone(), true);
+        let at = |what: &str| svg.find(what).unwrap_or_else(|| panic!("{what} in {svg}"));
+        assert!(at(">New User<") < at("m12 5 7 7-7 7") && at("m12 5 7 7-7 7") < at(">User<"));
+        assert!(!draw(WristRow { previous_trust_level: String::new(), ..trust }, true).contains("New User"));
+    }
+
+    #[test]
+    fn group_events_have_their_icon_in_the_full_feed_too() {
+        use Part::*;
+        let event =
+            |kind: &str| WristRow { short_name: "Party at nine".into(), short_text: String::new(), ..row(kind) };
+        let created = event("group.event.created");
+        assert_eq!(parts(&created, false), Some(vec![Icon(super::Icon::CalendarPlus), Name("Party at nine")]));
+        assert_eq!(
+            parts(&event("group.event.starting"), false),
+            Some(vec![Icon(super::Icon::Clock), Name("Party at nine")])
+        );
+        assert_eq!(parts(&event("group.announcement"), false), None, "the original gives these no icon");
+        assert_eq!(parts(&WristRow { short_name: String::new(), ..created }, false), None);
     }
 
     // The server's table of kinds, so a kind added there gets an icon here.

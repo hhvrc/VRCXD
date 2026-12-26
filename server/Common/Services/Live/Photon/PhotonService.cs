@@ -45,7 +45,16 @@ public sealed class PhotonService(
     private sealed class Pc
     {
         public PhotonLobby Lobby { get; } = new();
-        public string? AccountId { get; set; }
+        public string? AccountId
+        {
+            get;
+            set
+            {
+                // The settings kept below are those of the account that had the PC before.
+                if (field != value) Settings = null;
+                field = value;
+            }
+        }
         public bool Enabled { get; set; }
         public int LastTimeouts { get; set; }
         public (AccountSettings Settings, DateTimeOffset At)? Settings { get; set; }

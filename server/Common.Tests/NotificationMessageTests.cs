@@ -147,6 +147,34 @@ public class NotificationMessageTests
         await Assert.That(Message(Of("OnPlayerLeft") with { DisplayName = "Alice" })).IsEqualTo(("Alice", "has left"));
     }
 
+    // VrLocation.vue: the region's flag before the place a wrist row names, and a lock after a strict one.
+    [Test]
+    public async Task A_wrist_row_marks_the_place_it_names()
+    {
+        const string strict = "wrld_1:5~friends(usr_a)~region(jp)~strict";
+        var gps = Of("GPS") with { DisplayName = "Alice", Location = strict, WorldName = "Room" };
+        await Assert.That(NotificationDecider.WristPlace(gps)).IsEqualTo(("Room friends", "jp", true));
+        await Assert.That(NotificationDecider.WristPlace(Of("Location") with { Location = strict, WorldName = "Room" })).IsEqualTo(("Room friends", "jp", true));
+        await Assert.That(NotificationDecider.WristPlace(Of("invite") with { DetailsWorldId = strict, DetailsWorldName = "Room" })).IsEqualTo(("Room friends", "jp", true));
+        // A tag that names no region is an instance in the US; one with no instance has no flag.
+        await Assert.That(NotificationDecider.WristPlace(gps with { Location = "wrld_1:5" })).IsEqualTo(("Room public", "us", false));
+        await Assert.That(NotificationDecider.WristPlace(gps with { Location = "wrld_1" })).IsEqualTo(("Room", "", false));
+        await Assert.That(NotificationDecider.WristPlace(gps with { Location = "private" })).IsEqualTo(("Private", "", false));
+
+        // A friend on the way here is only joining; on the way elsewhere the row says where to.
+        var joining = Of("OnPlayerJoining") with { DisplayName = "Alice", Location = strict, WorldName = "Room" };
+        await Assert.That(NotificationDecider.WristPlace(joining)).IsEqualTo(("", "", false));
+        await Assert.That(NotificationDecider.WristPlace(joining with { TravelingElsewhere = true })).IsEqualTo(("Room friends", "jp", true));
+        // A sentence that leaves the place out has nothing to mark.
+        await Assert.That(NotificationDecider.WristPlace(Of("PortalSpawn") with { Location = strict })).IsEqualTo(("", "", false));
+        await Assert.That(NotificationDecider.WristPlace(Of("Online") with { DisplayName = "Alice", Location = strict })).IsEqualTo(("", "", false));
+        await Assert.That(NotificationDecider.WristPlace(Of("OnPlayerJoined") with { DisplayName = "Alice", Location = strict })).IsEqualTo(("", "", false));
+
+        // The overlay finds the place in the sentence by the label.
+        foreach (var e in new[] { gps, joining with { TravelingElsewhere = true }, Of("Online") with { DisplayName = "Alice", Location = strict, WorldName = "Room" } })
+            await Assert.That(Message(e)!.Value.Body).EndsWith(NotificationDecider.WristPlace(e).Label);
+    }
+
     [Test]
     public async Task The_one_line_text_is_the_originals_toNotificationText()
     {

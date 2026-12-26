@@ -6,6 +6,7 @@
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import Ban from '@lucide/svelte/icons/ban';
 	import Check from '@lucide/svelte/icons/check';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
@@ -13,7 +14,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
-	import { sendBoop } from '#lib/people/invites-api.js';
+	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { goto } from '$app/navigation';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
@@ -40,11 +41,11 @@
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
+	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, asksBeforeResponding, boopView, canDecline, canOpenModeration, detailsOf, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, respondAction, respondQuestion, responseIcon, stillOffers, webLink, type NotificationResponse } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
-	import { canBulk, canDeleteLog, canSelectRow, canSend, countByType, countLabels, filterNotificationLog, groupChoices, mergeNotificationLog, selectedLogRows, stillOpen, type BulkAction, type BulkRequest, type GroupChoice, type ReplyKind } from '#lib/notifications/notification-log.js';
-	import { acceptNotification, bulkSummary, deleteNotification, deleteNotifications, hideNotification, inviteAndHide, loadNotificationLog, refreshNotifications, respondToNotification, runBulk } from '#lib/notifications/notifications-api.js';
+	import { canBulk, canDeleteLog, canSelectRow, canSend, countByType, countLabels, filterNotificationLog, groupChoices, isMessage, mergeNotificationLog, personOf, selectedLogRows, stillOpen, type BulkAction, type BulkRequest, type GroupChoice, type ReplyKind } from '#lib/notifications/notification-log.js';
+	import { acceptNotification, boopBack, bulkSummary, deleteNotification, deleteNotifications, hideNotification, inviteAndHide, invitePlace, loadNotificationLog, once, refreshNotifications, respondToNotification, runBulk } from '#lib/notifications/notifications-api.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 
 	// The original's Notifications table. Declining marks a row hidden, and deleting takes it off this
@@ -73,7 +74,8 @@
 	let confirming = $state<Confirming | undefined>();
 	let inviteTarget = $state<Notification | undefined>();
 	let requestTarget = $state<Notification | undefined>();
-	let boop = $state<Notification | undefined>();
+	/** Who the Boop dialog is open for: one row of its own, or the picked ones as they were counted. */
+	let booping = $state.raw<{ targets: Notification[]; bulk?: string } | undefined>();
 	const now = $derived(clock(60000).now);
 
 	const account = $derived(vrchatAuth.ownerUserId);
@@ -93,7 +95,9 @@
 	let replying = $state.raw<{ kind: ReplyKind; targets: Notification[]; excluded: number } | undefined>();
 	/** Kept apart, so the picker does not change its title while it closes. */
 	let replyKind = $state<ReplyKind>('invite');
-	/** Rows a bulk reply was, or may have been, sent for. One whose hiding failed stays listed as open, and must not get a second message. */
+	/** The boops VRChat refused in the last run. Their rows are closed by then, so they are sent again from here. */
+	let refusedBoops = $state.raw<{ rows: Notification[]; emoji: string } | undefined>();
+	/** Rows a bulk message was, or may have been, sent for. One whose hiding failed stays listed as open, and must not get a second message. */
 	let replied = $state.raw<ReadonlySet<string>>(new Set());
 	const busy = $derived(!!deleting || !!bulk);
 	const selectable = $derived(shown.filter((row) => canSelectRow(row, account, now)));
@@ -103,10 +107,19 @@
 	const pickedToDecline = $derived(picked.filter((row) => canBulk('decline', row, account, now)));
 	const pickedReplies = $derived(REPLY_KINDS.map((kind) => ({ kind, rows: picked.filter((row) => canReply(kind, row)) })).filter((group) => group.rows.length));
 	const pickedResponses = $derived(groupChoices(picked, account, now));
+	const pickedToInvite = $derived(canSendInvite && currentLocation ? picked.filter((row) => canMessage({ invite: currentLocation }, row)) : []);
+	const pickedToBoop = $derived(sidebarData.me?.isBoopingEnabled === false ? [] : picked.filter((row) => canMessage({ boop: '' }, row)));
 	const allPicked = $derived(selectable.length > 0 && picked.length === selectable.length);
 
-	function canReply(kind: ReplyKind, row: Notification) {
-		return !replied.has(row.id) && canSend({ reply: kind, slot: 0, photo: null }, row, account, now);
+	function canMessage(request: BulkRequest, row: Notification) {
+		return !replied.has(row.id) && canSend(request, row, account, now);
+	}
+
+	const canReply = (kind: ReplyKind, row: Notification) => canMessage({ reply: kind, slot: 0, photo: null }, row);
+
+	function openLink(link: string | null | undefined) {
+		const url = webLink(link);
+		if (url) openExternalLink(url);
 	}
 
 	function pick(row: Notification, value: boolean) {
@@ -161,19 +174,35 @@
 		if (owner === account) await load();
 	}
 
+	/** Runs an action on the row as it is now: it may have been answered elsewhere while a dialog was open. */
+	const actOn = (row: Notification, work: (current: Notification) => Promise<unknown>) => {
+		const current = rows.find((r) => r.id === row.id) ?? row;
+		return act(() => once(row, () => work(current)));
+	};
+
 	async function refresh() {
 		refreshing = true;
 		await act(refreshNotifications);
 		refreshing = false;
 	}
 
-	const accept = (row: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => act(() => acceptNotification(row)) });
-	const acceptRequestInvite = (row: Notification) => (confirming = { get description() { return m.confirm_send_invite(); }, run: () => act(() => inviteAndHide(row, currentLocation)) });
-	const hide = (row: Notification) => act(() => hideNotification(row));
+	const accept = (row: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => actOn(row, acceptNotification) });
+	/** Whether you are still where a confirmation said the invites go. */
+	const stillAt = (location: string) => canSendInvite && currentLocation === location;
+	const acceptRequestInvite = (row: Notification) => {
+		// Where you were asked about is where the invite goes, or nowhere.
+		const asked = currentLocation;
+		if (!asked) return;
+		confirming = {
+			get description() { return m.confirm_send_invite() + '\n\n' + invitePlace(asked); },
+			run: () => actOn(row, (current) => inviteAndHide(current, asked, () => stillAt(asked)))
+		};
+	};
+	const hide = (row: Notification) => actOn(row, hideNotification);
 	const removeLog = (row: Notification) => {
 		// Gone from the table at once; from the topic's rows it goes with the server's delta.
 		restRows = restRows.filter((r) => r.id !== row.id);
-		return act(() => deleteNotification(row));
+		return actOn(row, deleteNotification);
 	};
 
 	/** A confirmation's line for the picked rows the action does not take, so its count is not read as all of them. */
@@ -206,25 +235,39 @@
 		return act(async () => {
 			if (busy) return;
 			const owner = account;
-			const isReply = typeof request === 'object' && 'reply' in request;
+			const invitingTo = typeof request === 'object' && 'invite' in request ? request.invite : undefined;
 			const controller = new AbortController();
 			const show = (current: number) => (bulk = { request, current, total: targets.length, controller });
+			const handled = new Set<string>();
 			bulkProblem = '';
+			refusedBoops = undefined;
 			show(0);
 			try {
 				const outcome = await runBulk(request, targets, {
 					signal: controller.signal,
+					proceed: () => !invitingTo || stillAt(invitingTo),
 					// The topic's row is the newest, so one answered in VRChat or another tab is not sent.
 					isOpen: (row) => stillOpen(request, row, rows.find((r) => r.id === row.id), owner),
 					onprogress: (current) => { if (bulk?.controller === controller) show(current); },
 					onhandled: (row) => {
 						if (owner !== account) return;
+						handled.add(row.id);
 						pick(row, false);
-						if (isReply) replied = new Set(replied).add(row.id);
+						if (!isMessage(request)) return;
+						// Nor may the person's other rows get them a second invite or boop in a later run.
+						const person = personOf(request, row);
+						const same = person ? targets.filter((r) => personOf(request, r) === person) : [];
+						replied = new Set([...replied, row.id, ...same.map((r) => r.id)]);
 					}
 				});
 				if (owner !== account) return;
-				const summary = bulkSummary(outcome);
+				const moved = outcome.unsent && invitingTo && !stillAt(invitingTo);
+				const summary = bulkSummary(outcome) + (moved ? ' ' + m.view_notification_invite_moved() : '');
+				if (typeof request === 'object' && 'boop' in request) {
+					// A retry's rows are all closed, so the ones it did not get to are kept here as well.
+					const left = request.again ? targets.filter((row) => !handled.has(row.id)) : outcome.failed.map((f) => f.row);
+					if (left.length) refusedBoops = { rows: left, emoji: request.boop };
+				}
 				const { unhidden } = outcome;
 				if (outcome.failed.length || outcome.uncertain.length || unhidden.length || outcome.unsent) {
 					bulkProblem = summary;
@@ -249,6 +292,33 @@
 		if (replying) void sendBulk({ reply: replying.kind, slot, photo }, replying.targets);
 	}
 
+	const senders = (targets: Notification[]) => countLabels(targets.map((row) => row.senderDisplayName || row.senderUserId || row.id), NAMED);
+
+	function invitePicked() {
+		// Who is invited, and where, is what the dialog said, also when rows arrive or you move while it is open.
+		const targets = pickedToInvite;
+		const location = currentLocation;
+		const excluded = picked.length - targets.length;
+		if (!targets.length || !location || busy) return;
+		confirming = {
+			get description() { return m.view_notification_bulk_invite_confirm({ count: targets.length, place: invitePlace(location) }) + '\n\n' + senders(targets) + excludedLine(excluded); },
+			run: () => sendBulk({ invite: location }, targets)
+		};
+	}
+
+	function boopPicked() {
+		const targets = pickedToBoop;
+		if (!targets.length || busy) return;
+		booping = { targets, bulk: m.view_notification_bulk_boop_confirm({ count: targets.length }) + '\n\n' + senders(targets) + excludedLine(picked.length - targets.length) };
+	}
+
+	function sendBoops(emoji: string) {
+		if (!booping) return;
+		const { targets, bulk } = booping;
+		if (bulk) void sendBulk({ boop: emoji }, targets);
+		else void actOn(targets[0], (current) => boopBack(current, emoji));
+	}
+
 	function respondPicked(choice: GroupChoice) {
 		// What is answered is what the dialog counted, also when rows arrive while it is open.
 		const targets = choice.rows;
@@ -257,7 +327,7 @@
 		confirming = {
 			get description() {
 				const question = m.view_notification_bulk_respond_confirm({ count: targets.length, type: notificationLabel(choice.type), response: choice.text });
-				return question + '\n\n' + countLabels(targets.map((row) => groupLabel(row) || notificationGroupId(row)), NAMED) + excludedLine(excluded);
+				return question + '\n\n' + countLabels(targets.map((row) => groupLabel(row) || notificationGroupId(row) || row.title || notificationLabel(row.type)), NAMED) + excludedLine(excluded);
 			},
 			destructive: choice.destructive,
 			run: () => sendBulk({ respond: choice.key }, targets)
@@ -300,8 +370,15 @@
 		const action = respondAction(row, response);
 		if (action.kind === 'navigate') goto(action.href);
 		else if (action.kind === 'external') openLink(action.link);
-		else if (action.kind === 'boop') boop = row;
-		else act(() => respondToNotification(row, response));
+		else if (action.kind === 'boop') booping = { targets: [row] };
+		else {
+			const run = () => actOn(row, async (current) => {
+				if (!stillOffers(current, response)) throw new Error(m.dialog_info_push_expired());
+				await respondToNotification(current, response);
+			});
+			if (asksBeforeResponding(row, response)) confirming = { get description() { return respondQuestion(row, response); }, destructive: responseIcon(row, response) === Ban, run };
+			else void run();
+		}
 	}
 
 	$effect(() => {
@@ -309,7 +386,8 @@
 		confirming = undefined;
 		inviteTarget = undefined;
 		requestTarget = undefined;
-		boop = undefined;
+		booping = undefined;
+		refusedBoops = undefined;
 		restRows = [];
 		selected = new Set();
 		replying = undefined;
@@ -457,7 +535,7 @@
 	<Tooltip.Root>
 		<Tooltip.Trigger>
 			{#snippet child({ props })}
-				<button {...props} type="button" aria-label={label} class="ml-1 inline-flex h-6 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground" onclick={run}>
+				<button {...props} type="button" aria-label={label} disabled={busy} class="ml-1 inline-flex h-6 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50" onclick={run}>
 					<Icon class={['h-4 w-4', danger && 'text-red-600']} />
 				</button>
 			{/snippet}
@@ -529,6 +607,8 @@
 							{#each pickedReplies as { kind, rows: targets } (kind)}
 								<Button size="sm" variant="secondary" disabled={busy} onclick={() => pickReply(kind, targets)}>{kind === 'invite' ? m.view_notification_bulk_reply_invite({ count: targets.length }) : m.view_notification_bulk_reply_request({ count: targets.length })}</Button>
 							{/each}
+							{#if pickedToInvite.length}<Button size="sm" variant="secondary" disabled={busy} onclick={invitePicked}>{m.view_notification_bulk_invite({ count: pickedToInvite.length })}</Button>{/if}
+							{#if pickedToBoop.length}<Button size="sm" variant="secondary" disabled={busy} onclick={boopPicked}>{m.view_notification_bulk_boop({ count: pickedToBoop.length })}</Button>{/if}
 							{#each pickedResponses as choice (choice.key)}
 								<Button size="sm" variant={choice.destructive ? 'destructive' : 'secondary'} disabled={busy} onclick={() => respondPicked(choice)}>{m.view_notification_bulk_respond({ type: notificationLabel(choice.type), response: choice.text, count: choice.rows.length })}</Button>
 							{/each}
@@ -537,6 +617,10 @@
 						</div>
 					{/if}
 					{#if bulkProblem}<p class="mb-2 text-sm break-words text-destructive" role="alert">{bulkProblem}</p>{/if}
+					{#if refusedBoops}
+						{@const { rows: refused, emoji } = refusedBoops}
+						<Button class="mb-2" size="sm" variant="outline" disabled={busy} onclick={() => sendBulk({ boop: emoji, again: true }, refused)}>{m.view_notification_boop_retry()}</Button>
+					{/if}
 					{#if loadError}<p class="mb-2 text-sm text-destructive">{loadError}</p>{/if}
 				{/snippet}
 			</DataTable>
@@ -550,15 +634,12 @@
 <InviteMessageDialog
 	bind:open={() => !!replying, (open) => { if (!open) replying = undefined; }}
 	type={replyKind === 'invite' ? 'response' : 'requestResponse'}
-	bulk={replying ? m.view_notification_bulk_reply_confirm({ count: replying.targets.length }) + '\n\n' + countLabels(replying.targets.map((row) => row.senderDisplayName || row.senderUserId || row.id), NAMED) + excludedLine(replying.excluded) : ''}
+	bulk={replying ? m.view_notification_bulk_reply_confirm({ count: replying.targets.length }) + '\n\n' + senders(replying.targets) + excludedLine(replying.excluded) : ''}
 	send={sendReplies}
 />
 <BoopDialog
-	bind:open={() => !!boop, (open) => { if (!open) boop = undefined; }}
-	name={boop?.senderDisplayName ?? ''}
-	onsend={(emojiId) => {
-		const sender = boop?.senderUserId;
-		boop = undefined;
-		if (sender) act(() => sendBoop(sender, emojiId));
-	}}
+	bind:open={() => !!booping, (open) => { if (!open) booping = undefined; }}
+	name={booping?.targets[0].senderDisplayName ?? ''}
+	bulk={booping?.bulk}
+	onsend={sendBoops}
 />

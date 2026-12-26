@@ -271,6 +271,8 @@ public sealed class VrcxScenario : IAsyncDisposable
     /// <summary>
     /// A desktop app connecting from a PC that runs VRChat. With signedInAs it first ships the "User
     /// Authenticated" line, as the app does at the top of every log, so the server knows whose PC it is.
+    /// The settings the server pushes for that sign-in are taken here, so the next ones a test waits for
+    /// are those it caused; a reconnect's, which come with the hello, are left for the test.
     /// </summary>
     public async Task<FakeDesktop> ConnectDesktopAsync(string clientId = "pc-test", string? signedInAs = null, bool muteEvents = true, IEnumerable<VRCX.Common.Live.Capability>? capabilities = null, string os = "windows", string preferredGameAccount = "", bool secondaryGameToasts = false)
     {
@@ -281,6 +283,9 @@ public sealed class VrcxScenario : IAsyncDisposable
         {
             var name = Vrchat.Me?.Id == account ? Vrchat.Me.DisplayName : account;
             await desktop.SendLogAsync(GameLog.UserAuthenticated(account, name));
+            if (string.IsNullOrEmpty(desktop.Resume?.AccountId)
+                && desktop.Received.Any(m => m.MessageCase == VRCX.Common.Live.ServerMessage.MessageOneofCase.Action && m.Action.ActionCase == VRCX.Common.Live.ClientAction.ActionOneofCase.ApplyAgentSettings))
+                await desktop.NextAgentSettingsAsync();
         }
         return desktop;
     }

@@ -2,6 +2,7 @@
 	import { untrack } from 'svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { goto } from '$app/navigation';
+	import Ban from '@lucide/svelte/icons/ban';
 	import Bell from '@lucide/svelte/icons/bell';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import Check from '@lucide/svelte/icons/check';
@@ -14,7 +15,7 @@
 	import Users from '@lucide/svelte/icons/users';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
-	import { sendBoop } from '#lib/people/invites-api.js';
+	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import InviteResponseDialog from '#lib/components/invite/invite-response-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
@@ -33,8 +34,8 @@
 	import { canInvite } from '#lib/instances/instance-launch.svelte.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
-	import { FRIEND_NOTIFICATION_TYPES, canDecline, canOpenModeration, detailsOf, fromNow, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
-	import { acceptNotification, deleteNotification, hideNotification, inviteAndHide, respondToNotification } from '#lib/notifications/notifications-api.js';
+	import { FRIEND_NOTIFICATION_TYPES, asksBeforeResponding, canDecline, canOpenModeration, detailsOf, fromNow, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, respondAction, respondQuestion, responseIcon, stillOffers, webLink, type NotificationResponse } from '#lib/notifications/notification-meta.js';
+	import { acceptNotification, boopBack, deleteNotification, hideNotification, inviteAndHide, invitePlace, once, respondToNotification } from '#lib/notifications/notifications-api.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
@@ -144,21 +145,36 @@
 		} else openLink(n.link);
 	}
 
-	async function act(work: () => Promise<unknown>) {
+	function openLink(link: string | null | undefined) {
+		const url = webLink(link);
+		if (url) openExternalLink(url);
+	}
+
+	/** Runs an action on the row as it is now: it may have been answered elsewhere while a dialog was open. */
+	async function act(n: Notification, work: (current: Notification) => Promise<unknown>) {
 		confirming = undefined;
+		const owner = account;
 		try {
-			await work();
-			error = '';
+			await once(n, () => work(center.allRows.find((r) => r.id === n.id) ?? n));
+			if (owner === account) error = '';
 		} catch (err) {
-			error = ApiError.from(err).message;
+			if (owner === account) error = ApiError.from(err).message;
 		}
 		// What the action changed comes back as the topic's delta.
 	}
 
-	const accept = (n: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => act(() => acceptNotification(n)) });
-	const decline = (n: Notification) => (confirming = { get description() { return m.confirm_decline_type({ type: n.type }); }, run: () => act(() => hideNotification(n)) });
-	const removeLog = (n: Notification) => (confirming = { get description() { return m.confirm_delete_type({ type: n.type }); }, run: () => act(() => deleteNotification(n)) });
-	const sendInvite = (n: Notification) => (confirming = { get description() { return m.confirm_send_invite(); }, run: () => act(() => inviteAndHide(n, location)) });
+	const accept = (n: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => act(n, acceptNotification) });
+	const decline = (n: Notification) => (confirming = { get description() { return m.confirm_decline_type({ type: n.type }); }, run: () => act(n, hideNotification) });
+	const removeLog = (n: Notification) => (confirming = { get description() { return m.confirm_delete_type({ type: n.type }); }, run: () => act(n, deleteNotification) });
+	const sendInvite = (n: Notification) => {
+		// Where you were asked about is where the invite goes, or nowhere.
+		const asked = location;
+		if (!asked) return;
+		confirming = {
+			get description() { return m.confirm_send_invite() + '\n\n' + invitePlace(asked); },
+			run: () => act(n, (current) => inviteAndHide(current, asked, () => canSendInvite && location === asked))
+		};
+	};
 
 	function respond(n: Notification, response: NotificationResponse) {
 		const action = respondAction(n, response);
@@ -169,7 +185,14 @@
 		else if (action.kind === 'boop') {
 			boopFor = n;
 			boopOpen = true;
-		} else act(() => respondToNotification(n, response));
+		} else {
+			const run = () => act(n, async (current) => {
+				if (!stillOffers(current, response)) throw new Error(m.dialog_info_push_expired());
+				await respondToNotification(current, response);
+			});
+			if (asksBeforeResponding(n, response)) confirming = { get description() { return respondQuestion(n, response); }, destructive: responseIcon(n, response) === Ban, run };
+			else void run();
+		}
 	}
 
 	function viewMore() {
@@ -241,7 +264,7 @@
 								{#each n.responses ?? [] as response (`${response.text}:${response.type}`)}
 									{@render action(response.text, () => respond(n, response), responseIcon(n, response))}
 								{/each}
-								{#if canDecline(n)}{@render action(m.view_notification_actions_decline(), () => (shiftKey.held ? act(() => hideNotification(n)) : decline(n)), X, true)}{/if}
+								{#if canDecline(n)}{@render action(m.view_notification_actions_decline(), () => (shiftKey.held ? act(n, hideNotification) : decline(n)), X, true)}{/if}
 							{/if}
 							{#if canOpenModeration(n)}{@render action(m.view_notification_actions_open_moderation(), () => openModeration(n), ShieldUser)}{/if}
 							{#if n.type !== 'friendRequest' && n.type !== 'ignoredFriendRequest'}{@render action(m.view_notification_actions_delete_log(), () => removeLog(n), Trash2, true)}{/if}
@@ -327,5 +350,5 @@
 <InviteResponseDialog bind:target={requestTarget} type="requestResponse" onsent={() => {}} />
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.senderDisplayName ?? ''} onsend={(emoji) => target.senderUserId && act(() => sendBoop(target.senderUserId!, emoji))} />
+	<BoopDialog bind:open={boopOpen} name={target.senderDisplayName ?? ''} onsend={(emoji) => act(target, () => boopBack(target, emoji))} />
 {/if}

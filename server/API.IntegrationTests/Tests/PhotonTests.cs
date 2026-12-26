@@ -277,6 +277,32 @@ public sealed class PhotonTests
         await Assert.That(routed.Select(r => (r.AccountId, r.Kind))).Contains((app.AccountId!, "Blocked"));
     }
 
+    // The stored row keeps the avatar's name alone, so the public or private dot comes from the
+    // stream's own table; a change only the game log told of has none.
+    [Test]
+    public async Task An_avatar_change_in_the_photon_stream_says_on_the_wrist_whether_the_avatar_is_public()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-photon-avatar");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location("wrld_1:1", "Club"));
+        await pc.GameStateAsync(true);
+        await app.Jobs.NotificationsAsync();
+        await pc.SendLogAsync(GameLog.PlayerJoined("Cat", "usr_cat"), GameLog.AvatarChange("Cat", "Robot"), GameLog.AvatarChange("Cat", "Mouse"));
+
+        // The packets carry the PC's clock, to the tenth of a microsecond Postgres does not keep.
+        string Now(JsonElement packet) => packet.GetRawText().Replace(T0.ToString("O"), app.Time.GetUtcNow().AddTicks(3).ToString("O"));
+        await pc.SendIpcAsync(Ipc.Photon(Now(Joined(0))));
+        var changed = User("usr_ann", "Ann", avatar: "avtr_b").Replace("\"releaseStatus\":\"public\"", "\"releaseStatus\":\"private\"");
+        await pc.SendIpcAsync(Ipc.Photon(Now(Event(42, $$""" "254":2, "245":{{changed}} """, 0))));
+        await pc.PingAsync();
+        await app.Jobs.NotificationsAsync();
+        await pc.PingAsync();
+
+        var rows = pc.Received.Where(m => m.Action?.UpdateWristFeed is not null).Last().Action.UpdateWristFeed.Rows.Where(r => r.Kind == "AvatarChange");
+        await Assert.That(rows.Select(r => (r.Name, r.ShortText, r.ReleaseStatus))).IsEquivalentTo([("Ann", "Avatar avtr_b", "private"), ("Cat", "Mouse", "")]);
+    }
+
     [Test]
     public async Task Hud_lines_read_as_the_original_drew_them()
     {
@@ -291,6 +317,10 @@ public sealed class PhotonTests
         await Assert.That((description.Status, description.Text)).IsEqualTo(("", "ChangeStatus Away"));
         await Assert.That(PhotonHud.Line(new PhotonFeedEntry { Type = "Moderation", Text = "Blocked", Color = "yellow" })).IsEqualTo(("Blocked", "yellow"));
         await Assert.That(PhotonHud.Line(Entry("SpawnEmoji", "Thinking")).Text).IsEqualTo("SpawnEmoji Thinking");
+        await Assert.That(PhotonHud.Entry(new PhotonFeedEntry { Type = "ChangeAvatar", Avatar = avatar }, false, false).ReleaseStatus).IsEqualTo("private");
+        await Assert.That(PhotonHud.Entry(new PhotonFeedEntry { Type = "OnPlayerJoined", Avatar = avatar }, false, false).ReleaseStatus).IsEqualTo("");
+        var portal = PhotonHud.Entry(new PhotonFeedEntry { Type = "PortalSpawn", WorldName = "Club", Location = "wrld_1:5~region(jp)~strict" }, false, false);
+        await Assert.That((portal.Text, portal.Location, portal.Region, portal.Strict)).IsEqualTo(("PortalSpawn Club", "Club", "jp", true));
         await Assert.That(PhotonHud.Passes("VIP", "usr_ann", true, false)).IsFalse();
         await Assert.That(PhotonHud.Passes("Friends", "", true, true)).IsFalse();
         await Assert.That(PhotonHud.Passes("Everyone", "", false, false)).IsTrue();

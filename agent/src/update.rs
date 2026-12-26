@@ -540,6 +540,22 @@ mod tests {
         assert!(!dir.path().join("vrcxd-agent.new").exists());
     }
 
+    // Turning an update down ended the app, on every start. An update that cannot be put in place
+    // leaves the running agent's file alone, and `run` goes on with it.
+    #[test]
+    fn upstream_320_an_update_that_fails_keeps_the_agent_that_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("vrcxd-agent.exe");
+        std::fs::write(&exe, b"running").unwrap();
+        // A folder in the way of the old binary cannot be removed as a file, on either system.
+        std::fs::create_dir(old_path(&exe)).unwrap();
+
+        assert!(swap(&exe, b"new").is_err());
+
+        assert_eq!(std::fs::read(&exe).unwrap(), b"running");
+        assert!(!dir.path().join("vrcxd-agent.exe.new").exists());
+    }
+
     #[test]
     fn a_response_is_read_by_its_length_its_chunks_or_to_its_end() {
         let sized = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: application/json\r\n\r\nhello";

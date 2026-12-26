@@ -76,6 +76,9 @@ public sealed class LiveSocketHandler(
         // When VRChat was seen stopping while the app still had old log to send: the stays end then,
         // but only after that backlog has been read.
         DateTimeOffset? stoppedAt = null;
+        // The last state the agent sent, and who played on the PC when its settings were last looked at.
+        GameState? pcState = null;
+        (string? Owner, string Players, bool Running) followed = (null, "", false);
 
         // VRChat is not running, so a stay still open came from old log being read. It ends with the
         // last line read, but only once reading has gone quiet: closing it after every batch would leave
@@ -92,7 +95,8 @@ public sealed class LiveSocketHandler(
                     await ingestLock.WaitAsync(token);
                     try
                     {
-                        if (session.GameRunning == false) await gameLog.GameStoppedAsync(session, stoppedAt ?? Earlier(session.LastEntryAt), CancellationToken.None);
+                        // A connection that replaced this one goes on with the same stays, and ends them itself.
+                        if (session.GameRunning == false && desktops.IsCurrent(session.ClientId, session.Connection)) await gameLog.GameStoppedAsync(session, stoppedAt ?? Earlier(session.LastEntryAt), CancellationToken.None);
                     }
                     finally { ingestLock.Release(); }
                 }
@@ -102,6 +106,79 @@ public sealed class LiveSocketHandler(
                     logger.LogWarning(ex, "Ending the stays of {Client} after VRChat stopped failed", session.ClientId);
                 }
             }, CancellationToken.None);
+        }
+
+        // Every account playing on the PC hears that its game started, stopped or went away with the PC, not only its owner.
+        void GameStateChanged()
+        {
+            foreach (var account in session.Running.Select(l => l.AccountId).Append(session.AccountId).Distinct().ToList())
+                currentInstance.GameStateChanged(account);
+        }
+
+        async Task ApplyGameStateAsync(GameState state)
+        {
+            // With the game log turned off the game counts as not running (the original's
+            // runUpdateIsGameRunningFlow returns before it learns the state).
+            var running = state.Running && desktops.Get(session.ClientId)?.GameLogDisabled != true;
+            // Session times first: the desktop event makes pages read them.
+            await ingestLock.WaitAsync(ct);
+            try { await gameLog.GameStateAsync(session, running, time.GetUtcNow(), ct, state.NoVr); }
+            finally { ingestLock.Release(); }
+            if (desktopConnection is not null) desktops.SetGameState(session.ClientId, desktopConnection, state);
+            var wasRunning = session.GameRunning;
+            // runCheckVRChatDebugLoggingFlow, a minute after the agent says how VRChat is and whenever it starts or stops.
+            if (wasRunning != running) debugLogging.Schedule(session.ClientId, session.AccountId);
+            session.GameRunning = running;
+            // The game starting or stopping is something a status rule may ask about, and while it
+            // runs its log says where the account is (CurrentLocations): the Player List reads again.
+            if (wasRunning != running) GameStateChanged();
+            if (desktopConnection is not null) discordPresence.Changed(session);
+            quietClose?.Cancel();
+            stoppedAt = null;
+            if (running) return;
+            if (wasRunning == true)
+            {
+                var (sweepClient, sweepAccount) = (session.ClientId, session.AccountId);
+                _ = Task.Run(() => cacheSweep.GameStoppedAsync(sweepClient, sweepAccount, CancellationToken.None), CancellationToken.None);
+            }
+            // Closed without logging its quit: maybe start it again where it was (decided after a wait).
+            if (wasRunning == true && desktopConnection is not null && state is { HasClosedGracefully: true, ClosedGracefully: false })
+            {
+                var (crashedClient, crashedAccount, crashedAt) = (session.ClientId, session.AccountId, session.CurrentInstanceLocation ?? session.CrashedIn);
+                _ = Task.Run(() => crashRelaunch.GameCrashedAsync(crashedClient, crashedAccount, crashedAt, CancellationToken.None), CancellationToken.None);
+            }
+            if (wasRunning == true && session.LastEntryAt is { } read && time.GetUtcNow() - read > CaughtUpWithin)
+            {
+                // Stopped while the app is still sending older log (after the server was down,
+                // say). Ending the stays now would leave the rest of that backlog without an
+                // instance; they end at this moment once reading has gone quiet.
+                stoppedAt = time.GetUtcNow();
+                ScheduleQuietClose();
+            }
+            else if (wasRunning == true)
+            {
+                // Seen stopping: its stays end now, as the original's runLastLocationResetFlow does.
+                await ingestLock.WaitAsync(ct);
+                try { await gameLog.GameStoppedAsync(session, time.GetUtcNow(), ct); }
+                finally { ingestLock.Release(); }
+            }
+            // Already stopped when the app connected: when is unknown, so its stays end with the
+            // last log line, once any catch-up has been read.
+            else ScheduleQuietClose();
+        }
+
+        (string? Owner, string Players, bool Running) PlayersNow() =>
+            (session.AccountId, string.Join('\n', session.Running.Select(l => l.AccountId).OfType<string>().Order(StringComparer.Ordinal)), pcState?.Running == true);
+
+        // The settings the agent acts on are the PC's owner's, who may be another account after a batch,
+        // and whether it reads the logs at all depends on everyone who plays there.
+        async Task<ClientAction?> FollowPlayersAsync()
+        {
+            var now = PlayersNow();
+            if (now == followed) return null;
+            var push = await agentSettings.OnPlayersChangedAsync(session, followed.Owner, ct);
+            followed = now;
+            return push;
         }
 
         var writer = Task.Run(async () =>
@@ -179,7 +256,7 @@ public sealed class LiveSocketHandler(
                             });
                             session = new GameLogSession
                             {
-                                ClientId = message.Hello.ClientId, ClientName = message.Hello.ClientName,
+                                ClientId = message.Hello.ClientId, ClientName = message.Hello.ClientName, Connection = desktopConnection,
                                 ConcurrentLogs = message.Hello.Capabilities.Contains(Capability.ConcurrentLogs),
                                 PreferredGameAccount = message.Hello.PreferredGameAccount,
                             };
@@ -194,12 +271,14 @@ public sealed class LiveSocketHandler(
                             if (sessions.ActiveAccountIds.Count > 0)
                                 helloActions.Add(new ClientAction { SendIpc = new SendIpc { Type = "VRCXLaunch", MsgType = "VRCXLaunch" } });
                             // What the agent does by itself (the app launcher, the UGC folder), from the account's settings.
-                            if (await agentSettings.OnConnectAsync(session.ClientId, session.AccountId, ct) is { } pushed) helloActions.Add(pushed);
+                            if (await agentSettings.OnConnectAsync(session, ct) is { } pushed) helloActions.Add(pushed);
+                            pcState = null;
+                            followed = PlayersNow();
                             actions = helloActions;
                             // Answers come back through this loop, so the backup cannot be awaited here.
                             var (backupClient, backupAccount) = (session.ClientId, session.AccountId);
                             _ = Task.Run(() => registryBackups.OnConnectAsync(backupClient, backupAccount, ct), CancellationToken.None);
-                            discordPresence.Changed(session.ClientId, session.AccountId, session.CurrentInstanceLocation);
+                            discordPresence.Changed(session);
                         }
                         muteEvents = message.Hello.MuteEvents;
                         logger.LogInformation("Live socket hello from {Client} ({Name})", session.ClientId, message.Hello.ClientName);
@@ -210,6 +289,16 @@ public sealed class LiveSocketHandler(
                         await ingestLock.WaitAsync(ct);
                         try { batch = await gameLog.HandleBatchAsync(session, message.GameLog.Entries, ct); }
                         finally { ingestLock.Release(); }
+                        actions = batch.Actions;
+                        if (desktopConnection is not null)
+                        {
+                            await desktops.SetOwnerAsync(session.ClientId, desktopConnection, session.AccountId, ct);
+                            if (await FollowPlayersAsync() is { } forPlayers) actions = [forPlayers, .. actions];
+                            // Logs that were off are read again, for a new account or by the settings: the game that
+                            // counted as stopped does run, and its stays must not be ended as a stopped one's.
+                            if (pcState is { Running: true } unseen && session.GameRunning == false && desktops.Get(session.ClientId) is { GameLogDisabled: false })
+                                await ApplyGameStateAsync(unseen);
+                        }
                         if (session.GameRunning == false && session.Logs.Any(l => l.CurrentInstanceLocation is not null)) ScheduleQuietClose();
                         reply = new ServerMessage { GameLogAck = new GameLogAck { Accepted = Unsigned.Of(batch.Accepted) } };
                         if (desktopConnection is not null)
@@ -218,10 +307,8 @@ public sealed class LiveSocketHandler(
                             foreach (var log in message.GameLog.Entries.GroupBy(e => session.Find(e.FileName)?.AccountId))
                                 mediaSaver.Queue(session.ClientId, log.Key, [.. log]);
                             photon.Track(session);
-                            discordPresence.Changed(session.ClientId, session.AccountId, session.CurrentInstanceLocation);
+                            discordPresence.Changed(session);
                         }
-                        if (desktopConnection is not null) await desktops.SetOwnerAsync(session.ClientId, desktopConnection, session.AccountId, ct);
-                        actions = batch.Actions;
                         break;
                     case ClientMessage.MessageOneofCase.IpcListening:
                         if (desktopConnection is not null) desktops.SetIpcListening(session.ClientId, desktopConnection, message.IpcListening);
@@ -254,63 +341,18 @@ public sealed class LiveSocketHandler(
                         desktops.Complete(message.ActionResult);
                         break;
                     case ClientMessage.MessageOneofCase.GameState:
-                        // With the game log turned off the game counts as not running (the original's
-                        // runUpdateIsGameRunningFlow returns before it learns the state).
-                        var running = message.GameState.Running && desktops.Get(session.ClientId)?.GameLogDisabled != true;
-                        // Session times first: the desktop event makes pages read them.
-                        await ingestLock.WaitAsync(ct);
-                        try { await gameLog.GameStateAsync(session, running, time.GetUtcNow(), ct, message.GameState.NoVr); }
-                        finally { ingestLock.Release(); }
-                        if (desktopConnection is not null) desktops.SetGameState(session.ClientId, desktopConnection, message.GameState);
-                        var wasRunning = session.GameRunning;
-                        // runCheckVRChatDebugLoggingFlow, a minute after the agent says how VRChat is and whenever it starts or stops.
-                        if (wasRunning != running) debugLogging.Schedule(session.ClientId, session.AccountId);
-                        session.GameRunning = running;
-                        // The game starting or stopping is something a status rule may ask about, and while it
-                        // runs its log says where the account is (CurrentLocations): the Player List reads again.
-                        if (wasRunning != running) currentInstance.GameStateChanged(session.AccountId);
-                        if (desktopConnection is not null) discordPresence.Changed(session.ClientId, session.AccountId, session.CurrentInstanceLocation);
-                        quietClose?.Cancel();
-                        stoppedAt = null;
-                        if (running) break;
-                        if (wasRunning == true)
-                        {
-                            var (sweepClient, sweepAccount) = (session.ClientId, session.AccountId);
-                            _ = Task.Run(() => cacheSweep.GameStoppedAsync(sweepClient, sweepAccount, CancellationToken.None), CancellationToken.None);
-                        }
-                        // Closed without logging its quit: maybe start it again where it was (decided after a wait).
-                        if (wasRunning == true && desktopConnection is not null && message.GameState is { HasClosedGracefully: true, ClosedGracefully: false })
-                        {
-                            var (crashedClient, crashedAccount, crashedAt) = (session.ClientId, session.AccountId, session.CurrentInstanceLocation ?? session.CrashedIn);
-                            _ = Task.Run(() => crashRelaunch.GameCrashedAsync(crashedClient, crashedAccount, crashedAt, CancellationToken.None), CancellationToken.None);
-                        }
-                        if (wasRunning == true && session.LastEntryAt is { } read && time.GetUtcNow() - read > CaughtUpWithin)
-                        {
-                            // Stopped while the app is still sending older log (after the server was down,
-                            // say). Ending the stays now would leave the rest of that backlog without an
-                            // instance; they end at this moment once reading has gone quiet.
-                            stoppedAt = time.GetUtcNow();
-                            ScheduleQuietClose();
-                        }
-                        else if (wasRunning == true)
-                        {
-                            // Seen stopping: its stays end now, as the original's runLastLocationResetFlow does.
-                            await ingestLock.WaitAsync(ct);
-                            try { await gameLog.GameStoppedAsync(session, time.GetUtcNow(), ct); }
-                            finally { ingestLock.Release(); }
-                        }
-                        // Already stopped when the app connected: when is unknown, so its stays end with the
-                        // last log line, once any catch-up has been read.
-                        else ScheduleQuietClose();
+                        pcState = message.GameState;
+                        await ApplyGameStateAsync(message.GameState);
+                        if (await FollowPlayersAsync() is { } forState) actions = [forState];
                         break;
                 }
 
-                if (reply is not null)
+                if (reply is not null || actions.Count > 0)
                 {
                     await sendLock.WaitAsync(ct);
                     try
                     {
-                        await SendAsync(socket, reply, ct);
+                        if (reply is not null) await SendAsync(socket, reply, ct);
                         // What this client's own log lines asked for (screenshot metadata, the quit fix).
                         foreach (var action in actions) await SendAsync(socket, new ServerMessage { Action = action }, ct);
                     }
@@ -334,7 +376,7 @@ public sealed class LiveSocketHandler(
             {
                 desktops.Detach(session.ClientId, desktopConnection);
                 // A PC that is gone no longer says the game runs: for the status rules, and for where the account is.
-                currentInstance.GameStateChanged(session.AccountId);
+                GameStateChanged();
             }
             await desktops.SetPageAsync(socket, null, CancellationToken.None);
             await closing.CancelAsync();

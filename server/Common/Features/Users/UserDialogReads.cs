@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using VRCX.Common.Features.Friends;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.VrcxDb;
@@ -25,33 +24,36 @@ public sealed class UserDialogReads(
         cache.DialogAsync(accountId, VrchatReadCache.MutualCounts, userId, () => client.GetMutualCountsAsync(userId, cancellationToken));
 
     /// <summary>
-    /// The groups the user is in, as far as the account may see. A friend's are also stored, which is
-    /// what Hot Worlds ranks groups by (ChartsService.GetPopularGroupsAsync) without asking VRChat.
+    /// The groups the user is in, as far as the account may see. Those of anybody this server knows are
+    /// also stored, which is what Hot Worlds ranks friends' groups by (ChartsService.GetPopularGroupsAsync)
+    /// and the Player List finds shared groups in, whether or not the player is a friend, without asking VRChat.
     /// </summary>
     public Task<IReadOnlyList<LimitedUserGroup>> GroupsAsync(VrchatApiClient client, string accountId, string userId, CancellationToken cancellationToken) =>
         cache.DialogAsync(accountId, VrchatReadCache.UserGroups, userId, async () =>
         {
             var at = time.GetUtcNow();
             var groups = await client.GetUserGroupsWithRepresentationAsync(userId, cancellationToken);
-            await StoreFriendGroupsAsync(accountId, userId, groups, at);
+            await StoreGroupsAsync(accountId, userId, groups, at);
             return groups;
         });
 
     // The tab shows VRChat's answer whether or not it could be stored, and closing the tab does not stop it.
-    private async Task StoreFriendGroupsAsync(string accountId, string userId, IReadOnlyList<LimitedUserGroup> groups, DateTimeOffset at)
+    private async Task StoreGroupsAsync(string accountId, string userId, IReadOnlyList<LimitedUserGroup> groups, DateTimeOffset at)
     {
+        // The account's own are its sync's to store.
+        if (userId == accountId) return;
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(CancellationToken.None);
-            if (!await db.Friendships.CurrentOf(accountId).AnyAsync(f => f.FriendUserId == userId, CancellationToken.None)) return;
+            if (!await db.Users.AnyAsync(u => u.Id == userId, CancellationToken.None)) return;
             await using var transaction = await db.Database.BeginTransactionAsync(CancellationToken.None);
-            await store.SyncFriendGroupsAsync(db, userId, groups, at, CancellationToken.None);
+            await store.SyncShownGroupsAsync(db, accountId, userId, groups, at, CancellationToken.None);
             await transaction.CommitAsync(CancellationToken.None);
             instance.MembershipsChanged(userId);
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Groups of {Friend} could not be stored", userId);
+            logger.LogWarning(ex, "Groups of {User} could not be stored", userId);
         }
     }
 }

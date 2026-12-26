@@ -60,7 +60,7 @@ public sealed class QuickSearchQueries(VrcxContext db)
             .Select(w => new { w.Id, w.Name, w.AuthorId, Image = w.ThumbnailImageUrl ?? w.ImageUrl })
             .ToListAsync(cancellationToken);
         var groups = await db.GroupMembers.AsNoTracking()
-            .Where(m => m.UserId == accountId && m.MembershipStatus == "member")
+            .Where(m => m.UserId == accountId && m.LeftAt == null && m.MembershipStatus == "member")
             .Select(m => new QuickSearchItem(m.GroupId, m.Group.Name, m.Group.OwnerUserId, m.Group.IconUrl ?? m.Group.BannerUrl))
             .ToListAsync(cancellationToken);
 

@@ -69,7 +69,7 @@ class Dashboards {
 	}
 
 	create(base = 'Dashboard'): Dashboard {
-		const dashboard: Dashboard = { id: crypto.randomUUID(), name: this.nextName(base), icon: DEFAULT_DASHBOARD_ICON, rows: [] };
+		const dashboard: Dashboard = { id: crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'), name: this.nextName(base), icon: DEFAULT_DASHBOARD_ICON, rows: [] };
 		this.list.push(dashboard);
 		this.save();
 		return dashboard;

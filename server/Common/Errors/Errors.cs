@@ -79,6 +79,7 @@ public static class DesktopError
 {
     public static VrcxProblem NotConnected => new("Desktop.NotConnected", "No desktop app for this account is connected", HttpStatusCode.Conflict);
     public static VrcxProblem GameRunning => new("Desktop.GameRunning", "VRChat is already running on that PC", HttpStatusCode.Conflict);
+    public static VrcxProblem OtherAccountRunning => new("Desktop.OtherAccountRunning", "VRChat also runs in another account on that PC, which might open the instance instead", HttpStatusCode.Conflict);
     public static VrcxProblem NoAnswer => new("Desktop.NoAnswer", "The desktop app did not answer; it may need updating", HttpStatusCode.GatewayTimeout);
     public static VrcxProblem ActionFailed(string? detail) => new("Desktop.ActionFailed", "The desktop app could not do that", HttpStatusCode.BadGateway, detail);
     public static VrcxProblem InvalidLaunchUrl => new("Desktop.InvalidLaunchUrl", "That is not a VRChat launch link", HttpStatusCode.BadRequest);

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import InviteMessageDialog from '#lib/components/invite/invite-message-dialog.svelte';
+	import { m } from '#lib/paraglide/messages.js';
 	import type { Notification } from '#lib/api/types.js';
 	import { replyToInvite } from '#lib/notifications/notifications-api.js';
 
@@ -17,7 +18,8 @@
 
 	async function send(slot: number, photo: Blob | null) {
 		const row = target;
-		if (!row) return;
+		// Closed by an account switch while its message was being saved: nothing is sent, so it must not say it was.
+		if (!row) throw new Error(m.dialog_info_push_expired());
 		await replyToInvite(row, slot, photo);
 		if (target !== row) return;
 		target = undefined;

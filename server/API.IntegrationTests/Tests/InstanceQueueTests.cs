@@ -19,8 +19,9 @@ public sealed class InstanceQueueTests
         return content;
     }
 
-    [Test]
-    public async Task Queue_ipc_follows_the_signed_in_pc_and_preserves_the_last_position()
+    // Another program on the PC asked for the place in the queue without the VRChat login.
+    [Test, Regressions.Pr(1994)]
+    public async Task Pr_1994_queue_ipc_follows_the_signed_in_pc_and_preserves_the_last_position()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();

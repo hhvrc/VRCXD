@@ -171,7 +171,7 @@ public sealed class PopularGroupsTests
         async Task StoreAsync(int minute, params string[] ids)
         {
             await using var db = app.CreateDbContext();
-            await store.SyncFriendGroupsAsync(db, "usr_pg_race",
+            await store.SyncShownGroupsAsync(db, app.AccountId!, "usr_pg_race",
                 ids.Select(id => new LimitedUserGroup { GroupId = id, MemberVisibility = "visible", Name = id + "\0", Description = "a\0b" }).ToArray(), now.AddMinutes(minute), default);
         }
 
@@ -353,5 +353,174 @@ public sealed class PopularGroupsTests
         await JoinAsync(app, "grp_closed");
         await Assert.That(await FriendsAsync(app, "grp_closed")).IsEquivalentTo(new[] { "usr_gd_visitor" });
         await Assert.That(app.Vrchat.Calls).IsEmpty();
+    }
+
+    // The Player List's filter is about everybody in the instance, not only friends (#1713).
+    [Test]
+    public async Task The_groups_tab_of_a_player_who_is_no_friend_marks_them_in_the_open_player_list()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.User("usr_gc_near", "Near");
+        app.Vrchat.Member("usr_gc_near", app.Vrchat.Group("grp_near", "Near Club"));
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-near");
+        await pc.SendLogAsync(Testing.Desktop.GameLog.UserAuthenticated(app.AccountId!, "Me"),
+            Testing.Desktop.GameLog.Location("wrld_near:1", "Near"), Testing.Desktop.GameLog.PlayerJoined("Near", "usr_gc_near"));
+        await StoreGroupAsync(app, "grp_near");
+        await JoinAsync(app, "grp_near");
+        await using var live = await app.ConnectLiveAsync();
+        var first = await live.SubscribeSnapshotAsync(1, "current_instance", app.AccountId);
+        await Assert.That(first.CurrentInstance.Players.Single(p => p.UserId == "usr_gc_near").SharedGroups.Count).IsEqualTo(0);
+
+        await OpenGroupsAsync(app, "usr_gc_near");
+
+        await live.DeltaAsync(1, d => d.CurrentInstance.Upserts.Any(p => p.UserId == "usr_gc_near" && p.SharedGroups.Any(g => g.Id == "grp_near")));
+        // Hot Worlds is about friends only.
+        await Assert.That(await RankingAsync(app)).IsEmpty();
+    }
+
+    [Test]
+    public async Task The_groups_tab_of_somebody_this_server_does_not_know_stores_nothing()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.User("usr_gc_unknown", "Unknown");
+        app.Vrchat.Member("usr_gc_unknown", app.Vrchat.Group("grp_unknown", "Unknown"));
+        await app.LoginAsync();
+
+        await OpenGroupsAsync(app, "usr_gc_unknown");
+
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.Users.AnyAsync(u => u.Id == "usr_gc_unknown")).IsFalse();
+        await Assert.That(await db.Groups.AnyAsync(g => g.Id == "grp_unknown")).IsFalse();
+    }
+
+    private static async Task StoreGroupAsync(VrcxScenario app, string groupId, string privacy = "default", DateTimeOffset? fetchedAt = null)
+    {
+        await using var db = app.CreateDbContext();
+        db.Groups.Add(new VRCX.Common.VrcxDb.Group { Id = groupId, Name = groupId, Privacy = privacy, FirstSeenAt = app.Time.GetUtcNow(), FetchedAt = fetchedAt });
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<string[]> CurrentGroupsAsync(VrcxScenario app, string userId)
+    {
+        await using var db = app.CreateDbContext();
+        return await db.GroupMembers.Where(m => m.UserId == userId && m.LeftAt == null).OrderBy(m => m.GroupId).Select(m => m.GroupId).ToArrayAsync();
+    }
+
+    // Another account of the server may have brought a row this one is not shown: its absence from
+    // this account's answer says nothing.
+    [Test]
+    public async Task An_answer_ends_only_the_memberships_vrchat_would_have_shown_that_account()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.User("usr_gc_seen", "Seen");
+        await app.LoginAsync();
+        await StoreGroupAsync(app, "grp_friends");
+        await StoreGroupAsync(app, "grp_hidden");
+        await StoreGroupAsync(app, "grp_private", "private");
+        await StoreGroupAsync(app, "grp_visible");
+        await using (var db = app.CreateDbContext())
+        {
+            var at = app.Time.GetUtcNow();
+            db.Users.Add(new VRCX.Common.VrcxDb.User { Id = "usr_gc_seen", DisplayName = "Seen" });
+            foreach (var (group, visibility) in new[] { ("grp_friends", "friends"), ("grp_hidden", "hidden"), ("grp_private", "visible"), ("grp_visible", "visible") })
+                db.GroupMembers.Add(new VRCX.Common.VrcxDb.GroupMember { GroupId = group, UserId = "usr_gc_seen", Visibility = visibility, FirstSeenAt = at, FetchedAt = at });
+            await db.SaveChangesAsync();
+        }
+
+        await OpenGroupsAsync(app, "usr_gc_seen");
+        await Assert.That(await CurrentGroupsAsync(app, "usr_gc_seen")).IsEquivalentTo(new[] { "grp_friends", "grp_hidden", "grp_private" });
+
+        await JoinAsync(app, "grp_private");
+        await OpenGroupsAsync(app, "usr_gc_seen");
+        await Assert.That(await CurrentGroupsAsync(app, "usr_gc_seen")).IsEquivalentTo(new[] { "grp_friends", "grp_hidden" });
+
+        await using (var db = app.CreateDbContext())
+        {
+            var at = app.Time.GetUtcNow();
+            db.Friendships.Add(new Friendship { OwnerUserId = app.AccountId!, FriendUserId = "usr_gc_seen", FriendNumber = 1, StartedAt = at, LastConfirmedAt = at });
+            await db.SaveChangesAsync();
+        }
+        await OpenGroupsAsync(app, "usr_gc_seen");
+        await Assert.That(await CurrentGroupsAsync(app, "usr_gc_seen")).IsEquivalentTo(new[] { "grp_hidden" });
+    }
+
+    [Test]
+    public async Task Members_kicked_banned_or_no_longer_found_stop_counting_with_no_request_of_their_own()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        string[] all = ["usr_gc_ban", "usr_gc_gone", "usr_gc_kick", "usr_gc_listed", "usr_gc_stays"];
+        foreach (var id in all) app.Vrchat.Friend(id, id);
+        app.Vrchat.Group("grp_found", "Found");
+        await app.LoginAsync();
+        app.Vrchat
+            .Json("GET", "groups/grp_found/members", $"[{string.Join(',', all.Select(id => Member(id, "visible")))}]")
+            .Json("GET", "groups/grp_found/members/usr_gc_gone", "null")
+            .Json("DELETE", "groups/grp_found/members/usr_gc_kick", "{}")
+            // The ban without its status, which a member list's answer would be read as a member by.
+            .Json("POST", "groups/grp_found/bans", Member("usr_gc_ban", "visible", null!))
+            .Json("GET", "groups/grp_found/bans", $"[{Member("usr_gc_listed", "visible", "banned")}]");
+        await OpenGroupAsync(app);
+        await app.GetJsonAsync(app.AccountPath("groups/grp_found/members"));
+        await Assert.That(await FriendsAsync(app, "grp_found")).IsEquivalentTo(all);
+        app.Time.Advance(TimeSpan.FromMinutes(1));
+        app.Vrchat.ClearRequests();
+
+        var kicked = await app.Sql.CountAsync(async () => await VrcxScenario.EnsureSuccessAsync(await app.Api.DeleteAsync(app.AccountPath("groups/grp_found/members/usr_gc_kick")), "kick"));
+        await Assert.That(kicked).IsEqualTo(1).Because(app.Sql.Describe());
+        await Assert.That(await FriendsAsync(app, "grp_found")).IsEquivalentTo(all.Where(id => id != "usr_gc_kick"));
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath("groups/grp_found/bans/usr_gc_ban"), null), "ban");
+        await app.GetJsonAsync(app.AccountPath("groups/grp_found/bans"));
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.GetAsync(app.AccountPath("groups/grp_found/members/usr_gc_gone")), "member");
+
+        await Assert.That(await FriendsAsync(app, "grp_found")).IsEquivalentTo(new[] { "usr_gc_stays" });
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(4);
+    }
+
+    [Test]
+    public async Task A_member_page_asked_for_before_a_kick_does_not_bring_the_member_back()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_gc_kick", "Kick");
+        app.Vrchat.Group("grp_found", "Found");
+        await app.LoginAsync();
+        app.Vrchat
+            .Json("GET", "groups/grp_found/members", $"[{Member("usr_gc_kick", "visible")}]")
+            .Json("DELETE", "groups/grp_found/members/usr_gc_kick", "{}");
+        await OpenGroupAsync(app);
+        await app.GetJsonAsync(app.AccountPath("groups/grp_found/members"));
+        await Assert.That(await FriendsAsync(app, "grp_found")).IsEquivalentTo(new[] { "Kick" });
+        app.Time.Advance(TimeSpan.FromMinutes(1));
+        var held = app.Vrchat.Hold("GET", "groups/grp_found/members");
+        var page = app.GetJsonAsync(app.AccountPath("groups/grp_found/members"));
+        await held.Arrived;
+        app.Time.Advance(TimeSpan.FromSeconds(1));
+
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.DeleteAsync(app.AccountPath("groups/grp_found/members/usr_gc_kick")), "kick");
+        held.Release();
+        await page;
+
+        await Assert.That(await FriendsAsync(app, "grp_found")).IsEmpty();
+    }
+
+    // A group no account here is in is read in full once, for its name. What a later answer says of it
+    // is all there is to tell that it went private since. One an account is in is its sync's to compare.
+    [Test]
+    public async Task A_later_answer_updates_the_name_and_privacy_of_a_group_no_account_here_is_in()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_gc_friend", "Friend");
+        await app.LoginAsync();
+        foreach (var id in new[] { "grp_closed", "grp_mine", "grp_renamed" })
+        {
+            await StoreGroupAsync(app, id, fetchedAt: app.Time.GetUtcNow());
+            app.Vrchat.Member("usr_gc_friend", app.Vrchat.Group(id, "New " + id, g => g.Json["privacy"] = id == "grp_closed" ? "private" : "default"));
+        }
+        await JoinAsync(app, "grp_mine");
+
+        await OpenGroupsAsync(app, "usr_gc_friend");
+
+        await Assert.That(await RankingAsync(app)).IsEquivalentTo(new[] { ("grp_mine", "grp_mine", 1), ("grp_renamed", "New grp_renamed", 1) });
+        await Assert.That(await FriendsAsync(app, "grp_closed")).IsEmpty();
     }
 }

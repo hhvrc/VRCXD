@@ -18,7 +18,8 @@
 	// the other, and picking the chosen one again clears it. Since upstream 71e5dce7 the emojis come
 	// from the inventory, VRChat's own shown along with the user's when "Show VRChat emojis" is on
 	// (the same setting as the Inventory page's), and a boop sends the emoji's file id.
-	let { open = $bindable(false), name, onsend }: { open?: boolean; name: string; onsend: (emojiId: string) => void } = $props();
+	// `bulk` is set when the boop goes to several at once: who gets it, said before it is sent.
+	let { open = $bindable(false), name, bulk, onsend }: { open?: boolean; name: string; bulk?: string; onsend: (emojiId: string) => void } = $props();
 
 	let emoji = $state('');
 	// The original keeps its emoji table for the session; so does this.
@@ -35,9 +36,15 @@
 		const account = vrchatAuth.ownerUserId;
 		if (!isVrcPlus || !account || loadedFor === account) return;
 		loadedFor = account;
+		// Another account's emojis are not this one's to send.
+		ownEmojis = [];
 		api.get<InventoryImage[]>(accountPath(account, '/gallery/items/emoji')).then(
-			(items) => (ownEmojis = items.filter((item) => item.fileId && item.imageUrl)),
-			() => (loadedFor = '')
+			(items) => {
+				if (loadedFor === account) ownEmojis = items.filter((item) => item.fileId && item.imageUrl);
+			},
+			() => {
+				if (loadedFor === account) loadedFor = '';
+			}
 		);
 	});
 </script>
@@ -46,7 +53,7 @@
 	<Dialog.Content class={[SMALL_DIALOG, 'max-h-[85dvh] grid-cols-1 overflow-y-auto']} showCloseButton={false}>
 		<Dialog.Header>
 			<Dialog.Title>{m.dialog_user_actions_send_boop()}</Dialog.Title>
-			<Dialog.Description class="truncate">{name}</Dialog.Description>
+			<Dialog.Description class={bulk ? 'wrap-anywhere whitespace-pre-line' : 'truncate'}>{bulk || name}</Dialog.Description>
 		</Dialog.Header>
 		<OptionPicker {options} bind:values={() => (emoji ? [emoji] : []), (values) => (emoji = values[0] ?? '')} placeholder={m.dialog_boop_dialog_select_default_emoji()} />
 		{#if isVrcPlus}
@@ -72,8 +79,11 @@
 			<Button
 				size="sm"
 				onclick={() => {
-					open = false;
+					// A second click while the dialog closes sends nothing. Closing comes last, since
+					// whoever opened it may then forget who the boop was for.
+					if (!open) return;
 					onsend(emoji);
+					open = false;
 				}}>{m.dialog_boop_dialog_send()}</Button
 			>
 		</Dialog.Footer>

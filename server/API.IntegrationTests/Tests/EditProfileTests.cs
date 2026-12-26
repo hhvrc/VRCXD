@@ -108,8 +108,8 @@ public sealed class EditProfileTests
     }
 
     // The original's Display Age Verification toggle: 18+ or hidden, saved on the account.
-    [Test]
-    public async Task Age_verification_is_shown_or_hidden_on_vrchat()
+    [Test, Regressions.Issue(1981)]
+    public async Task Issue_1981_age_verification_is_shown_or_hidden_on_vrchat()
     {
         await using var app = await StartAsync();
         app.Vrchat.SetMe("usr_me", "Me", me => me.Set("ageVerified", true).Set("ageVerificationStatus", "18+"));

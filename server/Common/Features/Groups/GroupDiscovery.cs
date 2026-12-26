@@ -10,7 +10,8 @@ namespace VRCX.Common.Features.Groups;
 /// <summary>
 /// The group reads somebody asked for, whose answers also say who is in a group. What they say about
 /// people this server knows is stored, for Hot Worlds' Groups view and the Player List's shared
-/// groups. It asks VRChat for nothing of its own: each read is the one call the page made anyway.
+/// groups, and so is what the moderation tool did to a member. It asks VRChat for nothing of its own:
+/// each is the one call the page made anyway.
 /// </summary>
 public sealed class GroupDiscovery(
     IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, CurrentInstanceWriter instance, TimeProvider time, ILogger<GroupDiscovery> logger)
@@ -50,8 +51,44 @@ public sealed class GroupDiscovery(
         var at = time.GetUtcNow();
         var member = await client.GetGroupMemberAsync(groupId, userId, cancellationToken);
         if (member is not null) await StoreMembersAsync(accountId, groupId, [member], at);
+        else await StoreEndAsync(groupId, userId, db => store.EndMissingMembershipsAsync(db, accountId, userId, groupId, at, CancellationToken.None));
         return member;
     }
+
+    /// <summary>A page of the group's bans. Nobody on it is a member any more.</summary>
+    public async Task<IReadOnlyList<Vrc.GroupMember>> BansAsync(
+        VrchatApiClient client, string accountId, string groupId, int n, int offset, CancellationToken cancellationToken)
+    {
+        var at = time.GetUtcNow();
+        var bans = await client.GetGroupBansAsync(groupId, n, offset, cancellationToken);
+        await StoreMembersAsync(accountId, groupId, bans.Select(Banned).ToList(), at);
+        return bans;
+    }
+
+    /// <summary>Bans a user from the group.</summary>
+    public async Task<Vrc.GroupMember> BanAsync(VrchatApiClient client, string accountId, string groupId, string userId, CancellationToken cancellationToken)
+    {
+        var banned = await client.BanGroupMemberAsync(groupId, userId, cancellationToken);
+        // The time after the ban, so a member page asked for before it does not bring them back.
+        await StoreMembersAsync(accountId, groupId, [Banned(banned)], time.GetUtcNow());
+        return banned;
+    }
+
+    /// <summary>Removes a member from the group.</summary>
+    public async Task RemoveAsync(VrchatApiClient client, string groupId, string userId, CancellationToken cancellationToken)
+    {
+        await client.RemoveGroupMemberAsync(groupId, userId, cancellationToken);
+        var at = time.GetUtcNow();
+        await StoreEndAsync(groupId, userId, db => store.EndRemovedMembershipAsync(db, groupId, userId, at, CancellationToken.None));
+    }
+
+    // SyncGroupMembersAsync reads a missing status as a member.
+    private static Vrc.GroupMember Banned(Vrc.GroupMember member) => member with { MembershipStatus = Vrc.GroupMemberStatusValues.Banned };
+
+    private Task StoreEndAsync(string groupId, string userId, Func<VrcxContext, Task<int>> end) => StoreAsync(groupId, async db =>
+    {
+        if (await end(db) > 0) instance.MembershipsChanged(userId);
+    });
 
     private Task StoreMembersAsync(string accountId, string groupId, IReadOnlyList<Vrc.GroupMember> members, DateTimeOffset at) =>
         members.Count == 0 ? Task.CompletedTask : StoreAsync(groupId, async db =>

@@ -1,3 +1,4 @@
+using VRCX.Common.Features.Notifications.Routing;
 using VRCX.Common.Live;
 
 namespace VRCX.Common.Services.Live.Photon;
@@ -50,6 +51,9 @@ public static class PhotonHud
     {
         var (text, color) = Line(e);
         var changed = e.Type == "ChangeStatus" && e.Status != e.PreviousStatus;
+        // VrLocation.vue's flag and lock, for the only line that names a place.
+        var portal = e.Type == "PortalSpawn";
+        var (region, strict) = portal ? NotificationDecider.InstanceMarks(e.Location) : ("", false);
         return new HudEntry
         {
             Status = changed ? e.Status ?? "" : "",
@@ -57,6 +61,8 @@ public static class PhotonHud
             StatusDescription = changed && e.StatusDescription != e.PreviousStatusDescription ? e.StatusDescription ?? "" : "",
             DisplayName = e.DisplayName, Text = text, Color = color, Master = e.IsMaster, Moderator = e.IsModerator == true,
             Friend = isFriend, Favorite = isFavorite, Colour = colour ?? "",
+            ReleaseStatus = e.Type == "ChangeAvatar" && e.Avatar?.ReleaseStatus is ("public" or "private") and var release ? release : "",
+            Region = region, Strict = strict, Location = portal ? e.WorldName ?? "" : "",
         };
     }
 }

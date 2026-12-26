@@ -90,6 +90,43 @@ public sealed class NotificationRouterTests
     }
 
     [Test]
+    public async Task A_new_trust_level_has_the_old_one_beside_it_on_the_wrist()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var friend = app.Vrchat.Friend("usr_trust", "Example", u => u.Trust("system_trust_basic"));
+        await LoginAsync(app);
+        await SaveAsync(app, s => Scope(s, "TrustLevel", "Friends", "wrist"));
+        await using var pc = await ConnectPcAsync(app);
+        await RouteAsync(app, pc);
+        app.Time.Advance(TimeSpan.FromSeconds(31));
+        await app.Pipeline.FriendUpdateAsync(friend.Trust("system_trust_known"));
+        await RouteAsync(app, pc);
+        var row = pc.Received.Where(m => m.Action?.UpdateWristFeed is not null)
+            .Last().Action.UpdateWristFeed.Rows.Single(r => r.Kind == "TrustLevel");
+        await Assert.That((row.PreviousTrustLevel, row.ShortText, row.Text)).IsEqualTo(("New User", "User", "Trust level is now User"));
+    }
+
+    [Test]
+    public async Task The_toast_goes_to_the_playing_pc_even_when_an_idle_one_connected_later()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await LoginAsync(app);
+        await SaveAsync(app);
+        await using var playing = await app.ConnectDesktopAsync("pc-playing");
+        await playing.GameRunningAsync(true);
+        await playing.SendLogAsync(GameLog.Location("wrld_first:1~region(eu)", "First"));
+        await using var idle = await app.ConnectDesktopAsync("pc-idle");
+        await idle.GameRunningAsync(false);
+        await RouteAsync(app, playing);
+
+        await app.Pipeline.FriendAddAsync(app.Vrchat.User("usr_new_friend", "New Friend"));
+        await RouteAsync(app, playing);
+        await Assert.That((await playing.NextNotificationAsync()).Body).IsEqualTo("is now your friend");
+        await idle.PingAsync();
+        await Assert.That(idle.Received.Any(m => m.Action?.ShowNotification is not null)).IsFalse();
+    }
+
+    [Test]
     public async Task Secondary_games_can_show_a_toast_without_taking_over_the_headset_or_speech()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -461,6 +498,8 @@ public sealed class NotificationRouterTests
         var pinned = Last();
         var traveling = pinned.Rows.First(r => r.Name == "Bob");
         await Assert.That((traveling.Kind, traveling.Traveling, traveling.ShortName, traveling.ShortText)).IsEqualTo(("GPS", true, "Bob", "The Club public"));
+        await Assert.That((traveling.Location, traveling.Region, traveling.Strict)).IsEqualTo(("The Club public", "eu", false));
+        await Assert.That(pinned.Rows.First(r => r.Name == "Alice").Region).IsEqualTo("");
         await Assert.That(pinned.Rows.Take(2).Select(r => (r.Name, r.Text)).ToArray()).IsEquivalentTo(new[] { ("Bob", "is traveling to The Club public"), ("Alice", "is joining") });
         await Assert.That(pinned.Rows.All(r => r.Name is "Alice" or "Bob" ? r.Friend : !r.Friend)).IsTrue();
         await Assert.That(pinned.Rows.Count).IsEqualTo(NotificationRouter.WristMaxRows);

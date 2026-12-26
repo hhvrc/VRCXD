@@ -40,6 +40,7 @@
 	import { accountSettings, statusPresets } from '#lib/settings/account-settings.svelte.js';
 	import { navNotify } from '#lib/nav/nav-notify.svelte.js';
 	import { startNoty } from '#lib/notifications/noty.svelte.js';
+	import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { startSidebarLive } from '#lib/people/sidebar-live.js';
 	import { page } from '$app/state';
@@ -58,6 +59,7 @@
 	// Whether the game can be reached is shown across the app, so it stays current for the whole session.
 	$effect(() => {
 		accountSettings.reset(vrchatAuth.ownerUserId ?? '');
+		sidebarSettings.start(vrchatAuth.ownerUserId ?? '');
 		if (!vrchatAuth.ownerUserId) {
 			// Release the previous account even when nobody signs in next.
 			untrack(() => {
