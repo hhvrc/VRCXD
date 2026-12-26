@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using VRCX.Common.Services.Sync;
 
 namespace VRCX.Common.HealthChecks;
 
@@ -62,14 +63,13 @@ public sealed class HealthReportEntryResponse
 }
 
 /// <summary>
-/// Whether every account is still being collected: its VRChat session is valid and its friend sync,
-/// which runs every few minutes, is recent. Degraded rather than unhealthy, since the server itself
-/// still serves; it names the accounts so a lost session is noticed instead of found weeks later.
+/// Reports lost sessions and overdue friend lists separately from server readiness.
 /// </summary>
 public sealed class AccountCollectionHealthCheck(Microsoft.EntityFrameworkCore.IDbContextFactory<VrcxDb.VrcxContext> dbFactory, TimeProvider time) : IHealthCheck
 {
-    /// <summary>A friend sync older than this means collection for the account has stalled.</summary>
-    public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(20);
+    // FriendSyncJob checks every five minutes and refreshes the list only after it exceeds
+    // FriendListMaxAge. Allow one tick to notice and one more for the paged fetch to finish.
+    public static readonly TimeSpan StaleAfter = AccountSyncService.FriendListMaxAge + TimeSpan.FromMinutes(10);
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
@@ -87,9 +87,8 @@ public sealed class AccountCollectionHealthCheck(Microsoft.EntityFrameworkCore.I
             data[a.UserId] = new CollectionStatus(state, a.SessionValid, a.LastFriendSyncAt, age?.TotalSeconds,
                 a.LastFullSyncAt, a.SessionLostAt, a.SessionLostReason);
             // A logout or an import has no lost session to recover.
-            if (state == "inactive") continue;
-            if (!a.SessionValid) problems.Add($"{a.UserId}: session invalid, log in again");
-            else if (age is null || age > StaleAfter) problems.Add($"{a.UserId}: no friend sync for {(age is { } t ? $"{t.TotalMinutes:F0} min" : "ever")}");
+            if (state == "lost") problems.Add($"{a.UserId}: session invalid, log in again");
+            else if (state is "never_synced" or "stale") problems.Add($"{a.UserId}: no friend sync for {(age is { } t ? $"{t.TotalMinutes:F0} min" : "ever")}");
         }
         return problems.Count == 0
             ? HealthCheckResult.Healthy($"{accounts.Count(a => a.SessionValid)} account(s) collecting", data)

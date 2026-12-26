@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using VRCX.Common.HealthChecks;
 using VRCX.Common.Services.Live;
+using VRCX.Common.Services.Sync;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 
@@ -90,7 +91,13 @@ public sealed class OperationalHealthTests
         await db.SaveChangesAsync();
         using var inactive = await app.Api.GetAsync("/1/health/accounts");
         await Assert.That(inactive.StatusCode).IsEqualTo(HttpStatusCode.OK);
-        app.Time.Advance(AccountCollectionHealthCheck.StaleAfter + TimeSpan.FromMinutes(1));
+        // A normal five-minute current-user refresh does not advance LastFriendSyncAt.
+        app.Time.Advance(AccountSyncService.FriendListMaxAge + TimeSpan.FromMinutes(9));
+        var waiting = await app.GetJsonAsync("/1/health/accounts");
+        await Assert.That(waiting.GetProperty("entries").GetProperty("accounts").GetProperty("data")
+            .GetProperty(app.AccountId!).GetProperty("state").GetString()).IsEqualTo("collecting");
+
+        app.Time.Advance(TimeSpan.FromMinutes(2));
         using var stale = await app.Api.GetAsync("/1/health/accounts");
         await Assert.That(stale.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
         var report = JsonSerializer.Deserialize<JsonElement>(await stale.Content.ReadAsStringAsync());

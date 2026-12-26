@@ -504,8 +504,10 @@ The API never downgrades a database.
 The account check returns `entries.accounts.data` keyed by account ID. A logged-out or imported
 account is `inactive` and requires no recovery. A confirmed session failure is `lost`, with
 `sessionLostAt` and the last recovery reason where available. For valid sessions the states
-are `never_synced`, `collecting` and `stale` (over 20 minutes since friend sync). Each reports
-the last friend and full sync times. A new login can briefly be unsynced. Use the account
+are `never_synced`, `collecting` and `stale`. The five-minute current-user refresh requests
+the friend list only once it is over an hour old. The check allows ten more minutes for
+scheduling and pagination, then reports `stale` after 70 minutes without a friend-list sync.
+Each account reports the last friend and full sync times. A new login can briefly be unsynced. Use the account
 webhook above for immediate session alerts.
 
 Prometheus scrapes refresh the checks directly. Collection metrics have no account identifiers.
