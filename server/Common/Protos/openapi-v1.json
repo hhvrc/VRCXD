@@ -16024,6 +16024,67 @@
         }
       }
     },
+    "/1/accounts/{accountId}/agent/photos": {
+      "post": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadPhotosBody"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadPhotosBody"
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadPhotosBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JsonElement"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/accounts/{accountId}/agent/open-folder": {
       "post": {
         "tags": [
@@ -31618,6 +31679,45 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "ReadPhotosBody": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "relativePath": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "offset": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "uint64",
+            "default": 0
+          },
+          "modifiedMs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "uint64",
+            "default": 0
+          },
+          "metadataOnly": {
+            "type": "boolean",
+            "default": false
           }
         }
       },

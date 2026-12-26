@@ -299,17 +299,7 @@ public sealed partial class LegacyImporter
         }
 
         var tags = _report.Table("avatar_tags", "avatar_tags");
-        var tagRows = new List<object?[]>();
-        foreach (var r in _src.Rows("avatar_tags", "avatar_id", "tag", "color"))
-        {
-            tags.Read++;
-            if (r.String(0) is not { } avatarId || r.Raw(1) is not { } tag)
-            {
-                tags.Skip("no avatar_id or tag");
-                continue;
-            }
-            tagRows.Add([avatarId, tag, r.String(2)]);
-        }
+        var tagRows = TagRows(tags);
         await BulkAsync(tags, "stage_tags", [Text("avatar_id"), Text("tag"), Text("color")], Rows(tagRows, r => _refs.Avatar((string)r[0]!, _now)), async pg =>
         {
             tags.Inserted += await pg.ExecuteAsync("""
@@ -370,17 +360,7 @@ public sealed partial class LegacyImporter
     private async Task SettingsAsync()
     {
         var report = _report.Table("configs", "legacy_settings (+ server_settings VRCX_id, accounts.settings of created accounts)");
-        var rows = new List<object?[]>();
-        foreach (var (key, value) in Configs())
-        {
-            report.Read++;
-            if (SecretConfigs.Contains(key))
-            {
-                report.Skip("saved VRChat logins (passwords and session cookies): a secret, and this server keeps its own sessions");
-                continue;
-            }
-            rows.Add([key, value]);
-        }
+        var rows = ConfigRows(report);
         await BulkAsync(report, "stage_configs", [Text("key"), Text("value")], rows, async pg =>
         {
             report.Inserted += await pg.ExecuteAsync("""
@@ -397,5 +377,37 @@ public sealed partial class LegacyImporter
                 report.Updated++;
             }
         });
+    }
+
+    private List<object?[]> TagRows(TableReport tags)
+    {
+        var tagRows = new List<object?[]>();
+        foreach (var r in _src.Rows("avatar_tags", "avatar_id", "tag", "color"))
+        {
+            tags.Read++;
+            if (r.String(0) is not { } avatarId || r.Raw(1) is not { } tag)
+            {
+                tags.Skip("no avatar_id or tag");
+                continue;
+            }
+            tagRows.Add([avatarId, tag, r.String(2)]);
+        }
+        return tagRows;
+    }
+
+    private List<object?[]> ConfigRows(TableReport report)
+    {
+        var rows = new List<object?[]>();
+        foreach (var (key, value) in Configs())
+        {
+            report.Read++;
+            if (SecretConfigs.Contains(key))
+            {
+                report.Skip("saved VRChat logins (passwords and session cookies): a secret, and this server keeps its own sessions");
+                continue;
+            }
+            rows.Add([key, value]);
+        }
+        return rows;
     }
 }

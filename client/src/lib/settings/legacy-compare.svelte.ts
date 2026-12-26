@@ -47,7 +47,7 @@ export type TableComparison = {
 	notes: string[];
 };
 
-export type Comparison = { generatedAt: string; comparisons: TableComparison[]; notes: string[] };
+export type Comparison = { generatedAt: string; comparisons: TableComparison[]; liveComparisons?: TableComparison[]; notes: string[] };
 
 /** What to do with one table. `add` is the default and today's import: add what is missing and leave the rest. */
 export type TableMode = 'add' | 'skip' | 'overwrite';

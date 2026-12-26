@@ -17,6 +17,7 @@ pub mod calendar;
 pub mod folders;
 pub mod media;
 pub mod notify;
+mod photos;
 pub mod registry;
 pub mod vrchat_files;
 
@@ -62,6 +63,7 @@ pub fn capabilities() -> Vec<Capability> {
     if cfg!(windows) {
         caps.push(Capability::Ipc);
     }
+    caps.push(Capability::PhotoLibrary);
     caps.extend(folders::CAPABILITIES);
     caps.extend(vrchat_files::CAPABILITIES);
     caps.extend(cache::CAPABILITIES);
@@ -172,6 +174,7 @@ async fn run(action: Action, ctx: &Context) -> Answer {
         Action::DeleteVrchatRegistry(confirm) => registry::delete(confirm).await,
         Action::ReadVrchatRegistryKey(read) => registry::read_key(read).await,
         Action::SetVrchatRegistryKey(set) => registry::set_key(set).await,
+        Action::ReadPhotos(read) => photos::read(read, &ctx.config).await,
         Action::DeleteScreenshotMetadata(delete) => folders::delete_screenshot_metadata(delete, &ctx.config).await,
         Action::ApplyAgentSettings(settings) => {
             blocking(move || Settings::from(settings).apply().map(|()| Answer::ok()).into()).await

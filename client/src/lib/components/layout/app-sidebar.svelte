@@ -134,12 +134,12 @@
 				<ContextMenu.Separator />
 			{/if}
 		{:else if key && isToolNavKey(key)}
-			<ContextMenu.Item onclick={() => unpinTool(key)}>Unpin from Nav</ContextMenu.Item>
+			<ContextMenu.Item onclick={() => unpinTool(key)}>{m.nav_menu_custom_nav_unpin_from_nav()}</ContextMenu.Item>
 			<ContextMenu.Separator />
 		{:else if !key}
 			<ContextMenu.Item onclick={createDashboard}>{m.dashboard_new_dashboard()}</ContextMenu.Item>
 		{/if}
-		<ContextMenu.Item onclick={() => (navLayout.editing = true)}>Custom Nav</ContextMenu.Item>
+		<ContextMenu.Item onclick={() => (navLayout.editing = true)}>{m.nav_menu_custom_nav_header()}</ContextMenu.Item>
 	</ContextMenu.Content>
 {/snippet}
 
@@ -374,12 +374,12 @@
 							<DropdownMenu.SubTrigger>{m.view_settings_appearance_appearance_table_density()}</DropdownMenu.SubTrigger>
 							<DropdownMenu.SubContent side="right" align="start" class="w-54">
 								<!-- The original's labels: standard spacing reads as Comfortable, the tighter one as Standard. -->
-								{#each [['standard', 'Comfortable'], ['comfortable', 'Standard'], ['compact', 'Compact']] as const as [density, label] (density)}
+								{#each [['standard', m.view_settings_appearance_appearance_table_density_comfortable()], ['comfortable', m.view_settings_appearance_appearance_table_density_standard()], ['compact', m.view_settings_appearance_appearance_table_density_compact()]] as const as [density, label] (density)}
 									<DropdownMenu.CheckboxItem checked={appearance.tableDensity.value === density} onSelect={() => (appearance.tableDensity.value = density)}>{label}</DropdownMenu.CheckboxItem>
 								{/each}
 							</DropdownMenu.SubContent>
 						</DropdownMenu.Sub>
-						<DropdownMenu.Item onSelect={() => (navLayout.editing = true)}>Custom Nav</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => (navLayout.editing = true)}>{m.nav_menu_custom_nav_header()}</DropdownMenu.Item>
 						{#if vrchatAuth.ownerUserId}
 							<DropdownMenu.Separator />
 							<DropdownMenu.Item variant="destructive" onSelect={logOutOfVrchat}>{m.dialog_user_actions_logout()}</DropdownMenu.Item>

@@ -15,6 +15,16 @@ namespace VRCX.API.IntegrationTests.Tests;
 // round trips with constants, so a loop that queries per item again fails here.
 public sealed class QueryCountTests
 {
+    [Test]
+    public async Task The_in_memory_photon_snapshot_only_checks_account_access()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var live = await app.ConnectLiveAsync();
+        var trips = await app.Sql.CountAsync(() => live.SubscribeSnapshotAsync(1, "photon", app.AccountId));
+        await Assert.That(trips).IsEqualTo(1).Because(app.Sql.Describe());
+    }
+
     private static async Task<List<FakeUser>> SeedFriendsAsync(VrcxScenario app, int count)
     {
         var worlds = Enumerable.Range(0, 5).Select(i => app.Vrchat.World($"wrld_q{i}", $"World {i}")).ToList();

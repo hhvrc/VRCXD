@@ -159,6 +159,66 @@ public sealed class PhotonTests
     }
 
     [Test]
+    public async Task The_photon_topic_recovers_from_overflow_and_ignores_another_accounts_lobby()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var live = await app.ConnectLiveAsync();
+        var hub = app.Services.GetRequiredService<VRCX.Common.Live.Topics.TopicHub>();
+        hub.MaxQueued = 0;
+        await live.SubscribeAsync(1, "photon", app.AccountId);
+        await Assert.That((await live.ClosedAsync(1)).Reason).IsEqualTo(TopicCloseReason.Overflow);
+        hub.MaxQueued = 256;
+        var fresh = await live.SubscribeSnapshotAsync(2, "photon", app.AccountId);
+        await Assert.That(fresh.Photon.State.Enabled).IsFalse();
+        await using var other = await app.ConnectDesktopAsync("pc-other-lobby", signedInAs: "usr_other_lobby");
+        await other.SendLogAsync(GameLog.Location("wrld_other:1", "Elsewhere"));
+        await other.GameStateAsync(true);
+        await other.SendIpcAsync(Ipc.Photon(Joined(0).GetRawText()));
+        await live.WaitForAsync<PhotonUpdated>(p => p.AccountId == "usr_other_lobby");
+        await live.AssertNoDeltaAsync(2, TimeSpan.FromMilliseconds(100));
+    }
+
+    [Test]
+    public async Task The_photon_topic_tracks_the_lobby_and_sends_only_new_events_until_the_room_changes()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var live = await app.ConnectLiveAsync();
+        var empty = await live.SubscribeSnapshotAsync(1, "photon", app.AccountId);
+        await Assert.That(empty.Photon.State.Enabled).IsFalse();
+        await using var pc = await app.ConnectDesktopAsync("pc-lobby");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location("wrld_topic:1", "Club"));
+        await pc.GameStateAsync(true);
+        await pc.SendIpcAsync(Ipc.Photon(Joined(0).GetRawText()));
+        var joined = await live.DeltaAsync(1, d => d.Photon.State?.Players.Count == 2);
+        var rest = await app.GetJsonAsync(app.AccountPath("photon"));
+        await Assert.That(joined.Photon.State.Master).IsEqualTo(rest.GetProperty("master").GetInt32());
+        await Assert.That(joined.Photon.State.Players[1].UserId).IsEqualTo(rest.GetProperty("players")[1].GetProperty("userId").GetString());
+
+        await pc.SendIpcAsync(Ipc.Photon(Event(43, """ "254":2, "245":"first" """, 1).GetRawText()));
+        var first = await live.DeltaAsync(1, d => d.Photon.Events is not null);
+        await Assert.That(first.Photon.Events.Prepend.Single().Text).IsEqualTo("first");
+        await pc.SendIpcAsync(Ipc.Photon(Event(43, """ "254":2, "245":"second" """, 2).GetRawText()));
+        var second = await live.DeltaAsync(1, d => d.Rev == first.Rev + 1);
+        await Assert.That(second.Photon.Events.Keep).IsEqualTo(1);
+        await Assert.That(second.Photon.Events.Prepend.Single().Text).IsEqualTo("second");
+        await Assert.That(second.Photon.PreviousEvents).IsNull();
+
+        await pc.SendLogAsync(GameLog.Location("wrld_topic:2", "Next"));
+        var reset = await live.DeltaAsync(1, d => d.Photon.PreviousEvents is not null);
+        await Assert.That(reset.Photon.Events.Keep).IsEqualTo(0);
+        await Assert.That(reset.Photon.PreviousEvents.Prepend.Count).IsEqualTo(2);
+        await live.UnsubscribeAsync(1);
+        await pc.SendIpcAsync(Ipc.Photon(Joined(5).GetRawText()));
+        await live.AssertNoDeltaAsync(1, PhotonService.PublishDelay + TimeSpan.FromMilliseconds(200));
+        await using var reconnected = await app.ConnectLiveAsync();
+        var snapshot = await reconnected.SubscribeSnapshotAsync(2, "photon", app.AccountId);
+        await Assert.That(snapshot.Photon.PreviousEvents.Count).IsEqualTo(2);
+        await Assert.That(snapshot.Photon.State.Players.Count).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task The_pipes_photon_stream_fills_the_lobby_and_records_moderations()
     {
         PhotonService.PublishDelay = TimeSpan.FromMilliseconds(20);

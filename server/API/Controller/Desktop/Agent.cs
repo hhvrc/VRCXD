@@ -8,6 +8,8 @@ using VRCX.Common.Live;
 
 namespace VRCX.API.Controller.Desktop;
 
+public sealed record ReadPhotosBody(string? After = null, string? RelativePath = null, ulong Offset = 0, ulong ModifiedMs = 0, bool MetadataOnly = false);
+
 public sealed record OpenFolderBody(string Folder, string? RelativePath);
 
 public sealed record PickPathBody(string Purpose, string? Start = null);
@@ -20,6 +22,21 @@ public sealed record ConfirmBody(bool Confirm);
 // connected agent declared its capability.
 public sealed partial class AccountDesktopController
 {
+    /// <summary>Lists photos or reads one chunk from the assigned PC's VRChat photos folder.</summary>
+    [HttpPost("{accountId}/agent/photos")]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentPhotos([FromRoute] string accountId, [FromBody] ReadPhotosBody body, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.PhotoLibrary, new ClientAction
+        {
+            ReadPhotos = new ReadPhotos
+            {
+                After = body.After ?? "", RelativePath = body.RelativePath ?? "", Offset = body.Offset,
+                ModifiedMs = body.ModifiedMs, MetadataOnly = body.MetadataOnly,
+            },
+        }, cancellationToken, TimeSpan.FromMinutes(1));
+
     /// <summary>Opens one of VRChat's folders on the account's PC, selecting an item inside it when given.</summary>
     /// <response code="204">Opened</response>
     /// <response code="404">That folder or item is not on the PC</response>

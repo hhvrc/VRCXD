@@ -28,6 +28,11 @@ is listening or waiting for another program to release it.
   game was started with, read from that game's process and kept on this PC, so it comes back in
   the same VRChat profile (`--profile`) and mode. A launch.exe on a network share is not started.
   On Linux it starts and hands over through Steam and Proton (below).
+- Lets the assigned account browse PNGs under the configured VRChat photos folder in
+  Tools → Screenshot Metadata → PC Photos. The browser receives relative paths, sizes
+  and modification times. Search reads PNG metadata separately. Opening a photo or
+  displaying its grid preview transfers the image through the server in chunks.
+  Browsing does not grant the page a writable handle to the PC's files.
 - Tells the server what the running or last VRChat was started with, for the web client's launch
   options to show, and that a game started with `--no-vr` runs in desktop mode.
 - Runs the original VRCX's named pipe for other programs (the Photon logger, external notifiers,

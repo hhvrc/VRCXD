@@ -440,6 +440,51 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
+    public async Task Snapshot_comparison_uses_import_identity_and_never_discloses_setting_values()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var at = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(at, Me, Other);
+        var first = fixture.Prefixes[0];
+        var second = fixture.Prefixes[1];
+        fixture.Run($"INSERT INTO {first}_avatar_history VALUES ('avtr_test', '{Iso(at)}', 2000)");
+        fixture.Run($"INSERT INTO {first}_mutual_graph_meta VALUES ('{Alice}', '{Iso(at)}', 0)");
+        fixture.Run($"INSERT INTO {first}_mutual_graph_links VALUES ('{Alice}', '{Bob}')");
+        fixture.Run($"INSERT INTO {first}_user_profile VALUES ('{Alice}', 'recent', '[]', '{Iso(at)}')");
+        fixture.Run($"INSERT INTO {second}_user_profile VALUES ('{Alice}', 'old', '[]', '{Iso(at.AddDays(-1))}')");
+        fixture.Run("INSERT INTO avatar_tags VALUES ('avtr_test', 'blue', 'cyan')");
+        fixture.Run("INSERT INTO configs VALUES ('config:test', 'original-private'), ('config:savedcredentials', 'hidden-private')");
+        await LegacyImporter.RunAsync(Import(app, fixture.Path));
+
+        fixture.Run($"INSERT INTO {second}_avatar_history VALUES ('avtr_test', '{Iso(at)}', 3000)");
+        fixture.Run($"UPDATE {first}_avatar_history SET time = 4000");
+        fixture.Run($"UPDATE {first}_mutual_graph_meta SET opted_out = 1");
+        fixture.Run($"INSERT INTO {second}_mutual_graph_links VALUES ('{Alice}', '{Bob}')");
+        fixture.Run("UPDATE avatar_tags SET color = 'green'");
+        fixture.Run("UPDATE configs SET value = 'changed-private' WHERE key = 'config:test'");
+        var report = await CompareAsync(app, fixture.Path);
+        TableComparison Table(string target) => report.Comparisons.Single(c => c.Target == target);
+        var wear = Table("avatar_usages");
+        await Assert.That((wear.Differs, wear.OnlyInFile, wear.Columns.Keys.Single())).IsEqualTo((1L, 1L, "time_spent"));
+        var links = Table("mutual_friend_links");
+        await Assert.That((links.Matched, links.OnlyInFile)).IsEqualTo((1L, 1L));
+        await Assert.That(Table("mutual_graph_meta").Columns.Keys.Single()).IsEqualTo("opted_out");
+        await Assert.That(Table("avatar_tags").Columns.Keys.Single()).IsEqualTo("color");
+        var profiles = Table("users (profile)");
+        await Assert.That((profiles.Matched, profiles.Folded)).IsEqualTo((1L, 1L));
+        var settings = Table("legacy_settings");
+        await Assert.That((settings.Differs, settings.Choosable)).IsEqualTo((1L, false));
+        var json = ComparisonReport.ToJson(report);
+        await Assert.That(json).DoesNotContain("-private");
+        await Assert.That(json).DoesNotContain("savedcredentials");
+        var markdown = ComparisonReport.ToMarkdown(report);
+        await Assert.That(markdown).DoesNotContain("-private");
+        await Assert.That(markdown).DoesNotContain("1970-01-01");
+        await Assert.That(markdown).DoesNotContain("\u001f");
+        await Assert.That((await CompareAsync(app, fixture.Path)).Comparisons.Single(c => c.Target == "avatar_usages").Differs).IsEqualTo(1L);
+    }
+
+    [Test]
     public async Task Memos_notes_moderations_favorites_and_caches_are_compared_by_what_they_are_about_not_by_time()
     {
         await using var app = await VrcxScenario.StartAsync();
@@ -480,10 +525,10 @@ public sealed class LegacyCompareTests
         var favorites = report.Comparisons.Single(c => c.Target == "local_favorites");
         await Assert.That((favorites.Matched, favorites.OnlyInFile)).IsEqualTo((1L, 1L));
         await Assert.That(report.Comparisons.Single(c => c.Target == "local_favorite_groups").Matched).IsEqualTo(1L);
-        // The server holds none of these, which the check says rather than counting every file row as missing.
+        // Empty state on the server means the print really is missing, regardless of uptime.
         var prints = report.Comparisons.Single(c => c.Target == "print_favorites");
         await Assert.That((prints.FileRows, prints.ServerRows)).IsEqualTo((1L, 0L));
-        await Assert.That(prints.Notes.Single()).Contains("no rows of this kind");
+        await Assert.That(prints.OnlyInFile).IsEqualTo(1L);
         var avatars = report.Comparisons.Single(c => c.Target == "avatars");
         await Assert.That((avatars.Differs, avatars.Columns.Keys.Single())).IsEqualTo((1L, "name"));
     }
@@ -984,6 +1029,7 @@ public sealed class LegacyCompareTests
             Run("CREATE TABLE gamelog_video_play (id INTEGER PRIMARY KEY, created_at TEXT, video_url TEXT, video_name TEXT, video_id TEXT, location TEXT, display_name TEXT, user_id TEXT)");
             Run("CREATE TABLE gamelog_portal_spawn (id INTEGER PRIMARY KEY, created_at TEXT, display_name TEXT, location TEXT, user_id TEXT, instance_id TEXT, world_name TEXT)");
             Run("CREATE TABLE gamelog_resource_load (id INTEGER PRIMARY KEY, created_at TEXT, resource_url TEXT, resource_type TEXT, location TEXT)");
+            Run("CREATE TABLE avatar_tags (avatar_id TEXT, tag TEXT, color TEXT)");
             Run("CREATE TABLE memos (user_id TEXT PRIMARY KEY, edited_at TEXT, memo TEXT)");
             Run("CREATE TABLE world_memos (world_id TEXT PRIMARY KEY, edited_at TEXT, memo TEXT)");
             Run("CREATE TABLE avatar_memos (avatar_id TEXT PRIMARY KEY, edited_at TEXT, memo TEXT)");
@@ -1003,6 +1049,10 @@ public sealed class LegacyCompareTests
                          "_feed_bio (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, bio TEXT, previous_bio TEXT, bio_links TEXT, previous_bio_links TEXT)",
                          "_feed_avatar (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, owner_id TEXT, avatar_name TEXT, current_avatar_image_url TEXT, current_avatar_thumbnail_image_url TEXT, previous_current_avatar_image_url TEXT, previous_current_avatar_thumbnail_image_url TEXT)",
                          "_friend_log_history (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, user_id TEXT, display_name TEXT, previous_display_name TEXT, trust_level TEXT, previous_trust_level TEXT, friend_number INTEGER)",
+                         "_avatar_history (avatar_id TEXT PRIMARY KEY, created_at TEXT, time INTEGER)",
+                         "_mutual_graph_meta (friend_id TEXT, last_fetched_at TEXT, opted_out INTEGER)",
+                         "_mutual_graph_links (friend_id TEXT, mutual_id TEXT)",
+                         "_user_profile (user_id TEXT, bio TEXT, bio_links TEXT, updated_at TEXT)",
                          "_moderation (user_id TEXT, updated_at TEXT, display_name TEXT, block INTEGER, mute INTEGER)",
                          "_notes (user_id TEXT, display_name TEXT, note TEXT, created_at TEXT)",
                          "_notifications (id TEXT PRIMARY KEY, created_at TEXT, type TEXT, sender_user_id TEXT, sender_username TEXT, receiver_user_id TEXT, message TEXT, world_id TEXT, world_name TEXT, image_url TEXT, invite_message TEXT, request_message TEXT, response_message TEXT, expired INTEGER)",

@@ -303,6 +303,7 @@ public sealed partial class LegacyImporter
         var live = LiveComparisonWindow.Create(_uptime, FeedObservations(), _options);
         await CompareOneAsync(NotificationColumns, NotificationRows(), NotificationSpec, live);
         await CompareLocalAsync();
+        await CompareStoredStateAsync();
         foreach (var spec in FriendLogSpecs)
             await CompareOneAsync(FriendLogColumns, FriendLogRows(), spec);
         await CompareGameLogAsync();

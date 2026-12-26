@@ -34,6 +34,7 @@
 	import { formatDateFilter, timeToText } from '#lib/helpers/format.js';
 	import { buildGameLogSessions, isGroup, searchSessions, type GameLogRow, type SessionMember, type SessionEvent, type SessionSegment } from '#lib/activity/game-log-sessions.js';
 	import { SessionPages } from '#lib/activity/session-pages.svelte.js';
+	import { gameLogRowFromEntry } from '#lib/live/topics/game-log.js';
 	import { removedKeys } from '#lib/activity/sessions-merge.js';
 	import { gameLogTopic } from '#lib/live/topics/game-log.svelte.js';
 	import { desktop } from '#lib/agent/desktop.svelte.js';
@@ -157,31 +158,37 @@
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
 		untrack(reload);
-		const stop = watchLive((event) => gameLogEventMatters(event, account), () => pages.refresh(), 1000);
-		return () => {
-			stop();
-			pages.reset();
-		};
-	});
-
-	// A row deleted while the view is open (from another tab, or a tool) leaves the game log topic's
-	// rows; the loaded pages drop it too, as the original removes a deleted entry from its list.
-	$effect(() => {
-		const account = vrchatAuth.ownerUserId;
-		if (!account) return;
 		const topic = gameLogTopic(account);
 		let previous: GameLogRow[] | undefined;
-		topic.listen((state) => {
-			const value = state?.rows;
-			if (previous && value) pages.remove(removedKeys(previous, value));
-			previous = value;
+		let live = false;
+		let fallback: (() => void) | undefined;
+		untrack(() => topic.listen((state, status) => {
+			if (status === 'closed' && !fallback) {
+				fallback = watchLive((event) => gameLogEventMatters(event, account), () => pages.refresh(), 1000);
+			}
+			if (status === 'live' && state) {
+				fallback?.();
+				fallback = undefined;
+				if (!live) {
+					// Reconnects can span more than the topic's newest 500 rows.
+					if (previous) void pages.refresh();
+					else pages.upsert(state.rows);
+				}
+				if (previous) pages.remove(removedKeys(previous, state.rows));
+				previous = state.rows;
+			}
+			live = status === 'live';
+		}));
+		topic.onDelta((payload, _before, after) => {
+			if (payload.case !== 'gameLog') return;
+			pages.remove(payload.value.removedKeys);
+			pages.upsert(payload.value.upserts.map(gameLogRowFromEntry), after.rows);
 		});
-		// Only a delta can distinguish deleting the oldest row from a snapshot
-		// that no longer reaches it.
-		topic.onDelta((payload) => {
-			if (payload.case === 'gameLog') pages.remove(payload.value.removedKeys);
-		});
-		return () => topic.release();
+		return () => {
+			fallback?.();
+			topic.release();
+			pages.reset();
+		};
 	});
 </script>
 

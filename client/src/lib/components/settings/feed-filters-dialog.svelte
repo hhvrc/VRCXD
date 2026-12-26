@@ -7,6 +7,7 @@
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { FILTER_LABEL, NOTY_CHANNELS, NOTY_FILTER_OPTIONS, PHOTON_FILTER_OPTIONS, WRIST_FILTER_OPTIONS, type Channel, type FilterOption, type FilterValue } from '#lib/notifications/noty.js';
+	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { PhotonLobby } from '#lib/photon/photon.svelte.js';
 	import { notySettings } from '#lib/notifications/noty.svelte.js';
 
@@ -25,7 +26,7 @@
 	// The Photon rows only while the PC runs the Photon logger, as the original showed them.
 	const lobby = new PhotonLobby();
 	$effect(() => {
-		if (mode) void lobby.load();
+		if (mode && vrchatAuth.ownerUserId) return lobby.watch(vrchatAuth.ownerUserId);
 	});
 
 	function set(key: string, value: string) {

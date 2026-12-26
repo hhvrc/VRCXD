@@ -328,7 +328,11 @@
 					</div>
 				</div>
 			{/if}
-			{#if photon.enabled}
+			{#if lobby.status === 'closed'}
+				<p class="mb-2 text-sm text-muted-foreground">{m.player_list_photon_unavailable()}</p>
+			{:else if lobby.status === 'connecting' && !view.waiting}
+				<p class="mb-2 text-sm text-muted-foreground">{m.player_list_photon_waiting()}</p>
+			{:else if photon.enabled}
 				<div class="mb-2">
 					<PhotonEventTable
 						events={photon.events}

@@ -115,6 +115,27 @@ public sealed class AgentStatusTests
     }
 
     [Test]
+    public async Task Photo_browsing_relays_the_cursor_and_file_version_to_the_accounts_agent()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-photos");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+        var path = app.AccountPath("agent/photos");
+        var list = app.Api.PostAsJsonAsync(path, new { after = "old.png", metadataOnly = true });
+        var action = await pc.NextActionAsync();
+        await Assert.That(action.ReadPhotos.After).IsEqualTo("old.png");
+        await Assert.That(action.ReadPhotos.MetadataOnly).IsTrue();
+        await pc.CompleteAsync(action, json: """{"files":[],"more":false}""");
+        await Assert.That((await list).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var read = app.Api.PostAsJsonAsync(path, new { relativePath = "new.png", offset = 4096, modifiedMs = 42 });
+        action = await pc.NextActionAsync();
+        await Assert.That((action.ReadPhotos.RelativePath, action.ReadPhotos.Offset, action.ReadPhotos.ModifiedMs)).IsEqualTo(("new.png", 4096ul, 42ul));
+        await pc.CompleteAsync(action, ActionStatus.NotFound, "Photo changed");
+        await Assert.That((await read).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
     public async Task Relayed_actions_answer_with_what_the_agent_said()
     {
         await using var app = await VrcxScenario.StartAsync();

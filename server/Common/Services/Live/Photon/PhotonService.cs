@@ -89,10 +89,10 @@ public sealed class PhotonService(
     }
 
     /// <summary>The account's PC with a lobby, for the page.</summary>
-    public PhotonSnapshot? Snapshot(string accountId)
+    public PhotonSnapshot Snapshot(string accountId)
     {
         var pc = _pcs.Values.FirstOrDefault(p => p.AccountId == accountId && p.Enabled) ?? _pcs.Values.FirstOrDefault(p => p.AccountId == accountId);
-        if (pc is null) return null;
+        if (pc is null) return new PhotonSnapshot(false, null, 0, 0, [], [], [], []);
         var threshold = pc.Settings?.Settings.PhotonLobbyTimeoutThreshold ?? 6000;
         lock (pc.Lobby)
         {
@@ -432,6 +432,8 @@ public sealed class PhotonService(
         await db.SaveChangesAsync(ct);
     }
 
+    public event Action<string>? Changed;
+
     private void Publish(string accountId, List<Dictionary<string, object?>> notys)
     {
         lock (_publishLock)
@@ -452,6 +454,7 @@ public sealed class PhotonService(
                 list = _pending[accountId];
                 _pending.Remove(accountId);
             }
+            Changed?.Invoke(accountId);
             bus.Publish(LiveEvents.PhotonUpdated(accountId, list.Count > 0 ? JsonSerializer.Serialize(list, JsonSerializerOptions.Web) : ""));
         });
     }

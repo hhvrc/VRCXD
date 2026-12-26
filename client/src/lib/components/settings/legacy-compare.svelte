@@ -14,6 +14,12 @@
 
 	let error = $state('');
 	let samplesOf = $state('');
+	let sampleKind = $state<'sampleDiffers' | 'sampleOnlyInFile' | 'sampleOnlyOnServer'>('sampleDiffers');
+
+	function toggleSamples(target: string, kind: typeof sampleKind) {
+		samplesOf = samplesOf === target && sampleKind === kind ? '' : target;
+		sampleKind = kind;
+	}
 
 	async function download(kind: 'json' | 'md') {
 		error = '';
@@ -24,6 +30,7 @@
 		}
 	}
 
+	const oneSided = ['sampleOnlyInFile', 'sampleOnlyOnServer'] as const;
 	const modes: TableMode[] = ['add', 'skip', 'overwrite'];
 	const modeLabel = (mode: TableMode) => (mode === 'add' ? m.view_settings_advanced_legacy_import_mode_add() : mode === 'skip' ? m.view_settings_advanced_legacy_import_mode_skip() : m.view_settings_advanced_legacy_import_mode_overwrite());
 	const when = (at?: string | null) => (at ? new Date(at).toLocaleString() : '');
@@ -38,6 +45,34 @@
 				<Button size="sm" variant="outline" onclick={() => download('md')}>{m.view_settings_advanced_legacy_import_download_markdown()}</Button>
 			</div>
 		</div>
+		{#if review.comparison.liveComparisons?.length}
+			<details class="rounded-md border p-2 text-xs">
+				<summary class="cursor-pointer font-medium">{m.view_settings_advanced_legacy_import_review_live()}</summary>
+				<p class="my-2 text-muted-foreground">{m.view_settings_advanced_legacy_import_review_live_hint()}</p>
+				<Table.Root>
+					<Table.Header>
+						<Table.Row>
+							<Table.Head>{m.view_settings_advanced_legacy_import_table_target()}</Table.Head>
+							<Table.Head>{m.view_settings_advanced_legacy_import_review_matched()}</Table.Head>
+							<Table.Head>{m.view_settings_advanced_legacy_import_review_differ()}</Table.Head>
+							<Table.Head>{m.view_settings_advanced_legacy_import_review_only_file()}</Table.Head>
+							<Table.Head>{m.view_settings_advanced_legacy_import_review_only_server()}</Table.Head>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body>
+						{#each review.comparison.liveComparisons as table (table.target)}
+							<Table.Row>
+								<Table.Cell>{table.target}</Table.Cell>
+								<Table.Cell>{table.matched.toLocaleString()}</Table.Cell>
+								<Table.Cell>{table.differs.toLocaleString()}</Table.Cell>
+								<Table.Cell>{table.onlyInFile.toLocaleString()}</Table.Cell>
+								<Table.Cell>{table.onlyOnServer.toLocaleString()}</Table.Cell>
+							</Table.Row>
+						{/each}
+					</Table.Body>
+				</Table.Root>
+			</details>
+		{/if}
 		<Table.Root class="text-xs">
 			<Table.Header>
 				<Table.Row>
@@ -57,11 +92,17 @@
 						<Table.Cell class="text-right">{table.matched.toLocaleString()}</Table.Cell>
 						<Table.Cell class="text-right">
 							{#if table.differs > 0}
-								<button type="button" class="underline" onclick={() => (samplesOf = samplesOf === table.target ? '' : table.target)}>{table.differs.toLocaleString()}</button>
+								<button type="button" class="underline" onclick={() => toggleSamples(table.target, 'sampleDiffers')}>{table.differs.toLocaleString()}</button>
 							{:else}0{/if}
 						</Table.Cell>
-						<Table.Cell class="text-right">{table.onlyInFile.toLocaleString()}</Table.Cell>
-						<Table.Cell class="text-right">{table.onlyOnServer.toLocaleString()}</Table.Cell>
+						{#each oneSided as kind (kind)}
+							{@const count = kind === 'sampleOnlyInFile' ? table.onlyInFile : table.onlyOnServer}
+							<Table.Cell class="text-right">
+								{#if table[kind]?.length}
+									<button type="button" class="underline" onclick={() => toggleSamples(table.target, kind)}>{count.toLocaleString()}</button>
+								{:else}{count.toLocaleString()}{/if}
+							</Table.Cell>
+						{/each}
 						<Table.Cell>
 							{#if choice}
 							<RadioGroup.Root value={choice?.mode ?? 'add'} {disabled} onValueChange={(v) => review.setMode(table.target, v as TableMode)}>
@@ -72,6 +113,8 @@
 									</label>
 								{/each}
 							</RadioGroup.Root>
+							{:else if table.windowless}
+								<span class="text-muted-foreground">{m.view_settings_advanced_legacy_import_review_snapshot()}</span>
 							{/if}
 						</Table.Cell>
 					</Table.Row>
@@ -97,9 +140,14 @@
 						<Table.Row>
 							<Table.Cell colspan={6}>
 								<div class="flex flex-col gap-1">
-									{#each table.sampleDiffers.slice(0, 5) as row (`${row.userId}${row.at}${row.group}`)}
+									{#each table[sampleKind].slice(0, 5) as row, index (index)}
 										<div class="font-mono">
-											{when(row.at)} {row.userId}
+											{#if !table.windowless}{when(row.at)}{/if} {row.userId} {row.group.replaceAll('\u001f', ' / ')}
+											{#if sampleKind !== 'sampleDiffers'}
+												{#each Object.entries(sampleKind === 'sampleOnlyInFile' ? row.file : row.server) as [field, value] (field)}
+													{#if value != null}<div>{field} · {value}</div>{/if}
+												{/each}
+											{/if}
 											{#each row.differing as column (column)}
 												<div>{column}: {m.view_settings_advanced_legacy_import_sample_here()} “{row.server[column] ?? ''}” · {m.view_settings_advanced_legacy_import_sample_file()} “{row.file[column] ?? ''}”</div>
 											{/each}

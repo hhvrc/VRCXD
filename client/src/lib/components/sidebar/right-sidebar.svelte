@@ -64,20 +64,20 @@
 	</Select.Root>
 {/snippet}
 
-<div class="flex h-full min-h-0 flex-col bg-sidebar pl-2">
-	<div class="flex items-baseline">
-		<div class="flex-1 p-2 pl-0">
+<div class="@container flex h-full min-h-0 flex-col bg-sidebar pl-2">
+	<div class="flex flex-col @min-[16rem]:flex-row @min-[16rem]:items-baseline">
+		<div class="min-w-0 flex-1 p-2 pl-0">
 			<button type="button" class="flex h-9 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-md border border-input bg-transparent px-3 shadow-xs hover:border-ring dark:bg-input/30" onclick={() => quickSearch.show()}>
 				<Search class="size-4 shrink-0 opacity-50" />
 				<span class="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground">{m.side_panel_search_placeholder()}</span>
 				{#if keyboardShortcuts.enabled}
 					{#each shortcutCaps('quick-search', isMac) as cap (cap)}
-						<kbd class="pointer-events-none inline-flex h-5 shrink-0 items-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none">{cap}</kbd>
+						<kbd class="pointer-events-none hidden @min-[21rem]:inline-flex h-5 shrink-0 items-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none">{cap}</kbd>
 					{/each}
 				{/if}
 			</button>
 		</div>
-		<div class="mx-1 flex items-center gap-1">
+		<div class="mx-1 flex flex-wrap items-center justify-evenly gap-1">
 			<RefreshButton label={m.side_panel_refresh_tooltip()} hint="title" loading={sidebarData.refreshing} onclick={() => sidebarData.refresh()} />
 			<ContextMenu.Root>
 				<ContextMenu.Trigger>
@@ -159,7 +159,7 @@
 		</div>
 	</div>
 	<Tabs.Root bind:value={tab} class="mt-1.5 min-h-0 flex-1 gap-0">
-		<Tabs.List variant="line" class="w-full">
+		<Tabs.List variant="line" class="w-full justify-start overflow-x-auto">
 			<Tabs.Trigger value="friends">{m.dialog_group_tags_friends()} <span class="text-muted-foreground">({sidebarData.onlineCount}/{sidebarData.friends.length})</span></Tabs.Trigger>
 			<Tabs.Trigger value="groups">{m.dialog_user_groups_header()} <span class="text-muted-foreground">({sidebarData.groupInstances.length})</span></Tabs.Trigger>
 		</Tabs.List>

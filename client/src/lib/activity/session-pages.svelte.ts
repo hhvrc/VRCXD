@@ -20,12 +20,14 @@ export class SessionPages {
 	#cursor: number | null = null;
 	#view?: View;
 	#pending = false;
+	#updates = new Map<string, GameLogRow>();
 	#removed = new Set<string>();
 
 	reset() {
 		this.#view = undefined;
 		this.#cursor = null;
 		this.#pending = false;
+		this.#updates.clear();
 		this.#removed.clear();
 		this.rows = { locations: [], events: [] };
 		this.hasMore = true;
@@ -42,8 +44,54 @@ export class SessionPages {
 
 	remove(keys: string[]) {
 		if (!keys.length) return;
-		if (this.loading) for (const key of keys) this.#removed.add(key);
+		if (this.loading) for (const key of keys) {
+			this.#updates.delete(key);
+			this.#removed.add(key);
+		}
 		this.rows = dropSessionRows(this.rows, keys);
+	}
+
+	/** Apply the same four kinds the sessions endpoint reads. A page that
+	 * started before a delta must not replace newer data when it finishes. */
+	upsert(rows: GameLogRow[], snapshot?: GameLogRow[]) {
+		const view = this.#view;
+		if (!view || view.search.trim() || view.from || view.to) return;
+		const relevant = rows.filter((r) => ['Location', 'OnPlayerJoined', 'OnPlayerLeft', 'VideoPlay'].includes(r.type));
+		if (!relevant.length) return;
+		// A join can arrive before the stay it belongs to. Pick up those
+		// events from the topic once the location arrives.
+		if (snapshot) {
+			const places = new Set(relevant.filter((row) => row.type === 'Location').map((row) => row.location));
+			if (places.size) {
+				for (const row of snapshot) {
+					if (places.has(row.location) && ['OnPlayerJoined', 'OnPlayerLeft', 'VideoPlay'].includes(row.type)) relevant.push(row);
+				}
+			}
+		}
+		if (this.loading) {
+			for (const row of relevant) {
+				this.#removed.delete(row.key);
+				this.#updates.set(row.key, row);
+			}
+			return;
+		}
+		const locations = new Map(this.rows.locations.map((r) => [r.key, r]));
+		const oldest = this.rows.locations.at(-1);
+		for (const row of relevant) {
+			if (row.type !== 'Location') continue;
+			if (this.hasMore && oldest && !locations.has(row.key) && Date.parse(row.createdAt) < Date.parse(oldest.createdAt)) continue;
+			locations.set(row.key, row);
+		}
+		const places = new Set([...locations.values()].map((r) => r.location));
+		const events = new Map(this.rows.events.map((r) => [r.key, r]));
+		const since = oldest && this.hasMore ? Date.parse(oldest.createdAt) - 1000 : -Infinity;
+		for (const row of relevant) {
+			if (row.type !== 'Location' && places.has(row.location) && Date.parse(row.createdAt) >= since) events.set(row.key, row);
+		}
+		this.rows = {
+			locations: [...locations.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (b.id ?? 0) - (a.id ?? 0)),
+			events: [...events.values()]
+		};
 	}
 
 	#page(view: View, limit: number, beforeId: number | null) {
@@ -87,6 +135,10 @@ export class SessionPages {
 	#finish() {
 		this.#removed.clear();
 		this.loading = false;
+		if (this.#updates.size) {
+			this.upsert([...this.#updates.values()]);
+			this.#updates.clear();
+		}
 		this.resolved = true;
 		if (this.#pending) {
 			this.#pending = false;

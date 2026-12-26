@@ -27,7 +27,7 @@ public sealed class AccountDesktop(VrcxContext db, DesktopClients desktops, Regi
 {
     /// <summary>The Photon lobby of the account's PC, empty while no Photon logger has run there.</summary>
     public PhotonSnapshot PhotonLobby(string accountId) =>
-        photon.Snapshot(accountId) ?? new PhotonSnapshot(false, null, 0, 0, [], [], [], []);
+        photon.Snapshot(accountId);
 
     /// <summary>The location the game log says the game is in, or null when it is in none.</summary>
     public Task<string?> GameLocationAsync(string accountId, CancellationToken ct) => automation.GameLocationAsync(accountId, ct);

@@ -183,3 +183,15 @@ Answered by the owner:
   gaps stay "unknown", never "up". An agent connection history is optional and waits for the owner.
 - **Sample size.** The Markdown report holds 200 sample rows per table and class (the JSON holds
   every differing row).
+
+## Stored state comparisons
+
+Avatar usage, avatar tags, mutual graph links and metadata, profiles, and
+imported settings use the importer's row readers. Match them by key, including
+the owner for per-account data. Compare the newest profile per user across
+accounts. An empty side counts as missing rows on that side. These are snapshots,
+so recorder uptime and clock offsets have no bearing on the results.
+
+Settings compare against the imported settings table, not a browser's current
+preferences. Skip saved credentials and report equality without showing either
+value. These six checks are read-only. The existing import merge rules still apply.

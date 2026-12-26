@@ -66,7 +66,8 @@ const storeFeatures: StoreFeature[] = [
 		name: 'feed',
 		paths: /\/(feed)(?=['"`?])/g,
 		elsewhere: /(\bhref=\{?["'`]|\bgoto\(\s*["'`]|\broutes)$/
-	}
+	},
+	{ name: 'photon', paths: /\/(photon)(?=['"`?])/g }
 ];
 
 function storeRequests(feature: StoreFeature, source: string): string[] {
@@ -155,7 +156,7 @@ describe('architecture ratchet', () => {
 
 	test('a request planted in a component is a violation of its feature only', () => {
 		const planted = "<script lang=\"ts\">\n\tonMount(async () => (players = await api.get(ownPath('/player-list'))));\n</script>\n<a href=\"/player-list\">Players</a>";
-		expect(storeFeatures.map((feature) => storeRequests(feature, planted))).toEqual([[], [], ['player-list'], [], []]);
+		expect(storeFeatures.map((feature) => storeRequests(feature, planted))).toEqual([[], [], ['player-list'], [], [], []]);
 	});
 
 	test('no component or page newly asks the REST client for a feature that has a store', () => {

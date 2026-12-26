@@ -426,6 +426,19 @@ test('upstream #167 #834 #1452 bulk unfriend removes every friend selected', asy
 });
 
 // The Player List's table was back in its first state after looking at another page.
+test('the Player List receives the Photon lobby without a REST read', async ({ page }) => {
+	const reads: string[] = [];
+	page.on('request', (request) => {
+		if (new URL(request.url()).pathname.endsWith('/photon')) reads.push(request.url());
+	});
+	await page.goto('/player-list');
+	await waitForSidebar(page);
+	await expect(page.getByRole('main').getByRole('columnheader').filter({ hasText: 'Display Name' })).toBeVisible();
+	await expect(page.getByText('Waiting for the Photon lobby…')).toHaveCount(0);
+	await expect(page.getByText('The server could not open the Photon lobby.')).toHaveCount(0);
+	expect(reads).toEqual([]);
+});
+
 test('upstream #1546 the Player List keeps its column widths across pages', async ({ page }) => {
 	await page.goto('/player-list');
 	const header = page.getByRole('main').getByRole('columnheader').filter({ hasText: 'Display Name' });
@@ -588,4 +601,24 @@ test('upstream #1239 Chinese gets its own CJK font first, and the system font ca
 	await page.reload();
 	await expect.poll(() => fonts(page)).not.toContain('Noto Sans SC');
 	expect(await fonts(page)).toContain('system-ui');
+});
+
+test('custom navigation uses the chosen language in the menu and dialog', async ({ page }) => {
+	await settings(page, { VRCX_appLanguage: 'ja' });
+	await page.goto('/feed');
+	await waitForSidebar(page);
+	await page.locator('a[href="/feed"]').first().click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'ナビゲーションの編集' }).click();
+	const dialog = page.getByRole('dialog', { name: 'ナビゲーションメニューのカスタマイズ' });
+	await expect(dialog.getByRole('button', { name: 'フォルダを追加' })).toBeVisible();
+});
+
+test('the narrow friends sidebar keeps its search and actions on screen', async ({ page }) => {
+	await page.setViewportSize({ width: 1024, height: 768 });
+	await page.goto('/feed');
+	await waitForSidebar(page);
+	const sidebar = page.locator('[data-pane]').nth(1);
+	for (const name of ['Quick Search...', 'Refresh friends', 'Notification Center', 'Settings']) {
+		await expect(sidebar.getByRole('button', { name })).toBeInViewport({ ratio: 0.99 });
+	}
 });

@@ -10,6 +10,7 @@ export type AgentCapability =
 	| 'launch'
 	| 'open_instance'
 	| 'screenshots'
+	| 'photo_library'
 	| 'ipc'
 	| 'ipc_listening'
 	| 'ipc_waiting'

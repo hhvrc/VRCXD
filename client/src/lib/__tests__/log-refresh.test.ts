@@ -188,6 +188,36 @@ const stay = (id: number) => ({
 });
 const page = (ids: number[], hasMore = false) => ({ locations: ids.map(stay), events: [], hasMore });
 
+test('session topic rows overtake an older page without another read and removals win', async () => {
+	const pages = new SessionPages();
+	const slow = Promise.withResolvers<unknown>();
+	get.mockReturnValueOnce(slow.promise);
+	const first = pages.reload(view, count);
+	const video = { ...stay(3), type: 'VideoPlay', key: 'VideoPlay:4' };
+	pages.upsert([video, stay(3), { ...stay(2), timeMs: 1000 }]);
+	pages.remove([video.key]);
+	slow.resolve(page([2, 1]));
+	await first;
+	expect(pages.rows.locations.map((r) => r.id)).toEqual([3, 2, 1]);
+	expect(pages.rows.locations[1].timeMs).toBe(1000);
+	expect(pages.rows.events).toEqual([]);
+	pages.upsert([video, { ...video, key: 'Event:9', type: 'Event' }]);
+	expect(pages.rows.events).toEqual([video]);
+	expect(get).toHaveBeenCalledTimes(1);
+});
+
+test('a join before its location is recovered from the shared topic without fetching a page', async () => {
+	const pages = new SessionPages();
+	get.mockResolvedValueOnce(page([1]));
+	await pages.reload(view, count);
+	const join = { ...stay(2), type: 'OnPlayerJoined', key: 'OnPlayerJoined:2' };
+	pages.upsert([join]);
+	expect(pages.rows.events).toEqual([]);
+	pages.upsert([stay(2)], [stay(2), join, { ...join, key: 'other', location: 'unrelated' }]);
+	expect(pages.rows.events).toEqual([join]);
+	expect(get).toHaveBeenCalledTimes(1);
+});
+
 test('one trailing refresh runs after a slow older page, even without a later event', async () => {
 	const pages = new SessionPages();
 	const slow = Promise.withResolvers<unknown>();

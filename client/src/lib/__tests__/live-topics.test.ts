@@ -81,6 +81,51 @@ afterEach(() => {
 });
 
 describe('live topics', () => {
+	test('Photon shares a lobby, patches history, resubscribes on gaps and clears on refusal or release', async () => {
+		const { PhotonLobby } = await import('../live/topics/photon.svelte.js');
+		const a = new PhotonLobby();
+		const b = new PhotonLobby();
+		const stop = a.watch('usr_me');
+		const close = b.watch('usr_me');
+		const ws = latest();
+		ws.open();
+		ws.hello(['photon']);
+		expect(ws.subscribes()).toEqual([expect.objectContaining({ topic: 'photon', accountId: 'usr_me' })]);
+		const subId = ws.lastSubId();
+		ws.receive({ message: { case: 'topicSnapshot', value: { subId, rev: 1n, payload: { case: 'photon', value: {
+			state: { enabled: true, players: [{ photonId: 2, join: { inVrMode: false } }] }, events: [{ text: 'old' }, { text: 'evicted' }]
+		} } } } });
+		expect(a.snapshot.players[0].join?.inVrMode).toBe(false);
+		stop();
+		expect(a.snapshot.enabled).toBe(false);
+		const delta = (rev: bigint) => ws.receive({ message: { case: 'topicDelta', value: { subId, rev, payload: { case: 'photon', value: {
+			events: { keep: 1, prepend: [{ text: 'new' }] }
+		} } } } });
+		delta(2n);
+		expect(b.snapshot.events.map((e) => e.text)).toEqual(['new', 'old']);
+		delta(4n);
+		expect(ws.lastSubId()).not.toBe(subId);
+		expect(b.status).toBe('connecting');
+		expect(b.snapshot.events).toEqual([]);
+		ws.drop();
+		expect(b.snapshot.enabled).toBe(false);
+		vi.advanceTimersByTime(1000);
+		const next = latest();
+		next.open();
+		next.hello(['photon']);
+		expect(b.status).toBe('connecting');
+		next.receive({ message: { case: 'topicSnapshot', value: { subId: next.lastSubId(), rev: 1n, payload: { case: 'photon', value: {
+			state: { enabled: true, master: 7 }, previousEvents: [{ text: 'previous' }]
+		} } } } });
+		expect(b.snapshot.master).toBe(7);
+		expect(b.snapshot.events).toEqual([]);
+		expect(b.snapshot.previousEvents[0].text).toBe('previous');
+		next.receive({ message: { case: 'topicClosed', value: { subId: next.lastSubId(), reason: TopicCloseReason.UNKNOWN_TOPIC } } });
+		expect(b.status).toBe('closed');
+		expect(b.snapshot.enabled).toBe(false);
+		close();
+	});
+
 	test('subscribes after the hello, takes the snapshot and applies deltas in order', () => {
 		const handle = topics.friendsTopic('usr_me');
 		const ws = latest();

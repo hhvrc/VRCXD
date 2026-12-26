@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { SubscribeSchema, TopicCloseReason, UnsubscribeSchema, type TopicDelta, type TopicSnapshot } from '#lib/gen/vrcx_live_pb.js';
-import { connectLive, liveReady, onHello, onTopicMessage, sendLive, type TopicMessage } from '#lib/api/live.svelte.js';
+import { connectLive, liveReady, onHello, onReconnect, onTopicMessage, sendLive, type TopicMessage } from '#lib/api/live.svelte.js';
 
 // The client side of the live socket's topics (docs/live-topics.md): server state kept as a copy
 // here, sent as one snapshot and then deltas. subscribeTopic(topic, account, codec) hands out a
@@ -78,6 +78,7 @@ let wired = false;
 function subscribe(entry: TopicEntry<unknown>) {
 	clearTimeout(entry.retry);
 	entry.retry = undefined;
+	if (entry.subId) entry.set(entry.value, 'connecting');
 	if (!liveReady()) return; // The next hello subscribes.
 	if (entry.subId) {
 		bySubId.delete(entry.subId);
@@ -119,6 +120,7 @@ function received(message: TopicMessage) {
 			entry.subId = 0;
 			const reason = message.value.reason;
 			if (reason === TopicCloseReason.OVERFLOW || reason === TopicCloseReason.ERROR) {
+				entry.set(entry.value, 'connecting');
 				clearTimeout(entry.retry);
 				entry.retry = setTimeout(() => subscribe(entry), RESUBSCRIBE_DELAY_MS);
 			} else entry.set(entry.value, 'closed');
@@ -131,6 +133,11 @@ function wire() {
 	if (wired) return;
 	wired = true;
 	onTopicMessage(received);
+	// Opening the socket precedes its hello. Keep the last value available,
+	// but do not call it live until the new stream has sent a snapshot.
+	onReconnect(() => {
+		for (const entry of entries.values()) entry.set(entry.value, 'connecting');
+	});
 	// A new connection knows none of this page's subscriptions: every one starts over with a snapshot.
 	onHello(() => {
 		bySubId.clear();

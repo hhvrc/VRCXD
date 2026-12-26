@@ -428,21 +428,8 @@ public sealed partial class LegacyImporter
 
         // avatar_history: avatars the account wore, when last and for how long -> avatar_usages.
         var history = _report.Table(account.Table("avatar_history"), "avatar_usages");
-        IEnumerable<object?[]> HistoryRows()
-        {
-            foreach (var r in _src.Rows(account.Table("avatar_history"), "avatar_id", "created_at", "time"))
-            {
-                history.Read++;
-                if (r.String(0) is not { } avatarId || r.Time(1) is not { } at)
-                {
-                    history.Skip("no avatar_id or created_at");
-                    continue;
-                }
-                yield return [avatarId, at, Milliseconds(r.Long(2)) ?? TimeSpan.Zero];
-            }
-        }
         await BulkAsync(history, "stage_avatar_history", [Text("avatar_id"), Time("at"), Interval("time")],
-            Rows(HistoryRows(), r => _refs.Avatar((string)r[0]!, (DateTimeOffset)r[1]!)), async pg =>
+            Rows(WearRows(history, account), r => _refs.Avatar((string)r[0]!, (DateTimeOffset)r[1]!)), async pg =>
             {
                 history.Inserted += await pg.ExecuteAsync("""
                     INSERT INTO avatar_usages (owner_user_id, avatar_id, last_used_at, time_spent)
@@ -469,32 +456,16 @@ public sealed partial class LegacyImporter
     /// </summary>
     private async Task MutualGraphAsync(LegacyAccount account)
     {
-        var meta = new Dictionary<string, (DateTimeOffset At, bool OptedOut)>(StringComparer.Ordinal);
         var metaReport = _report.Table(account.Table("mutual_graph_meta"), "mutual_graph_meta");
-        foreach (var r in _src.Rows(account.Table("mutual_graph_meta"), "friend_id", "last_fetched_at", "opted_out"))
-        {
-            metaReport.Read++;
-            if (r.String(0) is not { } friendId || r.Time(1) is not { } at)
-            {
-                metaReport.Skip("no friend_id or last_fetched_at");
-                continue;
-            }
-            meta[friendId] = (at, r.Bool(2));
-        }
+        var meta = GraphMeta(metaReport, account);
         var (_, last) = AccountSpan(account);
 
         var linkReport = _report.Table(account.Table("mutual_graph_links"), "mutual_friend_links");
         HashSet<string> linked = [with(StringComparer.Ordinal)];
         IEnumerable<object?[]> LinkRows()
         {
-            foreach (var r in _src.Rows(account.Table("mutual_graph_links"), "friend_id", "mutual_id"))
+            foreach (var (friendId, mutualId) in GraphLinks(linkReport, account))
             {
-                linkReport.Read++;
-                if (r.String(0) is not { } friendId || r.String(1) is not { } mutualId)
-                {
-                    linkReport.Skip("no friend_id or mutual_id");
-                    continue;
-                }
                 linked.Add(friendId);
                 yield return [friendId, mutualId, meta.TryGetValue(friendId, out var m) ? m.At : last];
             }
@@ -539,21 +510,8 @@ public sealed partial class LegacyImporter
     private async Task UserProfileAsync(LegacyAccount account)
     {
         var report = _report.Table(account.Table("user_profile"), "users (bio, bio_links, profile_fetched_at)");
-        IEnumerable<object?[]> Source()
-        {
-            foreach (var r in _src.Rows(account.Table("user_profile"), "user_id", "bio", "bio_links", "updated_at"))
-            {
-                report.Read++;
-                if (r.String(0) is not { } userId || r.Time(3) is not { } at)
-                {
-                    report.Skip("no user_id or updated_at");
-                    continue;
-                }
-                yield return [userId, r.Raw(1), StringArray(r.Raw(2)), at];
-            }
-        }
         await BulkAsync(report, "stage_profile", [Text("user_id"), Text("bio"), TextArray("bio_links"), Time("at")],
-            Rows(Source(), r => _refs.User((string)r[0]!, null, (DateTimeOffset)r[3]!)), async pg =>
+            Rows(ProfileRows(report, account), r => _refs.User((string)r[0]!, null, (DateTimeOffset)r[3]!)), async pg =>
             {
                 report.Updated += await pg.ExecuteAsync("""
                     UPDATE users u SET bio = s.bio, bio_links = s.bio_links, profile_fetched_at = s.at
@@ -561,5 +519,63 @@ public sealed partial class LegacyImporter
                     WHERE u.id = s.user_id AND (u.profile_fetched_at IS NULL OR u.profile_fetched_at < s.at)
                     """, _ct);
             });
+    }
+
+    private IEnumerable<object?[]> WearRows(TableReport history, LegacyAccount account)
+    {
+        foreach (var r in _src.Rows(account.Table("avatar_history"), "avatar_id", "created_at", "time"))
+        {
+            history.Read++;
+            if (r.String(0) is not { } avatarId || r.Time(1) is not { } at)
+            {
+                history.Skip("no avatar_id or created_at");
+                continue;
+            }
+            yield return [avatarId, at, Milliseconds(r.Long(2)) ?? TimeSpan.Zero];
+        }
+    }
+
+    private IEnumerable<object?[]> ProfileRows(TableReport report, LegacyAccount account)
+    {
+        foreach (var r in _src.Rows(account.Table("user_profile"), "user_id", "bio", "bio_links", "updated_at"))
+        {
+            report.Read++;
+            if (r.String(0) is not { } userId || r.Time(3) is not { } at)
+            {
+                report.Skip("no user_id or updated_at");
+                continue;
+            }
+            yield return [userId, r.Raw(1), StringArray(r.Raw(2)), at];
+        }
+    }
+
+    private Dictionary<string, (DateTimeOffset At, bool OptedOut)> GraphMeta(TableReport metaReport, LegacyAccount account)
+    {
+        var meta = new Dictionary<string, (DateTimeOffset At, bool OptedOut)>(StringComparer.Ordinal);
+        foreach (var r in _src.Rows(account.Table("mutual_graph_meta"), "friend_id", "last_fetched_at", "opted_out"))
+        {
+            metaReport.Read++;
+            if (r.String(0) is not { } friendId || r.Time(1) is not { } at)
+            {
+                metaReport.Skip("no friend_id or last_fetched_at");
+                continue;
+            }
+            meta[friendId] = (at, r.Bool(2));
+        }
+        return meta;
+    }
+
+    private IEnumerable<(string Friend, string Mutual)> GraphLinks(TableReport linkReport, LegacyAccount account)
+    {
+        foreach (var r in _src.Rows(account.Table("mutual_graph_links"), "friend_id", "mutual_id"))
+        {
+            linkReport.Read++;
+            if (r.String(0) is not { } friendId || r.String(1) is not { } mutualId)
+            {
+                linkReport.Skip("no friend_id or mutual_id");
+                continue;
+            }
+            yield return (friendId, mutualId);
+        }
     }
 }

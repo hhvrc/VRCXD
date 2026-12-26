@@ -215,6 +215,7 @@ There are five topics, not three (before `feed`). The server lists them in `Serv
 | `friends` | account | `FriendsSnapshot` | `FriendsDelta` (upserts, removed_user_ids) | `GET /accounts/{id}/friends` |
 | `notifications` | account | `NotificationsSnapshot` (newest 500, hidden included) | `NotificationsDelta` | `GET /accounts/{id}/notifications?includeHidden=true`, first page |
 | `current_instance` | account | `CurrentInstanceSnapshot` (instance and players) | `CurrentInstanceDelta` (instance, upserts, removed_user_ids) | `GET /accounts/{id}/player-list`, MCP `get_current_instance` |
+| `photon` | account | `PhotonLobbySnapshot` | `PhotonLobbyDelta` (lobby state and event list patches) | `GET /accounts/{id}/photon` |
 | `game_log` | account | `GameLogSnapshot` (newest 500) | `GameLogDelta` (upserts, removed_keys) | `GET /accounts/{id}/game-log?limit=500` |
 | `legacy_import` | none | `LegacyImportUpdate` (whole status) | `LegacyImportUpdate` | `GET /legacy-import` |
 
@@ -224,7 +225,7 @@ What still bypasses a topic, found in `client/src`:
 | --- | --- | --- |
 | `lib/people/sidebar-data.svelte.ts` `loadGameInstance`, fed by `sidebar-events.ts` (`visit`, `desktop`) | `GET /game/instance`, plus a player id set patched by hand from `visit` events | `current_instance` |
 | `lib/activity/now-playing.svelte.ts` | `GET game-log?types=Location,VideoPlay&limit=1` on own `visit` and `gameLog` events | `game_log` and `current_instance` |
-| `lib/components/activity/game-log-sessions.svelte` | refetches `game-log/sessions` on `visit` (source game_log) and own `gameLog` events | `game_log` (the sessions view is a different read, see below) |
+| `lib/components/activity/game-log-sessions.svelte` | uses `game-log/sessions` for paging and reconnect recovery | `game_log` supplies live updates for the unfiltered view |
 | `lib/components/layout/app-sidebar.svelte` | nav badges from `notification` and `friendship` events | `notifications`, `friends` |
 | `routes/friend-list/+page.svelte`, `routes/friend-log/+page.svelte` | refetch on `friendship` (and `user`) events | `friends` for the list; the log has no topic |
 | `lib/api/live.svelte.ts` `apply` | keeps `live.presence`, `live.present` and `live.events` | `friends`, `current_instance`. Only `live.presence` has readers (the feed page and the feed widget). `live.present`, `live.events` and `live.version` have no reader outside this file |
@@ -242,11 +243,11 @@ That server-internal use is why the cases must keep being published even after n
 | `user` | `LiveChangeInterceptor.cs`, `Features/StatusAutomation/StatusAutomationRunner.cs`, `Services/Automation/AccountAutomation.cs` | `onItemChanged('user')` (user dialog); `quick-search-dialog.svelte`; `friend-log/+page.svelte`; `feedEventMatters`; `sidebar-events.ts` | Dialog reloads one user; quick search reloads `GET /quick-search`; friend log reloads its table; feed reloads `GET /feed` on status, avatar or bio; own change reloads `GET /me` | Dialog: stays an event (the entity design: the server says it changed, the dialog reads again). Quick search: stays an event. Feed and friend log: the new `feed` and `friend_log` topics, or stay until then. The bus keeps it for the router |
 | `friendship` | `PipelineIngestor.cs`, `AccountSyncService.cs` | `app-sidebar.svelte` (nav dot); `friend-list/+page.svelte`; `friend-log/+page.svelte`; `quick-search-dialog.svelte` | Lights the Friend Log entry; reloads `GET /friends/details` and the friend log table; reloads the quick search index | Nav dot: read the `friends` topic (a new key is a friend, a removal is an unfriend). The `initial` flag is not in `FriendsDelta`, so the dot needs a rule for the first list. Friend List page: part of `friends` if `friends/details` can be built from `FriendEntry`; to be checked. Friend log: needs its own topic or stays |
 | `notification` | `PipelineIngestor.cs` | `app-sidebar.svelte` | Lights the Notifications nav entry when `notificationLightsNav` says so, from the account's filters | Part of the `notifications` topic: light the dot from a delta's new rows. The bus keeps it for the router |
-| `visit` | `PipelineIngestor.cs`, `Services/Live/GameLogIngestor.cs` | `live.svelte.ts`; `sidebar-events.ts`; `now-playing.svelte.ts`; `gameLogEventMatters` | Fills `live.present` (unread); own visit reloads `GET /me` and `GET /game/instance`; a game log visit in the game's instance patches the player id set; own visit reloads Now Playing; game log visit refetches the sessions view | Part of `current_instance` for the sidebar's player set and game instance. Sessions view: stays a refetch (it is a derived read) until it is its own topic, which is not proposed. Delete `live.present` |
+| `visit` | `PipelineIngestor.cs`, `Services/Live/GameLogIngestor.cs` | `live.svelte.ts`; `sidebar-events.ts`; `now-playing.svelte.ts`; `gameLogEventMatters` | Fills `live.present` (unread); own visit reloads `GET /me` and `GET /game/instance`; a game log visit in the game's instance patches the player id set; own visit reloads Now Playing; game log visit refreshes sessions if the topic was refused | Part of `current_instance` for the sidebar's player set and game instance. The sessions view shares the game log stream. Delete `live.present` |
 | `account` | `Services/Sessions/AccountSessionManager.cs` | `vrchat-login-gate.svelte`; `sidebar-events.ts` | Shows auto-login countdown and toasts, sets `needsLogin`, reloads `GET /1/accounts`; own change reloads `GET /me` | Stays an event: it is a moment (attempting, success, failed, invalid) with a delay |
 | `desktop` | `Services/Live/DesktopClients.cs`, `GameLogIngestor.cs` | `routes/+layout.svelte`; `sidebar-events.ts` | Reloads `GET /desktop`; reloads `GET /me` and `GET /game/instance` | Candidate: a small whole-state `desktop` topic like `legacy_import` (needs owner approval). Until then it stays an event. The bus keeps it for the router |
 | `content` | `LiveChangeInterceptor.cs` | `onItemChanged` for world, group, avatar; `quick-search-dialog.svelte`; `sidebar-events.ts` | Dialog reloads one item (at most every 30 s); quick search reloads; a group change reloads group instances | Stays an event (entity design). Group instances: no topic proposed |
-| `gameLog` | `Services/Live/GameLogIngestor.cs`, `IpcIngestor.cs`, `CrashRelaunch.cs`, `Photon/PhotonService.cs` | `now-playing.svelte.ts`; `game-log-sessions.svelte` (through `gameLogEventMatters`) | Reload Now Playing and the sessions view | Part of `game_log`: Now Playing can read the topic's newest VideoPlay row. The sessions view stays a refetch. The bus keeps it for the router |
+| `gameLog` | `Services/Live/GameLogIngestor.cs`, `IpcIngestor.cs`, `CrashRelaunch.cs`, `Photon/PhotonService.cs` | `now-playing.svelte.ts`; `game-log-sessions.svelte` (through `gameLogEventMatters`) | Reload Now Playing and the sessions view | Part of `game_log`: Now Playing can read the topic's newest VideoPlay row. Sessions use topic deltas while subscribed. The bus keeps it for the router |
 | `instanceQueue` | `PipelineIngestor.cs` | `instance-queue-toasts.svelte` | Shows or dismisses a toast | Stays an event: a moment |
 | `credits` | `PipelineIngestor.cs` | `lib/content/credits.svelte.ts` | Writes the balance into the store; `GET /economy/balance` is read once | Stays an event (it carries its value). Gap: nothing reads it again after a reconnect |
 | `youtubeBotError` | `GameLogIngestor.cs` | `youtube-bot-error-prompt.svelte` | Opens a prompt once | Stays an event: a moment |
@@ -255,7 +256,7 @@ That server-internal use is why the cases must keep being published even after n
 | `nowPlayingSpec` | `GameLogIngestor.cs` | `now-playing.svelte.ts` | Replaces or clears the playing item; a clear reloads from REST | As `nowPlayingPosition` |
 | `customTag` | `Services/Live/IpcIngestor.cs` | `lib/people/custom-tags.svelte.ts` | Applies the change to a cached per-account map | Stays an event. Gap: the map is not read again after a reconnect |
 | `agentAlert` | `Services/Live/DebugLoggingCheck.cs`, `MediaSaver.cs` | `agent-alert-prompt.svelte` | Opens a confirm dialog | Stays an event: a moment |
-| `photon` | `Services/Live/Photon/PhotonService.cs` | `lib/photon/photon.svelte.ts` | Reloads `GET /photon` (the event also carries `notys_json`, which the page does not use) | Stays as it is. The lobby is in-memory and transient. A `photon` topic is possible but not proposed |
+| `photon` | `Services/Live/Photon/PhotonService.cs` | Notification router and older clients | The router still consumes notification details | Player List and notification filters now share the `photon` topic |
 | `browserNotification` | `Features/Notifications/Routing/NotificationRouter.cs` | `lib/notifications/noty.svelte.ts` | Shows a toast, speaks, plays the alarm | Stays an event: a delivery to one open page |
 
 ### New topic candidates (each needs the owner's approval)
@@ -308,3 +309,15 @@ four needs the server to change.
 5. Should `desktop` become a topic, or stay an event with one GET?
 6. `TOPIC_CLOSE_REASON_UNKNOWN_TOPIC` in the proto still says the client "falls back to what it did
    before topics". The rest of this document says there is no fallback. Change the comment?
+
+## Photon lobby
+
+Player List and notification filters share the account's `photon` subscription.
+The snapshot uses the same in-memory read as REST. The agent's existing
+coalescing interval applies. Changed lobby state replaces the players,
+timeouts and room information together. Each history patch prepends its new
+events to the first `keep` entries of that list, discarding the older tail.
+An absent patch leaves the list alone. Keeping zero entries handles a reset
+or a late correction. An invalid count or a gap in revisions requires a new
+snapshot. While reconnecting, the view waits for that snapshot before it
+shows the lobby again.

@@ -48,7 +48,7 @@ public static class ComparisonReport
             sb.AppendLine(CultureInfo.InvariantCulture, $"### {c.Source} and `{c.Target}`");
             sb.AppendLine();
             if (c.WindowFrom is { } from && c.WindowTo is { } to) sb.AppendLine(CultureInfo.InvariantCulture, $"Window {from:u} to {to:u}. {c.Folded} copies folded.");
-            if (c.OnlyInFile > 0)
+            if (!c.Windowless && c.OnlyInFile > 0)
                 sb.AppendLine(CultureInfo.InvariantCulture, $"\nOf the {c.OnlyInFile} rows only in the file, {c.OnlyInFileWhileDown} fell while the server was not running, {c.OnlyInFileWhileUp} while it was (look at these), and {c.OnlyInFileBeforeRecords} before it recorded when it ran.");
             foreach (var note in c.Notes) sb.AppendLine("- " + note);
             if (c.MatchedByContent > 0)
@@ -84,7 +84,9 @@ public static class ComparisonReport
         sb.AppendLine();
         foreach (var row in rows)
         {
-            sb.Append(CultureInfo.InvariantCulture, $"- {row.At:u} `{row.UserId}` {row.Group}");
+            sb.Append("- ");
+            if (row.At != DateTimeOffset.UnixEpoch) sb.Append(CultureInfo.InvariantCulture, $"{row.At:u} ");
+            sb.Append(CultureInfo.InvariantCulture, $"`{row.UserId}` {row.Group.Replace("\u001f", " / ")}");
             if (row.Differing.Count > 0)
                 sb.Append(": ").Append(string.Join("; ", row.Differing.Select(d => $"{d} file `{row.File.GetValueOrDefault(d)}` server `{row.Server.GetValueOrDefault(d)}`")));
             else

@@ -224,6 +224,7 @@ enum Capability {
     CAPABILITY_SPEECH = 17;
     CAPABILITY_CHIME = 18;
     CAPABILITY_TRAY = 19;
+    CAPABILITY_PHOTO_LIBRARY = 20;
 }
 
 // The open tab owns playback until it relinquishes it or disconnects.
@@ -350,6 +351,7 @@ message TopicSnapshot {
         GameLogSnapshot game_log = 14;
         FeedSnapshot feed = 15;
         FriendLogSnapshot friend_log = 16;
+        PhotonLobbySnapshot photon = 17;
     }
 }
 
@@ -365,7 +367,103 @@ message TopicDelta {
         GameLogDelta game_log = 14;
         FeedDelta feed = 15;
         FriendLogDelta friend_log = 16;
+        PhotonLobbyDelta photon = 17;
     }
+}
+
+// The Photon logger's lobby on the account's PC. Each event list is newest first.
+message PhotonLobbySnapshot {
+    LobbyState state = 1;
+    repeated LobbyEvent events = 2;
+    repeated LobbyEvent previous_events = 3;
+}
+
+message LobbyState {
+    bool enabled = 1;
+    optional string location = 2;
+    int32 master = 3;
+    int32 current_user = 4;
+    repeated LobbyPlayer players = 5;
+    repeated LobbyTimeout timeouts = 6;
+}
+
+// Absent fields are unchanged. A patch prepends new rows to the first
+// 'keep' rows of the old list, so an eviction never needs the full history.
+message PhotonLobbyDelta {
+    LobbyState state = 1;
+    LobbyPatch events = 2;
+    LobbyPatch previous_events = 3;
+}
+
+message LobbyPatch {
+    int32 keep = 1;
+    repeated LobbyEvent prepend = 2;
+}
+
+message LobbyJoin {
+    optional string join_time = 1;
+    bool has_instantiated = 2;
+    optional bool in_vr_mode = 3;
+    optional double avatar_eye_height = 4;
+    optional bool can_moderate_instance = 5;
+    optional string group_on_nameplate = 6;
+    optional bool show_group_badge_to_others = 7;
+    optional bool show_social_rank = 8;
+    optional bool use_impostor_as_fallback = 9;
+    optional string platform = 10;
+}
+
+message LobbyAvatar {
+    optional string id = 1;
+    optional string name = 2;
+    optional string description = 3;
+    optional string author_id = 4;
+    optional string author_name = 5;
+    optional string release_status = 6;
+    optional string image_url = 7;
+    optional string thumbnail_image_url = 8;
+}
+
+message LobbyEvent {
+    string created_at = 1;
+    string type = 2;
+    optional string text = 3;
+    optional string color = 4;
+    optional int32 photon_id = 5;
+    string display_name = 6;
+    string user_id = 7;
+    bool is_master = 8;
+    optional bool is_moderator = 9;
+    LobbyAvatar avatar = 10;
+    optional string platform = 11;
+    optional string status = 12;
+    optional string previous_status = 13;
+    optional string status_description = 14;
+    optional string previous_status_description = 15;
+    optional string group_id = 16;
+    optional string group_name = 17;
+    optional string previous_group_id = 18;
+    optional string previous_group_name = 19;
+    optional string short_name = 20;
+    optional string location = 21;
+    optional string world_name = 22;
+    optional string image_url = 23;
+    optional string file_id = 24;
+}
+
+message LobbyPlayer {
+    int32 photon_id = 1;
+    optional string user_id = 2;
+    optional string display_name = 3;
+    bool is_master = 4;
+    LobbyJoin join = 5;
+}
+
+message LobbyTimeout {
+    string user_id = 1;
+    string display_name = 2;
+    int32 time = 3;
+    double raw_time = 4;
 }
 
 // One user's history is replaced together. A name change can also change
@@ -817,9 +915,20 @@ message ClientAction {
         NowPlayingPie update_now_playing_pie = 32;
         bool tray_dot = 33;
         bool stop_alarm = 34;
+        ReadPhotos read_photos = 35;
     }
     // Set when the server wants an ActionResult back.
     string request_id = 5;
+}
+
+// Empty relative_path lists PNGs after a relative name. Otherwise read a
+// bounded slice of one photo, checking its modification time across chunks.
+message ReadPhotos {
+    string after = 1;
+    string relative_path = 2;
+    uint64 offset = 3;
+    uint64 modified_ms = 4;
+    bool metadata_only = 5;
 }
 
 message ProcessScreenshot {
@@ -1221,7 +1330,7 @@ message BrowserNotification {
     bool alarm_repeat = 11;
 }
 
-// The PC's Photon lobby changed: pages showing it fetch it again. Notys carries what the original
+// Older pages refetch the lobby. The notification router uses what the original
 // notified about without storing it (ChatBoxMessage, AvatarChange, Blocked, Muted and the rest),
 // as a JSON array of { type, created_at, userId, displayName, text, ... }.
 message PhotonUpdated {

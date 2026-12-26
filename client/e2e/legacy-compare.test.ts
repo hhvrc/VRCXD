@@ -26,6 +26,8 @@ test('the review makes an overwrite hard to do by accident and writes nothing be
 		const insert = db.prepare('INSERT INTO usre2eme_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES (?, ?, ?, ?, ?, ?, ?)');
 		insert.run('2026-11-01T10:00:00.000Z', 'usr_e2e_alice', 'Alice Example', 'busy', 'from the file', 'active', 'server before');
 		insert.run('2026-11-01T11:00:00.000Z', 'usr_e2e_bob', 'Bob Example', 'active', 'same', 'busy', '');
+		db.exec('CREATE TABLE avatar_tags (avatar_id TEXT, tag TEXT, color TEXT)');
+		db.exec("INSERT INTO avatar_tags VALUES ('avtr_test', 'example-tag', '#abcdef')");
 		db.close();
 
 		await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
@@ -39,6 +41,11 @@ test('the review makes an overwrite hard to do by accident and writes nothing be
 		const row = page.getByTestId('compare-user_status_changes');
 		await expect(row).toBeVisible({ timeout: 60_000 });
 		await expect(row.getByRole('button', { name: '1', exact: true })).toBeVisible();
+
+		const tags = page.getByTestId('compare-avatar_tags');
+		await expect(tags.getByRole('radio')).toHaveCount(0);
+		await tags.getByRole('button', { name: '1', exact: true }).click();
+		await expect(page.getByTestId('legacy-compare')).toContainText('example-tag');
 
 		// The default adds what is missing: no overwrite section, and the import is open.
 		const importButton = page.getByRole('button', { name: 'Import', exact: true });

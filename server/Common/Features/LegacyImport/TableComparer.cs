@@ -47,7 +47,7 @@ public static partial class TableComparer
         var (serverMin, serverMax, serverCount) = await BoundsAsync(pg, $"({spec.ServerSelect}) {shape}", ct);
         result.FileRows = fileCount;
         result.ServerRows = serverCount;
-        if (live is null && (fileCount == 0 || serverCount == 0))
+        if (spec.Windowed && live is null && (fileCount == 0 || serverCount == 0))
         {
             result.Notes.Add(serverCount == 0 ? "this server has no rows of this kind, so there is nothing to compare with" : "the file has no rows of this kind");
             result.FileOutsideWindow = fileCount;
@@ -164,7 +164,7 @@ public static partial class TableComparer
 
     private static void Pair(CompareSpec spec, TableComparison result, Row f, Row s, List<int> offsets, Sampling sampling, Action<DifferingPair>? onDiffering)
     {
-        offsets.Add((int)(s.At - f.At).TotalMilliseconds);
+        if (spec.Windowed) offsets.Add((int)(s.At - f.At).TotalMilliseconds);
         var differing = new List<string>();
         var values = new List<(string, string?, string?)>();
         for (var c = 0; c < spec.Columns.Length; c++)
@@ -207,6 +207,11 @@ public static partial class TableComparer
         else
         {
             result.OnlyInFile++;
+            if (!spec.Windowed)
+            {
+                sampling.File.Keep(spec, row, null);
+                return;
+            }
             var was = uptime.At(row.At);
             if (was == Uptime.Down) result.OnlyInFileWhileDown++;
             else if (was == Uptime.Up) result.OnlyInFileWhileUp++;
