@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Globe from '@lucide/svelte/icons/globe';
 	import ImageIcon from '@lucide/svelte/icons/image';
@@ -173,6 +173,12 @@
 		}
 	});
 
+	// One clock for the whole grid, including cards grouped under a world.
+	let now = $state(Date.now());
+	onMount(() => {
+		const timer = setInterval(() => (now = Date.now()), 15000);
+		return () => clearInterval(timer);
+	});
 	const showLocation = $derived(segment !== 'active' && segment !== 'offline' && !worldsShown);
 
 	function setShowSameInstance(value: boolean) {
@@ -334,7 +340,7 @@
 							{:else}
 								<div class="friend-row grid justify-start p-0.5" style="contain-intrinsic-size: auto {Math.round((showLocation ? 150 : 110) * cardScale * cardSpacing)}px">
 									{#each row.items as friend (friend.userId)}
-										<FriendLocationCard {friend} scale={cardScale} spacing={cardSpacing} {showLocation} {showCosmetics} />
+										<FriendLocationCard {friend} {now} scale={cardScale} spacing={cardSpacing} {showLocation} {showCosmetics} />
 									{/each}
 								</div>
 							{/if}

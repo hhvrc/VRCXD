@@ -7,6 +7,15 @@ test.beforeEach(async ({ page }) => {
 	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
 });
 
+// The owner used to be discoverable only by inspecting the group JSON.
+test('upstream #478 the group header links to the owner profile', async ({ page }) => {
+	await page.goto('/group?id=grp_e2e_mine');
+	const owner = page.locator(`main a[href="/user?id=${ACCOUNT_ID}"]`).first();
+	await expect(owner).toBeVisible();
+	await owner.click();
+	await expect(page.getByRole('dialog', { name: 'User details' }).getByRole('button', { name: 'E2E Tester' }).first()).toBeVisible();
+});
+
 /** The account may invite to its own group; the shared fake account is not listed as a member of it. */
 const mayInvite = (page: Page) =>
 	page.route(new RegExp(`/1/accounts/${ACCOUNT_ID}/instances/options$`), (route) =>

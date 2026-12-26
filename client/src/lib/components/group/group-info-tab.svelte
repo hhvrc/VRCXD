@@ -100,7 +100,7 @@
 {/if}
 <div class="flex flex-col gap-2.5">
 	<SectionCard title={m.dialog_group_info_header()}>
-		<pre class="max-h-52 overflow-y-auto font-[inherit] text-xs whitespace-pre-wrap">{group.description || NONE}</pre>
+		<pre class="max-h-52 overflow-y-auto font-[inherit] text-xs whitespace-pre-wrap wrap-anywhere">{group.description || NONE}</pre>
 	</SectionCard>
 	<div class={PANEL}>
 		<div class="mb-2 flex items-center justify-between border-b border-border pb-2">
@@ -124,7 +124,7 @@
 					{/if}
 				</div>
 			{/if}
-			<pre class="font-[inherit] text-xs whitespace-pre-wrap">{announcement.text}</pre>
+			<pre class="font-[inherit] text-xs whitespace-pre-wrap wrap-anywhere">{announcement.text}</pre>
 			<div class="mt-2 flex flex-row items-center justify-end gap-2 text-xs text-muted-foreground"><GroupPostMeta entry={announcement} {group} /></div>
 		{:else}
 			<pre class="font-[inherit] text-xs text-muted-foreground">{NONE}</pre>
@@ -137,6 +137,6 @@
 		<SectionCard title={m.dialog_group_info_past_events()}>{@render eventCards(events.past, 'max-h-[230px]')}</SectionCard>
 	{/if}
 	<SectionCard title={m.dialog_group_info_rules()}>
-		<pre class="max-h-52 overflow-y-auto font-[inherit] text-xs whitespace-pre-wrap">{group.rules || NONE}</pre>
+		<pre class="max-h-52 overflow-y-auto font-[inherit] text-xs whitespace-pre-wrap wrap-anywhere">{group.rules || NONE}</pre>
 	</SectionCard>
 </div>

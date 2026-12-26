@@ -159,7 +159,7 @@
 	<SettingsGroup title={m.view_settings_general_legal_notice_header()}>
 		<div class="mb-2 flex flex-col gap-2 text-sm text-muted-foreground">
 			<p class="m-0">
-				&copy; 2019-2026
+				&copy; 2019-{new Date().getFullYear()}
 				<a href="https://github.com/pypy-vrc" target="_blank" rel="noopener noreferrer">pypy</a> &amp;
 				<a href="https://github.com/Natsumi-sama" target="_blank" rel="noopener noreferrer">Natsumi</a> &amp;
 				<a href="https://github.com/Map1en" target="_blank" rel="noopener noreferrer">Map1en</a>

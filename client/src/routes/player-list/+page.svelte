@@ -23,7 +23,7 @@
 	import { statusClass } from '#lib/people/user-status.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
 	import { CurrentInstanceView } from '#lib/live/topics/current-instance.svelte.js';
-	import type { CurrentInstancePlayer } from '#lib/live/topics/current-instance.js';
+	import { playersByGroup, type CurrentInstancePlayer } from '#lib/live/topics/current-instance.js';
 	import { languagesOf, trustInfo } from '#lib/people/user-display.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -75,6 +75,18 @@
 				if (id === worldId) bundle.refresh(live ?? undefined, sdk);
 			})
 			.catch(() => bundle.reset());
+	});
+	let selectedGroup = $state('');
+	const room = $derived(data.location);
+	const shared = $derived(playersByGroup(data.players, selectedGroup));
+	$effect(() => {
+		// Switching rooms or accounts must not leave an invisible filter active.
+		void room;
+		void account;
+		selectedGroup = '';
+	});
+	$effect(() => {
+		if (!shared.groupId) selectedGroup = '';
 	});
 	const friendCount = $derived(data.players.filter((player) => player.isFriend).length);
 
@@ -343,10 +355,22 @@
 					/>
 				</div>
 			{/if}
+			{#if shared.groups.length}
+				<label class="flex flex-wrap items-center gap-2 px-2 py-1 text-xs">
+					{m.dialog_user_groups_mutual_groups()}
+					<select class="max-w-64 rounded-md border bg-background px-2 py-1" bind:value={selectedGroup}>
+						<option value="">{m.view_player_list_all_players()}</option>
+						{#each shared.groups as [id, name] (id)}
+							<option value={id}>{name}</option>
+						{/each}
+					</select>
+					<span class="text-muted-foreground">{m.view_player_list_known_members()}</span>
+				</label>
+			{/if}
 			<div class="flex min-h-0 min-w-0 flex-1">
 				<DataTable
 					class="[&_td]:px-2.5! [&_td]:py-0.75! [&_th]:px-2.5! [&_th]:py-0.75! [&_tr]:h-7!"
-					rows={data.players}
+					rows={shared.rows}
 					{columns}
 					loading={!view.loaded && !view.waiting}
 					paged={false}

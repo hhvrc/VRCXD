@@ -133,7 +133,47 @@ describe('loading', () => {
 		expect(d.group).toBeUndefined();
 		expect(d.parts.details).toBe('failed');
 		expect(d.loadError).toBe(`${base}/details failed`);
-		expect(calls.some((c) => c.path === `${base}/posts`)).toBe(false);
+	});
+
+	test('upstream #1992 posts and calendar do not wait for the group', async () => {
+		server.delays[`${base}/details`] = new Promise(() => {});
+		const d = await opened();
+
+		expect(d.posts?.map((p) => p.id)).toEqual(['grp_p1']);
+		expect(d.calendar.map((e) => e.id)).toEqual(['cal_1']);
+	});
+
+	test('upstream #1992 a group seen before shows at once, and goes if the read then fails', async () => {
+		const d = await opened();
+		let release!: () => void;
+		server.delays[`${base}/details`] = new Promise((resolve) => (release = resolve));
+		server.fails.add(`${base}/details`);
+		expect(d.rooms).toHaveLength(1);
+		d.open('grp_1');
+		expect(d.group?.name).toBe('The Group');
+		expect(d.joinCount).toBe(0);
+		expect(d.lastVisit).toBeUndefined();
+		expect(d.rooms).toEqual([]);
+
+		release();
+		await vi.waitFor(() => expect(d.loadError).toBe(`${base}/details failed`));
+		expect(d.group).toBeUndefined();
+	});
+
+	test('upstream #1992 the announcement shows from the first page of posts', async () => {
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		server.routes[`${base}/posts`] = (query: { offset: number }) => {
+			const posts = [{ id: `grp_p${query.offset}`, groupId: 'grp_1', title: 't', text: 'x' }];
+			// Holds the pages asked for after this one.
+			if (!query.offset) server.delays[`${base}/posts`] = held;
+			return { posts, total: 250 };
+		};
+		const d = details();
+		d.open('grp_1');
+		await vi.waitFor(() => expect(d.posts?.[0]?.id).toBe('grp_p0'));
+		release();
+		await vi.waitFor(() => expect(d.posts).toHaveLength(3));
 	});
 
 	test('a failed friend list, calendar and posts read are failed, not absent, and the group still shows', async () => {
@@ -181,8 +221,8 @@ describe('loading', () => {
 
 	test('open clears what the last group showed', async () => {
 		const d = await opened();
-		server.delays['/1/accounts/usr_me/groups/grp_2/details'] = new Promise(() => {});
-		d.open('grp_2');
+		server.delays['/1/accounts/usr_me/groups/grp_new/details'] = new Promise(() => {});
+		d.open('grp_new');
 
 		expect(d.group).toBeUndefined();
 		expect(d.posts).toBeUndefined();

@@ -82,8 +82,9 @@ public sealed class EditProfileTests
         app.Vrchat.AssertCalled("PUT", "profile/usr_me");
     }
 
-    [Test]
-    public async Task Status_text_and_pronouns_go_to_the_current_user()
+    // The profile editor can now set pronouns on the VRChat account itself.
+    [Test, Regressions.Issue(585)]
+    public async Task Issue_585_status_text_and_pronouns_go_to_the_current_user()
     {
         await using var app = await StartAsync();
         await app.LoginAsync(sync: false);

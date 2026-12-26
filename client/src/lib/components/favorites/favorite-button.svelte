@@ -9,6 +9,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
+	import { moveFavorite, moveTargets } from '#lib/favorites/move-favorite.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import { toast } from 'svelte-sonner';
 	import { DEFAULT_PROFILE_THEME, invertHexColor, type ProfileTheme } from '#lib/settings/profile-theme.js';
@@ -94,16 +95,22 @@
 	async function run(send: () => Promise<unknown>, close = false, done?: string) {
 		busy = true;
 		error = '';
-		try {
-			await send();
-			// The sidebar's favorite groups don't come over the live socket.
+		// The sidebar's favorite groups don't come over the live socket.
+		const changed = async () => {
 			if (type === 'friend') sidebarData.favoritesChanged();
 			await refreshStatus(targetId);
 			onchange?.();
+		};
+		try {
+			await send();
+			await changed();
 			if (done) toast.success(done);
 			if (close) open = false;
 			else await loadPicker();
 		} catch (err) {
+			// A move can fail half way, so read what is there now before saying why.
+			await changed();
+			await loadPicker();
 			error = ApiError.from(err).message;
 		} finally {
 			busy = false;
@@ -113,6 +120,8 @@
 	const addVrchat = (group: Slot) => run(() => api.post(base, { type: group.type, targetId, group: group.name }), true, 'Favorite added!');
 	// The original's deleteFavoriteNoConfirm closes the dialog.
 	const removeVrchat = () => run(() => api.delete(`${base}/${encodeURIComponent(targetId)}`), true);
+	// Upstream issue 1982: from one group to another without unfavoriting first.
+	const moveVrchat = (from: Slot, to: Slot) => run(() => moveFavorite(base, targetId, from, to), true, m.dialog_favorite_moved({ group: to.displayName }));
 	const addLocal = (group: string) => run(() => api.post(`${base}/local`, { type, targetId, group }));
 	const removeLocal = (group: string) => run(() => api.delete(`${base}/local`, { type, targetId, group }));
 </script>
@@ -131,9 +140,15 @@
 			<div>
 				<span class="block text-center text-sm">{m.dialog_favorite_vrchat_favorites()}</span>
 				{#if picker.current}
+					{@const current = picker.current}
 					<Button variant="outline" class="my-1 h-auto min-h-9 w-full whitespace-normal px-4 py-2" disabled={busy} onclick={removeVrchat}>
-						<Check />{picker.current.displayName} ({picker.current.count} / {picker.current.capacity})
+						<Check />{current.displayName} ({current.count} / {current.capacity})
 					</Button>
+					{#each moveTargets(picker.groups, current) as group (group.name)}
+						<Button variant="outline" class="my-1 h-auto min-h-9 w-full whitespace-normal px-4 py-2" disabled={busy || group.count >= group.capacity} onclick={() => moveVrchat(current, group)}>
+							{m.dialog_favorite_move_to({ group: group.displayName })} ({group.count} / {group.capacity})
+						</Button>
+					{/each}
 				{:else}
 					{#each picker.groups as group (group.name)}
 						<Button variant="outline" class="my-1 h-auto min-h-9 w-full whitespace-normal px-4 py-2" disabled={busy} onclick={() => addVrchat(group)}>

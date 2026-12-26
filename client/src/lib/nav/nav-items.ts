@@ -38,6 +38,7 @@ export const navGroups: NavGroup[] = [
 		items: [
 			{ key: 'friend-log', icon: 'ri-contacts-line', get label() { return m.nav_tooltip_friend_log(); } },
 			{ key: 'friend-list', icon: 'ri-booklet-line', get label() { return m.nav_tooltip_friend_list(); } },
+			{ key: 'user-notes', icon: 'ri-file-list-3-line', get label() { return m.nav_tooltip_user_notes(); } },
 			{ key: 'moderation', icon: 'ri-shield-user-line', get label() { return m.nav_tooltip_moderation(); } }
 		]
 	}

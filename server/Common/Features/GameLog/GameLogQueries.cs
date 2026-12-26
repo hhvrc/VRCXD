@@ -126,6 +126,8 @@ public sealed class PlayerListPlayer
     public required bool IsMuted { get; init; }
     public required bool IsAvatarInteractionDisabled { get; init; }
     public required bool AgeVerified { get; init; }
+    public required PlayerSharedGroup[] SharedGroups { get; init; }
+    public sealed record PlayerSharedGroup(string Id, string Name);
 }
 
 /// <summary>
@@ -252,10 +254,22 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
         var world = await db.Instances.AsNoTracking().Where(i => i.Location == location).Select(i => i.World).FirstOrDefaultAsync(cancellationToken);
         var home = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.HomeLocation).FirstOrDefaultAsync(cancellationToken);
 
+        // Only disclose memberships the player makes visible to this account.
+        // A shared server can also hold private memberships from other logins.
+        var members = db.GroupMembers.AsNoTracking().Where(m => m.LeftAt == null && m.MembershipStatus == GroupMemberStatusValues.Member);
+        var mine = members.Where(m => m.UserId == accountId).Select(m => m.GroupId);
+        var friendIds = db.Friendships.CurrentOf(accountId).Select(f => f.FriendUserId);
         var visits = await db.InstanceVisits.AsNoTracking()
             .Where(v => v.InstanceLocation == location && v.LeftAt == null && (!stayCurrent || v.Source == VisitSource.GameLog))
             .OrderBy(v => v.JoinedAt)
-            .Select(v => new { v.JoinedAt, v.User })
+            .Select(v => new
+            {
+                v.JoinedAt, v.User,
+                Groups = members.Where(m => m.UserId == v.UserId && m.UserId != accountId && mine.Contains(m.GroupId)
+                        && (m.Visibility == "visible" || (m.Visibility == "friends" && friendIds.Contains(m.UserId))))
+                    .OrderBy(m => m.GroupId)
+                    .Select(m => new PlayerListPlayer.PlayerSharedGroup(m.GroupId, m.Group.Name)).ToArray(),
+            })
             .ToListAsync(cancellationToken);
         // In the order they joined, to the millisecond the wire carries, then by id: an order the
         // current_instance topic's clients can keep when a delta adds a row.
@@ -304,6 +318,7 @@ public sealed class GameLogQueries(VrcxContext db, IPresenceCache presence, Desk
                 IsMuted = moderations[p.User.Id].Contains(PlayerModerationTypes.Mute),
                 IsAvatarInteractionDisabled = moderations[p.User.Id].Contains(PlayerModerationTypes.InteractOff),
                 AgeVerified = p.User.AgeVerificationStatus == "18+",
+                SharedGroups = p.Groups,
             }).ToArray(),
         };
     }

@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn the_device_row_is_ordered_and_base_stations_fold_into_a_count() {
+    fn upstream_20_the_device_row_is_ordered_and_base_stations_fold_into_a_count() {
         let row = device_row(&[
             device(Tracker, true, false, 90.0),
             device(Base, true, false, 100.0),

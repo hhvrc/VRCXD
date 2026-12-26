@@ -175,6 +175,7 @@ with stable `type` strings (`Login.InvalidCredentials`, `User.NotFound`, …). O
 | `GET /1/accounts/{id}/feed?types=&search=&vip=&from=&to=&limit=` | The feed: friends' moves (GPS), online/offline, status, bio and avatar changes |
 | `GET /1/accounts/{id}/activity?from=&to=`, `/activity/dates` | Instance activity from the game log, for the chart |
 | `GET /1/accounts/{id}/hot-worlds?days=`, `/hot-worlds/{worldId}/friends?days=` | Worlds friends moved into most, and who |
+| `GET /1/accounts/{id}/popular-groups`, `/popular-groups/{groupId}/friends` | Groups most current friends are in, and who, from stored memberships only: friends whose groups were opened in the user dialog, and friends who are accounts of this server. No request to VRChat |
 | `GET /1/accounts/{id}/social/summary`, `/social/me`, `/social/me/timeline?bucket=`, `/social/me/streaks` | The social aggregates (below): a period in one answer, and the account's own playtime, top worlds, buckets and streaks |
 | `GET /1/accounts/{id}/social/copresence?audience=&orderBy=&worldId=`, `/social/fading-friends`, `/social/recall?name=&world=&withUserId=`, `/social/users/{userId}/companions` | Who the account spent time with, who it sees less of, finding people it met, and who someone comes with |
 | `GET /1/accounts/{id}/social/best-time?userIds=`, `/social/users/{userId}/pattern`, `/social/invites`, `/social/friend-changes`, `/social/circles` | When friends are online, invite and profile-change counts per user, and friend circles from the stored mutual links |
@@ -447,11 +448,17 @@ agent the same `http://<server>:5280` and the same token (`agent/README.md`).
 | Folder (next to the compose file) | Holds | Back it up? |
 |---|---|---|
 | `postgres-data/` | the database | dumped nightly into `backups/` |
-| `backups/` | `vrcx-*.dump`, `BACKUP_KEEP_DAYS` days of them | copy them to another disk (`BACKUP_DIR`) |
+| `backups/` | `vrcx-*.dump` and optional `vrcx-*.friends.json`, `BACKUP_KEEP_DAYS` days of them | copy them to another disk (`BACKUP_DIR`) |
 | `keys/` | the key encrypting stored VRChat cookies | optional; losing it means logging in to VRChat again |
 | `redis-data/`, `image-cache/`, `caddy-*` | rebuildable state | no |
 
-Restore a dump into an empty database:
+To make the friend list readable without restoring a database, set `BACKUP_FRIENDS=true`
+in the Compose environment and recreate the backup service. Each successful nightly dump
+then also exports the current friend IDs, display names and friendship start times for
+all accounts in one private JSON file. It uses the same folder and retention as the dumps.
+Keep these files private. A failed export leaves the database dump intact.
+
+Restore a dump into an empty database with
 `docker compose exec -T db pg_restore -U vrcx -d vrcx --clean --if-exists < backups/vrcx-....dump`
 
 HTTPS: set `VRCX_SITE` to a domain that points at the server and forward ports 80 and 443 to

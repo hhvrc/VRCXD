@@ -122,7 +122,7 @@ describe('favorite search', () => {
 
 // Searching avatar favorites froze the page when an avatar was in several groups, as it was
 // listed once for each.
-describe('upstream #1067 searching avatar favorites lists an avatar once', () => {
+describe('upstream #1067 #986 searching avatar favorites lists an avatar once', () => {
 	test('an avatar favorited in two groups and kept locally is one result', () => {
 		const avatar = (id: string, name: string, groupName: string) => fav(id, name, { type: 'avatar', groupName });
 		const lists = {
@@ -177,7 +177,7 @@ describe('favorite card grid', () => {
 		expect(favoriteGrid(0, 1, 1, 5, 'avatar').style).toBe('grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 12px;');
 	});
 
-	test('scale and spacing size the cards, gaps and padding', () => {
+	test('upstream #510 #1477 scale and spacing size the cards, gaps and padding', () => {
 		expect(favoriteGrid(1100, 1.5, 2, 1, 'avatar').style).toBe('grid-template-columns: repeat(1, 390px); gap: 32px;');
 		expect(cardPadding(1, 1)).toBe('padding: 8px 10px; gap: 10px;');
 		expect(cardPadding(0.1, 0.1)).toBe('padding: 4px 4px; gap: 4px;');

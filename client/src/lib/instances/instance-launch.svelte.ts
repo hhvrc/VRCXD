@@ -87,10 +87,15 @@ export function buildLegacyInstanceTag(options: {
 /** The original's canOpenInstanceInGame. */
 export const canOpenInGame = (): boolean => desktop.connected && desktop.gameRunning;
 
-/** The original's launchGame, on the desktop app's PC. Throws Desktop.GameRunning unless a second copy is asked for. */
+/**
+ * The original's launchGame, on the desktop app's PC, in the profile chosen in the launch options.
+ * Throws Desktop.GameRunning unless a second copy is asked for.
+ */
 export async function launchGame(location: string, shortName: string | null | undefined, options: { desktopMode: boolean; allowSecondInstance: boolean }): Promise<void> {
+	const profile = loadLaunchProfile(vrchatAuth.ownerUserId);
+	const path = ownPath('/game/launch');
 	const url = await gameLaunchLink(location, shortName);
-	await api.post(ownPath('/game/launch'), { url, ...options });
+	await api.post(path, { url, ...options, profile });
 }
 
 // The original's isOpeningInstance: a second click while one is opening, or within a second of it,
@@ -131,6 +136,35 @@ const LAUNCH_MODE_KEY = 'vrcx.launchAsDesktop';
 
 export const loadLaunchAsDesktop = (): boolean => readSetting<boolean>(LAUNCH_MODE_KEY, false) === true;
 export const saveLaunchAsDesktop = (value: boolean): void => storeSetting(LAUNCH_MODE_KEY, value);
+
+/** The highest profile the server takes; VRChat names no limit of its own. */
+export const MAX_LAUNCH_PROFILE = 2147483647;
+
+// Kept per account: a VRChat profile holds a login of its own, so another account's launch belongs in another one.
+const launchProfileKey = (account: string) => `vrcx.launchProfile.${account}`;
+
+const isLaunchProfile = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_LAUNCH_PROFILE;
+
+/**
+ * What is typed in the launch options' profile field (upstream PR 1986): a profile number, null for
+ * an emptied field (the PC's own launch arguments decide), or undefined for anything else.
+ */
+export function parseLaunchProfile(text: string): number | null | undefined {
+	const typed = text.trim();
+	if (!typed) return null;
+	const value = /^\d+$/.test(typed) ? Number(typed) : undefined;
+	return isLaunchProfile(value) ? value : undefined;
+}
+
+/** The profile this account's launches start VRChat in, or null to leave it to the PC's launch arguments. */
+export function loadLaunchProfile(account: string): number | null {
+	const stored = account ? readSetting<unknown>(launchProfileKey(account), null) : null;
+	return isLaunchProfile(stored) ? stored : null;
+}
+
+export function saveLaunchProfile(account: string, profile: number | null): void {
+	if (account) storeSetting(launchProfileKey(account), profile);
+}
 
 export function getShortNames(location: string): Promise<ShortNames> {
 	return api.get<ShortNames>(ownPath('/instances/short-name'), { location });

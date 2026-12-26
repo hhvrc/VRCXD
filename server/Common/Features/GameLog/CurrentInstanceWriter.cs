@@ -88,6 +88,9 @@ public sealed class CurrentInstanceWriter(
         Announce(changes);
     }
 
+    // The user dialog stores memberships in bulk, outside the change tracker.
+    public void MembershipsChanged(string userId) => topic.Changed(new CurrentInstanceChanges { Memberships = { userId } });
+
     /// <summary>
     /// Stays were written without a change tracker (the import of an original VRCX database, which
     /// can close an open stay or bring one): every subscribed account's list is read again.
@@ -125,6 +128,13 @@ public sealed class CurrentInstanceWriter(
                     break;
                 case User u when entry.State == EntityState.Modified && entry.Properties.Any(p => p.IsModified && ListedColumns.Contains(p.Metadata.Name)):
                     changes.Users.Add(u.Id);
+                    break;
+                case GroupMember member when entry.State != EntityState.Modified ||
+                    entry.Properties.Any(p => p.IsModified && p.Metadata.Name is nameof(GroupMember.LeftAt) or nameof(GroupMember.MembershipStatus) or nameof(GroupMember.Visibility)):
+                    changes.Memberships.Add(member.UserId);
+                    break;
+                case Group group when entry.State == EntityState.Modified && entry.Property(nameof(Group.Name)).IsModified:
+                    changes.Groups.Add(group.Id);
                     break;
                 case UserMemo m:
                     changes.Users.Add(m.UserId);

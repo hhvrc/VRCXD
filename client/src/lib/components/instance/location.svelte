@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import Lock from '@lucide/svelte/icons/lock';
+	import { hiddenByAgeGate } from '#lib/instances/age-gate.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { closedInstances } from '#lib/instances/instance-launch.svelte.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
@@ -51,7 +52,7 @@
 	const groupName = $derived(excludeGroupName || !L.isRealInstance || !L.groupId ? '' : grouphint || groupNames.get(L.groupId) || L.groupId);
 	// Restricted only while Show Age-Gated Instances is off; the instance id is shown inline when
 	// Show Instance ID is on, so its tooltip goes.
-	const isAgeRestricted = $derived(L.isRealInstance && L.ageGate && !appearance.isAgeGatedInstancesVisible.value);
+	const isAgeRestricted = $derived(hiddenByAgeGate(instanceId));
 	const showInstanceId = $derived(appearance.showInstanceIdInLocation.value);
 	const fullText = $derived(locationFullText(text, L.instanceName, showInstanceId, groupName));
 	const tooltipDisabled = $derived(disableTooltip || !L.instanceName || showInstanceId);

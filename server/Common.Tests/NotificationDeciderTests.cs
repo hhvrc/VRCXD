@@ -94,6 +94,25 @@ public class NotificationDeciderTests
         if (toast) await Assert.That(alarm.Message).IsNotNull();
     }
 
+    // Friend log and moderation notices should reach SteamVR without a desktop toast.
+    [Test, Issue(11)]
+    public async Task Issue_11_friend_and_moderation_events_can_go_to_the_vr_overlay_alone()
+    {
+        foreach (var kind in new[] { "Friend", "Unfriend", "Blocked", "Unblocked", "Muted", "Unmuted" })
+        {
+            var settings = Open(channels =>
+            {
+                foreach (var (channel, column) in channels)
+                    if (column.ContainsKey(kind)) column[kind] = channel == NotificationChannels.Overlay ? "On" : "Off";
+            }, s => s with { OverlayNotifications = true, OverlayToast = "Inside VR" });
+            var vr = Context(change: c => c with { SteamVrRunning = true });
+            var notice = NotificationDecider.Decide(Event(kind), settings, vr);
+            await Assert.That(notice.Goes(NotificationChannels.Overlay)).IsTrue().Because(kind);
+            await Assert.That(notice.Goes(NotificationChannels.Desktop)).IsFalse();
+            await Assert.That(NotificationDecider.Decide(Event(kind), settings, Context()).Goes(NotificationChannels.Overlay)).IsFalse();
+        }
+    }
+
     [Test]
     public async Task The_table_is_the_originals_kinds_scopes_and_defaults()
     {
@@ -138,6 +157,28 @@ public class NotificationDeciderTests
         });
         var decision = NotificationDecider.Decide(Event("Online"), settings, Context(friend: true));
         await Assert.That(decision.Channels.ToArray()).IsEquivalentTo(new[] { "webhook" });
+    }
+
+    [Test, Issue(1930)]
+    public async Task Issue_1930_the_desktop_shows_only_favorites_while_the_game_is_closed_and_the_headset_everything_in_game()
+    {
+        var settings = Open(channels =>
+        {
+            channels["desktop"]["Online"] = "VIP";
+            channels["desktop"]["Status"] = "Off";
+            foreach (var kind in new[] { "Online", "Status" }) channels["xsOverlay"][kind] = "Friends";
+        }) with { DesktopToast = "Game Closed", OverlayToast = "Game Running", XsNotifications = true };
+        (bool Desktop, bool Headset) Goes(string kind, bool favorite, bool running)
+        {
+            var decision = NotificationDecider.Decide(Event(kind), settings, Context(friend: true, favorite: favorite, change: c => c with { GameRunning = running }));
+            return (decision.Goes("desktop"), decision.Goes("xsOverlay"));
+        }
+
+        await Assert.That(Goes("Online", favorite: true, running: false)).IsEqualTo((true, false));
+        await Assert.That(Goes("Online", favorite: false, running: false)).IsEqualTo((false, false));
+        await Assert.That(Goes("Status", favorite: true, running: false)).IsEqualTo((false, false));
+        await Assert.That(Goes("Online", favorite: false, running: true)).IsEqualTo((false, true));
+        await Assert.That(Goes("Status", favorite: false, running: true)).IsEqualTo((false, true));
     }
 
     [Test]

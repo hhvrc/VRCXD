@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 
 // Whether someone was already invited took opening two menus per friend to find out.
-describe('upstream #1920 #1944 the recent invite clock in the friends sidebar', () => {
+describe('upstream #1920 #1944 #809 the recent invite clock in the friends sidebar', () => {
 	const clock = /lucide-clock/;
 
 	test('a friend invited or asked for an invite just now has a clock by their name, others none', () => {
@@ -335,7 +335,7 @@ test('upstream #1312 OVR Toolkit has one wrist switch and one HUD switch across 
 	]) expect(body.split(`aria-label="${label}"`)).toHaveLength(2);
 });
 
-test('upstream #1139 the verified badge labels only explicit adult verification as 18+', async () => {
+test('upstream #1139 #1140 the verified badge labels only explicit adult verification as 18+', async () => {
 	const model = await import('../people/user-details.svelte.js');
 	const { default: Profile } = await import('../components/details/user-details.svelte');
 	const details = new model.UserDetails(() => 'usr_me');
@@ -349,6 +349,8 @@ test('upstream #1139 the verified badge labels only explicit adult verification 
 			};
 			const body = html(Profile, { userId: 'usr_a' });
 			expect(body).toContain(m.dialog_user_tags_age_verified());
+			// VRChat's badge turned from red to blue.
+			expect(body).toContain(`text-[#3b82f6]" title="${m.dialog_user_tags_age_verified()}"`);
 			expect(body.includes('18+')).toBe(status === '18+');
 		}
 	} finally {

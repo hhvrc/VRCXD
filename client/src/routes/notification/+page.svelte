@@ -22,6 +22,8 @@
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
@@ -39,8 +41,8 @@
 	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, boopView, canDecline, canOpenModeration, detailsOf, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, openLink, respondAction, responseIcon, type NotificationResponse } from '#lib/notifications/notification-meta.js';
 	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
-	import { filterNotificationLog, mergeNotificationLog } from '#lib/notifications/notification-log.js';
-	import { acceptNotification, deleteNotification, hideNotification, inviteAndHide, loadNotificationLog, refreshNotifications, respondToNotification } from '#lib/notifications/notifications-api.js';
+	import { canDeleteLog, filterNotificationLog, mergeNotificationLog, selectedLogRows } from '#lib/notifications/notification-log.js';
+	import { acceptNotification, deleteNotification, deleteNotifications, hideNotification, inviteAndHide, loadNotificationLog, refreshNotifications, respondToNotification } from '#lib/notifications/notifications-api.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 
 	// The original's Notifications table. Declining marks a row hidden, and deleting takes it off this
@@ -73,6 +75,20 @@
 	const canSendInvite = $derived(!!currentLocation && desktop.gameRunning && canInvite(currentLocation, account, currentLocation));
 
 	const shown = $derived(filterNotificationLog(rows, types, search));
+
+	/** The ids picked for a bulk delete (upstream #1977). Only the ones the filters list count. */
+	let selected = $state.raw<ReadonlySet<string>>(new Set());
+	let deleting = $state.raw<{ current: number; total: number } | undefined>();
+	const deletable = $derived(shown.filter(canDeleteLog));
+	const picked = $derived(selectedLogRows(shown, selected));
+	const allPicked = $derived(deletable.length > 0 && picked.length === deletable.length);
+
+	function pick(row: Notification, value: boolean) {
+		const next = new Set(selected);
+		if (value) next.add(row.id);
+		else next.delete(row.id);
+		selected = next;
+	}
 
 	const isGroupId = (id: string | null | undefined) => !!id?.startsWith('grp_');
 	const isExpired = (row: Notification) => isNotificationExpired(row, now);
@@ -134,6 +150,31 @@
 		return act(() => deleteNotification(row));
 	};
 
+	function removePicked() {
+		// What is deleted is what the dialog counted, also when rows arrive while it is open.
+		const targets = picked;
+		if (!targets.length || deleting) return;
+		confirming = {
+			get description() { return m.view_notification_delete_selected_confirm({ count: targets.length }); },
+			destructive: true,
+			run: () => act(async () => {
+				if (deleting) return;
+				const owner = account;
+				let current = 0;
+				deleting = { current, total: targets.length };
+				try {
+					await deleteNotifications(targets, (row) => {
+						deleting = { current: ++current, total: targets.length };
+						restRows = restRows.filter((r) => r.id !== row.id);
+						pick(row, false);
+					});
+				} finally {
+					if (owner === account) deleting = undefined;
+				}
+			})
+		};
+	}
+
 	function respond(row: Notification, response: NotificationResponse) {
 		const action = respondAction(row, response);
 		if (action.kind === 'navigate') goto(action.href);
@@ -149,6 +190,8 @@
 		requestTarget = undefined;
 		boop = undefined;
 		restRows = [];
+		selected = new Set();
+		deleting = undefined;
 		loadError = '';
 		if (!owner) return;
 		untrack(() => {
@@ -160,6 +203,7 @@
 
 	const columns: Column<Notification>[] = [
 		{ id: 'spacer', size: 20, minSize: 0, maxSize: 20 },
+		{ id: 'select', size: 32, enableResizing: false, header: selectHeader, cell: selectCell },
 		{ id: 'created_at', get label() { return m.table_notification_date(); }, size: 120, sortable: true, value: (row) => row.createdAt, cell: dateCell },
 		{ id: 'type', get label() { return m.table_notification_type(); }, size: 180, cell: typeCell },
 		{ id: 'senderUsername', get label() { return m.table_notification_user(); }, size: 150, class: 'overflow-hidden', cell: userCell },
@@ -170,6 +214,16 @@
 		{ id: 'trailing', size: 5, enableResizing: false }
 	];
 </script>
+
+{#snippet selectHeader()}
+	<Checkbox checked={allPicked} disabled={!deletable.length || !!deleting} aria-label={m.view_notification_select_all()} onCheckedChange={(value) => (selected = new Set(value ? deletable.map((row) => row.id) : []))} />
+{/snippet}
+
+{#snippet selectCell(row: Notification)}
+	{#if canDeleteLog(row)}
+		<Checkbox checked={selected.has(row.id)} disabled={!!deleting} aria-label={m.view_notification_select_row()} onCheckedChange={(value) => pick(row, value)} />
+	{/if}
+{/snippet}
 
 {#snippet dateCell(row: Notification)}
 	<DateCell value={row.createdAt} />
@@ -312,7 +366,7 @@
 			</span>
 		{/if}
 		{#if canOpenModeration(row)}{@render iconButton(m.view_notification_actions_open_moderation(), () => showGroupMemberModeration(notificationGroupId(row), '', 'join'), ShieldUser)}{/if}
-		{#if row.type !== 'friendRequest' && row.type !== 'ignoredFriendRequest'}
+		{#if canDeleteLog(row)}
 			{@render iconButton(m.view_notification_actions_delete_log(), () => (shiftKey.held ? removeLog(row) : (confirming = { get description() { return m.confirm_delete_type({ type: row.type }); }, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
 		{/if}
 	</div>
@@ -336,6 +390,13 @@
 							<RefreshButton class="flex-none" label={m.dialog_note_export_refresh()} hint="tooltip" loading={refreshing} onclick={refresh} />
 						</div>
 					</div>
+					{#if picked.length || deleting}
+						<div class="mb-2 flex items-center gap-2 text-sm">
+							<span aria-live="polite">{deleting ? m.view_notification_delete_selected_progress(deleting) : m.view_notification_selected_count({ count: picked.length })}</span>
+							<Button size="sm" variant="destructive" disabled={!!deleting} onclick={removePicked}>{m.view_notification_delete_selected()}</Button>
+							<Button size="sm" variant="outline" disabled={!!deleting} onclick={() => (selected = new Set())}>{m.dialog_group_member_moderation_clear_selection()}</Button>
+						</div>
+					{/if}
 					{#if loadError}<p class="mb-2 text-sm text-destructive">{loadError}</p>{/if}
 				{/snippet}
 			</DataTable>

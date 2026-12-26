@@ -746,4 +746,54 @@ mod tests {
         assert!(text.contains("\"B\"=\"x\"\n\n[Software\\\\VRChat\\\\VRChat] "));
         assert_eq!(wine::File::parse(&text).value("a_h1"), Some((REG_BINARY, b"x".to_vec())));
     }
+
+    // The backup ran the `wine reg` of VRChat's compat tool: it failed when that was installed in
+    // another of the folders Steam looks in, and when Wine printed a warning. No Wine is run here.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn upstream_1361_1792_1793_vrchats_registry_is_read_without_its_compat_tool() {
+        use crate::platform::tests::{fake_programs, in_child};
+        let dir = tempfile::tempdir().unwrap();
+        let path = fake_programs(dir.path(), &["wine", "proton"]);
+        let test =
+            concat!(module_path!(), "::upstream_1361_1792_1793_vrchats_registry_is_read_without_its_compat_tool");
+        let variables = [
+            ("PATH", path.as_os_str()),
+            ("HOME", dir.path().as_os_str()),
+            ("XDG_CONFIG_HOME", dir.path().as_os_str()),
+            ("XDG_DATA_HOME", dir.path().as_os_str()),
+        ];
+        if !in_child(test, &variables) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let steam = home.join(".local/share/Steam");
+        // The tool Steam is set to is in none of Steam's own folders.
+        std::fs::create_dir_all(steam.join("config")).unwrap();
+        std::fs::write(
+            steam.join("config/config.vdf"),
+            "\"CompatToolMapping\"\n{\n\"438100\"\n{\n\"name\"\t\t\"Proton-GE-RTSP\"\n}\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            steam.join("config/libraryfolders.vdf"),
+            format!("\"libraryfolders\"\n{{\n\"0\"\n{{\n\"path\"\t\t\"{}\"\n}}\n}}\n", steam.display()),
+        )
+        .unwrap();
+        let prefix = crate::game::proton_prefix(&steam.join("steamapps"));
+        std::fs::create_dir_all(&prefix).unwrap();
+        let name = hashed_name("VRC_INPUT_OSC");
+        std::fs::write(
+            prefix.join("user.reg"),
+            format!(
+                "WINE REGISTRY Version 2\n\n[Software\\\\VRChat\\\\VRChat] 1700000000\n\"{name}\"=dword:00000001\n"
+            ),
+        )
+        .unwrap();
+
+        let answer = read().await;
+
+        assert_eq!(answer, Answer::json(json!({ "VRC_INPUT_OSC": { "data": 1, "type": TYPE_DWORD } })));
+        assert!(!home.join("calls").exists(), "ran a Wine");
+    }
 }

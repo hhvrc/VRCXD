@@ -7,6 +7,7 @@ import type { TopicCodec } from '#lib/api/topics.svelte.js';
 /** The ClientAction families an agent declares, as the server names them. */
 export type AgentCapability =
 	| 'launch'
+	| 'launch_profile'
 	| 'open_instance'
 	| 'screenshots'
 	| 'photo_library'

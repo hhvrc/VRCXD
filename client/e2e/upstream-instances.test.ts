@@ -53,7 +53,7 @@ test('upstream #1736 closing an owned room requires confirmation from the locati
 	await expect(page.getByText(/nobody will be able to join/)).toHaveCount(0);
 });
 
-test('world rooms refresh individually and offer history only for a recent visit', async ({ page }) => {
+test('upstream #1478 world rooms refresh individually and offer history only for a recent visit', async ({ page }) => {
 	const other = WORLD + ':9999~region(eu)';
 	const refreshes: string[] = [];
 	const history: string[] = [];
@@ -81,6 +81,8 @@ test('world rooms refresh individually and offer history only for a recent visit
 	expect(history).toEqual([]);
 	const previous = main.getByRole('button', { name: 'Previous Instance Info' });
 	await expect(previous).toHaveCount(1);
+	await main.locator('.lucide-map-pin').last().hover();
+	await expect(page.locator('[data-slot="tooltip-content"]').filter({ hasText: 'Last Join' })).toBeVisible();
 	await previous.click();
 	await expect(page.getByRole('dialog', { name: 'Instance Info' })).toBeVisible();
 	await expect.poll(() => history).toEqual([other]);

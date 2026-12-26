@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { avatarSearchError } from '#lib/content/avatar-search-error.js';
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
 	import IconFrame from '#lib/components/cosmetics/icon-frame.svelte';
 	import { toast } from 'svelte-sonner';
@@ -189,11 +190,18 @@
 
 	async function loadAvatars() {
 		const query = text;
-		const found = await run(async () =>
-			query.length >= 3 && provider ? api.get<Json[]>(path('/avatars'), { provider, search: query }) : ([] as Json[])
-		);
-		if (!found) toast.error(`Avatar search failed for ${query} with ${provider}`);
-		const rows = (found ?? []).map((avatar) => ({ authorName: '', name: '', imageUrl: '', thumbnailImageUrl: '', ...avatar, id: avatar.id ?? avatar.Id }));
+		const asked = provider;
+		let found: Json[] = [];
+		loading = true;
+		try {
+			if (query.length >= 3 && asked) found = await api.get<Json[]>(path('/avatars'), { provider: asked, search: query });
+		} catch (err) {
+			// One toast that says why, not run()'s bare error beside it.
+			toast.error(avatarSearchError(err, query, asked));
+		} finally {
+			loading = false;
+		}
+		const rows = found.map((avatar) => ({ authorName: '', name: '', imageUrl: '', thumbnailImageUrl: '', ...avatar, id: avatar.id ?? avatar.Id }));
 		avatarPage = 0;
 		avatars = dedupe(rows);
 	}

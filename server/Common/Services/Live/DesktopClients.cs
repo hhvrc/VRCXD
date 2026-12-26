@@ -264,10 +264,37 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
         if (_pending.TryRemove(result.RequestId, out var pending)) pending.Answer.TrySetResult(result);
     }
 
+    // Queue locations can contain invite tokens. Only send to a PC that has
+    // identified this account, never the fallback PC for interactive actions.
+    internal async Task AnnounceQueueAsync(string accountId, string state, QueuedInstance queue, CancellationToken ct)
+    {
+        var action = new ClientAction
+        {
+            SendIpc = new SendIpc
+            {
+                Type = "VrcxMessage",
+                MsgType = "InstanceQueue",
+                Data = JsonSerializer.Serialize(new
+                {
+                    state, location = queue.Location, position = queue.Position, queueSize = queue.QueueSize,
+                    worldName = queue.WorldName, groupName = queue.GroupName,
+                }),
+            },
+        };
+        foreach (var connection in _connections.Values)
+            if (connection.AccountId == accountId && connection.Capabilities.Contains("ipc"))
+                await PostAsync(connection, action, ct);
+    }
+
     /// <summary>Sends an action nobody answers. False when the app is not connected.</summary>
     public async Task<bool> PostAsync(string clientId, ClientAction action, CancellationToken ct)
     {
         if (!_connections.TryGetValue(clientId, out var connection)) return false;
+        return await PostAsync(connection, action, ct);
+    }
+
+    private static async Task<bool> PostAsync(Connection connection, ClientAction action, CancellationToken ct)
+    {
         try
         {
             await connection.Send(action, ct);

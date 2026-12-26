@@ -52,6 +52,11 @@ pub fn set_game_no_vr(no_vr: bool) {
     GAME_NO_VR.send_if_modified(|was| std::mem::replace(was, no_vr) != no_vr);
 }
 
+/// Whether VRChat is known to run in desktop mode.
+pub fn game_no_vr() -> bool {
+    *GAME_NO_VR.borrow()
+}
+
 /// The device rows, empty while OpenVR is off.
 pub fn devices() -> Vec<Device> {
     DEVICES.lock().map(|d| d.clone()).unwrap_or_default()
@@ -60,6 +65,12 @@ pub fn devices() -> Vec<Device> {
 /// The original's updateOpenVR condition for `active`.
 pub fn wanted(settings: &Settings, game: GameStatus, no_vr: bool) -> bool {
     settings.open_vr && game.steamvr_running && ((game.running && !no_vr) || settings.open_vr_always)
+}
+
+/// Whether SteamVR is another process than the one joined. One that crashed sends no quit event and
+/// may be back before the game watcher looks again, and a connection to the old one draws nothing.
+fn restarted(joined: Option<u32>, running: Option<u32>) -> bool {
+    running.is_some() && running != joined
 }
 
 /// AFK when the HMD's proximity sensor is not pressed.
@@ -117,6 +128,11 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>, runtime: Handle) {
             inputs.wait(&runtime);
             continue;
         }
+        if session.as_ref().is_some_and(|s| restarted(s.server, status.vr_pid)) {
+            info!("SteamVR was restarted; joining it again");
+            session = None;
+            stopped(&game);
+        }
         if session.is_none() {
             if Instant::now() < next_init {
                 continue;
@@ -133,7 +149,12 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>, runtime: Handle) {
             match lib.connect() {
                 Ok(s) => {
                     info!("OpenVR on");
-                    session = Some(Session { system: s, hmd: HmdOverlay::default(), wrist: WristOverlay::default() });
+                    session = Some(Session {
+                        system: s,
+                        server: status.vr_pid,
+                        hmd: HmdOverlay::default(),
+                        wrist: WristOverlay::default(),
+                    });
                 }
                 Err(e) => {
                     warn!("OpenVR would not start: error {e}");
@@ -141,7 +162,7 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>, runtime: Handle) {
                 }
             }
         }
-        let Some(Session { system: vr, hmd, wrist }) = session.as_mut() else { continue };
+        let Some(Session { system: vr, hmd, wrist, .. }) = session.as_mut() else { continue };
         let mut quit = false;
         while let Some(event) = vr.poll_event() {
             if event.event_type == openvr::EVENT_QUIT {
@@ -165,6 +186,8 @@ pub fn run(game: Arc<watch::Sender<GameStatus>>, runtime: Handle) {
 /// A connection to SteamVR and the overlays made on it, which go with it when it ends.
 struct Session {
     system: openvr::System<'static>,
+    /// The SteamVR process joined (`GameStatus::vr_pid`).
+    server: Option<u32>,
     hmd: HmdOverlay,
     wrist: WristOverlay,
 }
@@ -428,8 +451,9 @@ fn update_devices(vr: &openvr::System<'_>, game: &watch::Sender<GameStatus>, set
 mod tests {
     use super::*;
 
+    // The overlay started SteamVR for a game that was started in desktop mode.
     #[test]
-    fn openvr_runs_while_the_original_set_it_active() {
+    fn upstream_83_openvr_runs_while_the_original_set_it_active() {
         let on = Settings { open_vr: true, ..Settings::default() };
         let vr_game = GameStatus { running: true, steamvr_running: true, ..GameStatus::default() };
         assert!(wanted(&on, vr_game, false));
@@ -442,6 +466,16 @@ mod tests {
             !wanted(&Settings { open_vr_always: true, ..on }, GameStatus::default(), false),
             "SteamVR is not running"
         );
+    }
+
+    // After a crash of the graphics driver SteamVR was restarted, and the overlay stayed away until
+    // the app was restarted as well.
+    #[test]
+    fn upstream_256_a_restarted_steamvr_is_joined_again() {
+        assert!(restarted(Some(10), Some(11)));
+        assert!(!restarted(Some(10), Some(10)));
+        // Gone for now: `wanted` ends the session, and there is nothing to join yet.
+        assert!(!restarted(Some(10), None));
     }
 
     /// Wakes `inputs.wait` on another thread with `change`, and gives back the inputs.
@@ -457,8 +491,9 @@ mod tests {
         waiting.join().unwrap()
     }
 
+    // The PC uptime on the wrist kept a timer busy with no SteamVR or VRChat running.
     #[test]
-    fn the_thread_sleeps_until_the_settings_or_the_game_change() {
+    fn upstream_743_the_thread_sleeps_until_the_settings_or_the_game_change() {
         let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let vr_game = GameStatus { running: true, steamvr_running: true, ..GameStatus::default() };
         let (game, game_rx) = watch::channel(vr_game);

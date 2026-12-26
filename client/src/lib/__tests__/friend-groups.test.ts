@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Favorites, Friend } from '../api/types.js';
+import { appearance } from '../settings/appearance.svelte.js';
 import { buildFriendGroups, sameInstanceGroups, searchFriends } from '../people/friend-groups.js';
 
 const friend = (userId: string, extra: Partial<Friend> = {}) => ({ userId, displayName: userId, state: 'online', ...extra }) as Friend;
@@ -61,6 +62,20 @@ describe('Friends Locations', () => {
 		];
 		const blocks = sameInstanceGroups(online, (f) => f.location ?? '');
 		expect(blocks.map((b) => [b.instanceId, b.members.length])).toEqual([['wrld_2:2', 3], ['wrld_1:1', 2]]);
+	});
+
+	// Same Instance still listed who shared an age-gated instance that otherwise only read Restricted.
+	test('upstream #1770 friends in one Restricted instance are not grouped while age-gated instances are hidden', () => {
+		const gated = 'wrld_1:1~group(grp_a)~groupAccessType(members)~ageGate';
+		const online = [friend('a', { location: gated }), friend('b', { location: gated }), friend('c', { location: 'wrld_2:2' }), friend('d', { location: 'wrld_2:2' })];
+		const blocks = () => sameInstanceGroups(online, (f) => f.location ?? '').map((b) => b.instanceId);
+		try {
+			appearance.isAgeGatedInstancesVisible.value = false;
+			expect(blocks()).toEqual(['wrld_2:2']);
+		} finally {
+			appearance.isAgeGatedInstancesVisible.value = true;
+		}
+		expect(blocks()).toEqual([gated, 'wrld_2:2']);
 	});
 
 	test('search matches name, status or world and lists each friend once', () => {

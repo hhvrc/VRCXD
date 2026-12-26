@@ -22,6 +22,20 @@ export function mergeNotificationLog(live: Notification[], rest: Notification[],
 	return [...live, ...older].sort((a, b) => ts(b) - ts(a)).slice(0, max);
 }
 
+/**
+ * Whether a row can be deleted from the log. Friend requests cannot, as in the original's table:
+ * they are accepted or declined instead.
+ */
+export const canDeleteLog = (row: Notification): boolean => row.type !== 'friendRequest' && row.type !== 'ignoredFriendRequest';
+
+/**
+ * The rows a bulk delete takes: the picked ones that are still listed. A row the filters hide or
+ * that left the table since it was picked is never deleted unseen.
+ */
+export function selectedLogRows(listed: Notification[], selected: ReadonlySet<string>): Notification[] {
+	return listed.filter((row) => selected.has(row.id) && canDeleteLog(row));
+}
+
 /** Like the original's table, search within the selected types. Also match the title and raw type. */
 export function filterNotificationLog(rows: Notification[], types: readonly string[], search: string): Notification[] {
 	const term = search.trim().toLowerCase();

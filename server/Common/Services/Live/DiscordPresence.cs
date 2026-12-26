@@ -159,8 +159,11 @@ public sealed class DiscordPresenceService(
         {
             partySize = 0;
             partyMax = 0;
-            state = "";
+            // Existing accounts that hid the instance also hid their platform.
+            state = settings.DiscordPlatformWithoutInstance ? PlatformLabel(input).Trim() : "";
         }
+        if (settings.DiscordShowAgeGate && l.AgeGate)
+            state = state.Length == 0 ? "18+" : $"18+ {state}";
         var (buttonText, buttonUrl) = settings.DiscordJoinButton ? ("Join", joinUrl) : ("", "");
         if (!settings.DiscordHideImage && input.WorldThumbnail is { Length: > 0 } thumb) bigIcon = thumb;
 

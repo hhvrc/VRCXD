@@ -1,7 +1,7 @@
 import { ACCOUNT_ID, expect, test } from './fixtures';
 
 for (const [type, prefix] of [['avatar', 'avtr'], ['world', 'wrld'], ['friend', 'usr']]) {
-	test(`large ${type} favorites keep selections across virtual rows, resizing and search`, async ({ page }) => {
+	test(`upstream #1106 #1156 #1168 large ${type} favorites keep selections across virtual rows, resizing and search`, async ({ page }) => {
 		await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
 		const base = `/1/accounts/${ACCOUNT_ID}/favorites/local`;
 		const groupName = 'Large Collection';

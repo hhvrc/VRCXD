@@ -59,6 +59,8 @@ public sealed class ChartsEndpointTests
             app.Api.GetAsync("/1/accounts/usr_nobody/activity?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"),
             app.Api.GetAsync("/1/accounts/usr_nobody/hot-worlds"),
             app.Api.GetAsync("/1/accounts/usr_nobody/hot-worlds/wrld_x/friends"),
+            app.Api.GetAsync("/1/accounts/usr_nobody/popular-groups"),
+            app.Api.GetAsync("/1/accounts/usr_nobody/popular-groups/grp_x/friends"),
             app.Api.GetAsync("/1/accounts/usr_nobody/mutuals"),
             app.Api.PostAsync("/1/accounts/usr_nobody/mutuals/fetch", null),
             app.Api.PostAsync("/1/accounts/usr_nobody/mutuals/usr_x/refresh", null),
@@ -76,6 +78,8 @@ public sealed class ChartsEndpointTests
         await Assert.That((await app.GetJsonAsync(app.AccountPath("activity/dates"))).GetArrayLength()).IsEqualTo(0);
         await Assert.That((await app.GetJsonAsync(app.AccountPath("hot-worlds"))).GetArrayLength()).IsEqualTo(0);
         await Assert.That((await app.GetJsonAsync(app.AccountPath("hot-worlds/wrld_x/friends"))).GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("popular-groups"))).GetArrayLength()).IsEqualTo(0);
+        await Assert.That((await app.GetJsonAsync(app.AccountPath("popular-groups/grp_x/friends"))).GetArrayLength()).IsEqualTo(0);
         await Assert.That((await app.GetJsonAsync(app.AccountPath("mutuals/fetch"))).GetProperty("running").GetBoolean()).IsFalse();
         await Assert.That((await app.Api.DeleteAsync(app.AccountPath("mutuals/fetch"))).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
 

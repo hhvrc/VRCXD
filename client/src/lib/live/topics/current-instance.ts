@@ -34,6 +34,7 @@ export type CurrentInstancePlayer = {
 	isMuted: boolean;
 	isAvatarInteractionDisabled: boolean;
 	ageVerified: boolean;
+	sharedGroups: { id: string; name: string }[];
 };
 
 export type CurrentInstanceWorld = {
@@ -90,7 +91,8 @@ export function playerFromEntry(p: CurrentInstancePlayerMessage): CurrentInstanc
 		isBlocked: p.isBlocked,
 		isMuted: p.isMuted,
 		isAvatarInteractionDisabled: p.isAvatarInteractionDisabled,
-		ageVerified: p.ageVerified
+		ageVerified: p.ageVerified,
+		sharedGroups: p.sharedGroups.map(({ id, name }) => ({ id, name }))
 	};
 }
 
@@ -175,4 +177,13 @@ export function gameInstanceOf(state: CurrentInstance, owner: string): GameInsta
 		playerIds: new Set(others.map((p) => p.userId)),
 		friendIds: state.players.length ? new Set(others.filter((p) => p.isFriend).map((p) => p.userId)) : undefined
 	};
+}
+
+/** Only known memberships are available. Forget the selected group when its last player leaves. */
+export function playersByGroup(players: CurrentInstancePlayer[], selected: string) {
+	const names = new Map<string, string>();
+	for (const player of players) for (const group of player.sharedGroups) names.set(group.id, group.name || group.id);
+	const groups = [...names].sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
+	const groupId = names.has(selected) ? selected : '';
+	return { groups, groupId, rows: groupId ? players.filter((p) => p.sharedGroups.some((g) => g.id === groupId)) : players };
 }

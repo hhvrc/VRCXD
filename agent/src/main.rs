@@ -8,6 +8,7 @@
 
 mod actions;
 mod config;
+mod custom_logs;
 mod discord;
 mod game;
 mod ipc;
@@ -198,6 +199,11 @@ fn main() -> ExitCode {
             println!("Token           {}", if config.bearer_token.is_empty() { "(not set)" } else { "(set)" });
             println!("PC name         {}", config.client_id);
             println!("Log folder      {}", config.log_dir().map_or("(not found)".into(), |d| d.display().to_string()));
+            let (rules, problems) = custom_logs::Rules::read(&config.custom_logs);
+            println!("Custom logs     {} rules in use", rules.len());
+            for problem in problems {
+                println!("                {problem}");
+            }
             println!("Starts at login {}", if platform::installed() { "yes" } else { "no" });
             println!(
                 "Updates         {}",
@@ -232,9 +238,7 @@ fn main() -> ExitCode {
         Command::Uninstall => report(platform::uninstall()),
         Command::OpenUrl { url } => {
             let _guard = init_logging(false);
-            let Some(command) =
-                url.strip_prefix("/uri=vrcx://").or_else(|| url.strip_prefix("vrcx://")).filter(|c| !c.is_empty())
-            else {
+            let Some(command) = launch_command(&url) else {
                 error!("not a vrcx:// link: {url}");
                 return ExitCode::FAILURE;
             };
@@ -254,6 +258,11 @@ fn report(result: std::io::Result<Vec<String>>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What a clicked `vrcx://` link asks for.
+fn launch_command(url: &str) -> Option<&str> {
+    url.strip_prefix("/uri=vrcx://").or_else(|| url.strip_prefix("vrcx://")).filter(|c| !c.is_empty())
 }
 
 /// The original's `eventLaunchCommand`, done by the web client's `/launch?command=` page.
@@ -420,5 +429,44 @@ mod tests {
         assert!(instance_lock().is_err(), "a second one");
         drop(first);
         assert!(instance_lock().is_ok(), "after the first one ended");
+    }
+
+    // Clicking a vrcx:// link did nothing while the app was running.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_966_a_link_opens_while_the_agent_runs() {
+        use crate::platform::tests::{fake_programs, in_child};
+        let dir = tempfile::tempdir().unwrap();
+        let path = fake_programs(dir.path(), &["xdg-open"]);
+        let test = concat!(module_path!(), "::upstream_966_a_link_opens_while_the_agent_runs");
+        if !in_child(test, &[("PATH", path.as_os_str()), ("XDG_STATE_HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let _running = instance_lock().expect("the running agent");
+        let config = Config { server_address: "http://server:5280".into(), ..Default::default() };
+
+        assert!(open_launch_page(&config, launch_command("vrcx://user/usr_a").unwrap()));
+
+        let calls = std::path::PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap()).join("calls");
+        for _ in 0..100 {
+            if std::fs::read_to_string(&calls).is_ok_and(|c| c.ends_with('\n')) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let called = std::fs::read_to_string(calls).unwrap();
+        assert_eq!(called, "xdg-open http://server:5280/launch?command=user%2Fusr_a\n");
+        assert_eq!(launch_command("vrcx://"), None);
+        assert_eq!(launch_command("https://example.com"), None);
+    }
+
+    // Fedora moved to OpenSSL 4 and the app, which loads the system's OpenSSL 3, no longer started.
+    #[test]
+    fn upstream_1960_the_agent_needs_no_openssl_from_the_system() {
+        let lock = include_str!("../Cargo.lock");
+        assert!(lock.contains("name = \"rustls\""));
+        for package in ["openssl", "openssl-sys", "native-tls"] {
+            assert!(!lock.contains(&format!("name = \"{package}\"")), "{package}");
+        }
     }
 }

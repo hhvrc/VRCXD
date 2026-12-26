@@ -1,6 +1,7 @@
 import { api } from '#lib/api/client.js';
 import type { Favorites, Friend } from '#lib/api/types.js';
 import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
+import { hiddenByAgeGate } from '#lib/instances/age-gate.js';
 import { isRealInstance } from '#lib/instances/location.js';
 
 export type LocalFavorite = { groupName: string; targetId: string };
@@ -20,12 +21,15 @@ export function buildFriendGroups(favorites: Favorites, local: LocalFavorite[], 
 	return [...remote, ...localNames.map((name) => ({ key: `local:${name}`, name, members: new Set(local.filter((f) => f.groupName === name).map((f) => f.targetId)) }))];
 }
 
-/** Two or more friends in one real instance, biggest first: the Friends Locations instance blocks. */
+/**
+ * Two or more friends in one real instance, biggest first: the Friends Locations instance blocks. An
+ * age-gated instance that reads only "Restricted" is no place to group by (upstream issue 1770).
+ */
 export function sameInstanceGroups(online: Friend[], locationOf: (friend: Friend) => string): { instanceId: string; members: Friend[] }[] {
 	const byLocation = new Map<string, Friend[]>();
 	for (const friend of online) {
 		const location = locationOf(friend);
-		if (!isRealInstance(location)) continue;
+		if (!isRealInstance(location) || hiddenByAgeGate(location)) continue;
 		const list = byLocation.get(location);
 		if (list) list.push(friend);
 		else byLocation.set(location, [friend]);

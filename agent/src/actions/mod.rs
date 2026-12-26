@@ -64,6 +64,7 @@ pub fn capabilities() -> Vec<Capability> {
         caps.push(Capability::Ipc);
     }
     caps.push(Capability::PhotoLibrary);
+    caps.push(Capability::LaunchProfile);
     caps.extend(folders::CAPABILITIES);
     caps.extend(vrchat_files::CAPABILITIES);
     caps.extend(cache::CAPABILITIES);

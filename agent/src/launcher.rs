@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -139,16 +139,41 @@ impl Started {
     }
 }
 
-/// OnProcessStarted: the shortcuts not running already, then the Steam games.
+/// How long after VRChat started a SteamVR that turns up still counts as this game's.
+const VR_MAY_FOLLOW: Duration = Duration::from_secs(120);
+
+/// OnProcessStarted: what is in the startup folder and in the one of the platform.
 fn launch(started: &Arc<Mutex<Started>>, settings: &Settings, steamvr: bool) -> bool {
     let (root, desktop, vr) = folders();
-    let (mut files, mut steam) = shortcuts_in(&root);
-    let (more_files, more_steam) = shortcuts_in(if steamvr { &vr } else { &desktop });
-    files.extend(more_files);
-    steam.extend(more_steam);
+    started.lock().unwrap_or_else(|e| e.into_inner()).refresh(settings.app_launcher_kill_on_exit);
+    start_from(started, settings, &[&root, if steamvr { &vr } else { &desktop }])
+}
+
+/// The VR folder's apps, for a SteamVR that came up after VRChat did; what already runs stays.
+fn launch_late_vr(started: &Arc<Mutex<Started>>, settings: &Settings) -> bool {
+    let (_, _, vr) = folders();
+    started.lock().unwrap_or_else(|e| e.into_inner()).refresh(false);
+    start_from(started, settings, &[&vr])
+}
+
+/// Whether the VR folder is still to be started. VRChat starts SteamVR itself when it is not
+/// running, and a headset that streams the game brings it up along with it, so at the moment VRChat
+/// is seen there may be none yet. The original looks only then. A game known to be in desktop mode
+/// is left alone.
+fn vr_came_late(until: Option<Instant>, game: GameStatus, no_vr: bool, now: Instant) -> bool {
+    game.running && game.steamvr_running && !no_vr && until.is_some_and(|until| now <= until)
+}
+
+/// Starts the folders' shortcuts not running already, then their Steam games.
+fn start_from(started: &Arc<Mutex<Started>>, settings: &Settings, folders: &[&Path]) -> bool {
+    let (mut files, mut steam) = (Vec::new(), Vec::new());
+    for folder in folders {
+        let (more_files, more_steam) = shortcuts_in(folder);
+        files.extend(more_files);
+        steam.extend(more_steam);
+    }
     {
         let mut started = started.lock().unwrap_or_else(|e| e.into_inner());
-        started.refresh(settings.app_launcher_kill_on_exit);
         for file in &files {
             let key = file.display().to_string();
             let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -203,7 +228,8 @@ async fn start_steam_game(app_id: String, started: Arc<Mutex<Started>>) {
 
 /// Follows VRChat: starts the shortcuts when it starts (not when it already ran before the agent),
 /// closes or keeps following them when it stops, and looks at the tree every second for five
-/// seconds after a launch, then every minute.
+/// seconds after a launch, then every minute. For two minutes after a launch without SteamVR it
+/// also watches for one that comes up late (`vr_came_late`).
 pub async fn run(mut game: watch::Receiver<GameStatus>) {
     let started = Arc::new(Mutex::new(Started::default()));
     // The game watcher's first look comes at once; a VRChat running by then started before the
@@ -211,8 +237,23 @@ pub async fn run(mut game: watch::Receiver<GameStatus>) {
     tokio::time::sleep(Duration::from_secs(3)).await;
     let mut running = game.borrow_and_update().running;
     let mut fast_ticks = 0u32;
+    let mut late_vr_until: Option<Instant> = None;
     loop {
-        let wait = if fast_ticks > 0 { Duration::from_secs(1) } else { Duration::from_secs(60) };
+        let status = *game.borrow();
+        late_vr_until = late_vr_until.filter(|until| status.running && Instant::now() <= *until);
+        if status.running == running && vr_came_late(late_vr_until, status, crate::vr::game_no_vr(), Instant::now()) {
+            late_vr_until = None;
+            let (settings, started) = (Settings::current(), started.clone());
+            let late = move || settings.app_launcher_enabled && launch_late_vr(&started, &settings);
+            if tokio::task::spawn_blocking(late).await.unwrap_or(false) {
+                fast_ticks = 5;
+            }
+        }
+        let wait = match fast_ticks {
+            0 if late_vr_until.is_some() => Duration::from_secs(5),
+            0 => Duration::from_secs(60),
+            _ => Duration::from_secs(1),
+        };
         tokio::select! {
             changed = game.changed() => {
                 if changed.is_err() {
@@ -224,6 +265,8 @@ pub async fn run(mut game: watch::Receiver<GameStatus>) {
                 }
                 running = status.running;
                 let settings = Settings::current();
+                late_vr_until = (status.running && !status.steamvr_running && settings.app_launcher_enabled)
+                    .then(|| Instant::now() + VR_MAY_FOLLOW);
                 let started = started.clone();
                 let launched = tokio::task::spawn_blocking(move || {
                     if status.running {
@@ -897,6 +940,59 @@ mod tests {
         assert!(launch(&Arc::default(), &settings, true));
         wait_for(["always", "headset"]);
         assert!(ran("always") && ran("headset") && !ran("flat"), "VR");
+    }
+
+    #[test]
+    fn a_steamvr_that_follows_the_game_starts_the_vr_apps_of_a_vr_game_only() {
+        let now = Instant::now();
+        let vr = GameStatus { running: true, steamvr_running: true, ..GameStatus::default() };
+        let until = Some(now + VR_MAY_FOLLOW);
+        assert!(vr_came_late(until, vr, false, now));
+        assert!(!vr_came_late(until, vr, true, now), "desktop mode");
+        assert!(!vr_came_late(until, GameStatus { steamvr_running: false, ..vr }, false, now));
+        assert!(!vr_came_late(until, GameStatus { running: false, ..vr }, false, now));
+        assert!(!vr_came_late(until, vr, false, now + VR_MAY_FOLLOW * 2), "SteamVR started for something else");
+        assert!(!vr_came_late(None, vr, false, now), "started with the game");
+    }
+
+    // Streaming VRChat to a headset from its own game page did not start the VR folder's apps:
+    // SteamVR was not up yet when VRChat was seen.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn upstream_1958_the_vr_apps_start_when_steamvr_comes_up_after_vrchat() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_1958_the_vr_apps_start_when_steamvr_comes_up_after_vrchat");
+        if !in_child(test, &[("XDG_STATE_HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let state = std::path::PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap());
+        let (root, _, vr) = folders();
+        for (folder, name) in [(&root, "always"), (&vr, "headset")] {
+            let exec =
+                format!("[Desktop Entry]\nExec=sh -c \"echo x >> {}; exec sleep 30\"\n", state.join(name).display());
+            std::fs::write(folder.join(format!("vrcxd-test-{name}.desktop")), exec).unwrap();
+        }
+        let starts = |name: &str| std::fs::read_to_string(state.join(name)).unwrap_or_default().lines().count();
+        // Close on exit is on: the apps started with the game must not be closed by the late start.
+        let settings = Settings { app_launcher_enabled: true, app_launcher_kill_on_exit: true, ..Settings::default() };
+        settings.apply().unwrap();
+        let (game, status) = watch::channel(GameStatus::default());
+        tokio::spawn(run(status));
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+
+        let vrchat = GameStatus { running: true, ..GameStatus::default() };
+        game.send_replace(vrchat);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let before = (starts("always"), starts("headset"));
+        game.send_replace(GameStatus { steamvr_running: true, ..vrchat });
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let after = (starts("always"), starts("headset"));
+        game.send_replace(GameStatus::default());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        assert_eq!(before, (1, 0));
+        assert_eq!(after, (1, 1), "each once");
     }
 
     #[cfg(windows)]

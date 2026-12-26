@@ -371,6 +371,7 @@ public static class VrcxServiceHelper
         services.AddScoped<VRCX.Common.Features.QuickSearch.QuickSearchQueries>();
         services.AddScoped<VRCX.Common.Features.Avatars.AvatarHistory>();
         services.AddScoped<VRCX.Common.Features.Memos.MemoStore>();
+        services.AddScoped<VRCX.Common.Features.Notes.NoteQueries>();
         services.AddSingleton<VRCX.Common.Features.LegacyImport.LegacyImportRuns>();
         services.AddSingleton<VRCX.Common.Features.LegacyImport.LegacyImportTopic>();
         services.AddSingleton<ILiveTopic>(sp => sp.GetRequiredService<VRCX.Common.Features.LegacyImport.LegacyImportTopic>());

@@ -1,4 +1,4 @@
-import { accountPath, api, type PagedResult } from '#lib/api/client.js';
+import { accountPath, api, ApiError, type PagedResult } from '#lib/api/client.js';
 import type { Notification } from '#lib/api/types.js';
 import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 import { inviteToLocation } from '#lib/people/invites-api.js';
@@ -45,6 +45,25 @@ export const hideNotification = (n: Notification): Promise<unknown> => api.post(
 
 /** Take the notification out of the log; the database keeps it. */
 export const deleteNotification = (n: Notification): Promise<unknown> => api.delete(notificationPath(n));
+
+/**
+ * Take several notifications out of the log, one after the other. Only the server's log changes:
+ * nothing is sent to VRChat. One that is already gone counts as deleted; any other failure stops
+ * the rest and is thrown. Switching accounts stops it too, since the rows are the old account's.
+ */
+export async function deleteNotifications(rows: Notification[], ondeleted: (row: Notification) => void): Promise<void> {
+	const account = ownPath();
+	for (const row of rows) {
+		if (ownPath() !== account) return;
+		try {
+			await deleteNotification(row);
+		} catch (err) {
+			if (ApiError.from(err).status !== 404) throw err;
+		}
+		if (ownPath() !== account) return;
+		ondeleted(row);
+	}
+}
 
 /** Answer with one of the responses VRChat lists on the notification. */
 export const respondToNotification = (n: Notification, response: NotificationResponse): Promise<unknown> =>

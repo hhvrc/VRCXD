@@ -1,19 +1,68 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+vi.mock('$app/env', () => ({ browser: true }));
 const get = vi.hoisted(() => vi.fn());
-vi.mock('../api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post: vi.fn() } }));
+const post = vi.hoisted(() => vi.fn());
+vi.mock('../api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post } }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast }));
 
 import { disabledContent } from '../components/instance/instance-info.svelte';
 import { legacyInstanceName } from '../instances/instance-create.js';
 import { parseLocation } from '../instances/location.js';
-import { launchUrl, vrchatLaunchUrl, buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, copyNewInstanceUrl, gameLaunchLink, instanceActionBar, isOpeningInstance, openInGame } from '../instances/instance-launch.svelte.js';
+import { launchUrl, vrchatLaunchUrl, buildLegacyInstanceTag, canInvite, canInviteSelf, closedInstances, copyNewInstanceUrl, gameLaunchLink, instanceActionBar, isOpeningInstance, launchGame, loadLaunchProfile, MAX_LAUNCH_PROFILE, openInGame, parseLaunchProfile, saveLaunchProfile } from '../instances/instance-launch.svelte.js';
 import { desktop } from '../agent/desktop.svelte.js';
+import { vrchatAuth } from '../api/vrchat-auth.svelte.js';
 
 beforeEach(() => {
 	get.mockReset();
+	post.mockReset();
 	closedInstances.clear();
+});
+
+describe('the VRChat profile of the launch options', () => {
+	const stored = new Map<string, string>();
+	const options = { desktopMode: false, allowSecondInstance: false };
+
+	beforeEach(() => {
+		stored.clear();
+		vi.stubGlobal('localStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) });
+		vrchatAuth.ownerUserId = 'usr_main';
+	});
+	afterEach(() => {
+		vrchatAuth.ownerUserId = '';
+		vi.unstubAllGlobals();
+	});
+
+	test('upstream #1986 only a whole number from 0 is a profile, and an emptied field is none', () => {
+		expect(['0', ' 3 ', String(MAX_LAUNCH_PROFILE)].map(parseLaunchProfile)).toEqual([0, 3, MAX_LAUNCH_PROFILE]);
+		expect(['', '  '].map(parseLaunchProfile)).toEqual([null, null]);
+		for (const text of ['-1', '1.5', '1e3', '1 --no-vr', 'one', String(MAX_LAUNCH_PROFILE + 1)]) expect(parseLaunchProfile(text), text).toBeUndefined();
+	});
+
+	test('upstream #1968 a launch carries the profile chosen for its own account', async () => {
+		saveLaunchProfile('usr_main', 0);
+		saveLaunchProfile('usr_alt', 2);
+		const sent = async (account: string) => {
+			vrchatAuth.ownerUserId = account;
+			await launchGame('wrld_1:2~friends(usr_abc)', 'abc', options);
+			return post.mock.lastCall;
+		};
+		const url = 'vrchat://launch?ref=vrcx.app&id=wrld_1:2~friends(usr_abc)&shortName=abc';
+		expect(await sent('usr_main')).toEqual(['/1/accounts/usr_main/game/launch', { url, ...options, profile: 0 }]);
+		expect(await sent('usr_alt')).toEqual(['/1/accounts/usr_alt/game/launch', { url, ...options, profile: 2 }]);
+		// None chosen, or emptied again: the PC's own launch arguments decide.
+		expect((await sent('usr_other'))?.[1]).toEqual({ url, ...options, profile: null });
+		saveLaunchProfile('usr_alt', null);
+		expect((await sent('usr_alt'))?.[1]).toEqual({ url, ...options, profile: null });
+	});
+
+	test('a stored value that is no profile counts as none', () => {
+		for (const value of ['"1"', '-1', '1.5', '{', 'null']) {
+			stored.set('vrcx.launchProfile.usr_main', value);
+			expect(loadLaunchProfile('usr_main'), value).toBeNull();
+		}
+	});
 });
 
 test('upstream #369 custom IDs keep hyphens without admitting extra location tags', () => {

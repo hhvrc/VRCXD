@@ -111,6 +111,24 @@ pub fn game_arguments(
     args
 }
 
+/// These arguments with the VRChat profile the web client asked for in place of any they name, as
+/// the original's launch options edit `--profile` in the arguments it keeps (upstream PR #1986).
+/// With none asked for they stay as they are, a `--profile` of the PC's own among them. It is a
+/// number, so whatever the server sends can only ever pick a profile.
+fn with_profile(mut args: Vec<String>, profile: Option<u32>) -> Vec<String> {
+    if let Some(profile) = profile {
+        args.retain(|a| !is_profile_argument(a));
+        args.push(format!("--profile={profile}"));
+    }
+    args
+}
+
+/// The profile a launch starts in, when it names one. Never for a relaunch after a crash, whose
+/// arguments already say the profile the game ran in.
+fn chosen_profile(launch: &LaunchVrchat) -> Option<u32> {
+    launch.profile.filter(|_| !launch.after_crash)
+}
+
 fn is_profile_argument(arg: &str) -> bool {
     arg == "--profile" || arg.starts_with("--profile=")
 }
@@ -145,7 +163,7 @@ pub fn arguments_line(args: &[String]) -> String {
 /// (`--allowMultiple`) seen afterwards does not replace the crashed one's. The game's command
 /// line, not its log: worlds can write into the log, only whoever starts the process sets its
 /// arguments (upstream PR #1953). They stay on this PC for the relaunch: the server is told them
-/// for display and never sends any (`LaunchVrchat` in the proto).
+/// for display and never sends any but a profile's number (`LaunchVrchat` in the proto).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct GameArguments {
     /// The running game's process and `relaunch_arguments` of it (`None` when its arguments could
@@ -264,16 +282,41 @@ fn start_process(program: &Path, args: &[String]) -> bool {
     }
 }
 
-pub fn start(url: &str, config: &Config, desktop_mode: bool, previous: Option<&[String]>) -> StartResult {
-    let args = game_arguments(url, &config.launch_arguments, desktop_mode, previous);
+pub fn start(
+    url: &str,
+    config: &Config,
+    desktop_mode: bool,
+    profile: Option<u32>,
+    previous: Option<&[String]>,
+) -> StartResult {
+    let args = with_profile(game_arguments(url, &config.launch_arguments, desktop_mode, previous), profile);
     if cfg!(windows) { start_on_windows(&args, config) } else { start_through_steam(&args) }
+}
+
+/// Steam's arguments for starting VRChat with these. Always through Steam where it is installed: a
+/// VR game started any other way gets SteamVR's fallback controller bindings.
+fn steam_arguments(args: &[String]) -> Vec<String> {
+    ["-applaunch", VRCHAT_STEAM_APP_ID].into_iter().map(str::to_owned).chain(args.iter().cloned()).collect()
+}
+
+/// The steam.exe in the command the `steam` scheme opens with:
+/// `"C:\Program Files (x86)\Steam\steam.exe" -- "%1"`.
+fn steam_exe(handler: &str) -> Option<PathBuf> {
+    static STEAM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)^"(.+?\\steam\.exe)""#).unwrap());
+    STEAM.captures(handler).map(|m| PathBuf::from(&m[1]))
+}
+
+/// The launch.exe in the command the `VRChat` scheme opens with:
+/// `"C:\Program Files (x86)\Steam\steamapps\common\VRChat\launch.exe" "%1" %*`.
+fn launch_exe(handler: &str) -> Option<String> {
+    static LAUNCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)^"?(.+?\\launch\.exe)"?"#).unwrap());
+    LAUNCH.captures(handler).map(|m| m[1].to_owned())
 }
 
 /// Linux, as the original: `steam` from the PATH, else the `steam.sh` in Steam's folder. It has no
 /// custom VRChat folder there: a launch.exe needs the Proton that only Steam runs it in.
 fn start_through_steam(args: &[String]) -> StartResult {
-    let steam_args: Vec<_> =
-        ["-applaunch", VRCHAT_STEAM_APP_ID].into_iter().map(str::to_owned).chain(args.iter().cloned()).collect();
+    let steam_args = steam_arguments(args);
     if start_process(Path::new("steam"), &steam_args) {
         return StartResult::Started;
     }
@@ -293,25 +336,18 @@ fn start_on_windows(args: &[String], config: &Config) -> StartResult {
         };
     }
 
-    // Steam first: "C:\Program Files (x86)\Steam\steam.exe" -- "%1"
-    static STEAM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)^"(.+?\\steam\.exe)""#).unwrap());
-    if let Some(steam) =
-        platform::url_handler_command("steam").and_then(|c| STEAM.captures(&c).map(|m| PathBuf::from(&m[1])))
+    // Steam first.
+    if let Some(steam) = platform::url_handler_command("steam").and_then(|c| steam_exe(&c))
         && steam.is_file()
     {
-        let mut steam_args = vec!["-applaunch".to_owned(), VRCHAT_STEAM_APP_ID.to_owned()];
-        steam_args.extend(args.iter().cloned());
-        if start_process(&steam, &steam_args) {
+        if start_process(&steam, &steam_arguments(args)) {
             return StartResult::Started;
         }
         warn!("failed to start VRChat from Steam");
     }
 
-    // "C:\Program Files (x86)\Steam\steamapps\common\VRChat\launch.exe" "%1" %*
-    static LAUNCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)^"?(.+?\\launch\.exe)"?"#).unwrap());
-    if let Some(exe) = platform::url_handler_command("VRChat")
-        .and_then(|c| LAUNCH.captures(&c).map(|m| m[1].to_owned()))
-        .and_then(|p| launch_exe_from_path(&p))
+    if let Some(exe) =
+        platform::url_handler_command("VRChat").and_then(|c| launch_exe(&c)).and_then(|p| launch_exe_from_path(&p))
     {
         return if start_process(&exe, args) { StartResult::Started } else { StartResult::Failed };
     }
@@ -436,7 +472,8 @@ pub async fn launch(launch: &LaunchVrchat, config: &Config) -> Answer {
     let (url, config, desktop) = (launch.launch_url.clone(), config.clone(), launch.desktop_mode);
     // The original's runRestartCrashedGameFlow: the crashed game's own arguments, read on this PC.
     let previous = if launch.after_crash { game_arguments_seen().after_crash() } else { None };
-    match tokio::task::spawn_blocking(move || start(&url, &config, desktop, previous.as_deref())).await {
+    let profile = chosen_profile(launch);
+    match tokio::task::spawn_blocking(move || start(&url, &config, desktop, profile, previous.as_deref())).await {
         Ok(StartResult::Started) => Answer::ok(),
         Ok(StartResult::NotFound) => Answer::failed(if cfg!(windows) {
             "VRChat was not found; set its folder with `vrcxd-agent setup --vrchat-path <folder>`"
@@ -455,6 +492,8 @@ pub async fn launch(launch: &LaunchVrchat, config: &Config) -> Answer {
 pub struct GameStatus {
     pub running: bool,
     pub steamvr_running: bool,
+    /// The process that says so, so that a SteamVR restarted between two looks is seen as another one.
+    pub vr_pid: Option<u32>,
     /// VRChat ran at some point since the agent started, so a stop means it closed.
     pub ran: bool,
     /// Nobody wears the headset, while OpenVR is on (set by the vr module).
@@ -479,7 +518,7 @@ fn is_vr_runtime(name: &str) -> bool {
 /// does not, looks every 5 seconds.
 pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
     loop {
-        let (game, steamvr) = tokio::task::spawn_blocking(|| {
+        let (game, vr_pid) = tokio::task::spawn_blocking(|| {
             let game = platform::processes_named(GAME_PROCESS);
             // Before the state goes out: it carries the arguments, and a crash relaunch follows it.
             let mut seen = game_arguments_seen();
@@ -490,16 +529,18 @@ pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
                 crate::vr::set_game_no_vr(true);
             }
             drop(seen);
-            (game, platform::process_names().iter().any(|name| is_vr_runtime(name)))
+            let vr = platform::process_names().into_iter().find(|(_, name)| is_vr_runtime(name));
+            (game, vr.map(|(pid, _)| pid))
         })
         .await
         .unwrap_or_default();
         tx.send_if_modified(|status| {
             let next = GameStatus {
                 running: !game.is_empty(),
-                steamvr_running: steamvr,
+                steamvr_running: vr_pid.is_some(),
+                vr_pid,
                 ran: status.ran || !game.is_empty(),
-                hmd_afk: status.hmd_afk && steamvr,
+                hmd_afk: status.hmd_afk && vr_pid.is_some(),
                 pid: game.first().copied(),
             };
             std::mem::replace(status, next) != next
@@ -562,6 +603,33 @@ mod tests {
         assert!(has_no_vr(&game_arguments(url, "", true, None)));
     }
 
+    // Launched straight from its folder, the game had SteamVR's fallback bindings and no finger
+    // tracking; and a change of the registered command left launching with nothing to start.
+    #[test]
+    fn upstream_89_101_199_vrchat_is_started_through_steam_or_its_registered_launcher() {
+        let args = owned(&["vrchat://launch?ref=vrcx.app&id=a", "--fps=90"]);
+        assert_eq!(steam_arguments(&args), ["-applaunch", "438100", "vrchat://launch?ref=vrcx.app&id=a", "--fps=90"]);
+        assert_eq!(
+            steam_exe(r#""C:\Program Files (x86)\Steam\steam.exe" -- "%1""#),
+            Some(PathBuf::from(r"C:\Program Files (x86)\Steam\steam.exe"))
+        );
+        assert_eq!(steam_exe(r#""C:\Other\app.exe" "%1""#), None);
+        let launcher = r"C:\Program Files (x86)\Steam\steamapps\common\VRChat\launch.exe";
+        for handler in [format!(r#""{launcher}" "%1" %*"#), launcher.to_owned()] {
+            assert_eq!(launch_exe(&handler).as_deref(), Some(launcher));
+        }
+        assert_eq!(launch_exe(r#""C:\VRChat\VRChat.exe" "%1""#), None);
+    }
+
+    // VRChat's own --affinity did nothing when it was in the launch options.
+    #[test]
+    fn upstream_634_the_affinity_option_reaches_the_game_as_it_was_written() {
+        let url = "vrchat://launch?ref=vrcx.app&id=a";
+        let args = game_arguments(url, "--affinity=FFFF  --process-priority=2", false, None);
+        assert_eq!(args, vec![url, "--affinity=FFFF", "--process-priority=2"]);
+        assert_eq!(relaunch_arguments(&owned(&["VRChat.exe", "--affinity=FFFF"])), ["--affinity=FFFF"]);
+    }
+
     // The game was started without Easy Anti-Cheat and could not load into a world: only VRChat's
     // launch.exe starts it, never VRChat.exe.
     #[test]
@@ -590,6 +658,30 @@ mod tests {
         assert_eq!(game_arguments(url, "--profile=1 --fps=144", false, Some(&[])), vec![url, "--fps=144"]);
         // Not known: the PC's arguments as they are.
         assert_eq!(game_arguments(url, "--profile=1", false, None), vec![url, "--profile=1"]);
+    }
+
+    #[test]
+    fn upstream_645_a_relaunch_after_a_crash_takes_no_other_profile() {
+        let launch = LaunchVrchat { profile: Some(4), ..Default::default() };
+        assert_eq!(chosen_profile(&launch), Some(4));
+        assert_eq!(chosen_profile(&LaunchVrchat { after_crash: true, ..launch }), None);
+        assert_eq!(chosen_profile(&LaunchVrchat::default()), None);
+    }
+
+    // The profile is chosen in the launch options.
+    #[test]
+    fn upstream_1968_1986_a_chosen_profile_stands_in_place_of_the_pcs_own() {
+        let url = "vrchat://launch?ref=vrcx.app&id=a";
+        let launch = |configured, profile| with_profile(game_arguments(url, configured, true, None), profile);
+        assert_eq!(launch("--profile=1 --fps=144", Some(2)), vec![url, "--fps=144", "--no-vr", "--profile=2"]);
+        // Profile 0 is a choice too, not the lack of one.
+        assert_eq!(launch("--profile=1", Some(0)), vec![url, "--no-vr", "--profile=0"]);
+        assert_eq!(launch("", Some(u32::MAX)), vec![url, "--no-vr", "--profile=4294967295"]);
+        // Only that argument, not one that begins like it.
+        assert_eq!(launch("--profile-log=a", Some(3)), vec![url, "--profile-log=a", "--no-vr", "--profile=3"]);
+        // None chosen: the PC's arguments as they are.
+        assert_eq!(launch("--profile=1 --fps=144", None), vec![url, "--profile=1", "--fps=144", "--no-vr"]);
+        assert!(crate::actions::capabilities().contains(&crate::proto::Capability::LaunchProfile));
     }
 
     #[test]
@@ -694,8 +786,9 @@ mod tests {
         assert_eq!(split_command(r#"a "" b"#), vec!["a", "b"]);
     }
 
+    // The path override may name VRChat's folder or the program in it.
     #[test]
-    fn a_custom_path_must_be_a_launch_exe() {
+    fn upstream_341_a_custom_path_is_the_folder_or_its_launch_exe() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().to_string_lossy().into_owned();
         assert!(launch_exe_from_path(&folder).is_none());
@@ -763,7 +856,7 @@ mod tests {
         }
         let calls = PathBuf::from(std::env::var_os("HOME").unwrap()).join("calls");
 
-        let result = start("vrchat://launch?ref=vrcx.app&id=a", &Config::default(), false, None);
+        let result = start("vrchat://launch?ref=vrcx.app&id=a", &Config::default(), false, None, None);
 
         assert_eq!(result, StartResult::Started);
         for _ in 0..100 {
@@ -795,7 +888,7 @@ mod tests {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
         let config = Config { vrc_launch_path_override: "/games/VRChat".into(), ..Default::default() };
         let url = "vrchat://launch?ref=vrcx.app&id=a";
-        assert_eq!(start(url, &config, true, None), StartResult::NotFound);
+        assert_eq!(start(url, &config, true, None, None), StartResult::NotFound);
 
         let steam = home.join(".local/share/Steam");
         std::fs::create_dir_all(&steam).unwrap();
@@ -804,7 +897,7 @@ mod tests {
         std::fs::rename(home.join("bin/steam.sh"), steam.join("steam.sh")).unwrap();
         assert_eq!(std::fs::metadata(steam.join("steam.sh")).unwrap().permissions().mode() & 0o111, 0o111);
 
-        assert_eq!(start(url, &config, true, None), StartResult::Started);
+        assert_eq!(start(url, &config, true, None, None), StartResult::Started);
 
         let calls = home.join("calls");
         for _ in 0..100 {

@@ -8240,6 +8240,106 @@
         }
       }
     },
+    "/1/accounts/{accountId}/user-notes": {
+      "get": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NotedUser"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/1/accounts/{accountId}/user-notes/copy-to-memos": {
+      "post": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyNotesToMemosBody"
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyNotesToMemosBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoCopyResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/accounts/{accountId}/moderations": {
       "get": {
         "tags": [
@@ -17794,6 +17894,116 @@
         }
       }
     },
+    "/1/accounts/{accountId}/popular-groups": {
+      "get": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PopularGroup"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/1/accounts/{accountId}/popular-groups/{groupId}/friends": {
+      "get": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "groupId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PopularGroupFriend"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/accounts/{accountId}/mutuals": {
       "get": {
         "tags": [
@@ -21540,6 +21750,10 @@
             "type": "boolean",
             "description": "Decline friend requests from people never seen in an instance (the original\u0027s VRCX_autoDeclineFriendRequests)."
           },
+          "autoDeclineBriefVisits": {
+            "type": "boolean",
+            "description": "Ignore completed encounters under one minute when checking spam friend requests."
+          },
           "autoDeleteOldPrints": {
             "type": "boolean",
             "description": "Delete the oldest prints that aren\u0027t favorites when the account is near its print limit (the original\u0027s VRCX_autoDeleteOldPrints)."
@@ -21626,6 +21840,12 @@
             "type": "boolean"
           },
           "discordShowPlatform": {
+            "type": "boolean"
+          },
+          "discordPlatformWithoutInstance": {
+            "type": "boolean"
+          },
+          "discordShowAgeGate": {
             "type": "boolean"
           },
           "discordWorldIntegration": {
@@ -23559,6 +23779,20 @@
         "properties": {
           "imageUrl": {
             "type": "string"
+          }
+        }
+      },
+      "CopyNotesToMemosBody": {
+        "required": [
+          "userIds"
+        ],
+        "type": "object",
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -28453,6 +28687,17 @@
           },
           "allowSecondInstance": {
             "type": "boolean"
+          },
+          "profile": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -29281,6 +29526,42 @@
           }
         }
       },
+      "MemoCopyResult": {
+        "required": [
+          "copied",
+          "unchanged",
+          "tooLong"
+        ],
+        "type": "object",
+        "properties": {
+          "copied": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Memos written: new ones, and ones the text was added to the end of.",
+            "format": "int32"
+          },
+          "unchanged": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Memos that already held the text.",
+            "format": "int32"
+          },
+          "tooLong": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Users left alone because memo and text together pass the memo\u0027s limit."
+          }
+        },
+        "description": "What copying texts into user memos did, per user."
+      },
       "MemoRequest": {
         "required": [
           "memo"
@@ -29521,6 +29802,59 @@
             "type": "boolean"
           }
         }
+      },
+      "NotedUser": {
+        "required": [
+          "userId",
+          "displayName",
+          "thumbnailImageUrl",
+          "note",
+          "memo",
+          "isFriend",
+          "lastSeen"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "The user the note is on."
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Their stored display name."
+          },
+          "thumbnailImageUrl": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Their picture."
+          },
+          "note": {
+            "type": "string",
+            "description": "The VRChat note as last synced."
+          },
+          "memo": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "VRCX\u0027s own memo on them, null when there is none."
+          },
+          "isFriend": {
+            "type": "boolean",
+            "description": "Whether they are the account\u0027s friend now."
+          },
+          "lastSeen": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the account\u0027s game log last had them in its instance, null when never.",
+            "format": "date-time"
+          }
+        },
+        "description": "One user the account keeps a VRChat note on, friend or not."
       },
       "NotificationResponse": {
         "required": [
@@ -30689,7 +31023,8 @@
           "isBlocked",
           "isMuted",
           "isAvatarInteractionDisabled",
-          "ageVerified"
+          "ageVerified",
+          "sharedGroups"
         ],
         "type": "object",
         "properties": {
@@ -30768,6 +31103,12 @@
           },
           "ageVerified": {
             "type": "boolean"
+          },
+          "sharedGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlayerSharedGroup"
+            }
           }
         }
       },
@@ -30950,6 +31291,61 @@
               "string"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "PlayerSharedGroup": {
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PopularGroup": {
+        "required": [
+          "groupId",
+          "groupName",
+          "uniqueFriends"
+        ],
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "uniqueFriends": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        },
+        "description": "A group the account\u0027s friends are in, as Hot Worlds ranks them (upstream #1980)."
+      },
+      "PopularGroupFriend": {
+        "required": [
+          "userId",
+          "displayName"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
           }
         }
       },

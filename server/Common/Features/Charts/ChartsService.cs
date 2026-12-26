@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.Features.GameLog;
 using VRCX.Common.Services;
 using VRCX.Common.VrcxDb;
@@ -47,6 +48,20 @@ public sealed class HotWorldFriend
     public required string DisplayName { get; init; }
     public required int VisitCount { get; init; }
     public required DateTimeOffset LastVisit { get; init; }
+}
+
+/// <summary>A group the account's friends are in, as Hot Worlds ranks them (upstream #1980).</summary>
+public sealed class PopularGroup
+{
+    public required string GroupId { get; init; }
+    public required string GroupName { get; init; }
+    public required int UniqueFriends { get; init; }
+}
+
+public sealed class PopularGroupFriend
+{
+    public required string UserId { get; init; }
+    public required string DisplayName { get; init; }
 }
 
 /// <summary>
@@ -169,5 +184,41 @@ public sealed class ChartsService(IDbContextFactory<VrcxContext> dbFactory)
             .Select(g => new HotWorldFriend { UserId = g.Key.UserId, DisplayName = g.Key.DisplayName, VisitCount = g.Count(), LastVisit = g.Max(e => e.At) })
             .OrderByDescending(f => f.VisitCount)
             .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// The groups most of the account's current friends are in, from what is stored. Upstream #1980
+    /// asks VRChat for every friend's groups; here only the friends whose groups somebody opened
+    /// (UserDialogReads.GroupsAsync) or who are accounts of this server count.
+    /// </summary>
+    public async Task<IReadOnlyList<PopularGroup>> GetPopularGroupsAsync(string accountId, int limit, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await FriendMemberships(db, accountId)
+            .GroupBy(m => new { m.GroupId, m.Group.Name })
+            .Select(g => new { g.Key.GroupId, g.Key.Name, Friends = g.Count() })
+            .OrderByDescending(g => g.Friends).ThenBy(g => g.Name).ThenBy(g => g.GroupId)
+            .Take(Math.Clamp(limit, 1, 200))
+            .Select(g => new PopularGroup { GroupId = g.GroupId, GroupName = g.Name, UniqueFriends = g.Friends })
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<PopularGroupFriend>> GetPopularGroupFriendsAsync(string accountId, string groupId, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await FriendMemberships(db, accountId)
+            .Where(m => m.GroupId == groupId)
+            .OrderBy(m => m.User.DisplayName.ToLower()).ThenBy(m => m.UserId)
+            .Select(m => new PopularGroupFriend { UserId = m.UserId, DisplayName = m.User.DisplayName })
+            .ToListAsync(ct);
+    }
+
+    // A friend who is an account of this server has their hidden groups stored too. VRChat shows
+    // those to nobody else, and neither does this.
+    private static IQueryable<GroupMember> FriendMemberships(VrcxContext db, string accountId)
+    {
+        var friendIds = db.Friendships.CurrentOf(accountId).Select(f => f.FriendUserId);
+        return db.GroupMembers.AsNoTracking()
+            .Where(m => m.LeftAt == null && m.MembershipStatus == Vrchat.Models.GroupMemberStatusValues.Member && (m.Visibility == "visible" || m.Visibility == "friends") && friendIds.Contains(m.UserId));
     }
 }

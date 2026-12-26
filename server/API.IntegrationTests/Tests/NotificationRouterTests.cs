@@ -722,8 +722,8 @@ public sealed class NotificationRouterTests
         await Assert.That((spoken.Toast, spoken.Speech)).IsEqualTo((false, "Alice has logged out"));
     }
 
-    [Test]
-    public async Task A_friends_bio_change_is_announced_once_its_kind_is_on_and_is_off_by_default()
+    [Test, Regressions.Issue(1970)]
+    public async Task Issue_1970_a_friends_bio_change_is_announced_once_its_kind_is_on_and_is_off_by_default()
     {
         // Upstream 8be7d6ce: the original notifies of a friend's Bio feed entry, Off in every column until picked.
         await using var app = await VrcxScenario.StartAsync();
@@ -752,6 +752,12 @@ public sealed class NotificationRouterTests
         var shown = await live.WaitForAsync<BrowserNotification>(n => n.Kind == "Bio");
         await Assert.That((shown.Title, shown.Body, shown.Toast)).IsEqualTo(("Alice", "updated their bio", true));
         await Assert.That(routed.Single(r => r.Kind == "Bio").Channels).Contains("wrist");
+
+        // Favorites leaves out a friend who is not one.
+        await SaveAsync(app, s => Scope(s, "Bio", "VIP"));
+        alice.Bio("fourth bio");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "fourth load");
+        await Assert.That((await app.Jobs.NotificationsAsync()).Any(r => r.Kind == "Bio")).IsFalse();
     }
 
     [Test]

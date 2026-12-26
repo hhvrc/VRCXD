@@ -1019,6 +1019,64 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         }
     }
 
+    /// <summary>
+    /// <see cref="SyncUserGroupsAsync"/> for a friend's users/{id}/groups asked for at <paramref name="at"/>,
+    /// in three statements whatever the number of groups: it writes at once, so the caller brings the
+    /// transaction. An older answer never overwrites a newer one. A friend who is an account of this server is left to that account's own sync,
+    /// which also sees the groups they hide and compares them to tell what they left.
+    /// </summary>
+    public async Task SyncFriendGroupsAsync(VrcxContext db, string userId, IReadOnlyList<LimitedUserGroup> listed, DateTimeOffset at, CancellationToken ct)
+    {
+        // The converter that strips NULs does not see the parameters of raw SQL.
+        static string? Text(string? value) => value is null ? null : NulStripping.Strip(value);
+        var groups = listed.Where(g => !string.IsNullOrEmpty(g.GroupId)).DistinctBy(g => g.GroupId).ToArray();
+        if (groups.Length > 0)
+        {
+            // No row for the owner: this answer has only their id, and a stub would be one more user to fetch.
+            // A group read in full keeps what that said, as in SyncUserGroupsAsync.
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO groups (id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, first_seen_at,
+                    links, languages, tags, badges, is_verified, is_stub)
+                SELECT id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, {at},
+                    ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], false, false
+                FROM unnest({groups.Select(r => r.GroupId).ToArray()}, {groups.Select(r => VrchatText.GroupName(r.Name) is { Length: > 0 } name ? name : r.GroupId).ToArray()},
+                            {groups.Select(r => Text(r.ShortCode)).ToArray()}, {groups.Select(r => Text(r.Discriminator)).ToArray()},
+                            {groups.Select(r => VrchatText.ReplaceBioSymbolsOrNull(Text(r.Description))).ToArray()},
+                            {groups.Select(r => Text(r.IconUrl)).ToArray()}, {groups.Select(r => Text(r.BannerUrl)).ToArray()},
+                            {groups.Select(r => Text(r.Privacy)).ToArray()}, {groups.Select(r => r.MemberCount).ToArray()})
+                    AS g(id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count)
+                ORDER BY id
+                ON CONFLICT (id) DO UPDATE SET
+                    name = excluded.name, short_code = excluded.short_code, discriminator = excluded.discriminator,
+                    description = excluded.description, icon_url = excluded.icon_url, banner_url = excluded.banner_url,
+                    privacy = excluded.privacy, member_count = excluded.member_count, is_stub = false
+                WHERE groups.is_stub OR groups.fetched_at IS NULL
+                """, ct);
+            // is_representing is not taken from the list: it marks every group when the user represents none (upstream #1301).
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
+                SELECT group_id, {userId}, membership_id, {GroupMemberStatusValues.Member}, visibility, false, {at}, {at}
+                FROM unnest({groups.Select(g => g.GroupId).ToArray()}, {groups.Select(g => g.Id).ToArray()},
+                            {groups.Select(g => g.MemberVisibility).ToArray()}) AS m(group_id, membership_id, visibility)
+                WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+                ORDER BY group_id
+                ON CONFLICT (group_id, user_id) DO UPDATE SET
+                    membership_id = coalesce(excluded.membership_id, group_members.membership_id),
+                    membership_status = excluded.membership_status,
+                    visibility = coalesce(excluded.visibility, group_members.visibility),
+                    left_at = NULL, fetched_at = excluded.fetched_at
+                WHERE group_members.fetched_at <= excluded.fetched_at
+                    AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
+                """, ct);
+        }
+        // What the answer listed was just given its time, so an older row is a group it no longer lists.
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE group_members SET left_at = {at}
+            WHERE user_id = {userId} AND left_at IS NULL AND fetched_at < {at}
+                AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+            """, ct);
+    }
+
     // ---- friends ----------------------------------------------------------
 
     // Confirmed: the open friendships the list (or stillFriends) confirmed. Their last_confirmed_at is

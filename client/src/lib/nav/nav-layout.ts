@@ -26,7 +26,7 @@ export function defaultNavLayout(): NavEntry[] {
 		{ type: 'item', key: 'explore-instances' },
 		{ type: 'item', key: 'search' },
 		{ type: 'folder', id: 'default-folder-favorites', name: 'Favorites', icon: 'ri-star-line', items: ['favorite-friends', 'favorite-worlds', 'favorite-avatars'] },
-		{ type: 'folder', id: 'default-folder-social', name: 'Social', icon: 'ri-group-line', items: ['friend-log', 'friend-list', 'moderation'] },
+		{ type: 'folder', id: 'default-folder-social', name: 'Social', icon: 'ri-group-line', items: ['friend-log', 'friend-list', 'user-notes', 'moderation'] },
 		{ type: 'item', key: 'notification' },
 		{ type: 'item', key: 'my-avatars' },
 		{ type: 'folder', id: 'default-folder-charts', name: 'Charts', icon: 'ri-pie-chart-line', items: ['charts-instance', 'charts-mutual', 'charts-hot-worlds', 'charts-activity'] },

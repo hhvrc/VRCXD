@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
@@ -11,7 +12,11 @@ using VRCX.Common.Services.Live;
 
 namespace VRCX.API.Controller.Desktop;
 
-public sealed record LaunchGameBody(string Url, bool DesktopMode, bool AllowSecondInstance);
+public sealed record LaunchGameBody(string Url, bool DesktopMode, bool AllowSecondInstance)
+{
+    /// <summary>The VRChat profile to start in (<c>--profile</c>); left out, the PC's own launch arguments decide.</summary>
+    [Range(0, int.MaxValue)] public int? Profile { get; init; }
+}
 
 public sealed record OpenInGameBody(string Url);
 
@@ -51,6 +56,7 @@ public sealed partial class AccountDesktopController
 
     /// <summary>Starts VRChat on this account's PC.</summary>
     /// <response code="204">Started</response>
+    /// <response code="400">Not a launch link, or not a profile number</response>
     /// <response code="409">No desktop app is connected or it does not launch the game, or the game is running and a second copy was not asked for</response>
     /// <response code="502">The desktop app could not start it</response>
     /// <response code="504">The desktop app did not answer</response>
@@ -63,8 +69,16 @@ public sealed partial class AccountDesktopController
     [MapToApiVersion("1")]
     public async Task<IActionResult> LaunchGame([FromRoute] string accountId, [FromBody] LaunchGameBody body, CancellationToken cancellationToken) =>
         !LaunchUrl.IsValid(body.Url) ? Problem(DesktopError.InvalidLaunchUrl)
-        : Desktop(await desktop.RequestAsync(accountId, Capability.Launch,
-            new ClientAction { LaunchVrchat = new LaunchVrchat { LaunchUrl = body.Url, DesktopMode = body.DesktopMode, AllowSecondInstance = body.AllowSecondInstance } }, cancellationToken));
+        // An agent that does not know the profile would start another account's, so it is not asked.
+        : Desktop(await desktop.RequestAsync(accountId, body.Profile is null ? Capability.Launch : Capability.LaunchProfile,
+            new ClientAction { LaunchVrchat = LaunchAction(body) }, cancellationToken));
+
+    private static LaunchVrchat LaunchAction(LaunchGameBody body)
+    {
+        var launch = new LaunchVrchat { LaunchUrl = body.Url, DesktopMode = body.DesktopMode, AllowSecondInstance = body.AllowSecondInstance };
+        if (body.Profile is { } profile) launch.Profile = (uint)profile;
+        return launch;
+    }
 
     /// <summary>Opens an instance in the VRChat already running on this account's PC.</summary>
     /// <response code="204">VRChat took it</response>

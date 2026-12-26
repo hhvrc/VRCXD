@@ -74,6 +74,7 @@ key order as `IPCPacket`. Use `null` for an empty `data`.
 |---|---|---|---|
 | `VRCXLaunch` | `VRCXLaunch` | empty | Right after the hello, when an account is signed in on the server (the original's `IPCAnnounceStart`). |
 | `VrcxMessage` | `ShowUserDialog` | user id | A user dialog opened in the web UI (the original's `SendIpc`). |
+| `VrcxMessage` | `InstanceQueue` | JSON string containing `state`, `location`, `position`, `queueSize`, `worldName` and `groupName` | A queue join or position change (`queued`), admission (`ready`) or removal including a move (`left`). Only PCs identified with the account receive it. |
 
 A client that is not reading may block writes; write asynchronously and drop a client whose write
 fails, as the original did.

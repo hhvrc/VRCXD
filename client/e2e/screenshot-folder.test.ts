@@ -99,7 +99,7 @@ test('PC Photos works without a directory picker and uses metadata pages for sea
 	await expect(page.getByRole('main').getByPlaceholder('Search', { exact: true })).toBeDisabled();
 });
 
-test('upstream #529 #536 the picked folder is walked by file and by folder, in detail and in the grid', async ({ page }) => {
+test('upstream #529 #536 #1527 the picked folder is walked by file and by folder, in detail and in the grid', async ({ page }) => {
 	const main = page.getByRole('main');
 	await main.getByRole('button', { name: 'Photos Folder' }).click();
 	await expect(page.getByText('5 pictures in VRChat')).toBeVisible();

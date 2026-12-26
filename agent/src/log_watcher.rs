@@ -16,11 +16,13 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Duration, Utc};
 use tracing::warn;
 
+use crate::custom_logs::{CustomLogs, Rules};
 use crate::log_parser::{LogContext, is_quit_line, parse_line};
 use crate::proto::LogEntry;
 
@@ -57,6 +59,7 @@ pub struct LogWatcher {
     /// The file being followed.
     current: Option<String>,
     caught_up: bool,
+    custom_logs: Arc<Rules>,
 }
 
 /// Whether the file has bytes the watcher has not looked at.
@@ -184,7 +187,12 @@ fn read_new_lines(
 impl LogWatcher {
     /// Lines at or before `till` are skipped: pass the newest entry the server already has.
     pub fn new(dir: PathBuf, till: DateTime<Utc>) -> Self {
-        Self { dir, till, files: HashMap::new(), current: None, caught_up: false }
+        Self { dir, till, files: HashMap::new(), current: None, caught_up: false, custom_logs: Arc::default() }
+    }
+
+    /// Also sends the lines the user's own rules match.
+    pub fn with_custom_logs(self, rules: Rules) -> Self {
+        Self { custom_logs: Arc::new(rules), ..self }
     }
 
     /// Whether the last poll read everything it may read now: the followed file to its end. Other
@@ -222,7 +230,10 @@ impl LogWatcher {
             let Some(file) = followed.or_else(|| files.iter().find(|f| unread(&self.files, f))) else { break true };
             self.current = Some(file.name.clone());
             let read = unread(&self.files, file);
-            let state = self.files.entry(file.name.clone()).or_default();
+            let state = self.files.entry(file.name.clone()).or_insert_with(|| FileState {
+                ctx: LogContext::with_custom_logs(CustomLogs::new(self.custom_logs.clone())),
+                ..FileState::default()
+            });
             if read {
                 state.length = file.length;
                 read_new_lines(file, state, self.till, &mut entries, &mut remaining);
@@ -350,8 +361,9 @@ mod tests {
         entries.iter().map(|e| e.file_name.trim_end_matches(".txt").chars().last().unwrap()).collect()
     }
 
+    // With two VRChats running, who joined in one was listed in the instance of the other.
     #[test]
-    fn two_logs_growing_at_once_are_sent_one_after_the_other() {
+    fn upstream_1989_two_logs_growing_at_once_are_sent_one_after_the_other() {
         let dir = tempfile::tempdir().unwrap();
         let mut first = live(&dir.path().join("output_log_2025-01-04_00-00-01.txt"));
         let mut second = live(&dir.path().join("output_log_2025-01-04_00-00-02.txt"));
@@ -456,6 +468,52 @@ mod tests {
         assert_eq!(sources(&watcher.poll_at(u64::MAX, true, Utc::now() + Duration::seconds(10))), "2");
         second.write_all(joined(2, "c").as_bytes()).unwrap();
         assert_eq!(sources(&watcher.poll(u64::MAX, true)), "2");
+    }
+
+    #[test]
+    fn upstream_1974_custom_rules_send_only_what_they_match_and_leave_the_built_in_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = |second: u32, what: &str| format!("2021.06.23 12:02:{second:02} Log        -  {what}\r\n");
+        append(
+            &dir.path().join("output_log_2025-01-11_00-00-00.txt"),
+            &[
+                line(1, "[Behaviour] Joining wrld_fish:1~region(eu)"),
+                line(2, "Caught Tuna"),
+                line(3, "[Behaviour] OnPlayerJoined Caught Ann"),
+                line(4, "User Ann added URL https://example.com/ Caught Ann"),
+                line(5, "[Fish] Caught Salmon in the pond"),
+                line(6, "Sold Salmon"),
+                line(7, "[Behaviour] Joining wrld_other:1"),
+                line(8, "Caught Cod"),
+            ]
+            .concat(),
+        );
+        let rules = serde_json::json!([{ "world": "wrld_fish", "pattern": "Caught [#]" }]);
+        let watch = |till| {
+            LogWatcher::new(dir.path().into(), till).with_custom_logs(Rules::read(&rules).0).poll(u64::MAX, true)
+        };
+        let customs = |entries: &[LogEntry]| -> Vec<String> {
+            entries
+                .iter()
+                .filter_map(|e| match &e.entry {
+                    Some(Entry::Event(t)) => Some(t.text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let all = watch(DateTime::UNIX_EPOCH);
+        assert_eq!(customs(&all), ["Custom: Caught Tuna", "Custom: Caught Salmon"]);
+        // Without rules the same entries are sent but for those two.
+        let without = LogWatcher::new(dir.path().into(), DateTime::UNIX_EPOCH).poll(u64::MAX, true);
+        let others: Vec<_> = all.iter().filter(|e| !matches!(e.entry, Some(Entry::Event(_)))).cloned().collect();
+        assert_eq!(without, others);
+        assert_eq!(without.len(), 4);
+
+        // An agent restarted during the visit still knows the world from before its resume point.
+        let stored = all.iter().find(|e| matches!(e.entry, Some(Entry::Event(_)))).unwrap().created_at.unwrap();
+        let after = watch(DateTime::from_timestamp(stored.seconds, 0).unwrap());
+        assert_eq!(customs(&after), ["Custom: Caught Salmon"]);
     }
 
     #[test]

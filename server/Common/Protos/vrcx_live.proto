@@ -152,7 +152,7 @@ message GameState {
     // What the running VRChat, or else the one that ran last, was started with, read from its
     // process: its arguments without the executable, the vrchat:// link and --startup-begin-ts
     // (the original's GetVRChatLaunchArguments). Empty when not known. For the launch options to
-    // show; the server never sends arguments to a PC (LaunchVrchat).
+    // show; the server never sends an argument line to a PC (LaunchVrchat).
     string launch_arguments = 6;
 }
 
@@ -225,6 +225,9 @@ enum Capability {
     CAPABILITY_CHIME = 18;
     CAPABILITY_TRAY = 19;
     CAPABILITY_PHOTO_LIBRARY = 20;
+    // launch_vrchat with a profile. Apart from CAPABILITY_LAUNCH because an older agent would ignore
+    // the field and start VRChat in another profile, so signed in to another account.
+    CAPABILITY_LAUNCH_PROFILE = 21;
 }
 
 // The open tab owns playback until it relinquishes it or disconnects.
@@ -805,6 +808,11 @@ message CurrentInstanceWorld {
 
 // One player in the instance: their profile as stored, their platform from Redis, and what the
 // account keeps on them. Strings are empty when unknown.
+message CurrentInstanceSharedGroup {
+    string id = 1;
+    string name = 2;
+}
+
 message CurrentInstancePlayer {
     string user_id = 1;
     string display_name = 2;
@@ -827,6 +835,7 @@ message CurrentInstancePlayer {
     bool is_muted = 16;
     bool is_avatar_interaction_disabled = 17;
     bool age_verified = 18;
+    repeated CurrentInstanceSharedGroup shared_groups = 19;
 }
 
 // ---- topic "legacy_import": the original VRCX database uploaded on the Settings page, as
@@ -963,7 +972,8 @@ message ProcessScreenshot {
 message QuitVrchat {}
 
 // Starts VRChat on this PC. How to start it (custom path, launch arguments) is this PC's own
-// setting, never sent by the server, so a server can only ever start the game.
+// setting, never sent by the server, so a server can only ever start the game. The one exception
+// is the number of the VRChat profile.
 message LaunchVrchat {
     string launch_url = 1;
     bool desktop_mode = 2;
@@ -974,6 +984,10 @@ message LaunchVrchat {
     // so the relaunch comes back in the same VRChat profile (--profile) and does not open another
     // account. Still only a flag: the server sends no arguments.
     bool after_crash = 4;
+    // The VRChat profile to start in, as --profile=N in place of any --profile among this PC's launch
+    // arguments (upstream PR #1986). Absent: the launch arguments as they are. Not used with
+    // after_crash. Only sent to an agent with CAPABILITY_LAUNCH_PROFILE.
+    optional uint32 profile = 5;
 }
 
 // Writes one packet to every program connected to this PC's VRCX named pipe (the original's

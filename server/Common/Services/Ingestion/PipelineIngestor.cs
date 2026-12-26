@@ -38,6 +38,15 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
         var now = _time.GetUtcNow();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var published = new List<ServerEvent>();
+        List<(string State, QueuedInstance Queue)>? announcements = null;
+
+        void QueueChanged(string state, string location, QueuedInstance? queue, bool moved = false)
+        {
+            if (queue is not null)
+                published.Add(LiveEvents.InstanceQueue(accountId, queue, left: state != "queued", removedByMove: moved));
+            // After a reconnect VRChat can send a terminal event without a join.
+            (announcements ??= []).Add((state, queue ?? new QueuedInstance(location, 0, 0, "", "", now)));
+        }
         string? refetch = null;
         // Loud enough to be seen: a shape VRChat changed loses data until the model follows.
         if (e.Malformed is not null)
@@ -72,7 +81,7 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
                     await QuestGameLogAsync(db, user, location, now, published, ct);
                     var here = VRCX.Vrchat.VrchatLocation.Parse(location ?? "");
                     foreach (var dropped in queues.RemoveAllBut(accountId, here.IsRealInstance ? here.InstanceLocation : null))
-                        published.Add(LiveEvents.InstanceQueue(accountId, dropped, left: true, removedByMove: true));
+                        QueueChanged("left", dropped.Location, dropped, moved: true);
                 }
                 break;
 
@@ -120,17 +129,17 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
                     var (worldName, groupName) = await LocationNamesAsync(db, queueLocation, ct);
                     var queued = new VRCX.Common.Services.Live.QueuedInstance(queueLocation, queue.Payload.Position ?? 0, queue.Payload.QueueSize ?? 0, worldName, groupName, now);
                     queues.Set(accountId, queued);
-                    published.Add(LiveEvents.InstanceQueue(accountId, queued, left: false, removedByMove: false));
+                    QueueChanged("queued", queueLocation, queued);
                     break;
                 }
             case InstanceEvent queueLeft when queueLeft.Type is "instance-queue-left" && queueLeft.Payload.InstanceLocation is { Length: > 0 } leftLocation:
-                if (queues.Remove(accountId, leftLocation) is { } leftQueue) published.Add(LiveEvents.InstanceQueue(accountId, leftQueue, left: true, removedByMove: false));
+                QueueChanged("left", leftLocation, queues.Remove(accountId, leftLocation));
                 break;
 
             case InstanceEvent instance when instance.Type is "instance-queue-ready" or "instance-closed" && instance.Payload.InstanceLocation is { Length: > 0 } location:
                 {
-                    if (instance.Type == "instance-queue-ready" && queues.Remove(accountId, location) is { } readyQueue)
-                        published.Add(LiveEvents.InstanceQueue(accountId, readyQueue, left: true, removedByMove: false));
+                    if (instance.Type == "instance-queue-ready")
+                        QueueChanged("ready", location, queues.Remove(accountId, location));
                     var row = await InstanceNoticeAsync(db, accountId, instance.Type, location, now, ct);
                     db.Notifications.Add(row);
                     notifications?.Received(db, row);
@@ -157,6 +166,9 @@ public sealed class PipelineIngestor(IDbContextFactory<VrcxContext> dbFactory, V
 
         await db.SaveChangesAsync(ct);
         foreach (var serverEvent in published) bus.Publish(serverEvent);
+        if (announcements is not null)
+            foreach (var (state, queue) in announcements)
+                await desktops.AnnounceQueueAsync(accountId, state, queue, ct);
         // After the save, which is what puts the new place in the presence cache it reads.
         if (e is CurrentUserEvent { Type: "user-location" }) discordPresence?.AccountChanged(accountId);
         return refetch;

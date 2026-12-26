@@ -16,7 +16,9 @@ export function localDayKey(date: Date): string {
 /**
  * The original's formatDateFilter: "short" is MM/DD HH:mm, "long" adds the year and seconds,
  * both in the browser's locale unless the ISO setting is on. Hour12 and ISO are the same
- * settings keys the original persisted (VRCX_dtHour12, VRCX_dtIsoFormat).
+ * settings keys the original persisted (VRCX_dtHour12, VRCX_dtIsoFormat). The original's ISO
+ * setting covered only "long" and left "short" as the British day/month; here the short date and
+ * the date alone are ISO's order too (upstream issue 1126).
  */
 export function formatDateFilter(dateStr: string | number | undefined | null, format: 'long' | 'short' | 'time' | 'date'): string {
 	if (!dateStr) return '-';
@@ -29,8 +31,11 @@ export function formatDateFilter(dateStr: string | number | undefined | null, fo
 	if (dateFormat.length > 4 && dateFormat[4] === '_') dateFormat = dateFormat.slice(0, 4);
 	const hourCycle = hour12 ? 'h12' : 'h23';
 
-	if (isoFormat && format === 'long') {
-		return `${dt.getFullYear()}-${padZero(dt.getMonth() + 1)}-${padZero(dt.getDate())} ${padZero(dt.getHours())}:${padZero(dt.getMinutes())}:${padZero(dt.getSeconds())}`;
+	if (isoFormat && format !== 'time') {
+		const day = localDayKey(dt);
+		const minute = `${padZero(dt.getHours())}:${padZero(dt.getMinutes())}`;
+		if (format === 'long') return `${day} ${minute}:${padZero(dt.getSeconds())}`;
+		return format === 'short' ? `${padZero(dt.getMonth() + 1)}-${padZero(dt.getDate())} ${minute}` : day;
 	}
 	if (format === 'long') {
 		return dt.toLocaleDateString(dateFormat, { month: '2-digit', day: '2-digit', year: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle });

@@ -19,6 +19,7 @@ use std::collections::HashSet;
 use chrono::{DateTime, Duration, Local, LocalResult, NaiveDateTime, TimeZone, Utc};
 use tracing::{info, warn};
 
+use crate::custom_logs::CustomLogs;
 use crate::proto::log_entry::Entry;
 use crate::proto::{
     LogAvatarChange, LogLocation, LogLocationDestination, LogNoData, LogPlayer, LogStickerSpawn, LogText, LogVideoPlay,
@@ -39,6 +40,14 @@ pub struct LogContext {
     shader_keywords_limit_reached: bool,
     /// Time of the newest line that carried one; continuation lines have none of their own.
     last_line_time: Option<DateTime<Utc>>,
+    /// The user's own rules, for lines nothing here recognises. None by default.
+    custom: CustomLogs,
+}
+
+impl LogContext {
+    pub fn with_custom_logs(custom: CustomLogs) -> Self {
+        Self { custom, ..Self::default() }
+    }
 }
 
 /// What one parser made of a message: not its line, its line with nothing to send, or an entry.
@@ -559,6 +568,7 @@ pub fn parse_line(
         return None;
     };
     ctx.last_line_time = Some(dt);
+    ctx.custom.follow(&line[OFFSET..]);
     if dt <= till {
         return None;
     }
@@ -616,7 +626,8 @@ pub fn parse_line(
     };
     match parsed {
         Parsed::Entry(entry) => Some((dt, entry)),
-        _ => None,
+        Consumed => None,
+        NotMatched => ctx.custom.event(msg, dt).map(|entry| (dt, entry)),
     }
 }
 
@@ -838,8 +849,9 @@ mod tests {
         ));
     }
 
+    // VRChat renamed the line it logs when it quits.
     #[test]
-    fn simple_markers() {
+    fn upstream_953_both_of_vrchats_quit_lines_are_known() {
         assert!(matches!(
             one("2022.06.12 01:51:46 Log        -  VRCApplication: OnApplicationQuit at 1603.499"),
             Some(Entry::VrcQuit(_))
@@ -852,6 +864,10 @@ mod tests {
         assert!(is_quit_line("2022.06.12 01:51:46 Log        -  VRCApplication: OnApplicationQuit at 1603.499"));
         assert!(!is_quit_line("2022.06.12 01:51:46 Log        -  [Behaviour] VRCApplication: OnApplicationQuit at 1"));
         assert!(!is_quit_line("VRCApplication: OnApplicationQuit at 1603.499"));
+    }
+
+    #[test]
+    fn simple_markers() {
         assert!(matches!(one("2023.04.22 16:52:28 Log        -  Initializing VRSDK."), Some(Entry::OpenvrInit(_))));
         assert!(matches!(
             one("2024.07.26 01:48:56 Log        -  STEAMVR HMD Model: Index"),

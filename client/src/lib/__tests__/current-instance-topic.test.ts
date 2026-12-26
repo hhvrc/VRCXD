@@ -13,7 +13,7 @@ import {
 	type CurrentInstancePlayer as CurrentInstancePlayerMessage,
 	type Subscribe
 } from '../gen/vrcx_live_pb.js';
-import { applyCurrentInstanceDelta, applyCurrentInstanceSnapshot, gameInstanceOf, NO_INSTANCE, playerFromEntry, type CurrentInstance } from '../live/topics/current-instance.js';
+import { applyCurrentInstanceDelta, applyCurrentInstanceSnapshot, gameInstanceOf, NO_INSTANCE, playerFromEntry, playersByGroup, type CurrentInstance } from '../live/topics/current-instance.js';
 
 vi.mock('#lib/api/client.js', () => ({ mediaCookie: { isReady: () => true, ensure: async () => {}, forget: () => {} }, stopSharingGets: () => {} }));
 
@@ -73,7 +73,8 @@ describe('current instance topic codec', () => {
 					platform: 'android',
 					isFriend: true,
 					isMuted: true,
-					ageVerified: true
+					ageVerified: true,
+					sharedGroups: [{ id: 'grp_1', name: 'Club' }]
 				})
 			]
 		});
@@ -117,7 +118,8 @@ describe('current instance topic codec', () => {
 					isBlocked: false,
 					isMuted: true,
 					isAvatarInteractionDisabled: false,
-					ageVerified: true
+					ageVerified: true,
+					sharedGroups: [{ id: 'grp_1', name: 'Club' }]
 				}
 			]
 		});
@@ -375,4 +377,11 @@ describe('current instance store', () => {
 		expect([view.loaded, view.waiting]).toEqual([false, false]);
 		stop();
 	});
+});
+
+test('upstream #1713 filtering known shared groups follows players leaving the instance', () => {
+	const a = playerFromEntry(player('usr_a', 0, { sharedGroups: [{ id: 'grp_a', name: 'A' }] }));
+	const b = playerFromEntry(player('usr_b', 1));
+	expect(playersByGroup([a, b], 'grp_a').rows).toEqual([a]);
+	expect(playersByGroup([b], 'grp_a')).toEqual({ groups: [], groupId: '', rows: [b] });
 });

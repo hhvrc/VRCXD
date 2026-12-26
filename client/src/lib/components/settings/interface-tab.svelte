@@ -20,6 +20,7 @@
 	import { dashboards } from '#lib/nav/dashboards.svelte.js';
 	import { keyboardShortcuts } from '#lib/nav/shortcuts.svelte.js';
 	import { APP_CJK_FONT_PACK_CONFIG, APP_CJK_FONT_PACKS, APP_FONT_CONFIG, APP_FONT_DEFAULT_KEY, APP_FONT_FAMILIES } from '#lib/settings/fonts.js';
+	import { tableDensityOptions } from '#lib/settings/table-density.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import { isLanguageCode, languageCodes, languageName } from '#lib/settings/languages.js';
 	import { setLocale } from '#lib/paraglide/runtime.js';
@@ -202,6 +203,7 @@
 				<ToggleGroup.Item value="true">{m.dialog_group_edit_name()}</ToggleGroup.Item>
 			</ToggleGroup.Root>
 		</SettingsItem>
+		<SettingsSelect label={m.view_settings_appearance_appearance_table_density()} options={tableDensityOptions} value={appearance.tableDensity.value} onchange={(v) => (appearance.tableDensity.value = v)} />
 		<SettingsItem label={m.view_settings_appearance_appearance_table_page_sizes()}>
 			<Button size="sm" variant="outline" aria-label={m.view_settings_appearance_appearance_table_page_sizes()} onclick={() => (tablePageSizesDialogOpen = true)}>{m.common_actions_configure()}</Button>
 		</SettingsItem>

@@ -490,7 +490,6 @@ const stillRequesting: Record<string, number> = {
 	'lib/components/tools/purchase-history-dialog.svelte': 2,
 	'lib/components/tools/set-avatar-tags-dialog.svelte': 2,
 	'lib/components/tools/status-rules-editor.svelte': 8,
-	'routes/charts-hot-worlds/+page.svelte': 2,
 	'routes/charts-instance/+page.svelte': 2,
 	'routes/charts-mutual/+page.svelte': 5,
 	'routes/game-log/+page.svelte': 1,
@@ -522,7 +521,6 @@ const stillEnglish: Record<string, number> = {
 	'lib/settings/appearance.svelte.ts': 1,
 	'lib/settings/translation.svelte.ts': 4,
 	'routes/launch/+page.svelte': 1,
-	'routes/search/+page.svelte': 1,
 	'routes/tools/screenshot-metadata/+page.svelte': 5
 };
 

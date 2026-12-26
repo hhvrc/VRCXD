@@ -72,7 +72,7 @@ function normalizeTrustColors(value: unknown): TrustColors {
 }
 
 const THEME_MODE_KEYS = Object.keys(THEME_CONFIG) as ThemeMode[];
-export const TABLE_DENSITIES = ['standard', 'comfortable', 'compact'] as const;
+export const TABLE_DENSITIES = ['standard', 'comfortable', 'compact', 'dense'] as const;
 export type TableDensity = (typeof TABLE_DENSITIES)[number];
 const THEME_COLOR_KEYS = THEME_COLORS.map((c) => c.key) as ThemeColor[];
 const DARK_THEMES = THEME_MODE_KEYS.filter((mode) => THEME_CONFIG[mode].isDark === true);
@@ -102,7 +102,7 @@ class Appearance {
 	readonly cjkFontPack = new Setting<string>('VRCX_cjkFontPack', APP_CJK_FONT_PACK_DEFAULT_KEY, (v) =>
 		typeof v === 'string' && APP_CJK_FONT_PACK_CONFIG[v] ? v : APP_CJK_FONT_PACK_DEFAULT_KEY
 	);
-	/** The original's table density: standard, comfortable (a little tighter) or compact. */
+	/** The original's table density: standard, comfortable (a little tighter) or compact, and the port's own dense, without any row padding (upstream issue 1833). */
 	readonly tableDensity = new Setting<TableDensity>('VRCX_tableDensity', 'standard', oneOf(TABLE_DENSITIES, 'standard'));
 	readonly zoomLevel = new Setting<number>('VRCX_zoomLevel', 100, clampInt(30, 500, 100));
 	readonly notificationIconDot = new Setting('VRCX_notificationIconDot', true, bool(true));
@@ -275,6 +275,7 @@ if (browser) {
 			const classList = document.documentElement.classList;
 			classList.toggle('is-compact-table', appearance.tableDensity.value === 'compact');
 			classList.toggle('is-comfortable-table', appearance.tableDensity.value === 'comfortable');
+			classList.toggle('is-dense-table', appearance.tableDensity.value === 'dense');
 		});
 		$effect(() => {
 			// Page zoom, which the original asked its browser host for. 100 is the browser's own size.

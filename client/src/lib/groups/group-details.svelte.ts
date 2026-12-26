@@ -22,6 +22,8 @@ type Details = { group: Group; instances?: { instances?: GroupRoom[] } | null; j
 /** The original's getAllGroupPosts reads this many to a page, and at most 50 pages. */
 const POSTS_PAGE = 100;
 const POSTS_PAGES = 50;
+// The original's cachedGroups: the groups already opened on this page, per account.
+const seen = new Map<string, Group>();
 
 /**
  * What became of one read: it `loaded`, there is nothing for it (`absent`), or it `failed`. A failed
@@ -88,7 +90,9 @@ export class GroupDetails {
 	/** Shows another group: what was shown goes, and the new one loads. */
 	open(id: string): void {
 		this.id = id;
-		this.group = undefined;
+		this.rooms = [];
+		this.joinCount = 0;
+		this.lastVisit = undefined;
 		this.posts = undefined;
 		this.postsError = '';
 		this.calendar = [];
@@ -97,6 +101,8 @@ export class GroupDetails {
 		this.parts = noParts();
 		this.errors = {};
 		this.actions.reset();
+		// The original's showGroupDialog shows its cached group at once (upstream PR 1992).
+		this.group = seen.get(`${this.#owner()}:${id}`);
 		void this.load(id);
 		void this.loadLanguages();
 	}
@@ -131,6 +137,9 @@ export class GroupDetails {
 				this.errors.friends = ApiError.from(err).message;
 			}
 		);
+		// Posts and calendar need only the id, so they go out beside the group (upstream PR 1992).
+		void this.loadPosts(id);
+		void this.loadCalendar(id);
 		try {
 			const details = await api.get<Details>(`${path}/details`);
 			if (!current()) return;
@@ -138,15 +147,17 @@ export class GroupDetails {
 			const group = sanitizeEntity(details.group, ['name', 'description', 'rules']);
 			if (group.roles) group.roles = group.roles.map((role) => sanitizeEntity(role, ['name', 'description']));
 			this.group = group;
+			seen.set(`${owner}:${id}`, group);
 			this.rooms = details.instances?.instances ?? [];
 			this.joinCount = details.joinCount;
 			this.lastVisit = details.lastVisit;
 			this.parts.details = 'loaded';
 			userDialog.setLabel(id, group.name);
-			void this.loadPosts(id);
-			void this.loadCalendar(id);
 		} catch (err) {
 			if (current()) {
+				// What was cached is not passed off as the group: the pop-up says why instead.
+				if (this.parts.details === 'absent') this.group = undefined;
+				seen.delete(`${owner}:${id}`);
 				this.parts.details = 'failed';
 				this.errors.details = ApiError.from(err).message;
 				this.loadError = this.errors.details;
@@ -159,19 +170,20 @@ export class GroupDetails {
 	async loadPosts(id: string): Promise<void> {
 		const current = this.#posts.start();
 		this.postsError = '';
+		const page = (offset: number) => api.get<{ posts?: GroupPost[]; total?: number }>(`${accountPath(this.#owner())}/groups/${encodeURIComponent(id)}/posts`, { n: POSTS_PAGE, offset });
 		try {
-			const all: GroupPost[] = [];
-			let offset = 0;
-			let total = Infinity;
-			for (let pages = 0; offset < total && pages < POSTS_PAGES; pages++) {
-				const page = await api.get<{ posts?: GroupPost[]; total?: number }>(`${accountPath(this.#owner())}/groups/${encodeURIComponent(id)}/posts`, { n: POSTS_PAGE, offset });
-				const found = page.posts ?? [];
-				total = Number(page.total ?? found.length);
-				all.push(...found);
-				offset += POSTS_PAGE;
-				if (found.length === 0) break;
-			}
+			const first = await page(0);
 			if (!current() || id !== this.id) return;
+			const found = first.posts ?? [];
+			const total = Number(first.total ?? found.length);
+			// The announcement shows as soon as the first page is in (upstream PR 1992); a reload
+			// keeps the full list it has until the new one is whole.
+			if (!this.posts && found.length) this.posts = found.map(cleanPost);
+			// The total is known now, so the other pages go out together.
+			const count = found.length ? Math.min(Math.ceil(total / POSTS_PAGE), POSTS_PAGES) : 1;
+			const rest = await Promise.all(Array.from({ length: Math.max(0, count - 1) }, (_, i) => page((i + 1) * POSTS_PAGE)));
+			if (!current() || id !== this.id) return;
+			const all = [...found, ...rest.flatMap((next) => next.posts ?? [])];
 			this.posts = all.map(cleanPost);
 			this.parts.posts = all.length ? 'loaded' : 'absent';
 		} catch (err) {

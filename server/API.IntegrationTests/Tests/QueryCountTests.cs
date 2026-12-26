@@ -20,7 +20,8 @@ public sealed class QueryCountTests
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();
-        await using var pc = await app.ConnectDesktopAsync("pc-status");
+        // Registry backup and Discord do their own asynchronous settings reads at connection time.
+        await using var pc = await app.ConnectDesktopAsync("pc-status", capabilities: [Capability.Launch]);
         await using var live = await app.ConnectLiveAsync();
         var trips = await app.Sql.CountAsync(() => live.SubscribeSnapshotAsync(1, "desktop", app.AccountId));
         await Assert.That(trips).IsLessThanOrEqualTo(3).Because(app.Sql.Describe());
@@ -353,6 +354,16 @@ public sealed class QueryCountTests
                 db.InstanceVisits.Add(new InstanceVisit { UserId = $"usr_q_player{i:D2}", InstanceLocation = location, JoinedAt = at.AddSeconds(i), Source = VisitSource.GameLog });
                 if (i % 4 == 0) db.Friendships.Add(new Friendship { OwnerUserId = app.AccountId!, FriendUserId = $"usr_q_player{i:D2}", FriendNumber = 1000 + i, StartedAt = at, LastConfirmedAt = at });
             }
+            foreach (var id in new[] { "grp_shared", "grp_other" })
+                db.Groups.Add(new Group { Id = id, Name = id, FirstSeenAt = at });
+            void Join(string user, string group, string visibility) =>
+                db.GroupMembers.Add(new GroupMember { UserId = user, GroupId = group, Visibility = visibility, FirstSeenAt = at, FetchedAt = at });
+            Join(app.AccountId!, "grp_shared", "hidden");
+            Join("usr_q_player00", "grp_shared", "friends");
+            Join("usr_q_player01", "grp_shared", "friends");
+            Join("usr_q_player02", "grp_shared", "hidden");
+            Join("usr_q_player03", "grp_other", "visible");
+            Join("usr_q_player04", "grp_shared", "visible");
             await db.SaveChangesAsync();
         }
         await using var live = await app.ConnectLiveAsync();
@@ -362,6 +373,9 @@ public sealed class QueryCountTests
 
         await Assert.That(snapshot!.CurrentInstance.Players.Count).IsEqualTo(81);
         await Assert.That(snapshot.CurrentInstance.Players.Count(p => p.IsFriend)).IsEqualTo(20);
+        var listed = snapshot.CurrentInstance.Players.Where(p => p.SharedGroups.Count > 0).ToList();
+        await Assert.That(listed.Select(p => p.UserId).ToList()).IsEquivalentTo(["usr_q_player00", "usr_q_player04"]);
+        await Assert.That(listed.All(p => p.SharedGroups.Single().Id == "grp_shared")).IsTrue();
         await Assert.That(trips).IsLessThanOrEqualTo(MaxCurrentInstanceSnapshotTrips).Because(app.Sql.Describe());
     }
 

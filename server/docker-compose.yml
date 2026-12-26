@@ -12,6 +12,7 @@
 #                          address and never forward the port unless VRCX_SITE is a domain.
 #   BACKUP_DIR=./backups   where the nightly database dumps go; put it on a different disk
 #   BACKUP_KEEP_DAYS=7     how many days of dumps are kept
+#   BACKUP_FRIENDS=true    also write a nightly JSON list of all accounts’ current friends
 # The server reads the VRCX__* schema; every knob maps onto it below.
 services:
 
@@ -121,6 +122,7 @@ services:
       PGPASSWORD: ${PG_PASS}
       PGDATABASE: ${PG_DB:-vrcx}
       KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+      BACKUP_FRIENDS: ${BACKUP_FRIENDS:-false}
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups
     entrypoint: ["/bin/sh", "-c"]
@@ -137,6 +139,20 @@ services:
             rm -f "$$name.partial"
             sleep 300
             continue
+          fi
+          if [ "$$BACKUP_FRIENDS" = true ]; then
+            friends=$${name%.dump}.friends.json
+            umask 077
+            if psql -XAt -v ON_ERROR_STOP=1 -c "SELECT COALESCE(json_agg(f), '[]'::json) FROM (
+              SELECT s.owner_user_id, s.friend_user_id, u.display_name, s.started_at
+              FROM friendships s JOIN users u ON u.id = s.friend_user_id
+              WHERE s.ended_at IS NULL ORDER BY s.owner_user_id, s.friend_user_id
+            ) f" > "$$friends.partial" && mv "$$friends.partial" "$$friends"; then
+              find /backups -name 'vrcx-*.friends.json' -mtime +$$KEEP_DAYS -delete
+            else
+              echo "friend list export failed; database backup is still available" >&2
+              rm -f "$$friends.partial"
+            fi
           fi
           sleep 86400
         done

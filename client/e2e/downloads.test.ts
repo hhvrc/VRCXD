@@ -25,7 +25,7 @@ test("a user's JSON downloads as <id>.json", async ({ page }) => {
 	expect(saved.id).toBe(friends.alice.id);
 });
 
-test('upstream #57 the image viewer copies a PNG and downloads it named after its file', async ({ page }) => {
+test('upstream #57 #446 the image viewer copies a PNG and downloads it named after its file', async ({ page }) => {
 	await page.addInitScript(() => {
 		Object.defineProperty(navigator, 'clipboard', { value: {
 			async write([item]: ClipboardItem[]) {

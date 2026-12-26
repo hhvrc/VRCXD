@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Friend } from '../api/types.js';
+import { appearance } from '../settings/appearance.svelte.js';
 import { friendComparator } from '../people/friend-sort.js';
 
 // The original's getFriendsSortFunction and its compareBy* sorts, over the server's friend rows.
@@ -35,6 +36,22 @@ describe('friend sort', () => {
 		const hidden = friend({ location: 'private', displayName: 'Same' });
 		expect(compare(hidden, open)).toBe(1);
 		expect(compare(open, hidden)).toBe(-1);
+	});
+
+	// Friends in age-gated instances an unverified account cannot join stayed at the top of the list.
+	test('upstream #1770 private to bottom puts Restricted instances under the private ones while they are hidden', () => {
+		const gated = 'wrld_1:2~group(grp_a)~groupAccessType(plus)~ageGate';
+		const friends = [friend({ location: gated, displayName: 'Ada' }), friend({ location: 'private', displayName: 'Bob' }), friend({ location: 'wrld_1:1', displayName: 'Cat' })];
+		const order = (...methods: string[]) => [...friends].sort(friendComparator(methods)).map((f) => f.displayName);
+		try {
+			appearance.isAgeGatedInstancesVisible.value = false;
+			expect(order('Sort Private to Bottom')).toEqual(['Cat', 'Bob', 'Ada']);
+			expect(order('Sort Alphabetically')).toEqual(['Ada', 'Bob', 'Cat']);
+			appearance.isAgeGatedInstancesVisible.value = true;
+			expect(order('Sort Private to Bottom')).toEqual(['Ada', 'Cat', 'Bob']);
+		} finally {
+			appearance.isAgeGatedInstancesVisible.value = true;
+		}
 	});
 
 	test('by status sorts join me before busy', () => {

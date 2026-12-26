@@ -115,6 +115,8 @@ public sealed record AccountSettings
     public string[] AutoAcceptInviteStatuses { get; init; } = [];
     /// <summary>Decline friend requests from people never seen in an instance (the original's VRCX_autoDeclineFriendRequests).</summary>
     public bool AutoDeclineFriendRequests { get; init; }
+    /// <summary>Ignore completed encounters under one minute when checking spam friend requests.</summary>
+    public bool AutoDeclineBriefVisits { get; init; }
     /// <summary>Delete the oldest prints that aren't favorites when the account is near its print limit (the original's VRCX_autoDeleteOldPrints).</summary>
     public bool AutoDeleteOldPrints { get; init; }
     /// <summary>Start VRChat again in its last instance when it closes without quitting (the original's VRCX_relaunchVRChatAfterCrash).</summary>
@@ -155,6 +157,8 @@ public sealed record AccountSettings
     public bool DiscordJoinButton { get; init; }
     public bool DiscordHideImage { get; init; }
     public bool DiscordShowPlatform { get; init; } = true;
+    public bool DiscordPlatformWithoutInstance { get; init; }
+    public bool DiscordShowAgeGate { get; init; }
     public bool DiscordWorldIntegration { get; init; } = true;
     public bool DiscordWorldNameAsDiscordStatus { get; init; }
     public bool DiscordMediaImage { get; init; }

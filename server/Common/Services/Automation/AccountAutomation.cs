@@ -169,9 +169,16 @@ public sealed class AccountAutomation(
         var senderId = request.SenderUserId;
         var senderName = request.SenderUsername;
         // Only this account's game log: joins in instances while the account was in them itself.
-        var seen = await VRCX.Common.Features.GameLog.GameLogScope.SeenBy(db.InstanceVisits.AsNoTracking()
-            .Where(v => v.Source == VisitSource.GameLog), db.InstanceVisits, accountId)
-            .AnyAsync(v => (senderId != null && v.UserId == senderId) || (senderName != null && v.User.DisplayName == senderName), ct);
+        var visits = db.InstanceVisits.AsNoTracking().Where(v => v.Source == VisitSource.GameLog);
+        var candidates = visits.Where(v => (senderId != null && v.UserId == senderId) || (senderName != null && v.User.DisplayName == senderName));
+        // A bot can briefly join and leave before sending the request. When opted in, require
+        // a full minute together, measured from the later join to the earlier leave. Keep
+        // requests while both are still present, even at the start of a conversation.
+        var seen = settings.AutoDeclineBriefVisits
+            ? await candidates.AnyAsync(v => visits.Any(me => me.UserId == accountId && me.InstanceLocation == v.InstanceLocation
+                && (v.LeftAt == null || (v.LeftAt >= v.JoinedAt.AddMinutes(1) && v.LeftAt >= me.JoinedAt.AddMinutes(1)))
+                && (me.LeftAt == null || (me.LeftAt >= v.JoinedAt.AddMinutes(1) && me.LeftAt >= me.JoinedAt.AddMinutes(1)))), ct)
+            : await VRCX.Common.Features.GameLog.GameLogScope.SeenBy(candidates, db.InstanceVisits, accountId).AnyAsync(ct);
         if (seen) return false;
         if (sessions.Get(accountId) is not { } client) return false;
 

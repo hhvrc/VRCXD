@@ -33,6 +33,10 @@ pub struct Config {
     /// app's file stays as it was.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub disable_auto_update: bool,
+    /// The user's own game log lines (`custom_logs.rs`), kept as they were written: a mistake in a
+    /// rule must not make the whole file unreadable, and `setup` writes it back unchanged.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub custom_logs: serde_json::Value,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -333,8 +337,9 @@ mod tests {
         assert!(!file.with_extension("json.tmp").exists());
     }
 
+    // The chosen update behaviour was back at its default after a restart.
     #[test]
-    fn auto_update_is_on_unless_turned_off_and_only_off_is_written() {
+    fn upstream_1255_auto_update_is_on_unless_turned_off_and_only_off_is_written() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("client-service.json");
         std::fs::write(&file, r#"{"serverAddress":"http://server:5280"}"#).unwrap();
@@ -345,6 +350,21 @@ mod tests {
         save_json_atomic(&file, &Config { disable_auto_update: true, ..Default::default() }).unwrap();
         assert!(std::fs::read_to_string(&file).unwrap().contains("disableAutoUpdate"));
         assert!(Config::load_from(&file).disable_auto_update);
+    }
+
+    #[test]
+    fn a_wrong_custom_log_rule_leaves_the_other_settings_and_is_written_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("client-service.json");
+        std::fs::write(&file, r#"{"serverAddress":"http://server:5280","customLogs":[{"wrong":1}]}"#).unwrap();
+        let config = Config::load_from(&file);
+        assert_eq!(config.server_address, "http://server:5280");
+        save_json_atomic(&file, &config).unwrap();
+        assert_eq!(Config::load_from(&file), config);
+        assert_eq!(config.custom_logs, serde_json::json!([{ "wrong": 1 }]));
+
+        save_json_atomic(&file, &Config::default()).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("customLogs"));
     }
 
     #[test]

@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { m } from '#lib/paraglide/messages.js';
+	import { timeToText } from '#lib/helpers/format.js';
+	import { appearance } from '#lib/settings/appearance.svelte.js';
+	import { stayDuration } from '#lib/people/friend-worlds.js';
 	import IconFrame from '#lib/components/cosmetics/icon-frame.svelte';
 	import ProfileEffect from '#lib/components/cosmetics/profile-effect.svelte';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -12,9 +16,10 @@
 	import { statusDot } from '#lib/people/user-status.js';
 
 	// The original's FriendsLocationsCard: picture, name, status dot, status text and where they are.
-	let { friend, scale = 1, spacing = 1, showLocation = true, showCosmetics = true }: { friend: Friend; scale?: number; spacing?: number; showLocation?: boolean; showCosmetics?: boolean } = $props();
+	let { friend, now = Date.now(), scale = 1, spacing = 1, showLocation = true, showCosmetics = true }: { friend: Friend; now?: number; scale?: number; spacing?: number; showLocation?: boolean; showCosmetics?: boolean } = $props();
 
 	// The original's userStatusClass dot; a friend with no status shows none.
+	const duration = $derived(stayDuration(friend, now, appearance.isAgeGatedInstancesVisible.value));
 	const dot = $derived(statusDot(friend, friend.pendingOffline) || 'hidden');
 </script>
 
@@ -45,6 +50,9 @@
 			<div class="friend-card__signature flex items-center overflow-hidden text-ellipsis whitespace-nowrap text-muted-foreground" title={friend.statusDescription}>
 				{#if friend.statusDescription}<Pencil class="mr-0.5 h-3.5 w-3.5 shrink-0" style="opacity: 0.7" />{/if}
 				<span class="truncate">{friend.statusDescription || ' '}</span>
+				{#if duration !== null}
+					<span class="ml-auto shrink-0 pl-1 text-xs tabular-nums" title={m.view_settings_appearance_side_panel_sorting_time_in_instance()}>{timeToText(duration)}</span>
+				{/if}
 			</div>
 			{#if showLocation}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
 using VRCX.Common.Services.Automation;
+using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 using VRCX.Testing.Desktop;
 using VrchatNotification = VRCX.Vrchat.Models.Notification;
@@ -11,6 +12,43 @@ namespace VRCX.API.IntegrationTests.Tests;
 // instance (no game log join by id or name) is hidden; someone met in game is left alone.
 public sealed class AutoDeclineTests
 {
+    [Test]
+    public async Task Brief_visit_filter_counts_only_the_time_together_and_keeps_current_players()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var automation = app.Services.GetRequiredService<AccountAutomation>();
+        var at = DateTimeOffset.UtcNow.AddHours(-1);
+        await using (var db = app.CreateDbContext())
+        {
+            const string room = "wrld_brief:1";
+            db.Worlds.Add(new World { Id = "wrld_brief", Name = "Room" });
+            db.Instances.Add(new Instance { Location = room, WorldId = "wrld_brief", InstanceId = "1", InstanceName = "1", Type = InstanceAccessType.Public });
+            void Stay(string id, int join, int? leave)
+            {
+                if (id != app.AccountId) db.Users.Add(new User { Id = id, DisplayName = id });
+                db.InstanceVisits.Add(new InstanceVisit { UserId = id, InstanceLocation = room, JoinedAt = at.AddSeconds(join),
+                    LeftAt = leave is int end ? at.AddSeconds(end) : null, Source = VisitSource.GameLog });
+            }
+            Stay(app.AccountId!, 100, null);
+            Stay("usr_brief", 0, 159);
+            Stay("usr_minute", 0, 160);
+            Stay("usr_here", 3599, null);
+            await db.SaveChangesAsync();
+        }
+
+        Task<bool> Decline(string who) => automation.DeclineFriendRequestAsync(app.AccountId!,
+            new VrchatNotification { Id = "not_" + who, Type = "friendRequest", SenderUserId = "usr_" + who }, CancellationToken.None);
+        await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { autoDeclineFriendRequests = true });
+        await Assert.That(await Decline("brief")).IsFalse();
+        await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { autoDeclineFriendRequests = true, autoDeclineBriefVisits = true });
+        await Assert.That(await Decline("here")).IsFalse();
+        await Assert.That(await Decline("minute")).IsFalse();
+        app.Vrchat.Json("auth/user/notifications/not_brief/hide", """{"id":"not_brief"}""");
+        await Assert.That(await Decline("brief")).IsTrue();
+        app.Vrchat.AssertCalled("PUT", "auth/user/notifications/not_brief/hide");
+    }
+
     // Spam accounts nobody had met filled the notifications with friend requests.
     [Test, Regressions.Pr(1867)]
     public async Task Pr_1867_friend_requests_from_strangers_are_declined_and_from_people_met_are_kept()

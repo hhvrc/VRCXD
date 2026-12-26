@@ -388,6 +388,8 @@ public sealed class CrashRelaunchTests
 
         var launch = (await pc.NextActionAsync()).LaunchVrchat;
         await Assert.That(launch.AfterCrash).IsTrue();
+        // A profile sent here would stand against the crashed game's own.
+        await Assert.That(launch.HasProfile).IsFalse();
         await Assert.That(launch.LaunchUrl).IsEqualTo($"vrchat://launch?ref=vrcx.app&id={Here}");
         await Assert.That(launch.AllowSecondInstance).IsFalse();
     }
@@ -931,6 +933,25 @@ public sealed class DiscordPresenceTests
         await pc.GameStateAsync(false);
         action = await pc.NextActionAsync();
         await Assert.That(action.SetDiscordPresence.Active).IsFalse();
+    }
+
+    // Hiding the instance used to prevent showing the platform on its own.
+    [Test, Regressions.Issue(480)]
+    public async Task Issue_480_platform_and_age_requirement_are_opt_in_without_instance_details()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var gated = Input(Here + "~ageGate");
+        var hidden = new AccountSettings { DiscordActive = true, DiscordInstance = false };
+        await Assert.That(DiscordPresenceService.Build(gated, hidden, now).State).IsEmpty();
+        var platform = hidden with { DiscordPlatformWithoutInstance = true };
+        var vr = DiscordPresenceService.Build(gated, platform, now);
+        await Assert.That(vr.State).IsEqualTo("(VR)");
+        await Assert.That(vr.PartySize).IsEqualTo(0u);
+        var both = platform with { DiscordShowAgeGate = true };
+        await Assert.That(DiscordPresenceService.Build(gated with { GameNoVr = true }, both, now).State).IsEqualTo("18+ (Desktop)");
+        await Assert.That(DiscordPresenceService.Build(Input(Here), both, now).State).IsEqualTo("(VR)");
+        await Assert.That(DiscordPresenceService.Build(gated with { Status = "busy" }, both, now).State).IsEmpty();
+        await Assert.That(DiscordPresenceService.Build(gated, hidden with { DiscordShowAgeGate = true }, now).State).IsEqualTo("18+");
     }
 
     // People asked to keep "Playing VRChat" or to have the world's name instead, and to turn off the

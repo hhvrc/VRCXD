@@ -253,17 +253,19 @@ public sealed class CurrentInstanceTopic(IDbContextFactory<VrcxContext> dbFactor
         };
         player.Tags.AddRange(p.Tags);
         player.BioLinks.AddRange(p.BioLinks);
+        player.SharedGroups.AddRange(p.SharedGroups.Select(g => new CurrentInstanceSharedGroup { Id = g.Id, Name = g.Name }));
         return player;
     }
 
     /// <summary>What a feed's state shows, for matching changes against: its instance, its world and who is in it.</summary>
-    internal sealed record Shown(string Location, string WorldId, HashSet<string> Players)
+    internal sealed record Shown(string Location, string WorldId, HashSet<string> Players, HashSet<string> Groups)
     {
         public static Shown Of(CurrentInstanceSnapshot state) => new(
             state.Instance.Location,
             // The world of the location tag, also while the server has no record of it yet.
             state.Instance.Location.Split(':', 2)[0],
-            state.Players.Select(p => p.UserId).ToHashSet(StringComparer.Ordinal));
+            state.Players.Select(p => p.UserId).ToHashSet(StringComparer.Ordinal),
+            state.Players.SelectMany(p => p.SharedGroups).Select(g => g.Id).ToHashSet(StringComparer.Ordinal));
     }
 
     /// <summary>One account's state as last sent, and its subscribers.</summary>
@@ -323,11 +325,15 @@ internal sealed class CurrentInstanceChanges
     /// <summary>Something no change tracker saw (an import): every feed reads again.</summary>
     public bool Everything { get; set; }
 
-    public bool IsEmpty => !Everything && Accounts.Count == 0 && Locations.Count == 0 && Worlds.Count == 0 && Users.Count == 0 && Kept.Count == 0;
+    public HashSet<string> Memberships { get; } = [with(StringComparer.Ordinal)];
+    public HashSet<string> Groups { get; } = [with(StringComparer.Ordinal)];
+
+    public bool IsEmpty => !Everything && Memberships.Count == 0 && Groups.Count == 0 && Accounts.Count == 0 && Locations.Count == 0 && Worlds.Count == 0 && Users.Count == 0 && Kept.Count == 0;
 
     public bool Touches(string accountId, CurrentInstanceTopic.Shown shown)
     {
         if (Everything || Accounts.Contains(accountId)) return true;
+        if (Memberships.Contains(accountId) || Memberships.Overlaps(shown.Players) || Groups.Overlaps(shown.Groups)) return true;
         // The account's own presence is where it is when no game log says so.
         if (Users.Contains(accountId)) return true;
         if (shown.Location.Length > 0 && (Locations.Contains(shown.Location) || Worlds.Contains(shown.WorldId))) return true;

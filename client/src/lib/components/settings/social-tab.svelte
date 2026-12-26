@@ -29,6 +29,7 @@
 				<p class="text-sm text-destructive">{accountSettings.error}</p>
 			{/if}
 			<SettingsSwitch label={m.view_settings_general_friend_requests_header()} description={m.view_settings_general_friend_requests_header_tooltip()} checked={settings.autoDeclineFriendRequests} onchange={(v) => saveSettings({ autoDeclineFriendRequests: v })} />
+			<SettingsSwitch label={m.view_settings_decline_brief_visits()} description={m.view_settings_decline_brief_visits_hint()} checked={settings.autoDeclineBriefVisits} disabled={!settings.autoDeclineFriendRequests} onchange={(v) => saveSettings({ autoDeclineBriefVisits: v })} />
 		</SettingsGroup>
 		<SettingsGroup title={m.dialog_world_info_favorites()}>
 			<SettingsItem label={m.view_settings_general_favorites_header()} description={m.view_settings_general_favorites_header_tooltip()}>

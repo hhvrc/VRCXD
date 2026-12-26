@@ -1,11 +1,23 @@
 import { describe, expect, test } from 'vitest';
 import type { Friend } from '../api/types.js';
-import { worldGroups } from '../people/friend-worlds.js';
+import { stayDuration, worldGroups } from '../people/friend-worlds.js';
 
 const friend = (userId: string, location: string, extra: Partial<Friend> = {}) => ({ userId, displayName: userId, state: 'online', location, ...extra }) as Friend;
 const located = (f: Friend) => f.location ?? '';
 const shape = (friends: Friend[], locationOf = located) =>
 	worldGroups(friends, locationOf).map((world) => [world.worldId, world.count, world.instances.map((instance) => [instance.instanceId, instance.members.map((f) => f.userId)])]);
+
+// The grid lacked the sidebar's indication of time spent in the instance.
+test('upstream #1505 only a visible current stay gets a duration', () => {
+	const now = Date.parse('2026-01-01T12:30:00Z');
+	const here = friend('a', 'wrld_a:1', { locationSince: '2026-01-01T12:00:00Z' });
+	expect(stayDuration(here, now, true)).toBe(1800000);
+	expect(stayDuration(here, now + 60000, true)).toBe(1860000);
+	for (const location of ['private', 'traveling', 'wrld_a:1~ageGate'])
+		expect(stayDuration({ ...here, location }, now, false)).toBeNull();
+	expect(stayDuration({ ...here, state: 'offline' }, now, true)).toBeNull();
+	expect(stayDuration({ ...here, locationSince: 'missing' }, now, true)).toBeNull();
+});
 
 describe('Friends Locations worlds view', () => {
 	test('upstream #579 friends are grouped by world, then by instance, the fullest first', () => {

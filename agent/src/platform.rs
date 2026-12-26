@@ -108,9 +108,9 @@ mod imp {
         out
     }
 
-    /// The executable name of every running process.
-    pub fn process_names() -> Vec<String> {
-        processes().into_iter().map(|p| p.name).collect()
+    /// The id and executable name of every running process.
+    pub fn process_names() -> Vec<(u32, String)> {
+        processes().into_iter().map(|p| (p.pid, p.name)).collect()
     }
 
     /// The process ids of every process with this executable name.
@@ -416,12 +416,11 @@ mod imp {
         dir.filter_map(Result::ok).filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()
     }
 
-    /// The name of every running process (`/proc/<pid>/comm`, which the kernel cuts at 15 bytes).
-    pub fn process_names() -> Vec<String> {
+    /// The id and name of every running process (`/proc/<pid>/comm`, which the kernel cuts at 15 bytes).
+    pub fn process_names() -> Vec<(u32, String)> {
         process_ids()
             .into_iter()
-            .filter_map(|pid| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok())
-            .map(|comm| comm.trim().to_owned())
+            .filter_map(|pid| Some((pid, std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?.trim().to_owned())))
             .collect()
     }
 

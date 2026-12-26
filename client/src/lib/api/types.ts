@@ -352,6 +352,9 @@ export type HotWorld = {
 
 export type HotWorldFriend = { userId: string; displayName: string; visitCount: number; lastVisit: string };
 
+export type PopularGroup = { groupId: string; groupName: string; uniqueFriends: number };
+export type PopularGroupFriend = { userId: string; displayName: string };
+
 export type MutualGraphFetchStatus = {
 	running: boolean;
 	cancelRequested: boolean;
@@ -395,6 +398,7 @@ export type AccountSettings = {
 	autoAcceptInviteGroups: string[];
 	autoAcceptInviteStatuses: string[];
 	autoDeclineFriendRequests: boolean;
+	autoDeclineBriefVisits: boolean;
 	autoDeleteOldPrints: boolean;
 	relaunchVrchatAfterCrash: boolean;
 	autoSweepVrchatCache: boolean;
@@ -415,6 +419,8 @@ export type AccountSettings = {
 	discordJoinButton: boolean;
 	discordHideImage: boolean;
 	discordShowPlatform: boolean;
+	discordPlatformWithoutInstance: boolean;
+	discordShowAgeGate: boolean;
 	discordWorldIntegration: boolean;
 	discordWorldNameAsDiscordStatus: boolean;
 	discordMediaImage: boolean;

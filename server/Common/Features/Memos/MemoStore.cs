@@ -9,6 +9,12 @@ namespace VRCX.Common.Features.Memos;
 /// <summary>A memo as stored.</summary>
 public sealed record StoredMemo(string Memo, DateTimeOffset UpdatedAt);
 
+/// <summary>What copying texts into user memos did, per user.</summary>
+/// <param name="Copied">Memos written: new ones, and ones the text was added to the end of.</param>
+/// <param name="Unchanged">Memos that already held the text.</param>
+/// <param name="TooLong">Users left alone because memo and text together pass the memo's limit.</param>
+public sealed record MemoCopyResult(int Copied, int Unchanged, string[] TooLong);
+
 /// <summary>
 /// VRCX's own memos on users, worlds and avatars: local data, VRChat never sees it. The memo
 /// endpoints and the MCP memo tools both read and write through here. Every kind follows one
@@ -17,6 +23,9 @@ public sealed record StoredMemo(string Memo, DateTimeOffset UpdatedAt);
 /// </summary>
 public sealed class MemoStore(VrcxContext db, FriendWriter friends)
 {
+    /// <summary>The longest memo the API takes on a user.</summary>
+    public const int MaxUserMemoLength = 16384;
+
     /// <summary>The memo on a user, or null when there is none.</summary>
     public Task<StoredMemo?> GetUserMemoAsync(string userId, CancellationToken cancellationToken) =>
         db.UserMemos.AsNoTracking().Where(m => m.UserId == userId).Select(m => new StoredMemo(m.Memo, m.UpdatedAt)).FirstOrDefaultAsync(cancellationToken);
@@ -45,6 +54,49 @@ public sealed class MemoStore(VrcxContext db, FriendWriter friends)
 
     public Task DeleteUserMemoAsync(string userId, CancellationToken cancellationToken) =>
         friends.DeleteMemoAsync(db, userId, cancellationToken);
+
+    /// <summary>
+    /// Keeps each text in its user's memo without losing anything: a user with no memo gets the
+    /// text, and a memo gets it on a line of its own at the end, so its first line, which is the
+    /// friend's nickname, stays. A memo that already holds the text as whole lines is left alone,
+    /// so doing it again changes nothing. One read and one save however many there are, through
+    /// the change tracker, which announces the friend rows.
+    /// </summary>
+    /// <param name="texts">The text to keep, by user id. Every user must be stored.</param>
+    /// <param name="cancellationToken"></param>
+    public async Task<MemoCopyResult> AppendUserMemosAsync(IReadOnlyDictionary<string, string> texts, CancellationToken cancellationToken)
+    {
+        var ids = texts.Keys.ToArray();
+        var memos = await db.UserMemos.Where(m => ids.Contains(m.UserId)).ToDictionaryAsync(m => m.UserId, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        var copied = 0;
+        var unchanged = 0;
+        List<string> tooLong = [];
+        foreach (var (userId, text) in texts)
+        {
+            memos.TryGetValue(userId, out var memo);
+            var kept = string.IsNullOrWhiteSpace(memo?.Memo) ? null : memo.Memo;
+            if (kept is not null && Lines(kept).Contains(Lines(text), StringComparison.Ordinal))
+            {
+                unchanged++;
+                continue;
+            }
+            var written = kept is null ? text : $"{kept}\n{text}";
+            if (written.Length > MaxUserMemoLength)
+            {
+                tooLong.Add(userId);
+                continue;
+            }
+            if (memo is null) db.UserMemos.Add(new UserMemo { UserId = userId, Memo = written, UpdatedAt = now });
+            else (memo.Memo, memo.UpdatedAt) = (written, now);
+            copied++;
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        return new MemoCopyResult(copied, unchanged, [.. tooLong]);
+    }
+
+    /// <summary>The text between line breaks, whichever kind they are, so a match is of whole lines.</summary>
+    private static string Lines(string text) => $"\n{text.ReplaceLineEndings("\n")}\n";
 
     /// <summary>Write the memo on a world: the memo as stored, null when an empty one removed it.</summary>
     public async Task<Result<StoredMemo?>> SetWorldMemoAsync(string worldId, string text, CancellationToken cancellationToken)

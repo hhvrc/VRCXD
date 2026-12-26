@@ -76,6 +76,35 @@ public sealed class ChartsController(AccountSessionRunner runner, ChartsService 
         return Ok(await charts.GetHotWorldFriendsAsync(accountId, worldId, days <= 0 ? 30 : days, cancellationToken));
     }
 
+    /// <summary>The groups most of the account's current friends are in, among the friends whose groups are stored.</summary>
+    /// <param name="accountId"></param>
+    /// <param name="limit">Default 20</param>
+    /// <param name="cancellationToken"></param>
+    /// <response code="200">The groups, the most friends first</response>
+    /// <response code="404">No such account</response>
+    [HttpGet("{accountId}/popular-groups")]
+    [ProducesResponseType<PopularGroup[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> GetPopularGroups([FromRoute] string accountId, [FromQuery] int limit, CancellationToken cancellationToken)
+    {
+        return Ok(await charts.GetPopularGroupsAsync(accountId, limit <= 0 ? 20 : limit, cancellationToken));
+    }
+
+    /// <summary>Which current friends are in a group, by name.</summary>
+    /// <response code="200">The friends</response>
+    /// <response code="404">No such account</response>
+    [HttpGet("{accountId}/popular-groups/{groupId}/friends")]
+    [ProducesResponseType<PopularGroupFriend[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> GetPopularGroupFriends([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken)
+    {
+        return Ok(await charts.GetPopularGroupFriendsAsync(accountId, groupId, cancellationToken));
+    }
+
     /// <summary>The stored mutual-friend network, with the state of any running fetch.</summary>
     /// <response code="200">The snapshot</response>
     /// <response code="404">No such account</response>

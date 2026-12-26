@@ -8,8 +8,8 @@ including while all tabs are closed. Visit each page or use Mark All Read to cle
 A Linux session without a tray can still run the agent.
 
 When no browser handles the account's notification audio, the server can ask its assigned PC
-to speak and play the selected alarm at the account's volume. Windows uses SAPI and
-SoundPlayer. On Linux, install `spd-say` and `paplay`, then restart the agent. Select an
+to speak and play the selected alarm at the account's volume. Windows uses SAPI, with 64-bit
+and 32-bit voices, and SoundPlayer. On Linux, install `spd-say` and `paplay`, then restart the agent. Select an
 installed voice by name in Settings → Notifications. Use Copy to server there to play
 a custom alarm without a tab. Otherwise the agent plays the default chime. Repeat lasts
 up to one minute. Use Stop alarm in the tray or reopen the account to stop it early.
@@ -26,7 +26,10 @@ is listening or waiting for another program to release it.
   copy, and write screenshot metadata (rename with the world id, the VRCX `Description` chunk,
   copy to the clipboard). A relaunch after a crash starts the game with the arguments the crashed
   game was started with, read from that game's process and kept on this PC, so it comes back in
-  the same VRChat profile (`--profile`) and mode. A launch.exe on a network share is not started.
+  the same VRChat profile (`--profile`) and mode. The profile chosen in the web client's launch
+  options stands in place of a `--profile` in this PC's launch arguments, for launches from the web
+  client; with none chosen the launch arguments are used as they are. A launch.exe on a network share
+  is not started.
   On Linux it starts and hands over through Steam and Proton (below).
 - Lets the assigned account browse PNGs under the configured VRChat photos folder in
   Tools → Screenshot Metadata → PC Photos. The browser receives relative paths, sizes
@@ -38,6 +41,8 @@ is listening or waiting for another program to release it.
 - Runs the original VRCX's named pipe for other programs (the Photon logger, external notifiers,
   tagging tools), as `docs/desktop-ipc.md` describes, and relays what they send to the server.
 - Opens `vrcx://` links in the web client's `/launch` page.
+- Starts the app launcher's shortcuts with VRChat: those of its folder, and of its `desktop` or `vr`
+  folder. When SteamVR comes up within two minutes after VRChat, it starts the `vr` ones then too.
 - Updates itself to the version its server runs, while VRChat is closed (Updates, below).
 
 It replaces the Qt desktop app's log shipping and actions, and reads the same settings file, so an
@@ -87,6 +92,52 @@ The unit uses `KillMode=process`, so stopping the agent leaves what it started r
 `vrcxd-agent install` again to update a unit an older version wrote.
 
 `VRCXD_LOG=debug` makes the logs more detailed.
+
+## Custom game log lines
+
+Rules in this PC's settings file turn lines a world writes to VRChat's log into game log events
+([upstream #1974](https://github.com/vrcx-team/VRCX/issues/1974)). There are none until you add them.
+Add `customLogs` to the file `vrcxd-agent status` names under Settings, beside what is there. Keep it
+valid JSON: a file that does not parse is read as an empty one.
+
+```json
+{
+  "serverAddress": "http://server:5280",
+  "customLogs": [
+    {
+      "world": "wrld_00000000-0000-0000-0000-000000000001",
+      "pattern": "Player [#] Dealt (0,100) Damage to [#]",
+      "delaySeconds": 5
+    }
+  ]
+}
+```
+
+- `world` is the one world the rule works in, by its id. It is required.
+- `pattern` is words that stand beside each other anywhere in the line. They match whole and by case.
+  `[#]` is any text up to the next space, so it does not match a name with a space in it. `(min,max)`
+  is a number from `min` to `max`, both included, written without spaces; decimals and negative
+  numbers work. `<color=...>` tags are ignored.
+- `delaySeconds` is how long the rule stays quiet after an event, by the log's times: 1 when left
+  out, 0 for every line.
+
+The example logs `Custom: Player Ann Dealt 50 Damage to Bob`. The running agent takes changes within
+30 seconds. They apply to log lines newer than the last one the server has stored.
+`vrcxd-agent status` shows how many rules are in use and what is wrong with the others.
+
+Privacy: the matching happens on this PC. Only the matched words are sent, never the rest of the
+line, and rules add nothing of the log or of themselves to the agent's own logs. What `[#]` stood for
+is sent, often another player's name, and the server stores it like the rest of the game log. Match
+only what you want stored there. Lines the game log already reads keep their own entries and never
+match a rule. VRChat does not mark which lines a world wrote, so the agent leaves out those that
+start the way VRChat's own are known to, and drops a match that holds a link, a file path, a
+location or a word such as `token` or `password`. That is a safety net, not a guarantee.
+
+Limits: 32 rules, 200 characters and four `[#]` in a pattern, one placeholder in a word, and at least
+one word of three letters or more without a placeholder. Lines over 4096 bytes are skipped, an event
+is cut at 256 characters, and at most 20 events are sent for one second of the log. The first rule
+that matches a line decides. Continuation lines, which have no time of their own, are not matched.
+Delays start over when the agent restarts or its settings change.
 
 ## Updates
 
@@ -155,6 +206,7 @@ screenshot chunk.
 ## Files
 
 - `src/log_parser.rs`, `src/log_watcher.rs`: log lines to `LogEntry`s, and tailing the files.
+- `src/custom_logs.rs`: the user's own game log rules, for lines the parser does not know.
 - `src/live.rs`: the server connection, batches and acknowledgements, actions, the game monitor.
 - `src/game.rs`, `src/screenshot.rs`, `src/png_chunks.rs`: launching and ending VRChat, and
   screenshot metadata in a PNG's chunks.

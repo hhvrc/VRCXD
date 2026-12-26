@@ -334,7 +334,11 @@ impl Shipper {
             .unwrap_or(chrono::DateTime::UNIX_EPOCH);
         let Some(dir) = self.config.log_dir() else { return };
         info!("watching {} for lines after {till}", dir.display());
-        self.watcher = Some(LogWatcher::new(dir, till));
+        let (rules, problems) = crate::custom_logs::Rules::read(&self.config.custom_logs);
+        for problem in problems {
+            warn!("customLogs: {problem}");
+        }
+        self.watcher = Some(LogWatcher::new(dir, till).with_custom_logs(rules));
     }
 
     /// Reads new lines into batches; whether everything was read. `game_running` is whether any
@@ -346,7 +350,8 @@ impl Shipper {
 
     /// `disabled` is the original's gameLogDisabled: the lines are read to keep the watcher at the
     /// end of the log, so none is sent later when it is turned off again, but nothing is shipped
-    /// or acted on.
+    /// or acted on. How VRChat closed is still noted, as the original's LogWatcher does: a log
+    /// turned off while playing would make every way of quitting look like a crash.
     fn poll_at(
         &mut self,
         max_bytes: u64,
@@ -357,14 +362,19 @@ impl Shipper {
         let Some(watcher) = self.watcher.as_mut() else { return true };
         let read = watcher.poll(max_bytes, game_running);
         let caught_up = watcher.caught_up();
+        for entry in &read {
+            match entry.entry {
+                Some(Entry::VrcQuit(_)) => self.closed_gracefully = true,
+                Some(Entry::Location(_)) => self.closed_gracefully = false,
+                _ => {}
+            }
+        }
         if disabled {
             self.held.clear();
             return caught_up;
         }
         for entry in &read {
             match entry.entry {
-                Some(Entry::VrcQuit(_)) => self.closed_gracefully = true,
-                Some(Entry::Location(_)) => self.closed_gracefully = false,
                 Some(Entry::DesktopMode(_)) => crate::vr::set_game_no_vr(true),
                 Some(Entry::OpenvrInit(_)) => crate::vr::set_game_no_vr(false),
                 _ => {}
@@ -432,7 +442,7 @@ mod tests {
     #[test]
     fn whether_vrchat_quit_on_its_own_is_said_only_once_it_stopped() {
         let state = |running, ran, graceful| match game_state(
-            GameStatus { running, steamvr_running: true, ran, hmd_afk: false, pid: None },
+            GameStatus { running, steamvr_running: true, ran, ..GameStatus::default() },
             graceful,
             LaunchReport::default(),
         ) {
@@ -533,6 +543,28 @@ mod tests {
         assert!(shipper.poll_at(BYTES_PER_POLL, true, later, false));
         let sent: Vec<usize> = shipper.pending.iter().map(Vec::len).collect();
         assert_eq!(sent, vec![1]);
+    }
+
+    // On Linux quitting VRChat was taken for a crash and it was started again, and killing it was not.
+    #[test]
+    fn upstream_1707_only_a_game_that_logged_no_quit_has_crashed() {
+        const JOIN: &str =
+            "[Behaviour] Entering Room: Home\n2021.06.23 12:02:02 Log        -  [Behaviour] Joining wrld_x:1";
+        const QUIT: &str = "VRCApplication: HandleApplicationQuit at 60.5";
+        let mut shipper = Shipper::new(Config::default());
+        let mut session = |lines: &[&str], disabled: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            shipper.watcher = Some(LogWatcher::new(dir.path().into(), chrono::DateTime::UNIX_EPOCH));
+            let text: String = lines.iter().map(|l| format!("2021.06.23 12:02:01 Log        -  {l}\n")).collect();
+            std::fs::write(dir.path().join("output_log_2021-06-23_12-00-00.txt"), text).unwrap();
+            // The look at the log that comes before the server is told VRChat stopped.
+            shipper.poll_at(BYTES_PER_POLL, false, chrono::Utc::now(), disabled);
+            shipper.closed_gracefully
+        };
+        assert!(session(&[JOIN, QUIT], false), "quit from its menu or window");
+        assert!(!session(&[JOIN], false), "killed");
+        // The game log turned off while playing: quitting is still not a crash.
+        assert!(session(&[JOIN, QUIT], true));
     }
 
     #[test]

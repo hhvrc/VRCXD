@@ -87,6 +87,12 @@ pub fn normalize(version: &str) -> &str {
     version.split('+').next().unwrap_or_default().trim()
 }
 
+/// Whether the binary in place already is this build. One that was put on offer under another version
+/// than it was built with would otherwise be downloaded, put in place and started without end.
+fn already_in_place(exe: &Path, build: &Build) -> bool {
+    std::fs::read(exe).is_ok_and(|bytes| sha256_hex(&bytes).eq_ignore_ascii_case(build.sha256.trim()))
+}
+
 /// What CI signs for one build (`AgentUpdates.Statement` on the server, `sign-update.sh`): a
 /// signature holds only for that version, platform and file, so a server cannot hand a Linux build
 /// to Windows or pass one version off as another.
@@ -255,6 +261,10 @@ async fn update(
         info!("the server carries no {platform} agent for {}", manifest.version);
         return Ok(Outcome::Nothing);
     };
+    if already_in_place(exe, build) {
+        warn!("the server's agent {} is this one, which says it is {VERSION}; not updating", manifest.version);
+        return Ok(Outcome::Nothing);
+    }
     info!("downloading {} ({}) for {}", build.file, manifest.version, platform);
     let bytes = get(config, &format!("1/agent/update/{platform}"), MAX_BINARY).await?;
     verify(key, normalize(&manifest.version), platform, build, &bytes)?;
@@ -427,8 +437,9 @@ mod tests {
         Build { file: "vrcxd-agent-windows-x64.exe".into(), sha256: sha256_hex(bytes), signature: signature.into() }
     }
 
+    // Going back to an older version was not possible.
     #[test]
-    fn an_agent_follows_its_servers_version_down_as_well_as_up() {
+    fn upstream_1395_an_agent_follows_its_servers_version_down_as_well_as_up() {
         assert_eq!(decide("2.0.0", "2.1.0", true, true, false), Decision::Update);
         assert_eq!(decide("2.1.0", "2.0.0", true, true, false), Decision::Update);
         assert_eq!(decide("2.1.0", "2.1.0+0123abc", true, true, false), Decision::UpToDate);
@@ -437,8 +448,14 @@ mod tests {
     }
 
     #[test]
-    fn never_while_vrchat_runs_nor_in_a_build_without_the_key_nor_when_turned_off() {
+    fn never_while_vrchat_runs() {
         assert_eq!(decide("2.0.0", "2.1.0", true, true, true), Decision::GameRunning);
+    }
+
+    // Package maintainers asked for builds that never update themselves, and turning updates off had
+    // no effect in a finished build.
+    #[test]
+    fn upstream_1465_1490_a_build_without_the_key_or_with_updates_off_never_updates() {
         assert_eq!(decide("0.1.0", "2.1.0", false, true, false), Decision::DevBuild);
         assert_eq!(decide("2.0.0", "2.1.0", true, false, false), Decision::Disabled);
     }
@@ -449,10 +466,26 @@ mod tests {
         assert_eq!(verify(TEST_PUBLIC_KEY, "2.1.0", "windows-x64", &build(bytes, TEST_SIGNATURE), bytes), Ok(()));
     }
 
+    // The update on offer was not the version it was named after, so the app updated itself at every
+    // start and closed.
+    #[test]
+    fn upstream_787_a_build_offered_under_the_wrong_version_is_not_put_in_place_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("vrcxd-agent.exe");
+        std::fs::write(&exe, b"old").unwrap();
+        let mislabelled = build(b"new", "");
+        assert!(!already_in_place(&exe, &mislabelled));
+        swap(&exe, b"new").unwrap();
+        // The restarted agent still names another version than the server does.
+        assert_eq!(decide("2.0.0", "2.1.0", true, true, false), Decision::Update);
+        assert!(already_in_place(&exe, &mislabelled));
+        assert!(!already_in_place(&dir.path().join("missing"), &mislabelled));
+    }
+
     // An update downloaded another platform's file and replaced the app with it, which then no
     // longer started.
     #[test]
-    fn upstream_1347_a_wrong_tampered_or_borrowed_build_is_refused() {
+    fn upstream_1347_1333_a_wrong_tampered_or_borrowed_build_is_refused() {
         let bytes = b"new agent";
         // The file changed after signing, with the manifest's hash changed to match it.
         let tampered = b"new agenT";
@@ -473,8 +506,10 @@ mod tests {
         assert_eq!(normalize("2.1.0+0123abc"), "2.1.0");
     }
 
+    // Updating from inside the app, wherever it was unpacked: the updater ran a setup that installed
+    // to a folder of its own.
     #[test]
-    fn a_swap_puts_the_new_binary_in_place_and_keeps_the_old_one_aside() {
+    fn upstream_70_299_a_swap_puts_the_new_binary_in_place_and_keeps_the_old_one_aside() {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("vrcxd-agent.exe");
         std::fs::write(&exe, b"old").unwrap();

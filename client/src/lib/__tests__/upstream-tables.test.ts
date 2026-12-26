@@ -16,8 +16,8 @@ vi.mock('#lib/live/topics/current-instance.svelte.js', () => ({
 			joinedAt: '2026-01-01T00:00:00Z',
 			world: { id: 'wrld_a', name: 'Great Pug', description: '', tags: [], platforms: [], releaseStatus: 'public' },
 			players: [
-				{ userId: 'usr_v', displayName: 'Vera', joinedAt: '2026-01-01T00:00:00Z', platform: 'android', trustLevel: 'Visitor', tags: [], bioLinks: [], ageVerified: true },
-				{ userId: 'usr_t', displayName: 'Tess', joinedAt: '2026-01-01T00:05:00Z', platform: 'android', trustLevel: 'Trusted User', tags: ['system_trust_veteran'], bioLinks: [], note: 'Verified adult' }
+				{ userId: 'usr_v', displayName: 'Vera', joinedAt: '2026-01-01T00:00:00Z', platform: 'android', trustLevel: 'Visitor', tags: [], bioLinks: [], sharedGroups: [{ id: 'grp_chess', name: 'Chess' }], ageVerified: true },
+				{ userId: 'usr_t', displayName: 'Tess', joinedAt: '2026-01-01T00:05:00Z', platform: 'android', trustLevel: 'Trusted User', tags: ['system_trust_veteran'], bioLinks: [], sharedGroups: [], note: 'Verified adult' }
 			]
 		};
 		follow() {

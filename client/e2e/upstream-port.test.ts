@@ -101,9 +101,9 @@ test('upstream #281 #1381 a long TTS menu lets the last installed voice be selec
 	await page.keyboard.press('End');
 	const last = page.getByRole('option', { name: 'Voice 79', exact: true });
 	await expect(last).toBeInViewport();
-	const saved = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes('/notification-settings'));
+	const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/notification-settings'));
 	await last.click();
-	expect((await saved).postDataJSON().desktopVoice).toBe('Voice 79');
+	expect((await saved).request().postDataJSON().desktopVoice).toBe('Voice 79');
 	await expect(menu).toContainText('Voice 79');
 });
 

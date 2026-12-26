@@ -150,7 +150,9 @@
 			{@render copyRow('Location', location)}
 		</div>
 		{#if error}<p class="text-xs text-destructive">{error}</p>{:else if notice}<p class="text-xs text-muted-foreground">{notice}</p>{/if}
-		<Dialog.Footer>
+		<!-- Wraps, and a label too long for the row breaks: in Russian the buttons reached past the dialog and
+			the menu that switches between VR and desktop could not be seen (upstream issue 1985). -->
+		<Dialog.Footer class="sm:flex-wrap">
 			<Button class="mr-auto" size="icon" variant="outline" title={m.dialog_launch_launch_options()} aria-label={m.dialog_launch_launch_options()} onclick={() => (launchOptionsOpen = true)}><Settings class="size-4" /></Button>
 			<Button class="mr-1.5" variant="outline" disabled={!canSendInvite} onclick={showInvite}>{m.dialog_launch_invite()}</Button>
 			{#if canOpenInGame()}
@@ -159,16 +161,16 @@
 				<Button class="mr-1.25" variant="outline" disabled={!secureOrShortName} onclick={sendSelfInvite}>{m.dialog_launch_self_invite()}</Button>
 			{/if}
 			{#if desktop.connected}
-				<div class="flex w-fit items-stretch [&>*:first-child]:rounded-r-none [&>*:last-child]:rounded-l-none [&>*:last-child]:border-l-0">
-					<Button disabled={!secureOrShortName || busy} onclick={() => launch(launchAsDesktop)}>{launchAsDesktop ? 'Launch (Desktop)' : 'Launch (VR)'}</Button>
+				<div class="flex w-fit max-w-full items-stretch [&>*:first-child]:rounded-r-none [&>*:last-child]:rounded-l-none [&>*:last-child]:border-l-0">
+					<Button class="h-auto min-h-8 min-w-0 shrink whitespace-normal" disabled={!secureOrShortName || busy} onclick={() => launch(launchAsDesktop)}>{launchAsDesktop ? m.dialog_launch_start_as_desktop() : m.dialog_launch_launch()}</Button>
 					<DropdownMenu.Root>
 						<DropdownMenu.Trigger disabled={!secureOrShortName || busy}>
 							{#snippet child({ props })}
-								<Button {...props} size="icon" aria-label={m.dialog_launch_header()}><Ellipsis class="size-4" /></Button>
+								<Button {...props} class="h-auto min-h-8" size="icon" aria-label={m.dialog_launch_header()}><Ellipsis class="size-4" /></Button>
 							{/snippet}
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Content align="end">
-							<DropdownMenu.Item onSelect={launchOtherMode}>{launchAsDesktop ? 'Launch (VR)' : 'Launch (Desktop)'}</DropdownMenu.Item>
+							<DropdownMenu.Item onSelect={launchOtherMode}>{launchAsDesktop ? m.dialog_launch_launch() : m.dialog_launch_start_as_desktop()}</DropdownMenu.Item>
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
 				</div>

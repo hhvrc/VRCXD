@@ -8,6 +8,7 @@
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+	import { tableDensityOptions } from '#lib/settings/table-density.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { THEME_COLORS, THEME_CONFIG, THEME_MODES } from '#lib/settings/themes.js';
 	import { dashboards, type Dashboard } from '#lib/nav/dashboards.svelte.js';
@@ -373,8 +374,7 @@
 						<DropdownMenu.Sub>
 							<DropdownMenu.SubTrigger>{m.view_settings_appearance_appearance_table_density()}</DropdownMenu.SubTrigger>
 							<DropdownMenu.SubContent side="right" align="start" class="w-54">
-								<!-- The original's labels: standard spacing reads as Comfortable, the tighter one as Standard. -->
-								{#each [['standard', m.view_settings_appearance_appearance_table_density_comfortable()], ['comfortable', m.view_settings_appearance_appearance_table_density_standard()], ['compact', m.view_settings_appearance_appearance_table_density_compact()]] as const as [density, label] (density)}
+								{#each tableDensityOptions as { value: density, label } (density)}
 									<DropdownMenu.CheckboxItem checked={appearance.tableDensity.value === density} onSelect={() => (appearance.tableDensity.value = density)}>{label}</DropdownMenu.CheckboxItem>
 								{/each}
 							</DropdownMenu.SubContent>

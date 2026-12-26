@@ -40,7 +40,7 @@ test('upstream #1759 #1762 a Friend Log panel on a dashboard shows the log', asy
 });
 
 // Hide Unfriends left the whole Friend Log saying No data.
-test('upstream #1446 Hide Unfriends hides only the unfriended entries', async ({ page }) => {
+test('upstream #1446 #776 #916 Hide Unfriends hides only the unfriended entries', async ({ page }) => {
 	await control('/friend-log/filtered');
 	await page.goto('/friend-log');
 	const rows = page.getByRole('row').filter({ hasText: 'E2E Log filtered' });

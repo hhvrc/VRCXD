@@ -100,6 +100,52 @@ public sealed class DesktopActionTests
         await Assert.That(await failure.Content.ReadAsStringAsync()).Contains("pipe closed");
     }
 
+    // The profile chosen in the launch options goes with the launch as a
+    // number. Left out, the PC's own launch arguments decide, so the agent is not sent one; 0 is a profile.
+    [Test, Regressions.Issue(1968), Regressions.Pr(1986)]
+    public async Task Issue_1968_a_launch_carries_the_chosen_profile_and_none_when_none_is_chosen()
+    {
+        const string account = "usr_launch_profile";
+        await using var app = await VrcxScenario.StartAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-launch-profile", signedInAs: account);
+
+        foreach (var profile in new int?[] { null, 0, 2, int.MaxValue })
+        {
+            var launching = app.Api.PostAsJsonAsync(AccountPath(account, "game/launch"), new { url = Url, desktopMode = false, allowSecondInstance = false, profile });
+            var action = await pc.NextActionAsync();
+            await Assert.That(action.LaunchVrchat.HasProfile).IsEqualTo(profile is not null);
+            await Assert.That(action.LaunchVrchat.Profile).IsEqualTo((uint)(profile ?? 0));
+            await pc.CompleteAsync(action);
+            await Assert.That((await launching).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        }
+
+        foreach (var profile in new object[] { -1, 1.5, 2147483648, "1 --no-vr" })
+        {
+            var refused = await app.Api.PostAsJsonAsync(AccountPath(account, "game/launch"), new { url = Url, desktopMode = false, allowSecondInstance = false, profile });
+            await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        }
+    }
+
+    // An agent from before the profile would ignore it and start VRChat signed in to another account.
+    [Test]
+    public async Task An_agent_that_does_not_know_profiles_is_only_asked_for_a_launch_without_one()
+    {
+        const string account = "usr_launch_old";
+        await using var app = await VrcxScenario.StartAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-launch-old", signedInAs: account, capabilities: [Capability.Launch]);
+
+        var refused = await app.Api.PostAsJsonAsync(AccountPath(account, "game/launch"), new { url = Url, desktopMode = false, allowSecondInstance = false, profile = 1 });
+        await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(await refused.Content.ReadAsStringAsync()).Contains("Agent.Unsupported");
+
+        // The first action it is sent is this one, so the refused launch never reached it.
+        var launching = app.Api.PostAsJsonAsync(AccountPath(account, "game/launch"), new { url = Url, desktopMode = true, allowSecondInstance = false });
+        var action = await pc.NextActionAsync();
+        await Assert.That(action.LaunchVrchat.DesktopMode).IsTrue();
+        await pc.CompleteAsync(action);
+        await Assert.That((await launching).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+    }
+
     // The proto names the capability each action needs: an agent that does not declare it (opening
     // an instance needs the pipe, which the agent has on Windows only) is not asked at all.
     [Test]

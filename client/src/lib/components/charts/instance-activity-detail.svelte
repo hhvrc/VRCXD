@@ -6,12 +6,15 @@
 	import * as echarts from 'echarts';
 	import Location from '#lib/components/instance/location.svelte';
 	import { playerBars } from '#lib/activity/instance-activity.js';
+	import { mountChart } from '#lib/activity/echarts-mount.js';
+	import { occupancy, occupancyOption } from '#lib/activity/occupancy.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { activityTooltip, clock, isDarkMode, truncateName } from '#lib/activity/charts.js';
 
 	// The original's InstanceActivityDetail.vue: one instance the account was in, every
 	// player's stays as stacked bars (offset + time per visit) against the account's own
-	// time window. Clicking a name opens the user.
+	// time window. Clicking a name opens the user. Below them, how many were there at each moment
+	// (upstream #1936), which an event's host counts by.
 
 	export type DetailEntry = {
 		id: number;
@@ -36,6 +39,18 @@
 
 	const startTimeStamp = $derived(fullRange && entries.length ? Math.min(...entries.map((e) => e.joinTime.getTime())) : entries.find((e) => e.userId === accountId)?.joinTime.getTime());
 	const endTimeStamp = $derived(fullRange && entries.length ? Math.max(...entries.map((e) => e.leaveTime.getTime())) : entries.find((e) => e.userId === accountId)?.leaveTime.getTime());
+
+	// Alone in an instance there is nothing to count.
+	const crowd = $derived(startTimeStamp && endTimeStamp && endTimeStamp > startTimeStamp && entries.some((e) => e.userId !== entries[0].userId)
+		? occupancy(entries, startTimeStamp, endTimeStamp)
+		: null);
+	let crowdEl = $state<HTMLDivElement | null>(null);
+
+	$effect(() => {
+		void appearance.dtHour12.value;
+		if (!crowdEl || !crowd) return;
+		return mountChart(crowdEl, occupancyOption(crowd, (count) => m.view_charts_instance_activity_players({ count })), 160, isDarkMode());
+	});
 
 	export function scrollIntoView() {
 		rootEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -183,6 +198,10 @@
 	</div>
 	{#if entries.length}
 		<div bind:this={chartEl}></div>
+		{#if crowd}
+			<div class="text-center text-sm text-muted-foreground">{m.view_charts_instance_activity_peak({ count: crowd.peak.count, time: clock(new Date(crowd.peak.at), true) })}</div>
+			<div bind:this={crowdEl} data-testid="occupancy-chart"></div>
+		{/if}
 	{:else}
 		<div class="flex min-h-40 w-full items-center justify-center">
 			<DataTableEmpty />

@@ -1,6 +1,15 @@
 import type { Friend } from '#lib/api/types.js';
 import { parseLocation } from '#lib/instances/location.js';
 
+/** The length of the current visible stay, excluding stale locations during travel. */
+export function stayDuration(friend: Friend, now: number, showAgeGated: boolean): number | null {
+	if (friend.state !== 'online' || friend.pendingOffline || !friend.locationSince) return null;
+	const location = parseLocation(friend.location ?? '');
+	if (!location.isRealInstance || (location.ageGate && !showAgeGated)) return null;
+	const since = Date.parse(friend.locationSince);
+	return Number.isFinite(since) && since <= now ? now - since : null;
+}
+
 export type WorldInstance = { instanceId: string; members: Friend[] };
 export type WorldGroup = { worldId: string; count: number; instances: WorldInstance[] };
 

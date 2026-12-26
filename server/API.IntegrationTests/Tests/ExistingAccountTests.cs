@@ -31,7 +31,7 @@ public sealed partial class ExistingAccountTests
             var path = "/" + RouteParameter().Replace(endpoint.RoutePattern.RawText!.TrimStart('/'), m => m.Groups[1].Value switch { "accountId" => "usr_nobody", "version" => "1", _ => "x" });
             using var request = new HttpRequestMessage(new HttpMethod(method), path);
             // The filter runs after model binding and validation, as the check in each action did, so a
-            // body the action would refuse is still refused first: give the two that need one a valid one.
+            // body the action would refuse is still refused first: give the actions that need one a valid one.
             if (method is "POST" or "PUT" or "PATCH") request.Content = new StringContent(Bodies.GetValueOrDefault(endpoint.RoutePattern.RawText!.Split("{accountId}")[^1], "{}"), Encoding.UTF8, "application/json");
             var response = await app.Api.SendAsync(request);
             var body = await response.Content.ReadAsStringAsync();
@@ -46,6 +46,7 @@ public sealed partial class ExistingAccountTests
 
     private static readonly Dictionary<string, string> Bodies = new()
     {
+        ["/user-notes/copy-to-memos"] = """{"userIds":["usr_example"]}""",
         ["/favorites/local"] = """{"type":"avatar","targetId":"avtr_x","group":"Nice"}""",
         ["/favorites/local/groups"] = """{"type":"avatar","name":"Nice"}""",
     };

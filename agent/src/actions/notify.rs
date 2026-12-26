@@ -133,20 +133,35 @@ fn image_file(image: &[u8]) -> Option<PathBuf> {
 // A started helper can still reject the request. Never include its arguments,
 // environment, or output in diagnostics because these can carry private text.
 async fn helper(command: &mut tokio::process::Command, limit: Duration) -> std::io::Result<()> {
+    succeeded(helper_status(command, limit).await?)
+}
+
+fn succeeded(status: std::process::ExitStatus) -> std::io::Result<()> {
+    if status.success() { Ok(()) } else { Err(std::io::Error::other(format!("notification helper {status}"))) }
+}
+
+async fn helper_status(
+    command: &mut tokio::process::Command,
+    limit: Duration,
+) -> std::io::Result<std::process::ExitStatus> {
     use std::io::{Error, ErrorKind};
     use std::process::Stdio;
     command.kill_on_drop(true).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
-    let status = tokio::time::timeout(limit, command.status())
+    tokio::time::timeout(limit, command.status())
         .await
-        .map_err(|_| Error::new(ErrorKind::TimedOut, "notification helper timed out"))??;
-    if status.success() { Ok(()) } else { Err(Error::other(format!("notification helper {status}"))) }
+        .map_err(|_| Error::new(ErrorKind::TimedOut, "notification helper timed out"))?
 }
 
 #[cfg(windows)]
 fn powershell(script: &str) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new("powershell.exe");
+    powershell_at(std::path::Path::new("powershell.exe"), script)
+}
+
+#[cfg(windows)]
+fn powershell_at(program: &std::path::Path, script: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
     command.args(["-NoProfile", "-NonInteractive", "-Command", &format!("$ErrorActionPreference='Stop'; {script}")]);
     command
 }
@@ -175,49 +190,81 @@ async fn show_toast(title: &str, body: &str, image: Option<&std::path::Path>) ->
     helper(&mut command, Duration::from_secs(6)).await
 }
 
+/// The PowerShells to speak with, this PC's own first. A 64-bit program does not see the voices
+/// installed for 32-bit ones, which older SAPI voices such as Ivona's are, so there is a second to
+/// ask for a voice the first does not have.
+#[cfg(windows)]
+fn speech_shells() -> Vec<PathBuf> {
+    let mut shells = vec![PathBuf::from("powershell.exe")];
+    let windows = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
+    shells.extend(Some(windows.join(r"SysWOW64\WindowsPowerShell\v1.0\powershell.exe")).filter(|p| p.is_file()));
+    shells
+}
+
+/// `speech`'s exit code when this PowerShell has no voice of that name; nothing was said then.
+#[cfg(windows)]
+const NO_SUCH_VOICE: i32 = 3;
+
+/// Says the text with the voice of this name, or with the default one when it is empty.
+#[cfg(windows)]
+fn speech(shell: &std::path::Path, text: &str, voice: &str) -> tokio::process::Command {
+    // SVSFIsNotXML keeps names and messages literal.
+    let script = r"$v = New-Object -ComObject SAPI.SpVoice
+        if ($env:VRCXD_VOICE) {
+            $found = $false
+            foreach ($token in $v.GetVoices()) {
+                try {
+                    $name = $token.GetDescription()
+                    if ($name -eq $env:VRCXD_VOICE -or ($name -replace ' Desktop - ', ' - ') -eq $env:VRCXD_VOICE -or $token.GetAttribute('Name') -eq $env:VRCXD_VOICE) {
+                        $v.Voice = $token
+                        $found = $true
+                        break
+                    }
+                } catch { continue }
+            }
+            if (-not $found) { exit NO_SUCH_VOICE }
+        }
+        $v.Speak($env:VRCXD_SPEECH, 16)"
+        .replace("NO_SUCH_VOICE", &NO_SUCH_VOICE.to_string());
+    let mut command = powershell_at(shell, &script);
+    command.env("VRCXD_SPEECH", text).env("VRCXD_VOICE", voice);
+    command
+}
+
+const SPEECH_LIMIT: Duration = Duration::from_secs(30);
+
 async fn speak(text: &str, voice: &str) -> std::io::Result<()> {
     // Serialize speech so a burst of notifications cannot talk over itself.
     static VOICE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _voice = VOICE.lock().await;
     #[cfg(windows)]
-    let mut command = {
-        // SVSFIsNotXML keeps names and messages literal.
-        let mut cmd = powershell(
-            r"$v = New-Object -ComObject SAPI.SpVoice
-            if ($env:VRCXD_VOICE) {
-                foreach ($token in $v.GetVoices()) {
-                    try {
-                        $name = $token.GetDescription()
-                        if ($name -eq $env:VRCXD_VOICE -or ($name -replace ' Desktop - ', ' - ') -eq $env:VRCXD_VOICE -or $token.GetAttribute('Name') -eq $env:VRCXD_VOICE) {
-                            $v.Voice = $token
-                            break
-                        }
-                    } catch { continue }
-                }
+    {
+        let shells = speech_shells();
+        for shell in shells.iter().filter(|_| !voice.is_empty()) {
+            let status = helper_status(&mut speech(shell, text, voice), SPEECH_LIMIT).await?;
+            if status.code() != Some(NO_SUCH_VOICE) {
+                return succeeded(status);
             }
-            $v.Speak($env:VRCXD_SPEECH, 16)",
-        );
-        cmd.env("VRCXD_SPEECH", text).env("VRCXD_VOICE", voice);
-        cmd
-    };
-    #[cfg(not(windows))]
-    let mut command = {
-        let mut cmd = tokio::process::Command::new("spd-say");
-        if !voice.is_empty() {
-            cmd.arg(format!("--synthesis-voice={voice}"));
         }
-        cmd.args(["--wait", "--", text]);
-        cmd
-    };
-    let result = helper(&mut command, Duration::from_secs(30)).await;
-    #[cfg(not(windows))]
-    if !voice.is_empty() && result.as_ref().is_err_and(|err| err.kind() == std::io::ErrorKind::Other) {
-        // Speech Dispatcher can reject a browser-only voice. Never replay after a timeout.
-        let mut default = tokio::process::Command::new("spd-say");
-        default.args(["--wait", "--", text]);
-        return helper(&mut default, Duration::from_secs(30)).await;
+        // No voice of that name on this PC: the default one, as the browser does.
+        helper(&mut speech(&shells[0], text, ""), SPEECH_LIMIT).await
     }
-    result
+    #[cfg(not(windows))]
+    {
+        let mut command = tokio::process::Command::new("spd-say");
+        if !voice.is_empty() {
+            command.arg(format!("--synthesis-voice={voice}"));
+        }
+        command.args(["--wait", "--", text]);
+        let result = helper(&mut command, SPEECH_LIMIT).await;
+        if !voice.is_empty() && result.as_ref().is_err_and(|err| err.kind() == std::io::ErrorKind::Other) {
+            // Speech Dispatcher can reject a browser-only voice. Never replay after a timeout.
+            let mut default = tokio::process::Command::new("spd-say");
+            default.args(["--wait", "--", text]);
+            return helper(&mut default, SPEECH_LIMIT).await;
+        }
+        result
+    }
 }
 
 // A short PCM alert for a PC without the browser's private alarm file.
@@ -406,8 +453,9 @@ mod tests {
         assert!(!sent.is_empty() && text.starts_with(sent));
     }
 
+    // A desktop notification Windows refused closed the app.
     #[tokio::test]
-    async fn helper_reports_failure_and_bounds_a_stalled_child() {
+    async fn upstream_839_helper_reports_failure_and_bounds_a_stalled_child() {
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
         command.arg("--invalid-test-argument");
         assert!(helper(&mut command, Duration::from_secs(5)).await.is_err());
@@ -417,6 +465,21 @@ mod tests {
             helper(&mut command, Duration::from_millis(300)).await.unwrap_err().kind(),
             std::io::ErrorKind::TimedOut
         );
+    }
+
+    // Ivona's voices, which are 32-bit, were listed but another voice or nothing was heard.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn upstream_239_260_325_a_voice_is_looked_for_among_the_32_bit_ones_too() {
+        let limit = Duration::from_secs(30);
+        let mut sizes = Vec::new();
+        for shell in speech_shells() {
+            // Not found is told apart from failing, and nothing is said, so the next one is asked.
+            let status = helper_status(&mut speech(&shell, "", "no such voice"), limit).await.unwrap();
+            assert_eq!(status.code(), Some(NO_SUCH_VOICE), "{}", shell.display());
+            sizes.push(helper_status(&mut powershell_at(&shell, "exit [IntPtr]::Size"), limit).await.unwrap().code());
+        }
+        assert_eq!(sizes, [Some(8), Some(4)]);
     }
 
     #[test]

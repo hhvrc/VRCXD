@@ -37,6 +37,20 @@ describe('formatDateFilter', () => {
 		expect(formatDateFilter('2024-01-02T03:04:05Z', 'long')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
 	});
 
+	// The short date in the tables stayed day/month although ISO was forced.
+	test('upstream #1126 the ISO setting puts the month before the day in short dates, whatever the language', () => {
+		appearance.dtIsoFormat.value = true;
+		const at = new Date(2025, 1, 5, 9, 7).getTime();
+		for (const language of ['en-gb', 'en-us', 'ja-jp']) {
+			vi.stubGlobal('navigator', { language });
+			expect(formatDateFilter(at, 'short')).toBe('02-05 09:07');
+			expect(formatDateFilter(at, 'date')).toBe('2025-02-05');
+		}
+		appearance.dtIsoFormat.value = false;
+		vi.stubGlobal('navigator', { language: 'en-us' });
+		expect(formatDateFilter(at, 'short')).toBe('02/05 09:07');
+	});
+
 	test('a culture without an underscore at index 4 is used as is', () => {
 		vi.stubGlobal('navigator', { language: 'en_us' });
 		const spy = vi.spyOn(Date.prototype, 'toLocaleDateString').mockReturnValue('01/02/2024');

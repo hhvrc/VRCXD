@@ -7,6 +7,11 @@
       "client": [{ "file": "src/lib/components/settings/notifications-tab.svelte", "near": "notySettings.settings.desktopVoice" }]
     },
     {
+      "name": "VRChat launch profile", "kind": "range", "min": 0, "max": 2147483647, "source": "the port's; the original's LaunchOptionsDialog has no maximum, here it is what an int holds",
+      "server": ["VRCX.API.Controller.Desktop.LaunchGameBody.Profile"],
+      "client": [{ "module": "src/lib/instances/instance-launch.svelte.ts", "export": "MAX_LAUNCH_PROFILE" }]
+    },
+    {
       "name": "group name", "kind": "length", "min": 3, "max": 64, "source": "VRChat; the original's GroupEditDialog",
       "server": ["VRCX.API.Controller.Groups.CreateGroupBody.Name", "VRCX.API.Controller.Groups.UpdateGroupBody.Name"],
       "client": [

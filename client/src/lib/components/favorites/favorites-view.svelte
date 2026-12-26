@@ -77,7 +77,11 @@
 	const KEY = { friend: 'Friend', world: 'World', avatar: 'Avatar' }[untrack(() => type)];
 	const TYPE_ENUM = { friend: 'Friend', world: 'World', avatar: 'Avatar' } as const;
 	const VISIBILITIES = ['public', 'friends', 'private'] as const;
-	const VISIBILITY_LABEL: Record<string, string> = { public: 'Public', friends: 'Friends', private: 'Private' };
+	const VISIBILITY_LABEL: Record<string, () => string> = {
+		public: m.view_favorite_visibility_public,
+		friends: m.view_favorite_visibility_friends,
+		private: m.view_favorite_visibility_private
+	};
 
 	let favorites = $state.raw<Favorite[]>([]);
 	let slots = $state.raw<Slot[]>([]);
@@ -495,7 +499,7 @@
 					<DropdownMenu.SubTrigger>{m.view_favorite_visibility_tooltip()}</DropdownMenu.SubTrigger>
 					<DropdownMenu.SubContent class="w-45">
 						{#each VISIBILITIES as visibility (visibility)}
-							<DropdownMenu.CheckboxItem checked={slot.visibility === visibility} onSelect={() => setVisibility(slot, visibility)}>{VISIBILITY_LABEL[visibility]}</DropdownMenu.CheckboxItem>
+							<DropdownMenu.CheckboxItem checked={slot.visibility === visibility} onSelect={() => setVisibility(slot, visibility)}>{VISIBILITY_LABEL[visibility]()}</DropdownMenu.CheckboxItem>
 						{/each}
 					</DropdownMenu.SubContent>
 				</DropdownMenu.Sub>
@@ -730,7 +734,7 @@
 									<span class="text-xs">{slot.count}/{slot.capacity}</span>
 								</div>
 								<div class="flex items-center justify-between gap-2">
-									<span class="text-2xs text-muted-foreground">{VISIBILITY_LABEL[slot.visibility] ?? slot.visibility}</span>
+									<span class="text-2xs text-muted-foreground">{VISIBILITY_LABEL[slot.visibility]?.() ?? slot.visibility}</span>
 									{@render groupMenu([{ get label() { return m.view_favorite_rename_tooltip(); }, run: () => renameRemote(slot) }, { get label() { return m.view_favorite_clear(); }, run: () => clearRemote(slot), destructive: true }], slot)}
 								</div>
 							</div>
