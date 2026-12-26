@@ -254,9 +254,8 @@ mod tests {
     fn upstream_1545_pictures_are_copied_from_memory_the_cpu_can_write() {
         let mut properties = vk::PhysicalDeviceMemoryProperties { memory_type_count: 3, ..Default::default() };
         properties.memory_types[0].property_flags = vk::MemoryPropertyFlags::DEVICE_LOCAL;
-        for i in 1..3 {
-            properties.memory_types[i].property_flags =
-                vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        for memory in &mut properties.memory_types[1..3] {
+            memory.property_flags = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
         }
         assert_eq!(staging_memory_type(&properties, 0b111), Some(1));
         assert_eq!(staging_memory_type(&properties, 0b100), Some(2), "the buffer may not use the first");
