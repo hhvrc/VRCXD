@@ -1,6 +1,7 @@
 # VRCXD agent
 
-A small headless program for the PC that runs VRChat. It has no window: the web client is its interface.
+A small background program for the PC that runs VRChat. The web client is its main interface.
+The tray can open a local voice settings window on demand.
 Windows and Linux desktops with a StatusNotifierItem host show a tray icon. Click it to open
 the web client. Its menu shows the agent state, opens the logs folder and quits the agent.
 The tray dot tracks unread Notifications and Friend Log activity for this PC's account,
@@ -109,8 +110,10 @@ On a live join to a room without an 18+ gate, the server requests that avatar fo
 This needs the agent and game log. Others may see your old avatar before the request takes effect.
 No microphone, speech service or open browser is needed.
 
-[Shortcuts and voice](../docs/voice.md) use a separate file for this PC user. Run
-`vrcxd-agent voice-setup` to create the example. Voice is off by default. Quit the agent for [interactive calibration and vocabulary training](../docs/voice.md#train-recognition-on-the-pc).
+[Shortcuts and voice](../docs/voice.md) use a separate file for this PC user. Voice is off by default.
+Choose **Voice settings…** in the tray or **VRCXD Voice Settings** in the Windows Start menu.
+You can also run `vrcxd-agent voice-setup` to create the example. Quit the agent for the
+[command-line training wizard](../docs/voice.md#train-recognition-on-the-pc).
 On Windows use the waiting PowerShell command in that section so the shell does not read your answers.
 
 ## VR overlays without SteamVR
@@ -256,6 +259,27 @@ CI runs these on Windows and Linux.
 a release ships it the same way. The tests are the Qt app's
 parser, watcher and launcher tests, case for case, plus the pipe's framing and JSON mapping and the
 screenshot chunk.
+
+### Windows installer
+
+After the release build, use PowerShell 7 with WiX 5 and its matching
+`WixToolset.UI.wixext` extension. From `agent/`, run the following with a
+three-part MSI version that increases for each build.
+
+```powershell
+./scripts/build-msi.ps1 -Version 0.1.4801
+```
+
+The script writes the x64 MSI to the repository's `build/` folder and verifies
+its embedded files, Start menu shortcut and login entry without installing it.
+Pass `-Bin` for a custom Cargo release folder. This is a local packaging step.
+The release workflow publishes the standalone agent binaries.
+
+The MSI installs under `%LOCALAPPDATA%\Programs\VRCXD Agent`, registers
+`vrcx://` links and replaces the current user's VRCXD Agent login entry.
+It leaves settings and the old standalone executable in place. Quit the old
+agent before launching the new one from Start, or sign out and back in.
+Uninstalling removes the MSI's registrations without restoring previous ones.
 
 ## Files
 

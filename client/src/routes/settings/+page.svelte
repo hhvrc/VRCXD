@@ -10,6 +10,7 @@
 	import NotificationsTab from '#lib/components/settings/notifications-tab.svelte';
 	import SocialTab from '#lib/components/settings/social-tab.svelte';
 	import SystemTab from '#lib/components/settings/system-tab.svelte';
+	import VoiceTab from '#lib/components/settings/voice-tab.svelte';
 	import VrTab from '#lib/components/settings/vr-tab.svelte';
 	import { loadPrimaryPassword } from '#lib/api/primary-password.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -22,6 +23,7 @@
 		{ value: 'interface', get label() { return m.view_settings_category_interface(); } },
 		{ value: 'social', get label() { return m.view_settings_category_social(); } },
 		{ value: 'notifications', get label() { return m.view_settings_category_notifications(); } },
+		{ value: 'voice', get label() { return m.voice_control_tab(); } },
 		{ value: 'vr', get label() { return m.view_settings_category_vr(); } },
 		{ value: 'media', get label() { return m.view_settings_category_media(); } },
 		{ value: 'integrations', get label() { return m.view_settings_integrations_header(); } },
@@ -64,6 +66,9 @@
 		</TabsPrimitive.Content>
 		<TabsPrimitive.Content value="notifications" class="pt-2 outline-none">
 			<NotificationsTab />
+		</TabsPrimitive.Content>
+		<TabsPrimitive.Content value="voice" class="pt-2 outline-none">
+			<VoiceTab />
 		</TabsPrimitive.Content>
 		<TabsPrimitive.Content value="vr" class="pt-2 outline-none">
 			<VrTab />

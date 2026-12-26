@@ -364,10 +364,14 @@ pub(crate) async fn request(
                     host.trim_start_matches('[').trim_end_matches(']').to_owned(),
                 )
                 .map_err(|e| e.to_string())?;
-                let tls = tokio_rustls::TlsConnector::from(tls_config()?)
-                    .connect(name, tcp)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let tls = tokio_rustls::TlsConnector::from(tls_config(voice_root(
+                    &auth,
+                    &url,
+                    &crate::platform::data_dir(),
+                )?)?)
+                .connect(name, tcp)
+                .await
+                .map_err(|e| e.to_string())?;
                 exchange(tls, &request, max).await
             }
             _ => exchange(tcp, &request, max).await,
@@ -386,10 +390,37 @@ pub(crate) fn response_status(error: &str) -> Option<u16> {
     error.rsplit_once(" answered ")?.1.parse().ok()
 }
 
-fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
+// A self-hosted worker can use a private CA without granting it any trust
+// over agent updates, VRCXD or another speech provider.
+fn voice_root(auth: &Auth<'_>, url: &url::Url, dir: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
+    if !matches!(auth, Auth::Voice(_)) || url.scheme() != "https" {
+        return Ok(None);
+    }
+    #[derive(serde::Deserialize)]
+    struct Trust {
+        origin: String,
+        ca: String,
+    }
+    let bytes = match std::fs::read(dir.join("voice-trust.json")) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("cannot read voice trust file".into()),
+    };
+    let trust: Trust = serde_json::from_slice(&bytes).map_err(|_| "invalid voice trust file")?;
+    if url.origin().ascii_serialization() != trust.origin {
+        return Ok(None);
+    }
+    base64::engine::general_purpose::STANDARD.decode(trust.ca).map(Some).map_err(|_| "invalid voice CA".into())
+}
+
+fn tls_config(private_root: Option<Vec<u8>>) -> Result<Arc<rustls::ClientConfig>, String> {
     let mut roots = rustls::RootCertStore::empty();
-    let found = rustls_native_certs::load_native_certs();
-    roots.add_parsable_certificates(found.certs);
+    if let Some(cert) = private_root {
+        roots.add(cert.into()).map_err(|_| "invalid voice CA")?;
+    } else {
+        let found = rustls_native_certs::load_native_certs();
+        roots.add_parsable_certificates(found.certs);
+    }
     if roots.is_empty() {
         return Err("no trusted root certificates found on this PC".into());
     }
@@ -464,6 +495,22 @@ fn dechunk(mut rest: &[u8]) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn private_ca_only_applies_to_voice_on_one_https_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let voice = super::Auth::Voice("test");
+        let url = url::Url::parse("https://worker.invalid:8443/v1").unwrap();
+        assert!(super::voice_root(&voice, &url, root).unwrap().is_none());
+        std::fs::write(root.join("voice-trust.json"), r#"{"origin":"https://worker.invalid:8443","ca":"AQID"}"#)
+            .unwrap();
+        assert_eq!(super::voice_root(&voice, &url, root).unwrap(), Some(vec![1, 2, 3]));
+        assert!(super::voice_root(&super::Auth::Server("test"), &url, root).unwrap().is_none());
+        let other = url::Url::parse("https://worker.invalid").unwrap();
+        assert!(super::voice_root(&voice, &other, root).unwrap().is_none());
+        assert!(super::tls_config(Some(vec![1, 2, 3])).is_err());
+    }
+
     use super::*;
 
     /// A key pair made with `openssl genpkey -algorithm ed25519`, as `scripts/update-key.sh` makes

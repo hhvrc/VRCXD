@@ -39,6 +39,32 @@ and enable `allowAi` on the PC. Check free GPU memory when other services are bu
 
 ## Configure the PC
 
+Open **Voice settings…** from the agent tray. The Windows installer also adds **VRCXD Voice Settings**
+to Start. On Windows, **Settings → Voice** in the web client can launch the editor through the
+registered `vrcx://` handler. Use the tray if a different application owns that link.
+
+1. Under **Connection**, enter the worker address and its dedicated token. **Test connection** sends
+   one second of generated silence to the rehearsal endpoint. Leave free wording off for fixed commands.
+2. Under **Commands**, enter your VRChat user ID. You can copy it from **Settings → Voice**. Add avatar
+   names, outfit parameters and alternate phrases here. Keep the OSC type of each parameter.
+3. Under **Microphone**, choose a device. Leave the wake model blank for push-to-talk. Enable voice
+   under **Connection** to use **Calibration**. Recordings for calibration stay in memory on this PC.
+4. Choose **Save & restart agent**. Join an instance and try **Push to talk** in the tray with “who joined”.
+   Check the tray microphone switch if you previously muted it.
+
+This works with either a local SQLite server or a remote server. The editor uses Edge app mode
+on Windows where available and otherwise opens in the default browser. It listens on loopback
+only while editing, for up to 20 minutes. Reopen it from the tray if it expires. The worker token
+is stored in the local voice file. Keep that file private and out of shared backups.
+
+For a worker with a private CA, an administrator can place `voice-trust.json` beside `voice.json`.
+Set `origin` to the exact HTTPS origin (for example `https://voice.example.lan:8443`, without a
+trailing slash) and `ca` to the base64 DER of the verified root certificate. For voice requests
+to that origin the agent trusts only this CA. Normal certificate name and expiry checks still apply.
+Other servers and the agent updater continue using system trust.
+
+### Configure by hand
+
 For keyboard shortcuts alone, complete steps 1 and 2 and leave voice disabled.
 For speech, use the worker source from the same release tag as your agent.
 

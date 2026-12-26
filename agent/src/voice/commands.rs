@@ -23,7 +23,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 /// the chime and opening the microphone before them.
 const CLIP_WAIT: Duration = Duration::from_secs(15);
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Profile {
     avatars: BTreeMap<String, String>,

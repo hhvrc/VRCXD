@@ -20,6 +20,14 @@ use tracing::{debug, warn};
 
 use segment::{NoiseFloor, Segmenter, Step};
 
+pub(super) fn validate_model(config: &CaptureConfig) -> Result<(), &'static str> {
+    wake::Model::load(&config.wake_model, config.threshold).map(|_| ()).map_err(CaptureError::message)
+}
+
+pub(super) fn microphones() -> Vec<String> {
+    device::names()
+}
+
 /// What is captured: 16 kHz, one channel, signed 16-bit.
 const SAMPLE_RATE: u32 = 16_000;
 /// The longest a read of the microphone waits for audio, and so the longest a control waits.
@@ -200,6 +208,9 @@ fn record<H: Host>(config: &CaptureConfig, seconds: u32, host: &mut H) -> Result
     let mut audio = Vec::with_capacity(wanted);
     let mut stalled = 0;
     while audio.len() < wanted {
+        if super::configured() && !super::enabled() {
+            return Err("Microphone disabled in the tray.");
+        }
         let read = mic.read().map_err(CaptureError::message)?;
         stalled = if read.is_empty() { stalled + 1 } else { 0 };
         // A microphone that brings a little now and then never fills the sample either.

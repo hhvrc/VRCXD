@@ -1,7 +1,7 @@
 //! The VRCXD agent: a small headless program on the PC that runs VRChat. It ships VRChat's logs to the VRCXD
 //! server, carries out what the web client asks of the PC (start VRChat, open an instance in it,
-//! write screenshot metadata), and runs the original VRCX's named pipe for other programs. It has
-//! no window: the web client is its interface.
+//! write screenshot metadata), and runs the original VRCX's named pipe for other programs. Its voice editor
+//! opens on demand from the tray.
 
 // No console window when started at login; commands attach to the console they were typed in.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -273,6 +273,13 @@ fn main() -> ExitCode {
                 error!("not a vrcx:// link: {url}");
                 return ExitCode::FAILURE;
             };
+            #[cfg(windows)]
+            if command.trim_end_matches('/') == "voice-settings" {
+                if tray::show_settings() {
+                    return ExitCode::SUCCESS;
+                }
+                return voice::settings::standalone();
+            }
             if open_launch_page(&Config::load(), command) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
     }
@@ -413,6 +420,7 @@ fn run(console: bool) -> ExitCode {
         tokio::select! {
             () = live::run(channels) => false,
             () = updates => true,
+            () = voice::settings::run() => true,
             _ = tokio::signal::ctrl_c() => { info!("stopping"); false }
             Ok(()) = quit_rx => { info!("stopping"); false }
         }

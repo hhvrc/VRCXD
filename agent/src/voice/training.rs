@@ -46,7 +46,17 @@ fn remove_if_present(path: &Path) -> Result<()> {
     }
 }
 
+pub(super) fn clear_calibration() -> Result<()> {
+    let mut current = Training::read(&file())?;
+    current.calibration = None;
+    current.save(&file())
+}
+
 impl Training {
+    pub(super) fn has_calibration(&self) -> bool {
+        self.calibration.is_some()
+    }
+
     pub(super) fn read(path: &Path) -> Result<Self> {
         match std::fs::read(path) {
             Ok(data) => serde_json::from_slice(&data)
@@ -189,10 +199,14 @@ fn rehearsal_error(error: &str) -> &'static str {
 }
 
 pub(super) async fn rehearse(o: &Options, samples: &[i16]) -> Result<String> {
+    transcribe(o, samples).await?.ok_or("No speech recognized.")
+}
+
+pub(super) async fn transcribe(o: &Options, samples: &[i16]) -> Result<Option<String>> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Response {
-        transcript: Option<String>,
+        transcript: serde_json::Value,
     }
     let pcm: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
     let body = serde_json::json!({
@@ -208,11 +222,15 @@ pub(super) async fn rehearse(o: &Options, samples: &[i16]) -> Result<String> {
     .map_err(|_| "Rehearsal timed out.")?
     .map_err(|error| rehearsal_error(&error))?;
     let response: Response = serde_json::from_slice(&bytes).map_err(|_| "Invalid rehearsal response.")?;
-    let text = response.transcript.ok_or("No speech recognized.")?;
+    let text = match response.transcript {
+        serde_json::Value::Null => return Ok(None),
+        serde_json::Value::String(s) => s,
+        _ => return Err("Invalid rehearsal response."),
+    };
     if text.chars().any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')) {
         return Err("Invalid transcript.");
     }
-    Ok(text.trim().to_owned())
+    Ok(Some(text.trim().to_owned()))
 }
 
 fn teach(o: &mut Options, training: &mut Training, spoken: bool) -> Result<()> {

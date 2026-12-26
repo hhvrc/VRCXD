@@ -3,6 +3,7 @@
 mod capture;
 mod commands;
 mod osc;
+pub(crate) mod settings;
 #[cfg(test)]
 mod tests;
 pub(super) mod training;
@@ -20,7 +21,7 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Options {
     #[serde(default)]
@@ -49,8 +50,13 @@ fn disabled() -> PathBuf {
 
 fn validate(o: &Options) -> Result<(), &'static str> {
     if !o.enabled {
-        return validate_accounts(o);
+        return if o.accounts.is_empty() { Ok(()) } else { validate_accounts(o) };
     }
+    validate_worker(o)?;
+    validate_accounts(o)
+}
+
+fn validate_worker(o: &Options) -> Result<(), &'static str> {
     let u = url::Url::parse(&o.worker).map_err(|_| "Set the voice worker HTTPS address.")?;
     if !crate::update::voice_transport(&u)
         || !u.username().is_empty()
@@ -67,7 +73,7 @@ fn validate(o: &Options) -> Result<(), &'static str> {
     if o.language.len() > 12 || !o.language.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-') {
         return Err("Invalid speech language.");
     }
-    validate_accounts(o)
+    Ok(())
 }
 fn validate_accounts(o: &Options) -> Result<(), &'static str> {
     if o.accounts.is_empty() {
@@ -145,6 +151,7 @@ struct State {
     running: bool,
     connection: Option<Config>,
     push: bool,
+    calibrating: bool,
 }
 struct Local {
     state: watch::Sender<State>,
@@ -214,7 +221,7 @@ pub fn push() {
     if let Some(local) = LOCAL.get()
         && (local.state.is_closed()
             || !local.state.send_if_modified(|s| {
-                if !s.on || !s.running || s.connection.is_none() {
+                if !s.on || s.calibrating || !s.running || s.connection.is_none() {
                     return false;
                 }
                 s.push = true;
@@ -296,7 +303,8 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
     tokio::spawn(async move {
         let mut session = Session::default();
         loop {
-            let current = updates.borrow_and_update().clone();
+            let mut current = updates.borrow_and_update().clone();
+            current.on &= !current.calibrating;
             while audio.try_recv().is_ok() {}
             if let Some(message) = idle_status(&current) {
                 *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = message.to_owned();

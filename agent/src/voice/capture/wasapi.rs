@@ -59,6 +59,23 @@ impl Drop for Mic {
     }
 }
 
+pub(super) fn names() -> Vec<String> {
+    let Ok(_com) = Com::start() else { return Vec::new() };
+    // SAFETY: All interfaces are created and released on this COM thread.
+    unsafe {
+        let Ok(devices) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return Vec::new();
+        };
+        let Ok(list) = devices.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return Vec::new() };
+        (0..list.GetCount().unwrap_or(0))
+            .filter_map(|index| {
+                let store = list.Item(index).ok()?.OpenPropertyStore(STGM_READ).ok()?;
+                Some(store.GetValue(&PKEY_Device_FriendlyName).ok()?.to_string())
+            })
+            .collect()
+    }
+}
+
 fn find(name: &str) -> Result<IMMDevice, CaptureError> {
     // SAFETY: COM is started on this thread and every interface is used on it.
     unsafe {

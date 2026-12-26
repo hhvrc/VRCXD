@@ -7,6 +7,16 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 
 use super::{CaptureError, Microphone, READ_WAIT, SAMPLE_RATE, chime_samples};
 
+pub(super) fn names() -> Vec<String> {
+    let Ok(out) = Command::new("pactl").args(["list", "short", "sources"]).output() else { return Vec::new() };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .filter(|name| !name.ends_with(".monitor"))
+        .map(str::to_owned)
+        .collect()
+}
+
 pub(super) struct Mic {
     child: Child,
     output: ChildStdout,

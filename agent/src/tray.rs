@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use crate::voice;
 
 #[cfg(any(windows, test))]
-mod hotkey;
+pub(crate) mod hotkey;
 
 static VOICE: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::channel(()).0);
 
@@ -113,6 +113,7 @@ pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
         fn run(&mut self, command: Command) {
             let path = match command {
                 Command::OpenWeb => Config::load().web_base().to_string(),
+                Command::VoiceSettings => return voice::settings::open(),
                 Command::OpenLogs => platform::data_dir().join("logs").to_string_lossy().into_owned(),
                 Command::StopAlarm => {
                     crate::actions::notify::stop_alarm();
@@ -221,6 +222,7 @@ pub enum Command {
     DisableMicrophone = 6,
     PushToTalk = 7,
     CancelVoice = 8,
+    VoiceSettings = 9,
 }
 
 #[cfg(any(windows, test))]
@@ -235,6 +237,7 @@ impl Command {
             Self::DisableMicrophone,
             Self::PushToTalk,
             Self::CancelVoice,
+            Self::VoiceSettings,
         ]
         .into_iter()
         .find(|c| *c as usize == id)
@@ -249,6 +252,7 @@ pub fn menu(state: Option<&str>, web_base: &str, voice: Option<&Voice>) -> Vec<E
         Entry::Separator,
         Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: !web_base.is_empty() },
         Entry::Item { command: Command::StopAlarm, label: "Stop alarm", enabled: true },
+        Entry::Item { command: Command::VoiceSettings, label: "Voice settings…", enabled: true },
         Entry::Item { command: Command::OpenLogs, label: "Open logs folder", enabled: true },
         Entry::Separator,
     ];
@@ -308,7 +312,7 @@ pub fn tooltip(state: Option<&str>, voice: Option<&Voice>) -> Vec<u16> {
 }
 
 #[cfg(windows)]
-pub use imp::Tray;
+pub use imp::{Tray, show_settings};
 
 #[cfg(windows)]
 mod imp {
@@ -343,6 +347,16 @@ mod imp {
     const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
     const UPDATE_DOT: u32 = WM_APP + 2;
     const UPDATE_VOICE: u32 = WM_APP + 3;
+    const OPEN_SETTINGS: u32 = WM_APP + 4;
+
+    pub fn show_settings() -> bool {
+        let class = wide("VRCXDAgentTray");
+        // SAFETY: Only a fixed menu command crosses processes, never a pointer or user input.
+        unsafe {
+            let window = windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(class.as_ptr(), class.as_ptr());
+            !window.is_null() && PostMessageW(window, OPEN_SETTINGS, 0, 0) != 0
+        }
+    }
 
     struct State {
         quit: Option<oneshot::Sender<()>>,
@@ -624,6 +638,7 @@ mod imp {
             Command::OpenWeb => {
                 let _ = platform::open_url(&config.web_base()).inspect_err(|e| warn!("{e}"));
             }
+            Command::VoiceSettings => voice::settings::open(),
             Command::StopAlarm => crate::actions::notify::stop_alarm(),
             Command::EnableMicrophone | Command::DisableMicrophone | Command::PushToTalk | Command::CancelVoice => {
                 super::run_voice(command)
@@ -665,6 +680,10 @@ mod imp {
                         }
                     }
                 });
+                0
+            }
+            OPEN_SETTINGS => {
+                voice::settings::open();
                 0
             }
             UPDATE_VOICE => {
@@ -739,6 +758,11 @@ mod tests {
         assert_eq!(entries[0], Entry::Note("Connected".into()));
         assert_eq!(entries[2], Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: true });
         assert!(entries.contains(&Entry::Item { command: Command::StopAlarm, label: "Stop alarm", enabled: true }));
+        assert!(entries.contains(&Entry::Item {
+            command: Command::VoiceSettings,
+            label: "Voice settings…",
+            enabled: true
+        }));
         assert_eq!(entries.last(), Some(&Entry::Item { command: Command::Quit, label: "Quit", enabled: true }));
     }
 
@@ -754,6 +778,7 @@ mod tests {
         for command in [
             Command::OpenWeb,
             Command::OpenLogs,
+            Command::VoiceSettings,
             Command::StopAlarm,
             Command::Quit,
             Command::EnableMicrophone,
