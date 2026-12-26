@@ -1,3 +1,4 @@
+import { isFavoriteSearch } from '#lib/favorites/custom-tags.js';
 import type { Favorites } from '#lib/api/types.js';
 
 // The cards of the original's FavoritesFriend, FavoritesWorld and FavoritesAvatar pages, without
@@ -106,15 +107,20 @@ export function searchCards(
 	term: string,
 	mode: 'name' | 'tag',
 	type: FavoriteKind,
-	lists: { localFavorites: LocalFavorite[]; favorites: Favorite[]; friends: FriendSummary[] },
+	lists: { localFavorites: LocalFavorite[]; favorites: Favorite[]; friends: FriendSummary[]; customTags?: Map<string, string[]> },
 	compare: (a: Card, b: Card) => number
 ): Card[] {
-	const needle = term.trim().toLowerCase();
-	if (needle.length < 3) return [];
-	const matches = ({ targetName, authorName, tags, username }: Favorite | LocalFavorite) =>
-		type === 'world' && mode === 'tag'
+	if (!isFavoriteSearch(term)) return [];
+	const text = term.trim().toLowerCase();
+	const tagOnly = text.startsWith('#');
+	const needle = tagOnly ? text.slice(1).trim() : text;
+	const matches = ({ targetId, targetName, authorName, tags, username }: Favorite | LocalFavorite) => {
+		if (lists.customTags?.get(targetId)?.some((tag) => tag.toLowerCase().includes(needle))) return true;
+		if (tagOnly) return false;
+		return type === 'world' && mode === 'tag'
 			? (tags ?? []).some((tag) => tag.startsWith('author_tag_') && tag.substring(11).toLowerCase().includes(needle))
 			: targetName.toLowerCase().includes(needle) || ((type === 'friend' ? username : authorName) ?? '').toLowerCase().includes(needle);
+	};
 	// Search results collapse duplicate local copies. Keep their groups so Delete
 	// can ask which one to remove, independently of the selected sidebar group.
 	const local = new Map<string, Card>();

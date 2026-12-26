@@ -42,7 +42,7 @@ This review covers the 8 open pull requests and 36 open issues in vrcx-team/VRCX
 | 1739 | See PR 1980 for stored membership coverage. |
 | 1713 | The current Player List filters by shared groups from stored, visible memberships. A missing membership is inconclusive. |
 | 1545 | The wrist overlay still requires SteamVR. |
-| 1165 | Local favorite groups and PC-supplied user tags exist. General editable, searchable tags across friends, worlds and avatars remain open. |
+| 1165 | Edit tags from Manage on favorite friends, worlds and avatars. Search with `#tag` across local and VRChat groups. Tags stay in this browser for the selected account. |
 
 ## Rechecking the 707 prior exclusions
 

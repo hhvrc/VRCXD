@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isFavoriteSearch, readTags, saveTags, tagKey } from '#lib/favorites/custom-tags.js';
 	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
@@ -151,7 +152,23 @@
 
 	const account = $derived(vrchatAuth.ownerUserId);
 	const base = $derived(accountPath(account, '/favorites'));
-	const searching = $derived(search.trim().length >= 3);
+	const tagsKey = $derived(tagKey(account, type));
+	let customTags = $derived(readTags(tagsKey));
+	let editor = $state<{ key: string; id: string; name: string; value: string; error: string }>();
+
+	function submitTags(event: SubmitEvent) {
+		event.preventDefault();
+		if (!editor || editor.key !== tagsKey) return;
+		try {
+			customTags = saveTags(tagsKey, editor.id, editor.value);
+		} catch (error) {
+			editor.error = ApiError.from(error).message;
+			return;
+		}
+		editor = undefined;
+	}
+
+	const searching = $derived(isFavoriteSearch(search));
 	const hasSearchInput = $derived(search.trim().length > 0);
 	const activeSlot = $derived(selected?.kind === 'remote' ? slots.find((s) => s.name === selected!.key) : undefined);
 	const activeLocal = $derived(selected?.kind === 'local' ? selected.key : undefined);
@@ -168,7 +185,7 @@
 					.sort((a, b) => (sortPlayers ? byPlayers(occupants)(a, b) : 0))
 			: []
 	);
-	const foundCards = $derived(searching ? searchCards(search, searchMode, type, { localFavorites, favorites, friends: sidebarData.friends }, compare) : []);
+	const foundCards = $derived(searching ? searchCards(search, searchMode, type, { localFavorites, favorites, friends: sidebarData.friends, customTags }, compare) : []);
 	const cards = $derived(searching ? foundCards : activeSlot ? groupCards : historySelected ? avatarHistoryCards : localCards);
 	const chosenIds = $derived(new Set(chosen));
 	const allChosen = $derived(cards.length > 0 && cards.every((c) => chosenIds.has(c.id)));
@@ -513,6 +530,9 @@
 	{@const f = card.favorite}
 	{@const missing = !f || f.missing || f.targetName === f.targetId || f.targetName === '???'}
 	<M.Item onclick={() => openCard(card)}>{m.view_charts_mutual_friend_context_menu_view_details()}</M.Item>
+	{#if !historySelected || searching}
+		<M.Item onclick={() => (editor = { key: tagsKey, id: card.id, name: card.name, value: customTags.get(card.id)?.join(', ') ?? '', error: '' })}>{m.view_favorite_edit_tags()}</M.Item>
+	{/if}
 	{#if type === 'world' && !missing}
 		<!-- The original's WorldActionMenuItems on a favorite world. -->
 		<M.Separator />
@@ -614,7 +634,13 @@
 		{/if}
 		<div class="min-w-0 flex-1" style="font-size: {13 * scale}px">
 			<!-- The original colours a favorite friend's name when it knows the user. -->
-			<div class="truncate font-medium" style:color={known ? nameColour(known, appearance.isDarkMode) : undefined}>{card.name}</div>
+			<div class="flex items-center gap-1">
+				<div class="truncate font-medium" style:color={known ? nameColour(known, appearance.isDarkMode) : undefined}>{card.name}</div>
+				{#if customTags.has(card.id)}
+					{@const labels = customTags.get(card.id)!.map((tag) => `#${tag}`).join(' ')}
+					<span class="max-w-1/2 shrink-0 truncate rounded bg-muted px-1 text-2xs text-muted-foreground" title={labels}>{labels}</span>
+				{/if}
+			</div>
 			<div class="truncate text-xs text-muted-foreground">
 				{#if type === 'friend'}
 					{#if f?.location && f.location !== 'offline'}<Location location={f.location} traveling={f.travelingToLocation ?? undefined} link={false} />{:else}{f?.statusDescription ?? (missing ? card.id : '')}{/if}
@@ -857,6 +883,25 @@
 {#if editTarget}
 	<FavoriteButton type={type} targetId={editTarget} showButton={false} bind:open={editOpen} onchange={changed} />
 {/if}
+
+<Dialog.Root open={editor?.key === tagsKey} onOpenChange={(open) => !open && (editor = undefined)}>
+	<Dialog.Content>
+		{#if editor && editor.key === tagsKey}
+			<Dialog.Header>
+				<Dialog.Title>{m.view_favorite_edit_tags()} · {editor.name}</Dialog.Title>
+				<Dialog.Description>{m.view_favorite_tag_help()}</Dialog.Description>
+			</Dialog.Header>
+			<form class="grid gap-3" onsubmit={submitTags}>
+				<Input aria-label={m.view_favorite_edit_tags()} bind:value={editor.value} />
+				{#if editor.error}<p role="alert" class="text-sm text-destructive">{editor.error}</p>{/if}
+				<Dialog.Footer>
+					<Button type="button" variant="secondary" onclick={() => (editor = undefined)}>{m.view_login_qr_cancel()}</Button>
+					<Button type="submit">{m.dashboard_actions_save()}</Button>
+				</Dialog.Footer>
+			</form>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
 
 <Dialog.Root open={!!renaming} onOpenChange={(open) => !open && (renaming = undefined)}>
 	<Dialog.Content class="bg-background sm:max-w-md" showCloseButton={false}>

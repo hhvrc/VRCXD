@@ -1,3 +1,4 @@
+import { parseTags, tagKey } from '#lib/favorites/custom-tags.js';
 import { describe, expect, test } from 'vitest';
 import {
 	byPlayers,
@@ -220,3 +221,24 @@ describe('the virtual favorites grid', () => {
 		expect(favoriteGrid(480, 1, 1, 0, 'world').height).toBe(0);
 	});
 });
+
+test('upstream #1165 tags keep their spelling and are scoped to one account and collection', () => {
+	expect(parseTags(' #Co-op, co-op , VR, , #')).toEqual(['Co-op', 'VR']);
+	expect(tagKey('usr_one', 'friend')).not.toBe(tagKey('usr_two', 'friend'));
+	expect(tagKey('usr_one', 'world')).not.toBe(tagKey('usr_one', 'avatar'));
+});
+
+for (const kind of ['friend', 'world', 'avatar'] as const) {
+	test(`upstream #1165 search custom ${kind} tags across groups and show each favorite once`, () => {
+		const lists = {
+			localFavorites: [local('a', 'First'), local('a', 'First', { groupName: 'Other' })],
+			favorites: [fav('a', 'First'), fav('b', 'Second'), fav('c', 'Unrelated')],
+			friends: [],
+			customTags: new Map([['a', ['VR', 'Dance']], ['b', ['dance']]])
+		};
+		expect(searchCards('#vr', 'name', kind, lists, byName).map((card) => card.localGroups)).toEqual([['Mine', 'Other']]);
+		expect(searchCards('DANCE', 'name', kind, lists, byName).map((card) => card.id)).toEqual(['a', 'b']);
+		expect(searchCards('#First', 'name', kind, lists, byName)).toEqual([]);
+		expect(searchCards('#', 'name', kind, lists, byName)).toEqual([]);
+	});
+}

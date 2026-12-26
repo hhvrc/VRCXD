@@ -68,3 +68,35 @@ test('Players sorts a large local world group without sending IDs or starting an
 	await main.getByRole('button', { name: 'Cancel Refresh' }).click();
 	expect(refreshed).toEqual([items[0].targetId]);
 });
+
+test('upstream #1165 edit, reload, search and clear private favorite tags', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
+	const base = `/1/accounts/${ACCOUNT_ID}/favorites/local`;
+	const groupName = 'Tag collection';
+	const items = ['Alpha', 'Beta'].map((targetName) => ({ groupName, targetId: `wrld_${targetName}`, targetName }));
+	await page.route((url) => url.pathname === `${base}/groups`, (route) => route.fulfill({ json: [{ name: groupName, count: items.length }] }));
+	await page.route((url) => url.pathname === base, (route) => route.fulfill({ json: items }));
+	await page.goto('/favorite-worlds');
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: /Tag collection/ }).click();
+	const grid = main.locator('[data-favorites-grid]');
+	const edit = async (value: string) => {
+		await grid.getByRole('button', { name: 'Manage', exact: true }).first().click();
+		await page.getByRole('menuitem', { name: 'Edit tags' }).click();
+		const dialog = page.getByRole('dialog', { name: /Edit tags/ });
+		await dialog.getByRole('textbox').fill(value);
+		await dialog.getByRole('button', { name: 'Save' }).click();
+		await expect(dialog).toBeHidden();
+	};
+	await edit('VR, Dance, dance');
+	await expect(grid.getByText('#VR #Dance')).toBeVisible();
+	await page.reload();
+	await main.getByPlaceholder('Search', { exact: true }).fill('#vr');
+	await expect(grid.getByText('#VR #Dance')).toBeVisible();
+	await expect(grid.getByRole('button', { name: 'Manage', exact: true })).toHaveCount(1);
+	await edit('');
+	await expect(grid.getByText('#VR #Dance')).toHaveCount(0);
+	await page.reload();
+	await main.getByPlaceholder('Search', { exact: true }).fill('#vr');
+	await expect(grid.getByRole('button', { name: 'Manage', exact: true })).toHaveCount(0);
+});
