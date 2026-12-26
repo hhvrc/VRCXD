@@ -220,11 +220,23 @@ public sealed class SafeAvatarTests
         await using var app = await StartAsync();
         await using var old = await app.ConnectDesktopAsync("pc-safe-replay");
         await using var current = await app.ConnectDesktopAsync("pc-safe-replay");
-        var batch = Enter(app, Open);
+        // SendLogAsync timestamps undated lines on each send. A replay keeps the original
+        // timestamps, even if the new socket sends them before selection has finished.
+        var joined = app.Time.GetUtcNow();
+        var batch = Enter(app, Open).Select(line => line.At(joined)).ToArray();
         await old.SendLogAsync(batch);
         await Assert.That(await SwapsAsync(app)).IsEqualTo(0);
-        await current.SendLogAsync(batch);
-        await current.SendLogAsync(batch);
+        var hold = app.Vrchat.Hold("PUT", Select);
+        try
+        {
+            await current.SendLogAsync(batch);
+            await hold.Arrived;
+            await current.SendLogAsync(batch);
+        }
+        finally
+        {
+            hold.Release();
+        }
         await Assert.That(await SwapsAsync(app)).IsEqualTo(1);
     }
 
