@@ -192,13 +192,15 @@ public sealed class FeedEndpointTests
     }
 
     [Test]
-    public async Task A_text_search_finds_bio_rows()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_text_search_finds_bio_rows(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         var alice = app.Vrchat.Friend("usr_feed_bio_search", "Alice", u => u.Bio("old bio"));
         await app.LoginAsync();
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "first load");
-        alice.Bio("new bio", "https://example.com/Linked");
+        alice.Bio("new bio", "https://example.com/Linked", "https://example.com/?a=1&b=\u00e9t\u00e9");
         await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "second load");
 
         async Task<bool> FindsAsync(string search) =>
@@ -210,6 +212,7 @@ public sealed class FeedEndpointTests
         await Assert.That(await FindsAsync("Alice")).IsTrue();
         await Assert.That(await FindsAsync("NEW BIO")).IsTrue();
         await Assert.That(await FindsAsync("linked")).IsTrue();
+        await Assert.That(await FindsAsync("a=1&b=\u00e9t\u00e9")).IsTrue();
         await Assert.That(await FindsAsync("old bio")).IsFalse();
         await Assert.That(await FindsAsync("nothing like it")).IsFalse();
     }

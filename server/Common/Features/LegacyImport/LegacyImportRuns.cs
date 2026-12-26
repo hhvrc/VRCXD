@@ -331,6 +331,7 @@ public sealed class LegacyImportRuns(
     private LegacyImportOptions Options(bool dryRun, bool replaceHistory, bool compare, ImportChoices? choices) => new()
     {
         SqlitePath = FilePath,
+        Local = database.Local,
         ConnectionString = dryRun ? null : database.Conn,
         DryRun = dryRun,
         Compare = compare,

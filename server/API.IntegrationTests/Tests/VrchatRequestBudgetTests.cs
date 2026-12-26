@@ -226,6 +226,50 @@ public sealed class VrchatRequestBudgetTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Refreshed_labels_are_kept_when_another_request_stores_one_of_them_first(bool local)
+    {
+        var race = new StoresAWorldFirst("wrld_label_raced");
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions
+        {
+            Local = local,
+            ConfigureServices = s => s.ConfigureDbContext<VRCX.Common.VrcxDb.VrcxContext>((_, options) => options.AddInterceptors(race)),
+        });
+        app.Vrchat.World("wrld_label_raced", "Raced World");
+        app.Vrchat.World("wrld_label_other", "Other World");
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+        race.Other = app.CreateDbContext;
+
+        var labels = await app.GetJsonAsync($"/1/locations/labels?ids=wrld_label_raced,wrld_label_other&refresh=true&account={app.AccountId}");
+
+        await Assert.That(race.Raced).IsTrue();
+        await Assert.That(labels.EnumerateArray().Select(l => l.GetProperty("name").GetString()!)).IsEquivalentTo(new[] { "Raced World", "Other World" });
+        // Only the store is tried again, not VRChat.
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[] { "GET worlds/wrld_label_raced", "GET worlds/wrld_label_other" });
+    }
+
+    /// <summary>Stores a world through another context just before the first save that would add it.</summary>
+    private sealed class StoresAWorldFirst(string id) : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public Func<VRCX.Common.VrcxDb.VrcxContext>? Other { get; set; }
+        public bool Raced { get; private set; }
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Raced || Other is null || !eventData.Context!.ChangeTracker.Entries<VRCX.Common.VrcxDb.World>()
+                    .Any(e => e.State == EntityState.Added && e.Entity.Id == id)) return result;
+            Raced = true;
+            await using var db = Other();
+            db.Worlds.Add(new VRCX.Common.VrcxDb.World { Id = id, Name = "Stored first" });
+            await db.SaveChangesAsync(cancellationToken);
+            return result;
+        }
+    }
+
+    [Test]
     public async Task Refreshed_labels_need_a_session_only_when_something_is_unknown()
     {
         await using var app = await VrcxScenario.StartAsync();

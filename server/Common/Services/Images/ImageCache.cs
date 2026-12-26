@@ -209,7 +209,7 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
             var now = _time.GetUtcNow();
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO cached_images (url, sha256, content_type, size_bytes, fetched_at)
-                VALUES ({url}, {sha256}, {contentType}, {size}, {now})
+                VALUES ({url}, {sha256}, {contentType}, {size}, {(db.Database.IsSqlite() ? (object)now.UtcTicks : now)})
                 ON CONFLICT (url) DO UPDATE SET sha256 = excluded.sha256, content_type = excluded.content_type,
                     size_bytes = excluded.size_bytes, fetched_at = excluded.fetched_at
                 """);

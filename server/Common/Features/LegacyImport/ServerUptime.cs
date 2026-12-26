@@ -33,7 +33,7 @@ public sealed class ServerUptime(IReadOnlyList<(DateTimeOffset Start, DateTimeOf
     {
         var heartbeat = ServerRunRecorder.Heartbeat;
         var rows = await pg.QueryAsync("SELECT started_at, last_heartbeat_at, stopped_at FROM server_runs ORDER BY started_at",
-            r => (Start: r.GetFieldValue<DateTimeOffset>(0), End: r.IsDBNull(2) ? r.GetFieldValue<DateTimeOffset>(1) + heartbeat : r.GetFieldValue<DateTimeOffset>(2)), ct);
+            r => (Start: PgTarget.Timestamp(r, 0), End: r.IsDBNull(2) ? PgTarget.Timestamp(r, 1) + heartbeat : PgTarget.Timestamp(r, 2)), ct);
         return new ServerUptime(rows);
     }
 }

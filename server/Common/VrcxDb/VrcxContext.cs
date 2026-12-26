@@ -217,12 +217,18 @@ public class VrcxContext : DbContext
         // and VRChat lets users paste one into a bio, a group description or rules. Strip it on
         // the way in for every string and string[] column rather than chasing each field.
         configurationBuilder.Properties<string>().HaveConversion<NulStrippingStringConverter>();
-        configurationBuilder.Properties<string[]>().HaveConversion<NulStrippingStringArrayConverter, StringArrayComparer>();
+        if (Database.IsSqlite())
+        {
+            configurationBuilder.Properties<JsonDocument>().HaveConversion<LocalJson>();
+            configurationBuilder.Properties<DateTimeOffset>().HaveConversion<LocalUtcTicks>();
+            configurationBuilder.Properties<string[]>().HaveConversion<LocalStrings, StringArrayComparer>();
+        }
+        else configurationBuilder.Properties<string[]>().HaveConversion<NulStrippingStringArrayConverter, StringArrayComparer>();
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.RegisterPgEnums();
+        if (!Database.IsSqlite()) modelBuilder.RegisterPgEnums();
 
         modelBuilder.Entity<User>(entity =>
         {
@@ -460,7 +466,8 @@ public class VrcxContext : DbContext
         {
             entity.ToTable("presence_events");
             // Partitioned by month on at, so the key has to include it.
-            entity.HasKey(x => new { x.Id, x.At }).HasName("presence_events_pkey");
+            if (Database.IsSqlite()) entity.HasKey(x => x.Id);
+            else entity.HasKey(x => new { x.Id, x.At }).HasName("presence_events_pkey");
 
             entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
             entity.Property(x => x.UserId).HasColumnName("user_id");
@@ -1330,8 +1337,32 @@ public class VrcxContext : DbContext
             entity.HasOne(x => x.Account).WithMany(a => a.Webhooks).HasForeignKey(x => x.AccountId)
                 .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_account_webhooks_account_id");
         });
+        if (Database.IsSqlite())
+        {
+            modelBuilder.HasDbFunction(typeof(LocalFunctions).GetMethod(nameof(LocalFunctions.Overlaps))!).HasName("local_overlaps");
+            modelBuilder.HasDbFunction(typeof(LocalFunctions).GetMethod(nameof(LocalFunctions.Milliseconds))!).HasName("local_ms");
+            modelBuilder.HasDbFunction(typeof(LocalFunctions).GetMethod(nameof(LocalFunctions.Join))!).HasName("local_join");
+            modelBuilder.Entity<VRCX.Common.Services.Presence.LocalPending>().ToTable("local_pending").HasKey(p => p.UserId);
+            foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(t => t.GetProperties()))
+            {
+                if (property.GetColumnType() is "jsonb" or "json") property.SetColumnType("TEXT");
+                if (property.GetDefaultValueSql() == "'[]'::jsonb") property.SetDefaultValueSql("'[]'");
+                if (property.GetDefaultValueSql() == "gen_random_uuid()") property.SetDefaultValueSql(null);
+            }
+        }
     }
 }
+
+internal sealed class LocalJson() : ValueConverter<JsonDocument, string>(
+    v => v.RootElement.GetRawText(), v => JsonDocument.Parse(v, default(JsonDocumentOptions)));
+
+// Keep comparisons, ordering and pagination in SQL while preserving sub-millisecond event order.
+internal sealed class LocalUtcTicks() : ValueConverter<DateTimeOffset, long>(
+    v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero));
+
+internal sealed class LocalStrings() : ValueConverter<string[], string>(
+    v => JsonSerializer.Serialize(v.Select(NulStripping.Strip).ToArray(), JsonSerializerOptions.Web),
+    v => JsonSerializer.Deserialize<string[]>(v, JsonSerializerOptions.Web)!);
 
 internal static class NulStripping
 {

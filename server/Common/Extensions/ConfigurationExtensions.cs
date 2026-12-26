@@ -8,8 +8,19 @@ namespace VRCX.Common.Extensions;
 // Program.cs can pass it on to the service registrations that need it at build time.
 public static class ConfigurationExtensions
 {
-    public static DatabaseOptions RegisterDatabaseOptions(this WebApplicationBuilder builder)
+    public static DatabaseOptions RegisterDatabaseOptions(this WebApplicationBuilder builder, string? localDirectory = null)
     {
+        if (localDirectory is not null)
+        {
+            var connection = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(localDirectory, "vrcxd.sqlite3"),
+                ForeignKeys = true,
+                Pooling = false,
+                DefaultTimeout = 30,
+            };
+            return builder.Add(new DatabaseOptions { Local = true, Conn = connection.ToString() });
+        }
         var options = builder.Configuration.GetRequiredSection("VRCX:DB").Get<DatabaseOptions>();
         if (options is null)
             throw new InvalidOperationException("Missing or invalid configuration for VRCX:DB.");

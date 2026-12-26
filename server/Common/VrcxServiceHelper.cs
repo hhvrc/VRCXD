@@ -54,10 +54,11 @@ public static class VrcxServiceHelper
         services.AddSingleton(sp => new FeedWriter.CommitHook(new Lazy<FeedWriter>(sp.GetRequiredService<FeedWriter>), sp.GetRequiredService<AfterCommit>()));
         services.AddSingleton(sp => new Lazy<IPresenceCache>(sp.GetRequiredService<IPresenceCache>));
         // The host's own data source, built by the container so the container closes it with the host.
-        services.AddSingleton(_ => VrcxContext.BuildDataSource(options.Conn));
+        if (!options.Local) services.AddSingleton(_ => VrcxContext.BuildDataSource(options.Conn));
         services.AddPooledDbContextFactory<VrcxContext>((sp, builder) =>
         {
-            VrcxContext.ConfigureOptionsBuilder(builder, sp.GetRequiredService<Npgsql.NpgsqlDataSource>(), options.Debug);
+            if (options.Local) builder.UseSqlite(options.Conn).AddInterceptors(LocalSearch.Instance, LocalFunctions.Instance);
+            else VrcxContext.ConfigureOptionsBuilder(builder, sp.GetRequiredService<Npgsql.NpgsqlDataSource>(), options.Debug);
             // The friend and current instance writers' hooks after the presence flush: they announce changes that rows read from Redis show.
             builder.AddInterceptors(sp.GetRequiredService<VRCX.Common.Profiling.DbTimingInterceptor>(), sp.GetRequiredService<PresenceFlushInterceptor>(), sp.GetRequiredService<LiveChangeInterceptor>(), sp.GetRequiredService<FriendWriter.CommitHook>(),
                 sp.GetRequiredService<NotificationWriter.CommitHook>(), sp.GetRequiredService<CurrentInstanceWriter.CommitHook>(),
@@ -66,6 +67,19 @@ public static class VrcxServiceHelper
                 sp.GetRequiredService<AfterCommit>());
         });
         services.AddScoped(sp => sp.GetRequiredService<IDbContextFactory<VrcxContext>>().CreateDbContext());
+
+        if (options.Local)
+        {
+            services.AddSingleton<PresenceEventReader>();
+            services.AddSingleton<IPresenceCache, LocalPresenceCache>();
+            services.AddSingleton<IPendingPresenceQueue, LocalPendingQueue>();
+            services.AddSingleton<IGameClientState, LocalGameState>();
+            services.AddSingleton<VRCX.Vrchat.IRetryAfterStore, LocalRetryAfterStore>();
+            services.AddHealthChecks()
+                .AddCheck<LocalDatabaseHealth>(HealthCheckNames.Database, tags: [HealthCheckTags.Ready], timeout: HealthCheckTimeout)
+                .AddCheck<AccountCollectionHealthCheck>(HealthCheckNames.Accounts, timeout: HealthCheckTimeout);
+            return services;
+        }
 
         // Readiness for the database we just registered. Deliberately its own connection rather than
         // the pooled EF context: this must answer "is Postgres up", not "is EF's pool warm".
@@ -205,11 +219,14 @@ public static class VrcxServiceHelper
         services.AddWebEncoders();
         services.AddProblemDetails();
 
+        var local = services.Any(d => d.ImplementationInstance is DatabaseOptions { Local: true });
         services.AddCors(options =>
         {
             options.AddDefaultPolicy(builder =>
             {
-                builder.SetIsOriginAllowed(_ => true);
+                // Local builds serve the client on the same origin. Other loopback
+                // ports can belong to unrelated applications sharing the media cookie.
+                if (!local) builder.SetIsOriginAllowed(_ => true);
                 builder.AllowAnyHeader();
                 builder.AllowCredentials();
                 // A page on another origin reads the timings the server reports (RequestTimingMiddleware).

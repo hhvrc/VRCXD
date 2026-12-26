@@ -3,6 +3,7 @@ namespace VRCX.Common.Options;
 /// <summary>VRCX:DB</summary>
 public sealed class DatabaseOptions
 {
+    public bool Local { get; internal init; }
     public required string Conn { get; init; }
     /// <summary>True for hosts that do not own the schema (Cron) and for integration tests, which migrate once up front.</summary>
     public bool SkipMigration { get; init; }

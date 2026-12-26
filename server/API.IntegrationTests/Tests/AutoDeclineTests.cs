@@ -13,9 +13,11 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class AutoDeclineTests
 {
     [Test]
-    public async Task Brief_visit_filter_counts_only_the_time_together_and_keeps_current_players()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Brief_visit_filter_counts_only_the_time_together_and_keeps_current_players(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         var automation = app.Services.GetRequiredService<AccountAutomation>();
         var at = DateTimeOffset.UtcNow.AddHours(-1);

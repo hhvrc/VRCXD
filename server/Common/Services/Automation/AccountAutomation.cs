@@ -188,10 +188,11 @@ public sealed class AccountAutomation(
         {
             // Measure from the later join to the earlier departure. Someone still here
             // can send a request even at the start of a conversation.
-            var minutes = settings.AutoDeclineVisitMinutes;
+            // The time is taken off the departure, the shape LocalSearch translates for SQLite.
+            var least = -60.0 * settings.AutoDeclineVisitMinutes;
             seen = await candidates.AnyAsync(v => visits.Any(me => me.UserId == accountId && me.InstanceLocation == v.InstanceLocation
-                && (v.LeftAt == null || (v.LeftAt >= v.JoinedAt.AddMinutes(minutes) && v.LeftAt >= me.JoinedAt.AddMinutes(minutes)))
-                && (me.LeftAt == null || (me.LeftAt >= v.JoinedAt.AddMinutes(minutes) && me.LeftAt >= me.JoinedAt.AddMinutes(minutes)))), ct);
+                && (v.LeftAt == null || (v.LeftAt.Value.AddSeconds(least) >= v.JoinedAt && v.LeftAt.Value.AddSeconds(least) >= me.JoinedAt))
+                && (me.LeftAt == null || (me.LeftAt.Value.AddSeconds(least) >= v.JoinedAt && me.LeftAt.Value.AddSeconds(least) >= me.JoinedAt))), ct);
         }
         else
             seen = await VRCX.Common.Features.GameLog.GameLogScope.SeenBy(candidates, db.InstanceVisits, accountId).AnyAsync(ct);

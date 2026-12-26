@@ -1,7 +1,8 @@
 # VRCX.Testing: the integration test harness
 
 `VRCX.Testing` runs the real server (the `API` host, its controllers, ingestors, stores, Postgres
-and Redis) against a fake VRChat. Every test gets its own world:
+and Redis) against a fake VRChat. It can also run the server in [local mode](#local-mode) on SQLite.
+Every test gets its own world:
 
 | Piece | What it is |
 | --- | --- |
@@ -68,6 +69,22 @@ pins how often flows call VRChat (`app.Vrchat.CountOf`, `AssertNotCalled`).
 Every test starts its own scenario with `await using`; tests never share a host, a database or a
 fake VRChat.
 
+## Local mode
+
+`ScenarioOptions.Local` runs the same host on a disposable SQLite profile, with no Docker,
+Postgres or Redis:
+
+```csharp
+await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = true });
+```
+
+The fakes, `app.Jobs`, `app.Api` and `app.CreateDbContext()` work as usual. The profile survives
+`app.RestartAsync()` and is deleted with the scenario. `EmptyDatabase` and the `SingleInstance*`
+options have no effect: a profile always starts empty, and its lock file makes
+`app.StartAnotherServerAsync()` throw an `IOException`. `LocalModeTests` has examples. A feature
+with a SQLite branch in its SQL needs a local test besides the Postgres one, including the web
+import and comparison of a VRCX database. The import's command line tool is Postgres only.
+
 ## Running
 
 ```sh
@@ -87,7 +104,12 @@ and a control API on 5298 (`POST /friends/{id}/online`, `/friends/{id}/offline`,
 cd client
 pnpm exec playwright install chromium             # once
 pnpm run test:e2e                                 # builds, starts both servers, runs the tests
+# against local mode, without Docker
+VRCXD_E2E_SQLITE=1 pnpm exec playwright test
 ```
+
+Stop a test host already running on those ports before switching between the two: outside CI
+Playwright reuses it.
 
 ## Upstream regression tests
 

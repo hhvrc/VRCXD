@@ -112,7 +112,10 @@ public sealed class AccountWebhooks(
         // Serialize address comparisons for this account so simultaneous creates cannot
         // save the same receiver twice. Protected addresses use randomized encryption.
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await db.Database.SqlQuery<int>($"SELECT 1 AS \"Value\" FROM accounts WHERE user_id = {accountId} FOR UPDATE").AnyAsync(cancellationToken))
+        var exists = db.Database.IsSqlite()
+            ? await db.Accounts.AnyAsync(a => a.UserId == accountId, cancellationToken)
+            : await db.Database.SqlQuery<int>($"SELECT 1 AS \"Value\" FROM accounts WHERE user_id = {accountId} FOR UPDATE").AnyAsync(cancellationToken);
+        if (!exists)
             return AccountError.AccountNotFound;
         var rows = await db.AccountWebhooks.Where(w => w.AccountId == accountId).ToListAsync(cancellationToken);
         var row = rows.SingleOrDefault(w => legacy ? w.Legacy : w.Id == id);

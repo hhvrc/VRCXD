@@ -161,9 +161,11 @@ public sealed class PopularGroupsTests
 
     // Two accounts can open the same friend at once, and their answers be stored in either order.
     [Test]
-    public async Task An_older_answer_does_not_undo_a_newer_one()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_older_answer_does_not_undo_a_newer_one(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         app.Vrchat.Friend("usr_pg_race", "Race");
         await app.LoginAsync();
         var store = app.Services.GetRequiredService<VrchatStore>();
@@ -194,9 +196,11 @@ public sealed class PopularGroupsTests
     }
 
     [Test]
-    public async Task The_member_pages_somebody_opens_store_the_visible_memberships_of_known_people_only()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_member_pages_somebody_opens_store_the_visible_memberships_of_known_people_only(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         foreach (var id in new[] { "usr_gd_shown", "usr_gd_friends", "usr_gd_hidden", "usr_gd_unsaid", "usr_gd_invited", "usr_gd_searched", "usr_gd_single" })
             app.Vrchat.Friend(id, id);
         app.Vrchat.Group("grp_found", "Found");

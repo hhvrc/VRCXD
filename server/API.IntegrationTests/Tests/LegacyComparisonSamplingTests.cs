@@ -1,32 +1,29 @@
 using VRCX.Common.Features.LegacyImport;
-using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
 public sealed class LegacyComparisonSamplingTests
 {
     [Test]
-    public async Task Samples_cover_the_stream_and_presence_totals_count_every_finding()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Samples_cover_the_stream_and_presence_totals_count_every_finding(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
-        await using var pg = await PgTarget.OpenAsync(app.Database.ConnectionString, CancellationToken.None);
-        const string events = """
-            SELECT 'usr_' || u, kind, timestamptz '2025-01-01 UTC' + d * interval '1 day', note, NULL::text, value
-            FROM generate_series(1, 20) u CROSS JOIN generate_series(1, 20) d
-            CROSS JOIN (VALUES
+        await using var app = await LegacyScenario.StartAsync(local);
+        await using var pg = await LegacyScenario.OpenTargetAsync(app);
+        // Twenty users with each entry on twenty days.
+        string Rows(string entries, string more) => $"""
+            WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 10000),
+                entries(kind, note, value) AS (VALUES {entries})
+            SELECT 'usr_' || u.n, kind, {LegacyScenario.At(local, "d.n", TimeSpan.FromDays(1))}, CAST(note AS text), CAST(NULL AS text), value
+            FROM numbers u CROSS JOIN numbers d CROSS JOIN entries WHERE u.n <= 20 AND d.n <= 20
+            UNION ALL {more}
             """;
         var spec = new CompareSpec("feed", "presence_events",
-            events + """
-                ('online', NULL, 'same'), ('location:here', NULL, 'short'), ('offline', NULL, 'alone')
-                ) AS entries(kind, note, value)
-                UNION ALL SELECT 'usr_1', 'offline', timestamptz '2025-01-01 UTC' + n * interval '1 second',
-                    NULL, NULL, 'busy' FROM generate_series(1, 10000) n
-                """,
-            events + """
-                ('online', NULL, 'same'), ('location:here', NULL, 'long'), ('location:there', NULL, 'alone')
-                ) AS entries(kind, note, value)
-                UNION ALL SELECT 'usr_active', 'offline', timestamptz '2025-01-02 UTC', 'active', NULL, 'ignored'
-                """,
+            Rows("('online', NULL, 'same'), ('location:here', NULL, 'short'), ('offline', NULL, 'alone')",
+                $"SELECT 'usr_1', 'offline', {LegacyScenario.At(local, "n", TimeSpan.FromSeconds(1))}, NULL, NULL, 'busy' FROM numbers"),
+            Rows("('online', NULL, 'same'), ('location:here', NULL, 'long'), ('location:there', NULL, 'alone')",
+                $"SELECT 'usr_active', 'offline', {LegacyScenario.At(local, "1", TimeSpan.FromDays(1))}, 'active', NULL, 'ignored'"),
             [new("duration")], IgnoreUnpairedServerNote: "active");
 
         Task<TableComparison> Run(int limit) => TableComparer.CompareAsync(pg, spec, TimeSpan.Zero,

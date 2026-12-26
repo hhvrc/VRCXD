@@ -225,7 +225,18 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
 
         // A single-friend refresh may have overtaken an earlier answer waiting in the
         // batch. Lock the metadata in ID order and replace links only for accepted rows.
-        var accepted = await db.Database.SqlQuery<string>($"""
+        var accepted = db.Database.IsSqlite()
+            ? await db.Database.SqlQuery<string>($"""
+                INSERT INTO mutual_graph_meta (owner_user_id, friend_user_id, last_fetched_at, opted_out)
+                SELECT {accountId}, value ->> '$.FriendId', value ->> '$.Ticks', value ->> '$.OptedOut'
+                FROM json_each({System.Text.Json.JsonSerializer.Serialize(answers.Select(a => new { a.FriendId, Ticks = a.At.UtcTicks, a.OptedOut }))})
+                WHERE true
+                ON CONFLICT (owner_user_id, friend_user_id) DO UPDATE SET
+                    last_fetched_at = excluded.last_fetched_at, opted_out = excluded.opted_out
+                WHERE mutual_graph_meta.last_fetched_at <= excluded.last_fetched_at
+                RETURNING friend_user_id AS "Value"
+                """).ToListAsync(ct)
+            : await db.Database.SqlQuery<string>($"""
             INSERT INTO mutual_graph_meta (owner_user_id, friend_user_id, last_fetched_at, opted_out)
             SELECT {accountId}, id, at, opted_out
             FROM unnest({answers.Select(a => a.FriendId).ToArray()}, {answers.Select(a => a.At).ToArray()},
@@ -248,6 +259,24 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
         if (links.Length > 0)
         {
             var users = links.DistinctBy(l => l.Id).ToArray();
+            if (db.Database.IsSqlite())
+            {
+                var json = System.Text.Json.JsonSerializer.Serialize(links.Select(l => new { l.Id, l.FriendId, l.Name, Ticks = l.At.UtcTicks }));
+                await db.Database.ExecuteSqlAsync($"""
+                    INSERT INTO users (id, display_name, first_seen_at, updated_at, is_stub,
+                        status, trust_level, developer_type, bio_links, tags, current_avatar_tags, badges, age_verified, allow_avatar_copying)
+                    SELECT value ->> '$.Id', value ->> '$.Name', value ->> '$.Ticks', value ->> '$.Ticks',
+                        true, 'offline', 'Visitor', 'none', '[]', '[]', '[]', '[]', false, false
+                    FROM json_each({json}) WHERE true ON CONFLICT (id) DO NOTHING
+                    """, ct);
+                await db.Database.ExecuteSqlAsync($"""
+                    INSERT INTO mutual_friend_links (owner_user_id, friend_user_id, mutual_user_id, fetched_at)
+                    SELECT {accountId}, value ->> '$.FriendId', value ->> '$.Id', value ->> '$.Ticks'
+                    FROM json_each({json})
+                    """, ct);
+                await transaction.CommitAsync(ct);
+                return;
+            }
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO users (id, display_name, first_seen_at, updated_at, is_stub,
                     status, trust_level, developer_type, bio_links, tags, current_avatar_tags, badges, age_verified, allow_avatar_copying)

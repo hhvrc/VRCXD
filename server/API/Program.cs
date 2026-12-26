@@ -22,10 +22,11 @@ if (args is ["--deployment-info"])
 
 // The one server process: the HTTP API and the MCP endpoint, the /1/ws websocket that pages and
 // the PC agents connect to, the live VRChat pipeline per account, and the Hangfire recurring jobs.
-var builder = VrcxApplication.CreateDefaultBuilder<Program>(args);
+var builder = VrcxApplication.CreateDefaultBuilder<Program>(args.Where(a => a != "--local").ToArray());
+var local = args.Contains("--local") || builder.Configuration.GetValue<bool>("VRCX:Local:Enabled");
+using var profile = local ? new LocalProfile(builder) : null;
 
-var databaseOptions = builder.RegisterDatabaseOptions();
-var redisOptions = builder.RegisterRedisOptions();
+var databaseOptions = builder.RegisterDatabaseOptions(profile?.DirectoryPath);
 builder.RegisterImageOptions();
 builder.RegisterLegacyImportOptions();
 builder.RegisterVrchatOptions();
@@ -39,21 +40,23 @@ builder.RegisterWebhookOptions();
 var mcpOptions = builder.RegisterMcpOptions();
 builder.RegisterSingleInstanceOptions();
 
-builder.Services
-    .AddVrcxDB(databaseOptions)
-    .AddVrcxRedis(redisOptions)
-    .AddVrcxServices();
+builder.Services.AddVrcxDB(databaseOptions);
+if (!local) builder.Services.AddVrcxRedis(builder.RegisterRedisOptions());
+builder.Services.AddVrcxServices();
 
-// Hangfire's locks and job state churn constantly, so they live in Redis. The recurring jobs are
-// registered again on every start. Jobs are discovered by [CronJob] below; the dashboard is at
+// Recurring jobs are registered again on every start. A local process can keep the job
+// queue in memory. Jobs are discovered by [CronJob] below. The dashboard is at
 // /hangfire and shares the API token requirement.
 builder.Services.AddHangfire((services, hangfire) =>
-    hangfire.UseRedisStorage(services.GetRequiredService<IConnectionMultiplexer>(), new RedisStorageOptions { Prefix = "vrcx:hangfire:" }));
+{
+    if (local) hangfire.UseInMemoryStorage();
+    else hangfire.UseRedisStorage(services.GetRequiredService<IConnectionMultiplexer>(), new RedisStorageOptions { Prefix = "vrcx:hangfire:" });
+});
 builder.Services.AddHangfireServer(options => options.WorkerCount = 2);
 
 builder.Services.AddHostedService<PipelineService>();
 builder.Services.AddHostedService<PendingPresenceService>();
-builder.Services.AddHostedService<PresencePartitionService>();
+if (!local) builder.Services.AddHostedService<PresencePartitionService>();
 builder.Services.AddHostedService<VRCX.Common.Features.ServerRuns.ServerRunRecorder>();
 builder.Services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options => options.Filters.Add<VrchatReadCache.ClearOnWriteFilter>());
 builder.Services.AddHostedService<StubRefreshService>();
@@ -71,7 +74,8 @@ var app = builder.Build();
 // process on this database stops here. The guard lives in the container, which releases it when
 // the host stops.
 var guard = app.Services.GetRequiredService<SingleInstanceGuard>();
-await guard.AcquireAsync(CancellationToken.None);
+if (profile is not null) await profile.StartAsync(app);
+else await guard.AcquireAsync(CancellationToken.None);
 
 // Optional path prefix the API is served under (e.g. "/api" when reverse-proxied on a shared host).
 var apiPathBase = builder.Configuration.GetValue<string>("VRCX:Api:PathBase");
@@ -82,26 +86,29 @@ app.UseCommonVrcxMiddleware(apiPathBase);
 // because its tools are API-side; when disabled the path is simply not mapped and answers 404.
 if (mcpOptions.Enabled) app.MapVrcxMcp();
 
-if (!databaseOptions.SkipMigration)
+if (!local)
 {
-    await app.ApplyPendingVrcxMigrations(databaseOptions);
-}
-else
-{
-    Log.Warning("Skipping possible database migrations...");
-}
+    if (!databaseOptions.SkipMigration)
+    {
+        await app.ApplyPendingVrcxMigrations(databaseOptions);
+    }
+    else
+    {
+        Log.Warning("Skipping possible database migrations...");
+    }
 
-// Redis may be empty or behind after a restart: bring it in line with the log before anything reads it.
-// A failure (Redis down at boot, a slow database) must not stop the server: presence falls back to
-// Postgres while Redis is unavailable, and Redis is reconciled again when it comes back.
-try
-{
-    var reconciled = await app.Services.GetRequiredService<RedisPresenceCache>().ReconcileAsync(CancellationToken.None);
-    Log.Information("{Count} presence entries were restored from the event log", reconciled);
-}
-catch (Exception ex)
-{
-    Log.Error(ex, "Could not restore presence into Redis at start-up; continuing, it is put right when Redis is reachable");
+    // Redis may be empty or behind after a restart: bring it in line with the log before anything reads it.
+    // A failure (Redis down at boot, a slow database) must not stop the server: presence falls back to
+    // Postgres while Redis is unavailable, and Redis is reconciled again when it comes back.
+    try
+    {
+        var reconciled = await app.Services.GetRequiredService<RedisPresenceCache>().ReconcileAsync(CancellationToken.None);
+        Log.Information("{Count} presence entries were restored from the event log", reconciled);
+    }
+    catch (Exception ex)
+    {
+        Log.Error(ex, "Could not restore presence into Redis at start-up; continuing, it is put right when Redis is reachable");
+    }
 }
 
 // Every account that was logged in gets its session back from its cookies before any job runs.

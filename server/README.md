@@ -1,9 +1,9 @@
 # VRCXD server
 
-The second take on the server (the first, gRPC + SQLite-shaped tables, is gone). Two things
-are different:
+Run the always-on server with PostgreSQL and Redis, or use [local mode](../docs/local.md)
+on one PC with SQLite. Both share the same API, features and web client.
 
-- **The data model** is a normalized Postgres schema around the things VRChat actually has -
+- **The data model** is a normalized relational schema around the things VRChat actually has -
   users, worlds, avatars, groups, instances - with connecting tables between them, instead of
   a mirror of the Electron client's SQLite tables. Every VRChat API call goes through one store
   that upserts into it and records history only when a value actually changed.
@@ -26,6 +26,9 @@ so it is one lock per database). If another process holds it, the start logs an 
 30 seconds (a rolling update overlaps old and new for a moment), then fails and exits non-zero. If
 the held connection dies later, the host stops and exits non-zero, so a supervisor restarts it.
 Do not run two replicas, and do not set `scale: 2`.
+
+Local mode holds `server.lock` in its profile instead. A second process on the same profile fails
+at once, without waiting.
 
 ```
 server/
@@ -74,6 +77,34 @@ The `VRCX:*` configuration schema, as environment variables:
 Layered appsettings as in OpenShock: `appsettings.json`, `appsettings.Container.json`,
 `appsettings.{Environment}.json`, `appsettings.Custom.json`, then environment, user secrets,
 command line.
+
+### Local mode
+
+`--local` or `VRCX__LOCAL__ENABLED=true` replaces Postgres and Redis with one profile directory.
+[Local mode](../docs/local.md) covers installing, building and backing it up.
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `VRCX__LOCAL__ENABLED` | `false` | The same as `--local` |
+| `VRCX__LOCAL__DIRECTORY` | `VRCXD/local` in the user's local application data | The profile: database, token, keys, images and uploaded imports |
+| `VRCX__LOCAL__PORT` | `5280` | Listens on `127.0.0.1` only |
+| `VRCX__LOCAL__CLIENT` | `web` beside the binary | The static client build, which must hold `200.html` and lie outside the profile. Without it only the API is served |
+
+Local mode ignores the `VRCX__DB__*`, `VRCX__REDIS__*` and `VRCX__SINGLEINSTANCE__*`
+settings. It sets the token, the key, image and import directories, the path base, the allowed
+hosts and the Kestrel endpoints itself, over any configured value. The other settings apply as usual.
+
+What differs from the Postgres server:
+
+- `vrcxd.sqlite3` is created from the EF model and does not use the migrations. Its version is
+  SQLite's `user_version`, and `LocalProfile.StartAsync` upgrades it. A model change needs an
+  upgrade step there for existing profiles, besides the Postgres migration.
+- Instants are stored as UTC ticks, arrays and JSON as text and enums as integers. Raw SQL that
+  uses Postgres features needs a SQLite branch (`db.Database.IsSqlite()`).
+- `presence_events` is one table without partitions.
+- Presence and live game client state are kept in memory, and presence is restored from
+  `presence_events` at start. Pending offline changes are in the database. Hangfire keeps its
+  jobs in memory and registers the recurring ones again at start.
 
 ## Model
 
@@ -484,6 +515,9 @@ token travels in plain HTTP, so keep `VRCX_BIND` on the LAN address and do not f
 
 ### Deployment and collection health
 
+This section describes the Postgres server. In local mode `/1/health/ready` checks only that the
+SQLite database answers and has no `schema` or `redis` entry.
+
 The CIDRs in `VRCX__METRICS__ALLOWEDNETWORKS` protect all of these routes. Restrict the
 same routes at the reverse proxy because the server sees the proxy address. Account reports
 contain account IDs. Keep them private.
@@ -552,7 +586,8 @@ verify. An image built here (`docker compose up --build`) holds no builds, so it
 as they are.
 
 To import the original VRCX's database, upload it on the Settings page (Advanced, Import from
-VRCX), or run the command line tool; see `LegacyImport/README.md`.
+VRCX), or run the command line tool; see `LegacyImport/README.md`. The Settings page works in local
+mode too. The command line tool writes only to Postgres.
 
 ## Develop
 

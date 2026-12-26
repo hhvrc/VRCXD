@@ -210,6 +210,10 @@ public sealed partial class GameLogIngestor(
         {
             switch (e)
             {
+                case Microsoft.Data.Sqlite.SqliteException sqlite:
+                    // A busy writer, an I/O error or a full disk must leave the batch for
+                    // the agent to resend. Only size, constraint and type errors follow the line.
+                    return sqlite.SqliteErrorCode is not (18 or 19 or 20);
                 case Npgsql.PostgresException pg:
                     // 22: data exception, 23: integrity constraint. Everything else (57P: shutting down,
                     // 08: connection, 53: out of resources, 40: serialization) may pass on retry.
@@ -279,7 +283,9 @@ public sealed partial class GameLogIngestor(
     /// </summary>
     private bool IsFresh(DateTimeOffset at, TimeSpan? within = null) => time.GetUtcNow() - at < (within ?? TimeSpan.FromMinutes(5));
 
-    private static bool IsDuplicate(DbUpdateException ex) => ex.InnerException is Npgsql.PostgresException { SqlState: "23505" };
+    private static bool IsDuplicate(DbUpdateException ex) => ex.InnerException is
+        Npgsql.PostgresException { SqlState: "23505" } or
+        Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 1555 or 2067 };
 
     /// <summary>
     /// The time a line moves the resume point to. A Udon exception's continuation lines carry no time of

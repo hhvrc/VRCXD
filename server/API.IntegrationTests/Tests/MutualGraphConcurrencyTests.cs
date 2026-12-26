@@ -57,9 +57,11 @@ public sealed class MutualGraphConcurrencyTests
     }
 
     [Test]
-    public async Task A_batch_keeps_prior_links_on_opt_out_but_replaces_an_empty_answer()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_batch_keeps_prior_links_on_opt_out_but_replaces_an_empty_answer(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         foreach (var id in new[] { "usr_private", "usr_empty" })
         {
             app.Vrchat.Friend(id, id);

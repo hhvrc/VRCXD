@@ -1,14 +1,18 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using VRCX.Common.Features.LegacyImport;
 using VRCX.Common.Live;
+using VRCX.Common.Options;
 using VRCX.Testing;
 using VRCX.Testing.Live;
 using VRCX.Testing.Desktop;
@@ -43,9 +47,11 @@ public sealed class LegacyImportTests
     ];
 
     [Test]
-    public async Task Imports_every_table_next_to_what_the_server_recorded_and_a_second_run_adds_nothing()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Imports_every_table_next_to_what_the_server_recorded_and_a_second_run_adds_nothing(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         app.Vrchat.Friend(Alice, "Alice");
         await app.LoginAsync();
@@ -60,7 +66,7 @@ public sealed class LegacyImportTests
         }
         await ExecuteAsync(app, $"""
             INSERT INTO presence_events (user_id, at, kind, location, instance_location, previous_state)
-            VALUES ('{Alice}', '{Iso(t0.AddHours(2).AddSeconds(30))}', 'online', '{Here}', '{Here}', 'offline')
+            VALUES ('{Alice}', '{Iso(t0.AddHours(2).AddSeconds(30))}', 'online'::presence_kind, '{Here}', '{Here}', 'offline'::user_state)
             """);
         var before = await CountsAsync(app);
         var alicePresence = await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}'");
@@ -70,13 +76,13 @@ public sealed class LegacyImportTests
 
         var after = await CountsAsync(app);
         // The stay and Bob's visit this server recorded are the imported ones: one row each, with the original's leave time.
-        var stays = await RowsAsync(app, $"SELECT joined_at, left_at FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log' ORDER BY joined_at",
-            r => (r.GetFieldValue<DateTimeOffset>(0), r.IsDBNull(1) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(1)));
+        var stays = await RowsAsync(app, $"SELECT joined_at, left_at FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'::visit_source ORDER BY joined_at",
+            r => (r.Time(0), r.TimeOrNull(1)));
         await Assert.That(stays.Count).IsEqualTo(2);
         await Assert.That(stays[0].Item2).IsEqualTo(t0.AddMinutes(10));
         // A stay whose time was never written (VRChat crashed) ends where it began.
         await Assert.That(stays[1].Item2).IsEqualTo(stays[1].Item1);
-        var bob = await RowsAsync(app, $"SELECT left_at FROM stored_instance_visits WHERE user_id = '{Bob}'", r => r.GetFieldValue<DateTimeOffset>(0));
+        var bob = await RowsAsync(app, $"SELECT left_at FROM stored_instance_visits WHERE user_id = '{Bob}'", r => r.Time(0));
         await Assert.That(bob.Count).IsEqualTo(1);
         await Assert.That(bob[0]).IsEqualTo(t0.AddSeconds(300));
         // Carol's old line had only her name; another row names her id. "Ghost" never had one.
@@ -87,7 +93,7 @@ public sealed class LegacyImportTests
 
         // Alice: GPS and Offline imported; the Online this server already had is the same event.
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}'")).IsEqualTo(alicePresence + 2);
-        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}' AND kind = 'offline' AND duration_at_previous = interval '1 hour' AND world_name = 'Club'")).IsEqualTo(1);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}' AND kind = 'offline'::presence_kind AND duration_at_previous = '01:00:00' AND world_name = 'Club'")).IsEqualTo(1);
         // Both accounts logged Alice's rename and status: stored once.
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM user_display_name_changes WHERE user_id = '{Alice}'")).IsEqualTo(1);
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM user_status_changes WHERE user_id = '{Alice}'")).IsEqualTo(1);
@@ -96,7 +102,7 @@ public sealed class LegacyImportTests
 
         // Friendships: the one this server found at login now starts when the original first knew it.
         var alice = await RowsAsync(app, $"SELECT started_at, friend_number FROM friendships WHERE owner_user_id = '{Me}' AND friend_user_id = '{Alice}'",
-            r => (r.GetFieldValue<DateTimeOffset>(0), r.GetInt32(1)));
+            r => (r.Time(0), r.GetInt32(1)));
         await Assert.That(alice.Count).IsEqualTo(1);
         await Assert.That(alice[0].Item1 < t0).IsTrue();
         await Assert.That(alice[0].Item2).IsEqualTo(7);
@@ -111,7 +117,8 @@ public sealed class LegacyImportTests
         // The other account had no row here: created without a session, with the original's settings.
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM accounts WHERE user_id = '{Other}' AND NOT session_valid")).IsEqualTo(1);
         // Issue 1586: the original's "Disable GameLog" comes over with them.
-        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM accounts WHERE user_id = '{Other}' AND settings->>'gameLogDisabled' = 'true'")).IsEqualTo(1);
+        await using (var db = app.CreateDbContext())
+            await Assert.That((await db.Accounts.AsNoTracking().SingleAsync(a => a.UserId == Other)).Settings.GameLogDisabled).IsTrue();
         // Local favorites belonged to the PC: each account has them.
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM local_favorites WHERE target_id = '{Dave}'")).IsEqualTo(2);
         await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM local_favorite_groups WHERE name = 'Besties'")).IsEqualTo(2);
@@ -135,9 +142,11 @@ public sealed class LegacyImportTests
     // Merging two VRCX databases broke on the print favorites table, which is laid out unlike the
     // other favorites. Importing a file brings them in next to those the server already has.
     [Test, Regressions.Pr(1939)]
-    public async Task Pr_1939_imported_print_favorites_join_the_ones_already_here_once_each()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Pr_1939_imported_print_favorites_join_the_ones_already_here_once_each(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         app.Vrchat.Json($"prints/user/{Me}?n=100", "[]");
@@ -155,9 +164,11 @@ public sealed class LegacyImportTests
     // Importing the second brings in what only it has and nothing twice. So does an old PC's history
     // brought in after a new one has started its own.
     [Test, Regressions.Issue(1683), Regressions.Issue(784), Regressions.Pr(906), Regressions.Issue(884)]
-    public async Task Issue_1683_a_second_VRCX_database_is_merged_into_the_first()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Issue_1683_a_second_VRCX_database_is_merged_into_the_first(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
@@ -172,6 +183,7 @@ public sealed class LegacyImportTests
                      {
                          $"INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES ('{Iso(t0.AddDays(1))}', 'wrld_laptop:5~region(eu)', 'wrld_laptop', 'Laptop World', 60000, '')",
                          $"INSERT INTO {me}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) VALUES ('{Iso(t0.AddDays(1))}', '{Alice}', 'Alice', 'join me', 'on the laptop', 'busy', 'working')",
+                         $"INSERT INTO {me}_feed_status (created_at, user_id, display_name, status, status_description, previous_status, previous_status_description) SELECT created_at, user_id, display_name, 'active', 'same timestamp', status, status_description FROM {me}_feed_status WHERE status_description = 'working'",
                          $"INSERT INTO memos VALUES ('{Bob}', '{Iso(t0.AddDays(1))}', 'from the laptop')",
                      })
             {
@@ -188,9 +200,10 @@ public sealed class LegacyImportTests
 
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE instance_location = 'wrld_laptop:5~region(eu)' AND user_id = '{Me}'")).IsEqualTo(1);
         await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM user_status_changes WHERE status_description = 'on the laptop'")).IsEqualTo(1);
+        await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM user_status_changes WHERE status_description = 'same timestamp'")).IsEqualTo(1);
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM user_memos WHERE user_id IN ('{Alice}', '{Bob}')")).IsEqualTo(2);
         foreach (var table in new[] { "stored_instance_visits", "user_status_changes", "user_memos" })
-            await Assert.That(merged[table]).IsEqualTo(afterFirst[table] + 1).Because(table);
+            await Assert.That(merged[table]).IsEqualTo(afterFirst[table] + (table == "user_status_changes" ? 2 : 1)).Because(table);
         // What both databases hold is there once.
         foreach (var table in Targets.Except(["stored_instance_visits", "user_status_changes", "user_memos", "users", "worlds", "instances"]))
             await Assert.That(merged[table]).IsEqualTo(afterFirst[table]).Because(table);
@@ -199,9 +212,11 @@ public sealed class LegacyImportTests
     // The three feeds read through one FeedRows: a row without created_at or user_id is counted as
     // read and skipped with that reason, and the others are still imported.
     [Test]
-    public async Task A_feed_row_without_its_time_or_user_is_skipped_and_reported()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_feed_row_without_its_time_or_user_is_skipped_and_reported(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
@@ -235,9 +250,11 @@ public sealed class LegacyImportTests
     }
 
     [Test]
-    public async Task A_dry_run_only_reads_and_works_while_VRCX_has_the_file_open()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_dry_run_only_reads_and_works_while_VRCX_has_the_file_open(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         using var fixture = Fixture.Create(Second(DateTimeOffset.UtcNow.AddDays(-3)));
@@ -276,9 +293,11 @@ public sealed class LegacyImportTests
     // The Settings page's way in: the file goes up in parts (a proxy such as Cloudflare refuses a
     // body over 100 MB, and these files are often 700 MB), a dry run reports, the import brings it in.
     [Test]
-    public async Task An_upload_in_parts_is_checked_then_imported_then_deleted_and_importing_again_adds_nothing()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_upload_in_parts_is_checked_then_imported_then_deleted_and_importing_again_adds_nothing(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
@@ -316,9 +335,11 @@ public sealed class LegacyImportTests
     }
 
     [Test]
-    public async Task A_part_that_does_not_follow_is_refused_with_where_the_upload_continues()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_part_that_does_not_follow_is_refused_with_where_the_upload_continues(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
         var file = await File.ReadAllBytesAsync(fixture.Path);
         var uploadId = await StartAsync(app, file.LongLength);
@@ -341,9 +362,11 @@ public sealed class LegacyImportTests
     }
 
     [Test]
-    public async Task A_file_that_is_not_an_SQLite_database_or_is_longer_than_said_is_refused()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_file_that_is_not_an_SQLite_database_or_is_longer_than_said_is_refused(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         var text = "this is not a database, just a text file"u8.ToArray();
         var uploadId = await StartAsync(app, text.Length);
         await Assert.That((await PutAsync(app, uploadId, 0, text)).StatusCode).IsEqualTo(HttpStatusCode.UnsupportedMediaType);
@@ -360,9 +383,11 @@ public sealed class LegacyImportTests
     }
 
     [Test]
-    public async Task A_broken_file_fails_with_the_reason_and_is_kept_until_discarded()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_broken_file_fails_with_the_reason_and_is_kept_until_discarded(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         // An SQLite header with nothing a database needs after it.
         var broken = "SQLite format 3\0"u8.ToArray().Concat(new byte[4096]).ToArray();
         var uploadId = await UploadAsync(app, broken, parts: 1);
@@ -442,9 +467,11 @@ public sealed class LegacyImportTests
     // After a restart GET said "none" while the 779 MB file was still on disk, and the page could
     // neither go on with it nor delete it. A new process now takes up the upload from the file.
     [Test]
-    public async Task An_upload_half_sent_before_a_restart_goes_on_where_the_file_ends_and_a_file_without_its_upload_is_deleted()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_upload_half_sent_before_a_restart_goes_on_where_the_file_ends_and_a_file_without_its_upload_is_deleted(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
         var file = await File.ReadAllBytesAsync(fixture.Path);
         var half = file.Length / 2;
@@ -474,9 +501,11 @@ public sealed class LegacyImportTests
     // import's window match then keeps both copies. Replacing history deletes this server's rows of
     // those kinds up to the file's newest, so the file's copy is the only one, and keeps the rest.
     [Test]
-    public async Task Replacing_history_deletes_the_servers_feeds_and_game_log_up_to_the_files_newest_row_and_keeps_what_came_after()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Replacing_history_deletes_the_servers_feeds_and_game_log_up_to_the_files_newest_row_and_keeps_what_came_after(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         app.Vrchat.Friend(Alice, "Alice");
         await app.LoginAsync();
@@ -488,10 +517,10 @@ public sealed class LegacyImportTests
             await pc.SendLogAsync(GameLog.Location(Here, "Club").At(t0), GameLog.PlayerJoined("Dave", "usr_dave").At(t0.AddSeconds(30)));
         await ExecuteAsync(app, $"""
             INSERT INTO presence_events (user_id, at, kind, location, instance_location, previous_state) VALUES
-              ('{Alice}', '{Iso(t0.AddHours(2).AddMinutes(45))}', 'online', '{Here}', '{Here}', 'offline'),
-              ('{Alice}', '{Iso(t0.AddHours(-1))}', 'online', '{Here}', '{Here}', 'offline'),
-              ('usr_dave', '{Iso(t0.AddHours(3))}', 'online', '{Here}', '{Here}', 'offline'),
-              ('{Alice}', '{Iso(t0.AddHours(6))}', 'online', '{Here}', '{Here}', 'offline')
+              ('{Alice}', '{Iso(t0.AddHours(2).AddMinutes(45))}', 'online'::presence_kind, '{Here}', '{Here}', 'offline'::user_state),
+              ('{Alice}', '{Iso(t0.AddHours(-1))}', 'online'::presence_kind, '{Here}', '{Here}', 'offline'::user_state),
+              ('usr_dave', '{Iso(t0.AddHours(3))}', 'online'::presence_kind, '{Here}', '{Here}', 'offline'::user_state),
+              ('{Alice}', '{Iso(t0.AddHours(6))}', 'online'::presence_kind, '{Here}', '{Here}', 'offline'::user_state)
             """);
         using var fixture = Fixture.Create(t0);
         var uploadId = await UploadAsync(app, await File.ReadAllBytesAsync(fixture.Path), parts: 1);
@@ -512,7 +541,7 @@ public sealed class LegacyImportTests
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}' AND at BETWEEN '{Iso(t0.AddHours(2))}' AND '{Iso(t0.AddHours(4))}'")).IsEqualTo(3);
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}' AND at = '{Iso(t0.AddHours(-1))}'")).IsEqualTo(1);
         await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM presence_events WHERE user_id = 'usr_dave'")).IsEqualTo(1);
-        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'")).IsEqualTo(2);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'::visit_source")).IsEqualTo(2);
         // What has a real key is not history to replace.
         await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM user_memos")).IsGreaterThan(0);
         var deleted = imported.GetProperty("report").GetProperty("notes").EnumerateArray().Select(n => n.GetString()!)
@@ -520,10 +549,34 @@ public sealed class LegacyImportTests
         await Assert.That(deleted).StartsWith("replace history: deleted 1 ");
     }
 
+    // The rows go in with nothing of the kind left to match them, so a second replacement must
+    // delete exactly what the first one wrote.
     [Test]
-    public async Task An_ended_friendship_seen_seconds_apart_merges_once_and_keeps_the_earlier_start()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Replacing_history_twice_with_the_same_file_ends_with_the_same_rows(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
+        app.Vrchat.SetMe(Me, "Me");
+        app.Vrchat.Friend(Alice, "Alice");
+        await app.LoginAsync();
+        using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
+
+        await ImportAsync(app, fixture.Path, replaceHistory: true);
+        var first = await CountsAsync(app);
+        await Assert.That(first["presence_events"]).IsGreaterThan(0);
+        await Assert.That(first["stored_instance_visits"]).IsGreaterThan(0);
+        await ImportAsync(app, fixture.Path, replaceHistory: true);
+
+        foreach (var (table, count) in await CountsAsync(app)) await Assert.That(count).IsEqualTo(first[table]).Because(table);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_ended_friendship_seen_seconds_apart_merges_once_and_keeps_the_earlier_start(bool local)
+    {
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         app.Vrchat.Friend(Erin, "Erin");
         await app.LoginAsync();
@@ -539,15 +592,17 @@ public sealed class LegacyImportTests
             var result = await RunAsync(app, $"/1/legacy-import/{id}/import");
             await Assert.That(result.GetProperty("state").GetString()).IsEqualTo("imported");
             var rows = await RowsAsync(app, $"SELECT started_at FROM friendships WHERE owner_user_id = '{Me}' AND friend_user_id = '{Erin}'",
-                r => r.GetFieldValue<DateTimeOffset>(0));
+                r => r.Time(0));
             await Assert.That(rows.Single()).IsEqualTo(t0.AddDays(-2));
         }
     }
 
     [Test]
-    public async Task Import_splits_an_open_friendship_when_the_file_saw_an_unfriend_and_refriend()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Import_splits_an_open_friendship_when_the_file_saw_an_unfriend_and_refriend(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         app.Vrchat.Friend(Erin, "Erin");
         await app.LoginAsync();
@@ -563,7 +618,7 @@ public sealed class LegacyImportTests
             var result = await RunAsync(app, $"/1/legacy-import/{id}/import");
             await Assert.That(result.GetProperty("state").GetString()).IsEqualTo("imported");
             var rows = await RowsAsync(app, $"SELECT started_at, ended_at FROM friendships WHERE owner_user_id = '{Me}' AND friend_user_id = '{Erin}' ORDER BY started_at",
-                r => (Start: r.GetFieldValue<DateTimeOffset>(0), End: r.IsDBNull(1) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(1)));
+                r => (Start: r.Time(0), End: r.TimeOrNull(1)));
             await Assert.That(rows.Count).IsEqualTo(2);
             await Assert.That(rows[0].Start).IsEqualTo(t0.AddDays(-4));
             await Assert.That(rows[0].End).IsEqualTo(t0.AddDays(-1));
@@ -575,9 +630,11 @@ public sealed class LegacyImportTests
     // A table the owner chose to leave alone is left alone by the replacing too: its rows are not
     // imported, so deleting the server's would leave nothing in their place.
     [Test]
-    public async Task Replacing_history_leaves_a_skipped_table_as_the_server_had_it()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Replacing_history_leaves_a_skipped_table_as_the_server_had_it(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         app.Vrchat.Friend(Alice, "Alice");
         await app.LoginAsync();
@@ -585,15 +642,15 @@ public sealed class LegacyImportTests
 
         await using (var pc = await app.ConnectDesktopAsync("pc-skipped-visits"))
             await pc.SendLogAsync(GameLog.Location(Here, "Club").At(t0), GameLog.PlayerJoined("Dave", "usr_dave").At(t0.AddSeconds(30)));
-        var visitsBefore = await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'");
+        var visitsBefore = await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'::visit_source");
         // The server's own presence rows, older than the file's newest.
         await ExecuteAsync(app, $"""
             INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES
-              ('{Alice}', '{Iso(t0.AddMinutes(5))}', 'online', 'private', 'offline'),
-              ('{Alice}', '{Iso(t0.AddHours(2).AddMinutes(45))}', 'online', 'private', 'offline')
+              ('{Alice}', '{Iso(t0.AddMinutes(5))}', 'online'::presence_kind, 'private', 'offline'::user_state),
+              ('{Alice}', '{Iso(t0.AddHours(2).AddMinutes(45))}', 'online'::presence_kind, 'private', 'offline'::user_state)
             """);
         var before = await RowsAsync(app, "SELECT user_id, at, kind::text FROM presence_events ORDER BY at, user_id, kind",
-            r => (r.GetString(0), r.GetFieldValue<DateTimeOffset>(1), r.GetString(2)));
+            r => (r.GetString(0), r.Time(1), r.GetString(2)));
         using var fixture = Fixture.Create(t0);
         var uploadId = await UploadAsync(app, await File.ReadAllBytesAsync(fixture.Path), parts: 1);
 
@@ -610,10 +667,10 @@ public sealed class LegacyImportTests
 
         await Assert.That(imported.GetProperty("state").GetString()).IsEqualTo("imported");
         var after = await RowsAsync(app, "SELECT user_id, at, kind::text FROM presence_events ORDER BY at, user_id, kind",
-            r => (r.GetString(0), r.GetFieldValue<DateTimeOffset>(1), r.GetString(2)));
+            r => (r.GetString(0), r.Time(1), r.GetString(2)));
         await Assert.That(after).IsEquivalentTo(before);
         await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM stored_instance_visits WHERE user_id = 'usr_dave'")).IsEqualTo(1);
-        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'")).IsEqualTo(visitsBefore);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'::visit_source")).IsEqualTo(visitsBefore);
         var notes = imported.GetProperty("report").GetProperty("notes").EnumerateArray().Select(n => n.GetString()!).ToList();
         await Assert.That(notes).DoesNotContain(n => n.Contains("friends' locations", StringComparison.Ordinal));
         // The tables that were not skipped are still replaced.
@@ -624,9 +681,11 @@ public sealed class LegacyImportTests
     // Bee Movie script (4,999 characters), and the world stub's name did not fit the btree index on
     // worlds.name. The index is gone; the stub keeps the whole name.
     [Test]
-    public async Task A_world_named_in_5000_characters_of_prose_is_imported_with_its_whole_name()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_world_named_in_5000_characters_of_prose_is_imported_with_its_whole_name(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
@@ -655,9 +714,11 @@ public sealed class LegacyImportTests
     // snapshot is the status GET /1/legacy-import returns, and every change after it is a delta
     // carrying the whole status again, numbered without gaps.
     [Test]
-    public async Task The_topic_streams_the_upload_and_the_check_step_by_step_as_rest_reports_them()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_topic_streams_the_upload_and_the_check_step_by_step_as_rest_reports_them(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
         var file = await File.ReadAllBytesAsync(fixture.Path);
         await using var live = await app.ConnectLiveAsync();
@@ -698,9 +759,11 @@ public sealed class LegacyImportTests
     }
 
     [Test]
-    public async Task A_page_opened_during_an_import_starts_from_where_it_is_and_one_that_left_hears_nothing()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_page_opened_during_an_import_starts_from_where_it_is_and_one_that_left_hears_nothing(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
@@ -768,8 +831,8 @@ public sealed class LegacyImportTests
     private static JsonElement Table(JsonElement status, string source) =>
         status.GetProperty("report").GetProperty("tables").EnumerateArray().Single(t => t.GetProperty("source").GetString() == source);
 
-    private static Task<ImportReport> ImportAsync(VrcxScenario app, string path) =>
-        LegacyImporter.RunAsync(new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString });
+    private static Task<ImportReport> ImportAsync(VrcxScenario app, string path, bool replaceHistory = false) =>
+        LegacyImporter.RunAsync(LegacyScenario.Options(app, path) with { ReplaceHistory = replaceHistory });
 
     private static DateTimeOffset Second(DateTimeOffset at) => new(at.Ticks - at.Ticks % TimeSpan.TicksPerSecond, TimeSpan.Zero);
 
@@ -782,32 +845,12 @@ public sealed class LegacyImportTests
         return counts;
     }
 
-    private static async Task<long> ScalarAsync(VrcxScenario app, string sql)
-    {
-        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
-        return Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
-    }
+    private static async Task<long> ScalarAsync(VrcxScenario app, string sql) =>
+        long.Parse((await LegacyScenario.TextAsync(app, sql))!, CultureInfo.InvariantCulture);
 
-    private static async Task ExecuteAsync(VrcxScenario app, string sql)
-    {
-        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync();
-    }
+    private static Task ExecuteAsync(VrcxScenario app, string sql) => LegacyScenario.ExecuteAsync(app, sql);
 
-    private static async Task<List<T>> RowsAsync<T>(VrcxScenario app, string sql, Func<NpgsqlDataReader, T> read)
-    {
-        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
-        await using var reader = await command.ExecuteReaderAsync();
-        var rows = new List<T>();
-        while (await reader.ReadAsync()) rows.Add(read(reader));
-        return rows;
-    }
+    private static Task<List<T>> RowsAsync<T>(VrcxScenario app, string sql, Func<StoredRow, T> read) => LegacyScenario.RowsAsync(app, sql, read);
 
     /// <summary>A VRCX.sqlite3 in a temp directory, in WAL mode as the original keeps it, with the original's tables.</summary>
     private sealed class Fixture : IDisposable
@@ -1001,9 +1044,11 @@ public sealed class LegacyImportTests
     // The import writes with COPY and plain SQL, which no change tracker sees: a page that had the
     // friend list or the notifications open kept showing what it had before the import.
     [Test]
-    public async Task An_import_has_the_friends_and_notifications_topics_send_what_it_brought()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_import_has_the_friends_and_notifications_topics_send_what_it_brought(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
@@ -1032,9 +1077,11 @@ public sealed class LegacyImportTests
     // Merging two VRCX databases stopped with an error on an avatar history row with no time, and on
     // SQLite's own sqlite_sequence table.
     [Test, Regressions.Pr(1226)]
-    public async Task Pr_1226_a_database_with_a_null_avatar_time_and_a_sqlite_sequence_table_is_merged()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Pr_1226_a_database_with_a_null_avatar_time_and_a_sqlite_sequence_table_is_merged(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
@@ -1064,17 +1111,19 @@ public sealed class LegacyImportTests
         var report = await ImportAsync(app, second.Path);
 
         // The time the first database had is not lost to the empty one, and a new row without one counts as no time.
-        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM avatar_usages WHERE owner_user_id = '{Me}' AND avatar_id = 'avtr_cached' AND time_spent = interval '2 minutes'")).IsEqualTo(1);
-        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM avatar_usages WHERE owner_user_id = '{Me}' AND avatar_id = 'avtr_untimed' AND time_spent = interval '0'")).IsEqualTo(1);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM avatar_usages WHERE owner_user_id = '{Me}' AND avatar_id = 'avtr_cached' AND time_spent = '00:02:00'")).IsEqualTo(1);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM avatar_usages WHERE owner_user_id = '{Me}' AND avatar_id = 'avtr_untimed' AND time_spent = '00:00:00'")).IsEqualTo(1);
         await Assert.That(report.Tables.Single(t => t.Source == "sqlite_sequence").Inserted ?? 0).IsEqualTo(0);
     }
 
     // A database VRCX had not upgraded yet has no print favorites table, and reading it failed with
     // "no such table". The import takes what the file has.
     [Test, Regressions.Issue(1862)]
-    public async Task Issue_1862_a_database_without_the_print_favorites_table_is_imported()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Issue_1862_a_database_without_the_print_favorites_table_is_imported(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         using var fixture = Fixture.Create(Second(app.Time.GetUtcNow().AddDays(-3)));
@@ -1092,4 +1141,104 @@ public sealed class LegacyImportTests
         await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM local_favorites")).IsGreaterThan(0);
         await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM user_memos")).IsGreaterThan(0);
     }
+}
+
+/// <summary>
+/// The legacy import tests' own way to either database. They arrange and read rows with SQL, below
+/// the model, and write it as Postgres takes it. For local mode <see cref="Sql"/> rewrites the few
+/// literals that SQLite stores differently, so both databases run the same test.
+/// </summary>
+internal static class LegacyScenario
+{
+    public static Task<VrcxScenario> StartAsync(bool local) => VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
+
+    /// <summary>An import of <paramref name="path"/> into the scenario's database.</summary>
+    public static LegacyImportOptions Options(VrcxScenario app, string path) =>
+        new() { SqlitePath = path, ConnectionString = ConnectionString(app), Local = IsLocal(app) };
+
+    /// <summary>The importer's own connection, for a test that hands the comparison its rows as SQL.</summary>
+    public static Task<PgTarget> OpenTargetAsync(VrcxScenario app) => PgTarget.OpenAsync(ConnectionString(app), CancellationToken.None, IsLocal(app));
+
+    /// <summary>SQL for the time <paramref name="count"/> (an integer column) units after the start of 2025.</summary>
+    public static string At(bool local, string count, TimeSpan unit) => local
+        ? $"({Number(new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero).UtcTicks)} + {count} * {Number(unit.Ticks)})"
+        : $"(timestamptz '2025-01-01 UTC' + {count} * interval '{Number((long)unit.TotalSeconds)} seconds')";
+
+    public static async Task ExecuteAsync(VrcxScenario app, string sql)
+    {
+        await using var connection = await OpenAsync(app);
+        await using var command = connection.CreateCommand();
+        command.CommandText = Sql(app, sql);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>The first column of the first row as text, or null.</summary>
+    public static async Task<string?> TextAsync(VrcxScenario app, string sql)
+    {
+        await using var connection = await OpenAsync(app);
+        await using var command = connection.CreateCommand();
+        command.CommandText = Sql(app, sql);
+        return await command.ExecuteScalarAsync() is { } value and not DBNull ? Convert.ToString(value, CultureInfo.InvariantCulture) : null;
+    }
+
+    public static async Task<List<T>> RowsAsync<T>(VrcxScenario app, string sql, Func<StoredRow, T> read)
+    {
+        await using var connection = await OpenAsync(app);
+        await using var command = connection.CreateCommand();
+        command.CommandText = Sql(app, sql);
+        await using var reader = await command.ExecuteReaderAsync();
+        var row = new StoredRow(reader, IsLocal(app));
+        var rows = new List<T>();
+        while (await reader.ReadAsync()) rows.Add(read(row));
+        return rows;
+    }
+
+    private static DatabaseOptions Database(VrcxScenario app) => app.Services.GetRequiredService<DatabaseOptions>();
+
+    private static bool IsLocal(VrcxScenario app) => Database(app).Local;
+
+    private static string ConnectionString(VrcxScenario app) => IsLocal(app) ? Database(app).Conn : app.Database.ConnectionString;
+
+    private static async Task<DbConnection> OpenAsync(VrcxScenario app)
+    {
+        DbConnection connection = IsLocal(app) ? new SqliteConnection(ConnectionString(app)) : new NpgsqlConnection(ConnectionString(app));
+        await connection.OpenAsync();
+        return connection;
+    }
+
+    // Local mode keeps a time as UTC ticks, an enum as its number and a list as JSON.
+    private static string Sql(VrcxScenario app, string sql)
+    {
+        if (!IsLocal(app)) return sql;
+        sql = Regex.Replace(sql, @"'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)'(?:::timestamptz)?", m => Number(DateTimeOffset.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture).UtcTicks));
+        sql = Regex.Replace(sql, @"\bnow\(\)", _ => Number(DateTimeOffset.UtcNow.UtcTicks));
+        sql = Regex.Replace(sql, @"interval '(\d+) seconds?'", m => Number(long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) * TimeSpan.TicksPerSecond));
+        sql = Regex.Replace(sql, @"'(\w+)'::(presence_kind|user_state|visit_source|favorite_type)", m => Number(Convert.ToInt64(Enum.Parse(m.Groups[2].Value switch
+        {
+            "presence_kind" => typeof(VRCX.Common.VrcxDb.PresenceKind),
+            "user_state" => typeof(VRCX.Common.VrcxDb.UserState),
+            "visit_source" => typeof(VRCX.Common.VrcxDb.VisitSource),
+            _ => typeof(VRCX.Common.VrcxDb.FavoriteType),
+        }, m.Groups[1].Value.Replace("_", "", StringComparison.Ordinal), ignoreCase: true), CultureInfo.InvariantCulture)));
+        sql = Regex.Replace(sql, @"ARRAY\[([^\]]*)\](?:::text\[\])?", m =>
+            $"'{JsonSerializer.Serialize(Regex.Matches(m.Groups[1].Value, "'([^']*)'").Select(item => item.Groups[1].Value).ToArray())}'");
+        return Regex.Replace(sql, @"::text\b", "");
+    }
+
+    private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);
+}
+
+/// <summary>A row read by <see cref="LegacyScenario.RowsAsync"/>. SQLite's own reader would take the ticks of a time for a Julian day.</summary>
+internal sealed class StoredRow(DbDataReader reader, bool local)
+{
+    public string GetString(int column) => reader.GetString(column);
+
+    public int GetInt32(int column) => reader.GetInt32(column);
+
+    public bool IsDBNull(int column) => reader.IsDBNull(column);
+
+    public DateTimeOffset Time(int column) =>
+        local ? new DateTimeOffset(reader.GetInt64(column), TimeSpan.Zero) : reader.GetFieldValue<DateTimeOffset>(column);
+
+    public DateTimeOffset? TimeOrNull(int column) => reader.IsDBNull(column) ? null : Time(column);
 }

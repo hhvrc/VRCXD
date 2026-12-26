@@ -16,15 +16,17 @@ here is carrying them over from a desktop app to a server and a browser. All cre
 original design goes to the VRCX team. VRCXD is not made or supported by them: report problems
 with VRCXD here, not to VRCX.
 
-If you want the desktop app that runs on your PC, use VRCX itself. VRCXD is for running the
-tracking all the time on a separate machine. A database from VRCX can be imported from the
-Settings page (`server/LegacyImport/README.md`).
+For a single PC, [local mode](docs/local.md) serves the same web client and stores data
+in SQLite without Docker, PostgreSQL or Redis. It tracks while the PC and local server are on.
+
+Both modes can compare an original VRCX database with their own history and import it from the
+Settings page. See [importing VRCX history](server/LegacyImport/README.md).
 
 ## The parts
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Server | `server/` | ASP.NET Core with Postgres and Redis. Holds the VRChat sessions, listens to VRChat's pipeline websocket, syncs friends, favorites, groups and notifications on a schedule, stores the history and serves the REST API and a live websocket. |
+| Server | `server/` | ASP.NET Core with Postgres and Redis or local SQLite. Holds the VRChat sessions, listens to VRChat's pipeline websocket, syncs friends, favorites, groups and notifications on a schedule, stores the history and serves the REST API and a live websocket. |
 | Web client | `client/` | SvelteKit, built to a static site and served by Caddy next to the API. The UI: friends, feed, friend log, game log, notifications, favorites, charts, tools and settings. |
 | Agent | `agent/` | A small headless Rust program for the PC that runs VRChat, with no window of its own. Reads VRChat's log and ships it to the server, runs the actions that need the PC (launching VRChat, joining an instance, writing screenshot metadata) and the original's named pipe for other programs. |
 | Optional speech worker | [voice/](voice/README.md) | Recognizes short commands on this PC, another machine or a hosted service. Voice starts disabled. [Shortcuts, microphone calibration and vocabulary](docs/voice.md) |
@@ -33,6 +35,8 @@ Settings page (`server/LegacyImport/README.md`).
 files), kept for reference and for following upstream changes. Nothing in it is built or shipped.
 
 ## Getting started
+
+To run everything on one PC, follow [local mode](docs/local.md). For the always-on server:
 
 - Run the server stack with Docker Compose: `server/README.md`, section Deploy. It starts
   Postgres, Redis, the API, the web client and a nightly database backup.

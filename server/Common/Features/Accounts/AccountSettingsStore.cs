@@ -39,7 +39,9 @@ public sealed class AccountSettingsStore(
     {
         // Two browsers may edit different presets at once. Read the latest list under the account lock.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var account = await db.Accounts.FromSql($"SELECT * FROM accounts WHERE user_id = {accountId} FOR UPDATE").SingleOrDefaultAsync(ct);
+        var account = db.Database.IsSqlite()
+            ? await db.Accounts.SingleOrDefaultAsync(a => a.UserId == accountId, ct)
+            : await db.Accounts.FromSql($"SELECT * FROM accounts WHERE user_id = {accountId} FOR UPDATE").SingleOrDefaultAsync(ct);
         if (account is null) return AccountError.AccountNotFound;
         var presets = account.StatusPresets ?? [];
         if (remove) presets = presets.Where(p => p != preset).ToArray();

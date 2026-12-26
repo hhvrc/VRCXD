@@ -42,9 +42,9 @@ public static partial class TableComparer
     {
         var result = new TableComparison(spec.Source, spec.Target) { Compared = [.. spec.Columns], Choosable = spec.Choosable, Windowless = !spec.Windowed };
         var names = string.Concat(Enumerable.Range(0, spec.Columns.Length).Select(i => $", v{i}"));
-        var shape = $"AS t(user_id, grp, at, note, key{names})";
-        var (fileMin, fileMax, fileCount) = await BoundsAsync(pg, $"({spec.FileSelect}) {shape}", ct);
-        var (serverMin, serverMax, serverCount) = await BoundsAsync(pg, $"({spec.ServerSelect}) {shape}", ct);
+        var shape = $"(user_id, grp, at, note, key{names})";
+        var (fileMin, fileMax, fileCount) = await BoundsAsync(pg, spec.FileSelect, shape, ct);
+        var (serverMin, serverMax, serverCount) = await BoundsAsync(pg, spec.ServerSelect, shape, ct);
         result.FileRows = fileCount;
         result.ServerRows = serverCount;
         if (spec.Windowed && live is null && (fileCount == 0 || serverCount == 0))
@@ -71,10 +71,10 @@ public static partial class TableComparer
         }
 
         var sql = $"""
-            SELECT side, user_id, grp, at, note, key{names} FROM (
-                SELECT 0 AS side, * FROM ({spec.FileSelect}) {shape}
-                UNION ALL
-                SELECT 1 AS side, * FROM ({spec.ServerSelect}) {shape}) x
+            WITH file_rows{shape} AS ({spec.FileSelect}), server_rows{shape} AS ({spec.ServerSelect})
+            SELECT 0 AS side, * FROM file_rows
+            UNION ALL
+            SELECT 1 AS side, * FROM server_rows
             ORDER BY user_id, grp, at, side
             """;
         var sampling = new Sampling(samples);
@@ -82,15 +82,12 @@ public static partial class TableComparer
         var file = new List<Row>();
         var server = new List<Row>();
         string? userId = null, group = null;
-        await using var command = pg.Connection.CreateCommand();
-        command.CommandText = sql;
-        command.CommandTimeout = 1800;
-        command.Transaction = pg.CurrentTransaction;
+        await using var command = pg.Command(sql);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
             var side = reader.GetInt32(0);
-            var row = new Row(reader.GetString(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),
+            var row = new Row(reader.GetString(1), reader.GetString(2), PgTarget.Timestamp(reader, 3), reader.IsDBNull(4) ? null : reader.GetString(4), reader.IsDBNull(5) ? null : reader.GetString(5),
                 Enumerable.Range(0, spec.Columns.Length).Select(i => reader.IsDBNull(6 + i) ? null : reader.GetString(6 + i)).ToArray());
             if (row.At < lo || row.At > hi || (live is not null && !live.Contains(row.At)))
             {
@@ -119,10 +116,10 @@ public static partial class TableComparer
         return result;
     }
 
-    private static async Task<(DateTimeOffset? Min, DateTimeOffset? Max, long Count)> BoundsAsync(PgTarget pg, string from, CancellationToken ct)
+    private static async Task<(DateTimeOffset? Min, DateTimeOffset? Max, long Count)> BoundsAsync(PgTarget pg, string from, string shape, CancellationToken ct)
     {
-        var rows = await pg.QueryAsync($"SELECT min(at), max(at), count(*) FROM {from}",
-            r => (r.IsDBNull(0) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(0), r.IsDBNull(1) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(1), r.GetInt64(2)), ct);
+        var rows = await pg.QueryAsync($"WITH entries{shape} AS ({from}) SELECT min(at), max(at), count(*) FROM entries",
+            r => (r.IsDBNull(0) ? (DateTimeOffset?)null : PgTarget.Timestamp(r, 0), r.IsDBNull(1) ? (DateTimeOffset?)null : PgTarget.Timestamp(r, 1), r.GetInt64(2)), ct);
         return rows[0];
     }
 

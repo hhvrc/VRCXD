@@ -1,4 +1,6 @@
 using System.Data;
+using System.Data.Common;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
@@ -25,14 +27,14 @@ public sealed record StageColumn(string Name, NpgsqlDbType Type)
 }
 
 /// <summary>
-/// The Postgres side: one connection, one transaction per imported table. Rows go in with binary
-/// COPY into a temporary staging table, then one INSERT ... SELECT adds those that are not there
-/// yet. No row is a round trip of its own, and a failure rolls back only the table at hand, which
-/// the next run (idempotent) simply does again.
+/// One destination connection per run. PostgreSQL uses binary COPY and SQLite uses
+/// prepared inserts into a connection-local staging table. Each table's changes to
+/// stored data commit together, so an interrupted import can be safely repeated.
 /// </summary>
 public sealed class PgTarget : IAsyncDisposable
 {
     private IDbContextTransaction? _transaction;
+    private SqliteTransaction? _comparison;
 
     private PgTarget(VrcxContext db)
     {
@@ -41,21 +43,37 @@ public sealed class PgTarget : IAsyncDisposable
 
     public VrcxContext Db { get; }
 
-    public NpgsqlTransaction? CurrentTransaction => _transaction?.GetDbTransaction() as NpgsqlTransaction;
+    public bool Local => Db.Database.IsSqlite();
+    public DbTransaction? CurrentTransaction => _comparison ?? _transaction?.GetDbTransaction();
 
-    public NpgsqlConnection Connection => (NpgsqlConnection)Db.Database.GetDbConnection();
+    public DbConnection Connection => Db.Database.GetDbConnection();
 
-    public static async Task<PgTarget> OpenAsync(string connectionString, CancellationToken ct)
+    public static DateTimeOffset Timestamp(DbDataReader reader, int index) => reader is SqliteDataReader
+        ? new DateTimeOffset(reader.GetInt64(index), TimeSpan.Zero) : reader.GetFieldValue<DateTimeOffset>(index);
+
+    public static async Task<PgTarget> OpenAsync(string connectionString, CancellationToken ct, bool local = false)
     {
         var builder = new DbContextOptionsBuilder<VrcxContext>();
-        VrcxContext.ConfigureOptionsBuilder(builder, connectionString, debug: false);
+        if (local) builder.UseSqlite(connectionString).AddInterceptors(LocalSearch.Instance, LocalFunctions.Instance);
+        else VrcxContext.ConfigureOptionsBuilder(builder, connectionString, debug: false);
         var db = new VrcxContext(builder.Options);
         db.Database.SetCommandTimeout(TimeSpan.FromMinutes(30));
         await db.Database.OpenConnectionAsync(ct);
+        if (local) SqliteImport.Register((SqliteConnection)db.Database.GetDbConnection());
         return new PgTarget(db);
     }
 
     public async Task BeginAsync(CancellationToken ct) => _transaction = await Db.Database.BeginTransactionAsync(ct);
+
+    // A comparison writes only temporary tables. A deferred transaction leaves
+    // the WAL writer free to record new events while we read the snapshot.
+    public Task BeginComparisonAsync(CancellationToken ct)
+    {
+        if (Connection is not SqliteConnection sqlite) return BeginAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        _comparison = sqlite.BeginTransaction(deferred: true);
+        return Task.CompletedTask;
+    }
 
     public async Task CommitAsync(CancellationToken ct)
     {
@@ -68,6 +86,11 @@ public sealed class PgTarget : IAsyncDisposable
 
     public async Task RollbackAsync()
     {
+        if (_comparison is not null)
+        {
+            await _comparison.DisposeAsync();
+            _comparison = null;
+        }
         if (_transaction is null) return;
         await _transaction.RollbackAsync();
         await _transaction.DisposeAsync();
@@ -78,9 +101,10 @@ public sealed class PgTarget : IAsyncDisposable
     /// <summary>Creates the temporary table and copies the rows into it. Returns how many were copied.</summary>
     public async Task<long> StageAsync(string stage, IReadOnlyList<StageColumn> columns, IEnumerable<object?[]> rows, CancellationToken ct)
     {
+        if (Local) return SqliteImport.Stage(this, stage, columns, rows, ct);
         await ExecuteAsync($"DROP TABLE IF EXISTS {stage}; CREATE TEMP TABLE {stage} ({string.Join(", ", columns.Select(c => $"{c.Name} {c.SqlType}"))}) ON COMMIT DROP", ct);
         long count = 0;
-        await using (var writer = await Connection.BeginBinaryImportAsync($"COPY {stage} ({string.Join(", ", columns.Select(c => c.Name))}) FROM STDIN (FORMAT BINARY)", ct))
+        await using (var writer = await ((NpgsqlConnection)Connection).BeginBinaryImportAsync($"COPY {stage} ({string.Join(", ", columns.Select(c => c.Name))}) FROM STDIN (FORMAT BINARY)", ct))
         {
             foreach (var row in rows)
             {
@@ -101,23 +125,26 @@ public sealed class PgTarget : IAsyncDisposable
         return count;
     }
 
-    public async Task<int> ExecuteAsync(string sql, CancellationToken ct, params NpgsqlParameter[] parameters)
+    internal DbCommand Command(string sql, params NpgsqlParameter[] parameters)
     {
-        await using var command = Connection.CreateCommand();
+        if (Local) return SqliteImport.Command(this, sql, parameters);
+        var command = Connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 1800;
-        command.Transaction = _transaction?.GetDbTransaction() as NpgsqlTransaction;
+        command.Transaction = CurrentTransaction;
         command.Parameters.AddRange(parameters);
+        return command;
+    }
+
+    public async Task<int> ExecuteAsync(string sql, CancellationToken ct, params NpgsqlParameter[] parameters)
+    {
+        await using var command = Command(sql, parameters);
         return await command.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<List<T>> QueryAsync<T>(string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
+    public async Task<List<T>> QueryAsync<T>(string sql, Func<DbDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
     {
-        await using var command = Connection.CreateCommand();
-        command.CommandText = sql;
-        command.CommandTimeout = 1800;
-        command.Transaction = _transaction?.GetDbTransaction() as NpgsqlTransaction;
-        command.Parameters.AddRange(parameters);
+        await using var command = Command(sql, parameters);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var list = new List<T>();
         while (await reader.ReadAsync(ct)) list.Add(map(reader));
@@ -125,11 +152,11 @@ public sealed class PgTarget : IAsyncDisposable
     }
 
     /// <summary>Postgres text cannot hold NUL; the model strips it on every string column, and so does the import.</summary>
-    private static string Clean(string value) => value.Contains('\0') ? value.Replace("\0", "") : value;
+    internal static string Clean(string value) => value.Contains('\0') ? value.Replace("\0", "") : value;
 
     public async ValueTask DisposeAsync()
     {
-        if (_transaction is not null) await RollbackAsync();
+        if (CurrentTransaction is not null) await RollbackAsync();
         if (Db.Database.GetDbConnection().State == ConnectionState.Open) await Db.Database.CloseConnectionAsync();
         await Db.DisposeAsync();
     }

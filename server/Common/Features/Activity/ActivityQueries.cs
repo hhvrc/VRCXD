@@ -39,6 +39,7 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
     /// <summary>Runs one of the statements with the parameters every one of them shares, then its own.</summary>
     private Task<List<T>> RowsAsync<T>(string sql, string accountId, TimeWindow window, CancellationToken ct, params object[] more)
     {
+        if (db.Database.IsSqlite()) return LocalRowsAsync<T>(sql, accountId, window, ct, more);
         object[] parameters = [accountId, window.From, window.To, time.GetUtcNow(), window.UtcOffsetMinutes, .. more];
         return db.Database.SqlQueryRaw<T>(sql, parameters).ToListAsync(ct);
     }

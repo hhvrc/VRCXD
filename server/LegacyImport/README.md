@@ -1,16 +1,24 @@
 # LegacyImport
 
-Carries an original VRCX database (`%APPDATA%\VRCX\VRCX.sqlite3`) into this server's Postgres.
-The importer is `Common/Features/LegacyImport/`; there are two ways to run it.
+Carries an original VRCX database (`%APPDATA%\VRCX\VRCX.sqlite3`) into this server's database, or
+compares the two. The importer is `Common/Features/LegacyImport/`; there are two ways to run it:
+
+| | PostgreSQL server | [Local mode](../../docs/local.md) (SQLite) |
+| --- | --- | --- |
+| Settings page | Yes | Yes |
+| Command line tool | Yes | No |
 
 ## From the Settings page
 
 Settings, Advanced, Import from VRCX. Pick the file, and the page uploads it to the server in
 parts of 16 MiB: the files are often larger than 700 MB, and a proxy in front of the server
 (Cloudflare's refuses bodies over 100 MB) need not take it in one piece. Check runs a dry run
-and shows what the file holds; Import brings it in. The import uses only Postgres, makes no
-VRChat call, and takes about a minute on a large file. The file waits in `VRCX__LEGACYIMPORT__DIR`
-and is deleted once it has been imported. Close VRCX before picking the file: while it runs, its
+and shows what the file holds. Compare with this server shows, per table, what matches, differs or
+is only on one side, and where it is safe lets you skip a table or overwrite chosen fields. Either
+one unlocks Import, which brings the file in. The import uses only this server's database, makes no
+VRChat call, and takes about a minute on a large file with Postgres. The file waits in
+`VRCX__LEGACYIMPORT__DIR` (`imports` in the profile in local mode) and is deleted once it has been
+imported. Close VRCX before picking the file: while it runs, its
 latest writes are in `VRCX.sqlite3-wal` beside it, and only `VRCX.sqlite3` is uploaded.
 
 The endpoints, under the API token like everything else:
@@ -21,11 +29,15 @@ The endpoints, under the API token like everything else:
 | `POST /1/legacy-import` `{"size": n}` | Starts an upload, replacing the last one |
 | `PUT /1/legacy-import/{uploadId}?offset=n` | One part as the raw body, at most 64 MiB, starting where the file ends. A 409 says where that is |
 | `POST /1/legacy-import/{uploadId}/dry-run` | Accepts the same optional choices as import and previews the selected tables in the background |
+| `POST /1/legacy-import/{uploadId}/compare` | Compares the file with this server in the background and writes nothing |
+| `GET /1/legacy-import/comparison`, `/comparison.md` | The last comparison as JSON or Markdown. Both hold real names and ids |
 | `POST /1/legacy-import/{uploadId}/import` | Imports in the background and deletes the file |
-| `...?replaceHistory=true` on either | First deletes this server's history of the kinds the file holds; see below. The check only lists what would go |
+| `...?replaceHistory=true` on the dry run or the import | First deletes this server's history of the kinds the file holds; see below. The check only lists what would go |
 | `DELETE /1/legacy-import` | Forgets the upload and deletes the file |
 
 ## From the command line
+
+The tool works with a PostgreSQL server only. For a local profile use the Settings page.
 
 On the PC that holds the file. A console tool reads it in place, even while VRCX runs, and needs
 only a Postgres connection to wherever the server's database is. The server has to have started
@@ -77,7 +89,7 @@ its creation time.
 How the tool treats the source file and the database:
 
 - **The source file is never written.** SQLite opens it with `Mode=ReadOnly` and `PRAGMA query_only`, inside one read transaction. That works while VRCX has the file open and is writing to it, and the whole import sees one consistent snapshot.
-- **Each table is its own transaction.** Rows go in by binary `COPY` into a temporary staging table, then set-based `INSERT ... SELECT` statements add the rows that are missing. No row costs a round trip of its own.
+- **Each table is its own transaction.** Local mode uses a prepared statement to fill a temporary SQLite table. Comparisons roll back the temporary data and leave the main database available to writers. On PostgreSQL rows go in by binary `COPY` into a temporary staging table, then set-based `INSERT ... SELECT` statements add the rows that are missing. No row costs a round trip of its own.
 - **Safe to run again or resume.** Rows already present are matched by their natural key, so a run that failed halfway is simply run again.
 - **Speed.** A dry run over a 776 MB file takes about 20 seconds.
 
@@ -116,6 +128,8 @@ neither are the visits this server saw over the pipeline. The deletes run in one
 before the import; the report's notes say how many rows of each went. Off by default.
 
 ## Mapping
+
+Types are the Postgres ones. Local mode stores arrays and JSON as text (`server/README.md`, Local mode).
 
 `P_` is an account's table prefix (its user id without `-` and `_`).
 

@@ -279,7 +279,7 @@ public sealed partial class LegacyImporter
         List<Change> existing = [];
         if (_pg is not null && userIds.Length > 0)
             existing = await _pg.QueryAsync($"SELECT user_id, changed_at, {previousColumn}, {nextColumn} FROM {table} WHERE user_id = ANY(@ids)",
-                r => new Change(r.GetString(0), r.GetFieldValue<DateTimeOffset>(1), r.GetString(2), r.GetString(3), null, ""), _ct,
+                r => new Change(r.GetString(0), PgTarget.Timestamp(r, 1), r.GetString(2), r.GetString(3), null, ""), _ct,
                 new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = userIds });
 
         var keep = new List<Change>();

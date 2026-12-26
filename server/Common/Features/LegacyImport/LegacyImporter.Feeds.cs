@@ -37,8 +37,11 @@ public sealed partial class LegacyImporter
         }), async pg =>
         {
             await OverwriteAsync(pg, "presence_events", counts);
-            var months = await pg.QueryAsync("SELECT DISTINCT date_trunc('month', at, 'UTC') FROM stage_presence", rd => rd.GetFieldValue<DateTimeOffset>(0), _ct);
-            foreach (var month in months) await PresencePartitionService.EnsureMonthAsync(pg.Db, month, _ct);
+            if (!pg.Local)
+            {
+                var months = await pg.QueryAsync("SELECT DISTINCT date_trunc('month', at, 'UTC') FROM stage_presence", rd => rd.GetFieldValue<DateTimeOffset>(0), _ct);
+                foreach (var month in months) await PresencePartitionService.EnsureMonthAsync(pg.Db, month, _ct);
+            }
             counts.Inserted += await pg.ExecuteAsync("""
                 INSERT INTO presence_events (user_id, at, kind, location, previous_location, instance_location, previous_state, duration_at_previous, display_name, world_name, group_name)
                 SELECT DISTINCT ON (s.user_id, s.at, s.kind)

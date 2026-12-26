@@ -11,7 +11,8 @@ public sealed record LegacyImportOptions
 {
     /// <summary>Path of VRCX.sqlite3. Opened read-only.</summary>
     public required string SqlitePath { get; init; }
-    /// <summary>Postgres connection string. Ignored (and may be null) in a dry run.</summary>
+    public bool Local { get; init; }
+    /// <summary>Destination connection string. Ignored (and may be null) in a dry run.</summary>
     public string? ConnectionString { get; init; }
     /// <summary>Only read the source and report what would be imported. Postgres is never contacted.</summary>
     public bool DryRun { get; init; }
@@ -68,7 +69,7 @@ public sealed record OverwriteChoice(IReadOnlyList<string> Columns, string Confi
 public sealed record LegacyImportProgress(int Step, int Steps, string Name);
 
 /// <summary>
-/// Carries the original VRCX's SQLite database into this server's Postgres, table by table, see
+/// Carries the original VRCX's SQLite database into this server's database, table by table, see
 /// README.md for the mapping. Idempotent: every row is matched against what is already there by
 /// its natural key (or, for rows this server may have recorded on its own, by the same event
 /// within <see cref="LegacyImportOptions.MatchWindow"/>), so running it twice, or again after a
@@ -108,14 +109,17 @@ public sealed partial class LegacyImporter
         PgTarget? pg = null;
         if (!options.DryRun || options.Compare)
         {
-            if (string.IsNullOrEmpty(options.ConnectionString)) throw new InvalidOperationException("A Postgres connection string is needed unless this is a dry run");
-            await using (var migrations = new MigrationVrcxContext(options.ConnectionString, false, null))
+            if (string.IsNullOrEmpty(options.ConnectionString)) throw new InvalidOperationException("A destination connection string is needed unless this is a dry run");
+            if (!options.Local)
             {
-                var pending = (await migrations.Database.GetPendingMigrationsAsync(ct)).ToList();
-                if (pending.Count > 0)
-                    throw new InvalidOperationException($"The database is not migrated ({pending.Count} pending, first {pending[0]}); start the server once so it applies them, then import");
+                await using (var migrations = new MigrationVrcxContext(options.ConnectionString, false, null))
+                {
+                    var pending = (await migrations.Database.GetPendingMigrationsAsync(ct)).ToList();
+                    if (pending.Count > 0)
+                        throw new InvalidOperationException($"The database is not migrated ({pending.Count} pending, first {pending[0]}); start the server once so it applies them, then import");
+                }
             }
-            pg = await PgTarget.OpenAsync(options.ConnectionString, ct);
+            pg = await PgTarget.OpenAsync(options.ConnectionString, ct, options.Local);
         }
         try
         {
@@ -220,7 +224,7 @@ public sealed partial class LegacyImporter
     // ---- the shared step -------------------------------------------------------
 
     /// <summary>
-    /// Stages the rows, creates what they reference, then runs <paramref name="apply"/> (the
+    /// Stages the rows, then creates what they reference and runs <paramref name="apply"/> (the
     /// INSERT ... SELECT and any UPDATE) in one transaction. In a dry run the rows are only counted.
     /// The steps pass the rows as an iterator over the SQLite reader, so each row is read as COPY
     /// (or the count) takes it and none is kept: a large file's feeds hold millions of rows, more
@@ -251,10 +255,13 @@ public sealed partial class LegacyImporter
     /// <summary>One step's transaction: stage, create what the rows reference, apply, commit; roll back on any failure.</summary>
     private async Task TransactionAsync(PgTarget pg, TableReport report, Func<PgTarget, Task> stage, Func<PgTarget, Task> apply)
     {
+        // A local stage lives on this connection across commits. Read even a
+        // multi-million-row file before reserving the main database's only writer.
+        if (pg.Local) await stage(pg);
         await pg.BeginAsync(_ct);
         try
         {
-            await stage(pg);
+            if (!pg.Local) await stage(pg);
             await _refs.FlushAsync(pg, _ct);
             report.Inserted ??= 0;
             await apply(pg);

@@ -366,7 +366,7 @@ public sealed partial class LegacyImporter
     private IEnumerable<object?[]> ForEachAccount(string suffix, Func<TableReport, LegacyAccount, IEnumerable<object?[]>> rows) =>
         _accounts.SelectMany(a => rows(_report.Table(a.Table(suffix), "(compared)"), a));
 
-    private static CompareSpec LiveSpec(CompareSpec spec, LiveComparisonWindow live)
+    private static CompareSpec LiveSpec(CompareSpec spec, LiveComparisonWindow live, bool local)
     {
         // Keep the raw rows for import review. For live parity, apply FeedService's transition
         // rules, including an active transition that actually took someone out of the game.
@@ -394,7 +394,9 @@ public sealed partial class LegacyImporter
                     """, "owner_user_id || chr(31) || id"),
             };
         // Narrow the second sort in Postgres before it reads years of unrelated history.
-        string Within(string select) => FormattableString.Invariant(
+        var fields = string.Concat(Enumerable.Range(0, spec.Columns.Length).Select(i => $", v{i}"));
+        string Within(string select) => local ? FormattableString.Invariant(
+            $"WITH events(uid, grp, observed, note, key{fields}) AS ({select}) SELECT * FROM events WHERE observed BETWEEN {live.From.UtcTicks} AND {live.To.UtcTicks}") : FormattableString.Invariant(
             $"SELECT * FROM ({select}) AS events(uid, grp, observed) WHERE observed BETWEEN TIMESTAMPTZ '{live.From:O}' AND TIMESTAMPTZ '{live.To:O}'");
         return spec with { FileSelect = Within(spec.FileSelect), ServerSelect = Within(spec.ServerSelect), Choosable = false };
     }
@@ -403,7 +405,7 @@ public sealed partial class LegacyImporter
     private async Task CompareOneAsync(StageColumn[] columns, IEnumerable<object?[]> rows, CompareSpec spec, LiveComparisonWindow? live = null)
     {
         var pg = _pg!;
-        await pg.BeginAsync(_ct);
+        await pg.BeginComparisonAsync(_ct);
         try
         {
             var staged = await pg.StageAsync(spec.Stage!, columns, rows, _ct);
@@ -415,7 +417,7 @@ public sealed partial class LegacyImporter
             {
                 result.Notes.Add("V1 friend requests, dotted types and self-sent notifications are omitted as in VRCX. The live comparison also omits identical server renames. Group changes use the group, message and match window because each app assigns its own ID.");
                 // Excluded rows are not duplicate copies.
-                var distinct = await pg.QueryAsync("SELECT count(DISTINCT (owner_user_id, id)) FROM stage_notifications", r => r.GetInt64(0), _ct);
+                var distinct = await pg.QueryAsync("SELECT count(*) FROM (SELECT DISTINCT owner_user_id, id FROM stage_notifications) AS pairs", r => r.GetInt64(0), _ct);
                 result.Folded = staged - distinct.Single();
             }
             else result.Folded = Math.Max(0, staged - result.FileRows);
@@ -424,7 +426,7 @@ public sealed partial class LegacyImporter
             _report.Comparisons.Add(result);
             if (live is not null)
             {
-                var filtered = LiveSpec(spec, live);
+                var filtered = LiveSpec(spec, live, pg.Local);
                 _report.LiveComparisons.Add(await TableComparer.CompareAsync(pg, filtered, _options.MatchWindow,
                     live.From, live.To, _options.CompareSamples, _ct, uptime: _uptime, live: live));
             }

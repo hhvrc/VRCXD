@@ -3,7 +3,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using VRCX.Common.Features.LegacyImport;
 using Microsoft.Extensions.DependencyInjection;
 using VRCX.Testing;
@@ -23,9 +22,11 @@ public sealed class LegacyCompareTests
     private const string There = "wrld_bar:12~region(eu)";
 
     [Test]
-    public async Task Delayed_status_and_avatar_changes_pair_once_without_hiding_repeated_changes_days_later()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Delayed_status_and_avatar_changes_pair_once_without_hiding_repeated_changes_days_later(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         await KnowAsync(app);
         var start = Second(app.Time.GetUtcNow().AddDays(-4));
         using var fixture = Fixture.Create(start, Me);
@@ -53,24 +54,26 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Rows_are_paired_one_to_one_and_each_class_is_counted()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Rows_are_paired_one_to_one_and_each_class_is_counted(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         await KnowAsync(app);
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
         using var fixture = Fixture.Create(t0, Me, Other);
         // Both accounts logged the same Alice coming online; the server recorded it once, 3 s later.
         foreach (var prefix in fixture.Prefixes)
             fixture.Run($"INSERT INTO {prefix}_feed_online_offline (created_at, user_id, display_name, type, location, world_name, time, group_name) VALUES ('{Iso(t0.AddHours(1))}', '{Alice}', 'Alice', 'Online', '{Here}', 'Club', NULL, '')");
-        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state, display_name) VALUES ('{Alice}', '{Iso(t0.AddHours(1).AddSeconds(3))}', 'online', '{Here}', 'offline', 'Alice')");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state, display_name) VALUES ('{Alice}', '{Iso(t0.AddHours(1).AddSeconds(3))}', 'online'::presence_kind, '{Here}', 'offline'::user_state, 'Alice')");
         // A move both saw, but the stay lasted a minute longer by the original's count.
         fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_gps (created_at, user_id, display_name, location, world_name, previous_location, time, group_name) VALUES ('{Iso(t0.AddHours(2))}', '{Bob}', 'Bob', '{There}', 'Bar', '{Here}', 3600000, '')");
-        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state, duration_at_previous) VALUES ('{Bob}', '{Iso(t0.AddHours(2).AddSeconds(3))}', 'location', '{There}', '{Here}', 'online', '00:59:00')");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state, duration_at_previous) VALUES ('{Bob}', '{Iso(t0.AddHours(2).AddSeconds(3))}', 'location'::presence_kind, '{There}', '{Here}', 'online'::user_state, '00:59:00')");
         // Only the server saw Carol; only the file saw Bob go offline.
-        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddHours(3))}', 'online', '{Here}', 'offline')");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddHours(3))}', 'online'::presence_kind, '{Here}', 'offline'::user_state)");
         fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_online_offline (created_at, user_id, display_name, type, location, world_name, time, group_name) VALUES ('{Iso(t0.AddHours(4))}', '{Bob}', 'Bob', 'Offline', '{There}', 'Bar', 600000, '')");
         // The window ends ten minutes before the older newest row: a file row 5 minutes before the server's last is not judged.
-        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddDays(2))}', 'online', '{Here}', 'offline')");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddDays(2))}', 'online'::presence_kind, '{Here}', 'offline'::user_state)");
         fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_online_offline (created_at, user_id, display_name, type, location, world_name, time, group_name) VALUES ('{Iso(t0.AddDays(2).AddMinutes(-5))}', '{Alice}', 'Alice', 'Online', '{There}', 'Bar', NULL, '')");
 
         var report = await CompareAsync(app, fixture.Path);
@@ -92,9 +95,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task A_field_one_side_does_not_hold_is_not_a_difference_but_a_changed_one_is()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_field_one_side_does_not_hold_is_not_a_difference_but_a_changed_one_is(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         await KnowAsync(app);
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
         using var fixture = Fixture.Create(t0, Me);
@@ -120,9 +125,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Bio_changes_seen_days_apart_match_once_by_user_and_complete_transition_after_time_pairing()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Bio_changes_seen_days_apart_match_once_by_user_and_complete_transition_after_time_pairing(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         await KnowAsync(app);
         var t0 = Second(app.Time.GetUtcNow().AddDays(-7));
         using var fixture = Fixture.Create(t0, Me);
@@ -160,9 +167,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task The_check_writes_nothing_and_a_second_run_says_the_same()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_check_writes_nothing_and_a_second_run_says_the_same(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         await KnowAsync(app);
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
         using var fixture = Fixture.Create(t0, Me);
@@ -184,9 +193,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task The_report_is_made_as_json_and_as_markdown_with_the_samples()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_report_is_made_as_json_and_as_markdown_with_the_samples(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         await KnowAsync(app);
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
         using var fixture = Fixture.Create(t0, Me);
@@ -213,23 +224,16 @@ public sealed class LegacyCompareTests
     {
         var choices = new Dictionary<string, OverwriteChoice>();
         overwrite?.Invoke(choices);
-        return new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Overwrite = choices, SkipTables = skip.ToHashSet() };
+        return LegacyScenario.Options(app, path) with { Overwrite = choices, SkipTables = skip.ToHashSet() };
     }
 
-    private static async Task<List<(string Description, string? Previous)>> StatusRowsAsync(VrcxScenario app)
-    {
-        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand("SELECT status_description, previous_status_description FROM user_status_changes ORDER BY id", connection);
-        await using var reader = await command.ExecuteReaderAsync();
-        var rows = new List<(string, string?)>();
-        while (await reader.ReadAsync()) rows.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
-        return rows;
-    }
+    private static Task<List<(string Description, string? Previous)>> StatusRowsAsync(VrcxScenario app) =>
+        LegacyScenario.RowsAsync<(string Description, string? Previous)>(app, "SELECT status_description, previous_status_description FROM user_status_changes ORDER BY id",
+            r => (r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1)));
 
-    private static async Task<(VrcxScenario App, Fixture Fixture)> OneDifferingStatusAsync()
+    private static async Task<(VrcxScenario App, Fixture Fixture)> OneDifferingStatusAsync(bool local)
     {
-        var app = await VrcxScenario.StartAsync();
+        var app = await LegacyScenario.StartAsync(local);
         await KnowAsync(app);
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
         var fixture = Fixture.Create(t0, Me);
@@ -241,9 +245,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task An_overwrite_changes_only_the_chosen_columns_and_reports_the_old_values()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_overwrite_changes_only_the_chosen_columns_and_reports_the_old_values(bool local)
     {
-        var (app, fixture) = await OneDifferingStatusAsync();
+        var (app, fixture) = await OneDifferingStatusAsync(local);
         await using var _ = app;
         using var __ = fixture;
 
@@ -259,9 +265,104 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Without_a_choice_nothing_on_the_server_is_overwritten()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Repeating_a_confirmed_overwrite_finds_nothing_left_to_change(bool local)
     {
-        var (app, fixture) = await OneDifferingStatusAsync();
+        var (app, fixture) = await OneDifferingStatusAsync(local);
+        await using var _ = app;
+        using var __ = fixture;
+        var import = Import(app, fixture.Path, c => c["user_status_changes"] = new OverwriteChoice(["status_description"], "user_status_changes"));
+
+        await Assert.That((await LegacyImporter.RunAsync(import)).Overwritten.Count).IsEqualTo(1);
+        var again = await LegacyImporter.RunAsync(import);
+
+        await Assert.That(again.Overwritten.Count).IsEqualTo(0);
+        await Assert.That(again.Tables.Single(t => t.Target == "user_status_changes").Updated).IsEqualTo(0);
+        await Assert.That(again.Tables.Sum(t => t.Inserted ?? 0)).IsEqualTo(0);
+        await Assert.That(await StatusRowsAsync(app)).IsEquivalentTo([("from the file", (string?)"server before")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    // LegacyAvatarComparisonTests holds the pairing itself. This runs it on stored rows, where the
+    // wrong partner would give one switch the name of another.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Rapid_avatar_switches_overwrite_the_row_with_the_same_transition_and_are_not_added_again(bool local)
+    {
+        await using var app = await LegacyScenario.StartAsync(local);
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        void File(int seconds, string previous, string image, string name) =>
+            fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_avatar (created_at, user_id, display_name, avatar_name, current_avatar_image_url, previous_current_avatar_image_url) VALUES ('{Iso(t0.AddSeconds(seconds))}', '{Alice}', 'Alice', '{name}', '{image}', '{previous}')");
+        Task Stored(int seconds, string previous, string image, string name) =>
+            Server(app, $"INSERT INTO user_avatar_changes (user_id, changed_at, avatar_name, image_url, previous_image_url) VALUES ('{Alice}', '{Iso(t0.AddSeconds(seconds))}', '{name}', '{image}', '{previous}')");
+        // Two switches end at b and the server saw only the second. The last one on each side ends the window.
+        File(0, "a", "b", "first"); File(10, "c", "b", "second"); File(20, "b", "d", "third"); File(3600, "d", "e", "last");
+        await Stored(12, "c", "b", "old"); await Stored(21, "b", "d", "third"); await Stored(3600, "d", "e", "last");
+
+        var compared = (await CompareAsync(app, fixture.Path)).Comparisons.Single(c => c.Target == "user_avatar_changes");
+        await Assert.That((compared.Matched, compared.Differs, compared.OnlyInFile, compared.OnlyOnServer)).IsEqualTo((1L, 1L, 1L, 0L));
+        await Assert.That(compared.SampleOnlyInFile.Single().File["avatar_name"]).IsEqualTo("first");
+
+        var import = Import(app, fixture.Path, c => c["user_avatar_changes"] = new OverwriteChoice(["avatar_name"], "user_avatar_changes"));
+        var changed = (await LegacyImporter.RunAsync(import)).Overwritten.Single();
+        await Assert.That((changed.Old, changed.New)).IsEqualTo(((string?)"old", "second"));
+        await Assert.That((await LegacyImporter.RunAsync(import)).Overwritten.Count).IsEqualTo(0);
+        await Assert.That(await LegacyScenario.RowsAsync(app, "SELECT avatar_name FROM user_avatar_changes ORDER BY changed_at", r => r.GetString(0)))
+            .IsEquivalentTo(["second", "third", "last"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    // SQLite keeps a duration as text, where "1.02:00:00" sorts before "23:00:00". The longer of
+    // the two times must still win, and the comparison must read both forms alike.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Durations_over_a_day_are_stored_compared_and_merged_by_length(bool local)
+    {
+        await using var app = await LegacyScenario.StartAsync(local);
+        await KnowAsync(app);
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var prefix = fixture.Prefixes[0];
+        var longer = TimeSpan.FromHours(26);
+        var milliseconds = (long)longer.TotalMilliseconds;
+        fixture.Run($"INSERT INTO {prefix}_avatar_history (avatar_id, created_at, time) VALUES ('avtr_long', '{Iso(t0)}', {milliseconds})");
+        fixture.Run($"INSERT INTO {prefix}_feed_gps (created_at, user_id, display_name, location, world_name, previous_location, time, group_name) VALUES ('{Iso(t0)}', '{Bob}', 'Bob', '{There}', 'Bar', '{Here}', {milliseconds}, '')");
+        async Task<TimeSpan> WornAsync()
+        {
+            await using var db = app.CreateDbContext();
+            return (await db.AvatarUsages.SingleAsync(u => u.AvatarId == "avtr_long")).TimeSpent;
+        }
+        async Task WearAsync(TimeSpan time)
+        {
+            await using var db = app.CreateDbContext();
+            (await db.AvatarUsages.SingleAsync(u => u.AvatarId == "avtr_long")).TimeSpent = time;
+            await db.SaveChangesAsync();
+        }
+
+        await LegacyImporter.RunAsync(Import(app, fixture.Path));
+        await Assert.That(await WornAsync()).IsEqualTo(longer);
+        await using (var db = app.CreateDbContext())
+            await Assert.That((await db.PresenceEvents.SingleAsync(p => p.UserId == Bob)).DurationAtPrevious).IsEqualTo(longer);
+        var usages = (await CompareAsync(app, fixture.Path)).Comparisons.Single(c => c.Target == "avatar_usages");
+        await Assert.That((usages.Matched, usages.Differs)).IsEqualTo((1L, 0L));
+
+        await WearAsync(TimeSpan.FromHours(23));
+        await LegacyImporter.RunAsync(Import(app, fixture.Path));
+        await Assert.That(await WornAsync()).IsEqualTo(longer);
+        await WearAsync(TimeSpan.FromHours(240));
+        await LegacyImporter.RunAsync(Import(app, fixture.Path));
+        await Assert.That(await WornAsync()).IsEqualTo(TimeSpan.FromHours(240));
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Without_a_choice_nothing_on_the_server_is_overwritten(bool local)
+    {
+        var (app, fixture) = await OneDifferingStatusAsync(local);
         await using var _ = app;
         using var __ = fixture;
 
@@ -274,13 +375,17 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    [Arguments("wrong", new[] { "status_description" }, "needs its name typed")]
-    [Arguments("user_status_changes", new string[0], "needs the columns")]
-    [Arguments("user_status_changes", new[] { "changed_at" }, "cannot be overwritten")]
-    [Arguments("user_status_changes", new[] { "id; DROP TABLE users" }, "cannot be overwritten")]
-    public async Task An_overwrite_that_is_not_confirmed_or_not_valid_is_refused_before_anything_changes(string confirm, string[] columns, string why)
+    [Arguments("wrong", new[] { "status_description" }, "needs its name typed", false)]
+    [Arguments("wrong", new[] { "status_description" }, "needs its name typed", true)]
+    [Arguments("user_status_changes", new string[0], "needs the columns", false)]
+    [Arguments("user_status_changes", new string[0], "needs the columns", true)]
+    [Arguments("user_status_changes", new[] { "changed_at" }, "cannot be overwritten", false)]
+    [Arguments("user_status_changes", new[] { "changed_at" }, "cannot be overwritten", true)]
+    [Arguments("user_status_changes", new[] { "id; DROP TABLE users" }, "cannot be overwritten", false)]
+    [Arguments("user_status_changes", new[] { "id; DROP TABLE users" }, "cannot be overwritten", true)]
+    public async Task An_overwrite_that_is_not_confirmed_or_not_valid_is_refused_before_anything_changes(string confirm, string[] columns, string why, bool local)
     {
-        var (app, fixture) = await OneDifferingStatusAsync();
+        var (app, fixture) = await OneDifferingStatusAsync(local);
         await using var _ = app;
         using var __ = fixture;
 
@@ -292,9 +397,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task A_table_that_takes_no_choice_yet_is_refused_not_ignored()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_table_that_takes_no_choice_yet_is_refused_not_ignored(bool local)
     {
-        var (app, fixture) = await OneDifferingStatusAsync();
+        var (app, fixture) = await OneDifferingStatusAsync(local);
         await using var _ = app;
         using var __ = fixture;
 
@@ -307,9 +414,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task A_skipped_table_is_left_alone_while_the_others_are_imported()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_skipped_table_is_left_alone_while_the_others_are_imported(bool local)
     {
-        var (app, fixture) = await OneDifferingStatusAsync();
+        var (app, fixture) = await OneDifferingStatusAsync(local);
         await using var _ = app;
         using var __ = fixture;
         fixture.Run($"INSERT INTO {fixture.Prefixes[0]}_feed_bio (created_at, user_id, display_name, bio, previous_bio, bio_links, previous_bio_links) VALUES ('{Iso(Second(app.Time.GetUtcNow().AddDays(-3)).AddHours(1))}', '{Alice}', 'Alice', 'hello', '', '[]', '[]')");
@@ -321,18 +430,14 @@ public sealed class LegacyCompareTests
         await Assert.That(await db.Set<VRCX.Common.VrcxDb.UserBioChange>().CountAsync()).IsEqualTo(1);
     }
 
-    private static async Task<string?> TextAsync(VrcxScenario app, string sql)
-    {
-        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
-        return (await command.ExecuteScalarAsync()) is { } value and not DBNull ? value.ToString() : null;
-    }
+    private static Task<string?> TextAsync(VrcxScenario app, string sql) => LegacyScenario.TextAsync(app, sql);
 
     [Test]
-    public async Task The_typed_columns_are_overwritten_from_the_compared_text_a_duration_a_list_and_a_time()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_typed_columns_are_overwritten_from_the_compared_text_a_duration_a_list_and_a_time(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         await KnowAsync(app);
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
         using var fixture = Fixture.Create(t0, Me);
@@ -340,7 +445,7 @@ public sealed class LegacyCompareTests
         string At(int minutes) => Iso(t0.AddMinutes(minutes));
         // A move whose stay the file counts as an hour and the server as 59 minutes.
         fixture.Run($"INSERT INTO {prefix}_feed_gps (created_at, user_id, display_name, location, world_name, previous_location, time, group_name) VALUES ('{At(120)}', '{Bob}', 'Bob', '{There}', 'Bar', '{Here}', 3600000, '')");
-        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state, duration_at_previous) VALUES ('{Bob}', '{At(120)}', 'location', '{There}', '{Here}', 'online', '00:59:00')");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state, duration_at_previous) VALUES ('{Bob}', '{At(120)}', 'location'::presence_kind, '{There}', '{Here}', 'online'::user_state, '00:59:00')");
         // A bio whose links differ.
         fixture.Run($"INSERT INTO {prefix}_feed_bio (created_at, user_id, display_name, bio, previous_bio, bio_links, previous_bio_links) VALUES ('{At(61)}', '{Alice}', 'Alice', 'hello', '', '[\"https://file.example\"]', '[]')");
         await Server(app, $"INSERT INTO user_bio_changes (user_id, changed_at, bio, previous_bio, bio_links, previous_bio_links) VALUES ('{Alice}', '{At(61)}', 'hello', '', ARRAY['https://server.example'], ARRAY[]::text[])");
@@ -363,15 +468,19 @@ public sealed class LegacyCompareTests
             c["stored_instance_visits (source game_log)"] = new OverwriteChoice(["left_at"], "stored_instance_visits (source game_log)");
         }));
 
-        await Assert.That(await TextAsync(app, $"SELECT duration_at_previous::text FROM presence_events WHERE user_id = '{Bob}'")).IsEqualTo("01:00:00");
-        await Assert.That(await TextAsync(app, "SELECT array_to_string(bio_links, ',') FROM user_bio_changes")).IsEqualTo("https://file.example");
-        await Assert.That(await TextAsync(app, $"SELECT round(extract(epoch FROM left_at - joined_at))::text FROM stored_instance_visits WHERE user_id = '{Bob}' AND source = 'game_log'")).IsEqualTo("120");
+        // Read as the server reads them, so a value written in a form the model cannot read back fails here.
+        await using var stored = app.CreateDbContext();
+        await Assert.That((await stored.PresenceEvents.SingleAsync(p => p.UserId == Bob)).DurationAtPrevious).IsEqualTo(TimeSpan.FromHours(1));
+        await Assert.That((await stored.UserBioChanges.SingleAsync()).BioLinks).IsEquivalentTo(["https://file.example"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That((await stored.InstanceVisits.SingleAsync(v => v.UserId == Bob && v.Source == VRCX.Common.VrcxDb.VisitSource.GameLog)).LeftAt).IsEqualTo(t0.AddMinutes(64));
     }
 
     [Test]
-    public async Task Notifications_and_parser_rows_take_an_overwrite_and_a_skip_like_the_feeds()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Notifications_and_parser_rows_take_an_overwrite_and_a_skip_like_the_feeds(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         await KnowAsync(app);
@@ -402,9 +511,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task The_friend_log_takes_an_overwrite_and_a_skip_like_the_other_tables()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_friend_log_takes_an_overwrite_and_a_skip_like_the_other_tables(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         app.Vrchat.Friend(Alice, "Alice");
         await app.LoginAsync();
@@ -440,9 +551,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Snapshot_comparison_uses_import_identity_and_never_discloses_setting_values()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Snapshot_comparison_uses_import_identity_and_never_discloses_setting_values(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         var at = Second(app.Time.GetUtcNow().AddDays(-3));
         using var fixture = Fixture.Create(at, Me, Other);
         var first = fixture.Prefixes[0];
@@ -485,9 +598,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Memos_notes_moderations_favorites_and_caches_are_compared_by_what_they_are_about_not_by_time()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Memos_notes_moderations_favorites_and_caches_are_compared_by_what_they_are_about_not_by_time(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         await KnowAsync(app);
@@ -506,8 +621,8 @@ public sealed class LegacyCompareTests
         // Favorites, groups and prints: one both hold, one only the file holds.
         fixture.Run($"INSERT INTO favorite_friend (user_id, group_name, created_at) VALUES ('{Alice}', 'Close', '{At(5)}'), ('{Bob}', 'Close', '{At(5)}')");
         fixture.Run($"INSERT INTO favorite_print (print_id, created_at) VALUES ('prnt_1', '{At(5)}')");
-        await Server(app, $"INSERT INTO local_favorites (owner_user_id, type, group_name, target_id, created_at) VALUES ('{Me}', 'friend', 'Close', '{Alice}', now())");
-        await Server(app, $"INSERT INTO local_favorite_groups (owner_user_id, type, name, created_at) VALUES ('{Me}', 'friend', 'Close', now())");
+        await Server(app, $"INSERT INTO local_favorites (owner_user_id, type, group_name, target_id, created_at) VALUES ('{Me}', 'friend'::favorite_type, 'Close', '{Alice}', now())");
+        await Server(app, $"INSERT INTO local_favorite_groups (owner_user_id, type, name, created_at) VALUES ('{Me}', 'friend'::favorite_type, 'Close', now())");
         // A cached avatar both hold, named differently.
         fixture.Run("INSERT INTO cache_avatar (id, added_at, author_id, author_name, name, release_status, description) VALUES ('avtr_1', '2026-01-01T00:00:00Z', 'usr_alice', 'Alice', 'File name', 'public', 'd')");
         await Server(app, "INSERT INTO avatars (id, name, description, author_id, author_name, image_url, thumbnail_image_url, release_status, tags, version, featured, platforms, created_at, updated_at, is_stub, first_seen_at, fetched_at) VALUES ('avtr_1', 'Server name', 'd', 'usr_alice', 'Alice', '', '', 'public', ARRAY[]::text[], 1, false, ARRAY[]::text[], now(), now(), false, now(), now())");
@@ -534,9 +649,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task A_memo_or_note_or_moderation_can_be_overwritten_and_the_caches_and_favorites_only_skipped()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_memo_or_note_or_moderation_can_be_overwritten_and_the_caches_and_favorites_only_skipped(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         await KnowAsync(app);
@@ -563,7 +680,8 @@ public sealed class LegacyCompareTests
         await Assert.That(await TextAsync(app, $"SELECT memo FROM user_memos WHERE user_id = '{Bob}'")).IsEqualTo("file version");
         await Assert.That(await TextAsync(app, "SELECT note FROM user_notes WHERE id = 'not_1'")).IsEqualTo("a note");
         await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM user_notes")).IsEqualTo("1");
-        await Assert.That(await TextAsync(app, $"SELECT block::text FROM moderations_against WHERE user_id = '{Bob}'")).IsEqualTo("true");
+        await using (var db = app.CreateDbContext())
+            await Assert.That((await db.ModerationsAgainst.SingleAsync(m => m.UserId == Bob)).Block).IsTrue();
         await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM local_favorites")).IsEqualTo("0");
         await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM avatars WHERE id = 'avtr_9'")).IsEqualTo("0");
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
@@ -591,9 +709,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task The_comparison_is_started_read_and_downloaded_through_the_endpoints()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_comparison_is_started_read_and_downloaded_through_the_endpoints(bool local)
     {
-        var (app, fixture) = await OneDifferingStatusAsync();
+        var (app, fixture) = await OneDifferingStatusAsync(local);
         await using var _ = app;
         using var __ = fixture;
         await Assert.That((await app.Api.GetAsync("/1/legacy-import/comparison")).StatusCode).IsEqualTo(System.Net.HttpStatusCode.NotFound);
@@ -614,9 +734,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task An_import_with_an_unconfirmed_overwrite_is_refused_before_it_starts()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_import_with_an_unconfirmed_overwrite_is_refused_before_it_starts(bool local)
     {
-        var (app, fixture) = await OneDifferingStatusAsync();
+        var (app, fixture) = await OneDifferingStatusAsync(local);
         await using var _ = app;
         using var __ = fixture;
         var uploadId = await UploadAsync(app, fixture.Path);
@@ -631,9 +753,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task An_import_with_a_confirmed_overwrite_changes_the_chosen_column()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_import_with_a_confirmed_overwrite_changes_the_chosen_column(bool local)
     {
-        var (app, fixture) = await OneDifferingStatusAsync();
+        var (app, fixture) = await OneDifferingStatusAsync(local);
         await using var _ = app;
         using var __ = fixture;
         var uploadId = await UploadAsync(app, fixture.Path);
@@ -647,9 +771,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task A_row_only_in_the_file_is_told_apart_by_whether_the_server_was_running()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_row_only_in_the_file_is_told_apart_by_whether_the_server_was_running(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         await KnowAsync(app);
         var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
         using var fixture = Fixture.Create(t0, Me);
@@ -672,13 +798,13 @@ public sealed class LegacyCompareTests
             await Server(app, $"INSERT INTO user_status_changes (user_id, changed_at, status, previous_status) VALUES ('{Carol}', '{Iso(t0.AddMinutes(minutes))}', 'busy', 'active')");
         // A PC owner's own state is not in the friend feed unless another account follows them.
         await app.LoginAsync();
-        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{app.AccountId}', '{Iso(t0.AddMinutes(360))}', 'offline', 'offline', 'online')");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{app.AccountId}', '{Iso(t0.AddMinutes(360))}', 'offline'::presence_kind, 'offline', 'online'::user_state)");
         // Only the friend's transition out of the game belongs in the feed.
         foreach (var (from, to) in new[] { ("private", "traveling:traveling"), ("offline:offline", "private") })
-            await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(361))}', 'location', '{to}', '{from}', 'online')");
-        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(361))}', 'location', 'private', 'private', 'online')");
+            await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(361))}', 'location'::presence_kind, '{to}', '{from}', 'online'::user_state)");
+        await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(361))}', 'location'::presence_kind, 'private', 'private', 'online'::user_state)");
         foreach (var (kind, previous) in new[] { ("online", "online"), ("offline", "active"), ("active", "online") })
-            await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(360))}', '{kind}', 'offline', '{previous}')");
+            await Server(app, $"INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES ('{Carol}', '{Iso(t0.AddMinutes(360))}', '{kind}'::presence_kind, 'offline', '{previous}'::user_state)");
 
         var report = await CompareAsync(app, fixture.Path);
         var live = report.LiveComparisons.Single(c => c.Target == "user_status_changes");
@@ -697,10 +823,7 @@ public sealed class LegacyCompareTests
         await Assert.That(status.OnlyInFileBeforeRecords).IsEqualTo(1);
         await Assert.That(status.OnlyInFileWhileUp).IsEqualTo(2);
         await Assert.That(status.OnlyInFileWhileDown).IsEqualTo(1);
-        var small = await LegacyImporter.RunAsync(new LegacyImportOptions
-        {
-            SqlitePath = fixture.Path, ConnectionString = app.Database.ConnectionString, Compare = true, CompareSamples = 2,
-        });
+        var small = await LegacyImporter.RunAsync(LegacyScenario.Options(app, fixture.Path) with { Compare = true, CompareSamples = 2 });
         var samples = small.Comparisons.Single(c => c.Target == "user_status_changes").SampleOnlyInFile;
         await Assert.That(samples.Select(r => r.ServerWas)).IsEquivalentTo(new Uptime?[] { Uptime.Up, Uptime.Up });
         await Assert.That(status.SampleOnlyInFile.Single(r => r.File["status_description"] == "down").ServerWas).IsEqualTo(Uptime.Down);
@@ -708,9 +831,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Unknown_friend_numbers_cannot_overwrite_real_ones_and_only_unpaired_initial_starts_are_ignored()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Unknown_friend_numbers_cannot_overwrite_real_ones_and_only_unpaired_initial_starts_are_ignored(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         app.Vrchat.Friend(Alice, "Alice");
         app.Vrchat.Friend(Bob, "Bob");
@@ -750,9 +875,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task The_friend_log_is_compared_by_transition_and_by_exact_time_not_by_a_window()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_friend_log_is_compared_by_transition_and_by_exact_time_not_by_a_window(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         app.Vrchat.Friend(Alice, "Alice");
         app.Vrchat.Friend(Bob, "Bob");
@@ -800,9 +927,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Delayed_account_stays_pair_by_both_endpoints_without_combining_returns_or_other_players()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Delayed_account_stays_pair_by_both_endpoints_without_combining_returns_or_other_players(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         await KnowAsync(app);
@@ -840,9 +969,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task The_game_log_is_compared_by_user_instance_and_join_time_and_the_leave_time_may_differ()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_game_log_is_compared_by_user_instance_and_join_time_and_the_leave_time_may_differ(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         await KnowAsync(app);
@@ -888,9 +1019,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Video_plays_resource_loads_and_log_lines_are_compared_one_to_one_by_time_and_what_they_name()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Video_plays_resource_loads_and_log_lines_are_compared_one_to_one_by_time_and_what_they_name(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         await KnowAsync(app);
@@ -929,9 +1062,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Notifications_are_compared_by_their_id_whatever_the_gap_in_time()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Notifications_are_compared_by_their_id_whatever_the_gap_in_time(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         await KnowAsync(app);
@@ -958,9 +1093,11 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
-    public async Task Notification_history_and_live_counts_use_the_originals_persisted_types_and_rendered_text()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Notification_history_and_live_counts_use_the_originals_persisted_types_and_rendered_text(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await LegacyScenario.StartAsync(local);
         app.Vrchat.SetMe(Me, "Me");
         await app.LoginAsync();
         await KnowAsync(app);
@@ -1012,7 +1149,7 @@ public sealed class LegacyCompareTests
     }
 
     private static Task<ImportReport> CompareAsync(VrcxScenario app, string path) =>
-        LegacyImporter.RunAsync(new LegacyImportOptions { SqlitePath = path, ConnectionString = app.Database.ConnectionString, Compare = true });
+        LegacyImporter.RunAsync(LegacyScenario.Options(app, path) with { Compare = true });
 
     /// <summary>The server already knows these users, as it does the friends it records.</summary>
     private static async Task KnowAsync(VrcxScenario app)
@@ -1023,24 +1160,13 @@ public sealed class LegacyCompareTests
         await db.SaveChangesAsync();
     }
 
-    private static async Task Server(VrcxScenario app, string sql)
-    {
-        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync();
-    }
+    private static Task Server(VrcxScenario app, string sql) => LegacyScenario.ExecuteAsync(app, sql);
 
     private static async Task<Dictionary<string, long>> CountsAsync(VrcxScenario app)
     {
         var counts = new Dictionary<string, long>();
-        await using var connection = new NpgsqlConnection(app.Database.ConnectionString);
-        await connection.OpenAsync();
         foreach (var table in new[] { "users", "accounts", "presence_events", "user_status_changes", "user_bio_changes", "user_avatar_changes", "instances", "worlds", "avatars" })
-        {
-            await using var command = new NpgsqlCommand($"SELECT count(*) FROM {table}", connection);
-            counts[table] = Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
-        }
+            counts[table] = long.Parse((await TextAsync(app, $"SELECT count(*) FROM {table}"))!, CultureInfo.InvariantCulture);
         return counts;
     }
 

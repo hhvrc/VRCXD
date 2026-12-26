@@ -32,9 +32,11 @@ public sealed class GameLogResendTests
     }
 
     [Test]
-    public async Task A_resent_batch_stores_no_event_or_spawn_twice()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_resent_batch_stores_no_event_or_spawn_twice(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await using var pc = await app.ConnectDesktopAsync("pc-resend");
         var at = DateTimeOffset.UtcNow.AddMinutes(-10);

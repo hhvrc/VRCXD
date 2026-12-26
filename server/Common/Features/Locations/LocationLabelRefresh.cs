@@ -83,7 +83,9 @@ public sealed class LocationLabelRefresh(
         {
             await StoreAsync(foundWorlds, foundGroups, ct);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        catch (DbUpdateException ex) when (ex.InnerException is
+            Npgsql.PostgresException { SqlState: "23505" } or
+            Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 1555 or 2067 })
         {
             // Another page or the pipeline stored one of them meanwhile. Read again, the rows are
             // there and are updated, so one id does not cost the others their names.

@@ -18,6 +18,7 @@ namespace VRCX.Testing;
 
 public sealed record ScenarioOptions
 {
+    public bool Local { get; init; }
     /// <summary>Serve on Kestrel at this port (0 picks one) instead of an in-memory TestServer. For browser tests.</summary>
     public int? KestrelPort { get; init; }
 
@@ -95,11 +96,19 @@ public sealed class VrcxScenario : IAsyncDisposable
         var scenario = new VrcxScenario(options ?? new ScenarioOptions());
         try
         {
-            var database = SharedContainers.CreateDatabaseAsync(scenario._options.EmptyDatabase);
-            var redis = SharedContainers.RentRedisAsync();
-            scenario._database = await database;
-            scenario._redis = await redis;
             scenario._imageDirectory = Path.Combine(Path.GetTempPath(), "vrcx-scenario-images-" + Guid.NewGuid().ToString("N"));
+            if (scenario._options.Local)
+            {
+                Directory.CreateDirectory(scenario._imageDirectory);
+                await File.WriteAllTextAsync(Path.Combine(scenario._imageDirectory, "api-token"), ApiToken);
+            }
+            else
+            {
+                var database = SharedContainers.CreateDatabaseAsync(scenario._options.EmptyDatabase);
+                var redis = SharedContainers.RentRedisAsync();
+                scenario._database = await database;
+                scenario._redis = await redis;
+            }
             await scenario.StartHostAsync();
         }
         catch
@@ -116,7 +125,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     private async Task StartHostAsync()
     {
         _host = await ScenarioHost.StartAsync(new ScenarioHostSettings(
-            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks, _options.EmptyDatabase, _options.SingleInstanceGuard, _options.SingleInstanceWait, _options.SingleInstanceCheck));
+            _database?.ConnectionString ?? "", _redis?.ConnectionString ?? "", ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks, _options.EmptyDatabase, _options.SingleInstanceGuard, _options.SingleInstanceWait, _options.SingleInstanceCheck, _options.Local));
         _pipelineService = null;
         _api = null;
         // The notification router hears events from the moment it exists; its loop is a hosted
@@ -343,8 +352,8 @@ public sealed class VrcxScenario : IAsyncDisposable
     /// </summary>
     public async Task<IAsyncDisposable> StartAnotherServerAsync() =>
         await ScenarioHost.StartAsync(new ScenarioHostSettings(
-            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, null, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks,
-            Migrate: false, _options.SingleInstanceGuard, _options.SingleInstanceWait, _options.SingleInstanceCheck));
+            _database?.ConnectionString ?? "", _redis?.ConnectionString ?? "", ApiToken, _imageDirectory, Vrchat, Time, Logs, null, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks,
+            Migrate: false, _options.SingleInstanceGuard, _options.SingleInstanceWait, _options.SingleInstanceCheck, _options.Local));
 
     private async Task CloseSocketsAsync()
     {

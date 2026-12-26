@@ -1033,21 +1033,39 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         {
             await StoreGroupSummariesAsync(db, groups, at, ct);
             // is_representing is not taken from the list: it marks every group when the user represents none (upstream #1301).
-            await db.Database.ExecuteSqlAsync($"""
-                INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
-                SELECT group_id, {userId}, membership_id, {GroupMemberStatusValues.Member}, visibility, false, {at}, {at}
-                FROM unnest({groups.Select(g => g.GroupId).ToArray()}, {groups.Select(g => g.Id).ToArray()},
-                            {groups.Select(g => g.MemberVisibility).ToArray()}) AS m(group_id, membership_id, visibility)
-                WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
-                ORDER BY group_id
-                ON CONFLICT (group_id, user_id) DO UPDATE SET
-                    membership_id = coalesce(excluded.membership_id, group_members.membership_id),
-                    membership_status = excluded.membership_status,
-                    visibility = coalesce(excluded.visibility, group_members.visibility),
-                    left_at = NULL, fetched_at = excluded.fetched_at
-                WHERE group_members.fetched_at <= excluded.fetched_at
-                    AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
-                """, ct);
+            if (db.Database.IsSqlite())
+                await db.Database.ExecuteSqlAsync($"""
+                    INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
+                    SELECT group_id, {userId}, membership_id, {GroupMemberStatusValues.Member}, visibility, false, {at.UtcTicks}, {at.UtcTicks}
+                    FROM (SELECT value ->> '$.GroupId' AS group_id, value ->> '$.Id' AS membership_id,
+                            value ->> '$.MemberVisibility' AS visibility
+                        FROM json_each({System.Text.Json.JsonSerializer.Serialize(groups.Select(g => new { g.GroupId, g.Id, g.MemberVisibility }))})) AS m
+                    WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+                    ORDER BY group_id
+                    ON CONFLICT (group_id, user_id) DO UPDATE SET
+                        membership_id = coalesce(excluded.membership_id, group_members.membership_id),
+                        membership_status = excluded.membership_status,
+                        visibility = coalesce(excluded.visibility, group_members.visibility),
+                        left_at = NULL, fetched_at = excluded.fetched_at
+                    WHERE group_members.fetched_at <= excluded.fetched_at
+                        AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
+                    """, ct);
+            else
+                await db.Database.ExecuteSqlAsync($"""
+                    INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
+                    SELECT group_id, {userId}, membership_id, {GroupMemberStatusValues.Member}, visibility, false, {at}, {at}
+                    FROM unnest({groups.Select(g => g.GroupId).ToArray()}, {groups.Select(g => g.Id).ToArray()},
+                                {groups.Select(g => g.MemberVisibility).ToArray()}) AS m(group_id, membership_id, visibility)
+                    WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+                    ORDER BY group_id
+                    ON CONFLICT (group_id, user_id) DO UPDATE SET
+                        membership_id = coalesce(excluded.membership_id, group_members.membership_id),
+                        membership_status = excluded.membership_status,
+                        visibility = coalesce(excluded.visibility, group_members.visibility),
+                        left_at = NULL, fetched_at = excluded.fetched_at
+                    WHERE group_members.fetched_at <= excluded.fetched_at
+                        AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
+                    """, ct);
         }
         // What the answer listed was just given its time, so an older row is a group it no longer lists.
         await EndMissingMembershipsAsync(db, accountId, userId, null, at, ct);
@@ -1062,9 +1080,9 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// </summary>
     public async Task<int> EndMissingMembershipsAsync(VrcxContext db, string accountId, string userId, string? groupId, DateTimeOffset at, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync($"""
-            UPDATE group_members m SET left_at = {at}
+            UPDATE group_members AS m SET left_at = {(db.Database.IsSqlite() ? (object)at.UtcTicks : at)}
             WHERE m.user_id = {userId} AND ({groupId ?? ""} = '' OR m.group_id = {groupId ?? ""})
-                AND m.left_at IS NULL AND m.fetched_at < {at}
+                AND m.left_at IS NULL AND m.fetched_at < {(db.Database.IsSqlite() ? (object)at.UtcTicks : at)}
                 AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
                 AND m.visibility IS DISTINCT FROM 'hidden'
                 AND (m.visibility IS DISTINCT FROM 'friends' OR EXISTS (SELECT 1 FROM friendships f
@@ -1080,8 +1098,8 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// </summary>
     public async Task<int> EndRemovedMembershipAsync(VrcxContext db, string groupId, string userId, DateTimeOffset at, CancellationToken ct) =>
         await db.Database.ExecuteSqlAsync($"""
-            UPDATE group_members SET left_at = {at}
-            WHERE group_id = {groupId} AND user_id = {userId} AND left_at IS NULL AND fetched_at <= {at}
+            UPDATE group_members SET left_at = {(db.Database.IsSqlite() ? (object)at.UtcTicks : at)}
+            WHERE group_id = {groupId} AND user_id = {userId} AND left_at IS NULL AND fetched_at <= {(db.Database.IsSqlite() ? (object)at.UtcTicks : at)}
                 AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
             """, ct);
 
@@ -1102,6 +1120,38 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         // A group an account here is in keeps what its full read said, as in SyncUserGroupsAsync: the
         // account's sync compares with that to tell a rename. Nothing reads another group in full again,
         // so a later answer is the only news of its name and of whether it is private now.
+        if (db.Database.IsSqlite())
+        {
+            var rows = System.Text.Json.JsonSerializer.Serialize(groups.Select(r => new
+            {
+                r.GroupId, Name = VrchatText.GroupName(r.Name) is { Length: > 0 } name ? name : r.GroupId,
+                ShortCode = Text(r.ShortCode), Discriminator = Text(r.Discriminator),
+                Description = VrchatText.ReplaceBioSymbolsOrNull(Text(r.Description)),
+                IconUrl = Text(r.IconUrl), BannerUrl = Text(r.BannerUrl), Privacy = Text(r.Privacy), r.MemberCount,
+            }));
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO groups (id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, first_seen_at,
+                    links, languages, tags, badges, is_verified, is_stub)
+                SELECT id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, {at.UtcTicks},
+                    '[]', '[]', '[]', '[]', false, false
+                FROM (SELECT value ->> '$.GroupId' AS id, value ->> '$.Name' AS name,
+                        value ->> '$.ShortCode' AS short_code, value ->> '$.Discriminator' AS discriminator,
+                        value ->> '$.Description' AS description, value ->> '$.IconUrl' AS icon_url,
+                        value ->> '$.BannerUrl' AS banner_url, value ->> '$.Privacy' AS privacy,
+                        value ->> '$.MemberCount' AS member_count FROM json_each({rows})) AS g
+                WHERE true
+                ORDER BY id
+                ON CONFLICT (id) DO UPDATE SET
+                    name = CASE WHEN excluded.name = excluded.id THEN groups.name ELSE excluded.name END,
+                    short_code = excluded.short_code, discriminator = excluded.discriminator,
+                    description = excluded.description, icon_url = excluded.icon_url, banner_url = excluded.banner_url,
+                    privacy = coalesce(excluded.privacy, groups.privacy), member_count = excluded.member_count, is_stub = false
+                WHERE groups.is_stub OR groups.fetched_at IS NULL OR (groups.fetched_at < excluded.first_seen_at
+                    AND NOT EXISTS (SELECT 1 FROM accounts a JOIN group_members own ON own.user_id = a.user_id
+                        WHERE own.group_id = groups.id AND own.left_at IS NULL))
+                """, ct);
+            return;
+        }
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO groups (id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, first_seen_at,
                 links, languages, tags, badges, is_verified, is_stub)
@@ -1137,6 +1187,34 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     {
         var members = listed.Where(m => !string.IsNullOrEmpty(m.UserId)).DistinctBy(m => m.UserId).ToArray();
         if (members.Length == 0) return 0;
+        if (db.Database.IsSqlite())
+        {
+            var rows = System.Text.Json.JsonSerializer.Serialize(members.Select(m => new
+            {
+                m.UserId, m.Id, Status = m.MembershipStatus ?? GroupMemberStatusValues.Member, m.Visibility,
+            }));
+            return await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
+                SELECT {groupId}, m.user_id, m.membership_id, m.membership_status, m.visibility, false, {at.UtcTicks}, {at.UtcTicks}
+                FROM (SELECT value ->> '$.UserId' AS user_id, value ->> '$.Id' AS membership_id,
+                        value ->> '$.Status' AS membership_status, value ->> '$.Visibility' AS visibility
+                    FROM json_each({rows})) AS m
+                JOIN users ON users.id = m.user_id
+                WHERE EXISTS (SELECT 1 FROM groups WHERE groups.id = {groupId} AND NOT groups.is_stub)
+                    AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = m.user_id)
+                    AND (EXISTS (SELECT 1 FROM group_members known WHERE known.group_id = {groupId} AND known.user_id = m.user_id)
+                        OR (m.membership_status = {GroupMemberStatusValues.Member} AND (m.visibility = 'visible' OR (m.visibility = 'friends'
+                            AND EXISTS (SELECT 1 FROM friendships f WHERE f.owner_user_id = {accountId} AND f.friend_user_id = m.user_id AND f.ended_at IS NULL)))))
+                ORDER BY m.user_id
+                ON CONFLICT (group_id, user_id) DO UPDATE SET
+                    membership_id = coalesce(excluded.membership_id, group_members.membership_id),
+                    membership_status = excluded.membership_status,
+                    visibility = coalesce(excluded.visibility, group_members.visibility),
+                    left_at = NULL, fetched_at = excluded.fetched_at
+                WHERE group_members.fetched_at <= excluded.fetched_at
+                    AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
+                """, ct);
+        }
         return await db.Database.ExecuteSqlAsync($"""
             INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
             SELECT {groupId}, m.user_id, m.membership_id, m.membership_status, m.visibility, false, {at}, {at}

@@ -65,9 +65,11 @@ public sealed class SocialAggregatesTests
         result.GetProperty("rows").EnumerateArray().Single(r => r.GetProperty("weekday").GetInt32() == weekday && r.GetProperty("hour").GetInt32() == hour);
 
     [Test]
-    public async Task Time_together_is_the_overlap_with_the_accounts_own_stay_not_the_other_players_whole_stay()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Time_together_is_the_overlap_with_the_accounts_own_stay_not_the_other_players_whole_stay(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await using (var db = app.CreateDbContext())
         {
@@ -109,9 +111,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task The_window_cuts_time_together_at_both_ends()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_window_cuts_time_together_at_both_ends(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await using (var db = app.CreateDbContext())
         {
@@ -121,6 +125,11 @@ public sealed class SocialAggregatesTests
             Stay(db, app.AccountId!, hall, At(0, 12), At(0, 13));
             Stay(db, "usr_pal", hall, At(0, 12), At(0, 12, 30));
             Stay(db, "usr_stranger", hall, At(0, 12, 45), At(0, 13));
+            // With the account, but gone before the window opens or there only after it closes.
+            Person(db, "usr_early", "Early");
+            Person(db, "usr_late", "Late");
+            Stay(db, "usr_early", hall, At(0, 12), At(0, 12, 10));
+            Stay(db, "usr_late", hall, At(0, 12, 55), At(0, 13));
             await db.SaveChangesAsync();
         }
 
@@ -128,6 +137,7 @@ public sealed class SocialAggregatesTests
         var before = await app.GetJsonAsync(app.AccountPath("social/copresence?" + Between(At(-1, 0), At(0, 12))));
         var after = await app.GetJsonAsync(app.AccountPath("social/copresence?" + Between(At(0, 13, 1), At(1, 0))));
 
+        await Assert.That(Set(inside)).IsEquivalentTo(["usr_pal", "usr_stranger"]);
         await Assert.That(Row(inside, "usr_pal").GetProperty("timeMs").GetInt64()).IsEqualTo(Minutes(15));
         await Assert.That(Row(inside, "usr_stranger").GetProperty("timeMs").GetInt64()).IsEqualTo(Minutes(5));
         // A window that ends as the stays begin holds none of their time.
@@ -136,9 +146,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task The_audience_the_world_and_the_order_narrow_the_ranking()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_audience_the_world_and_the_order_narrow_the_ranking(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await using (var db = app.CreateDbContext())
         {
@@ -187,9 +199,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task The_utc_offset_decides_which_day_a_meeting_falls_on()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_utc_offset_decides_which_day_a_meeting_falls_on(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await using (var db = app.CreateDbContext())
         {
@@ -215,9 +229,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task One_account_does_not_count_what_another_accounts_pc_logged()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task One_account_does_not_count_what_another_accounts_pc_logged(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         const string Second = "usr_second_account";
         await using (var db = app.CreateDbContext())
@@ -305,9 +321,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task Fading_friends_are_those_with_less_time_than_in_the_window_before()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Fading_friends_are_those_with_less_time_than_in_the_window_before(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await using (var db = app.CreateDbContext())
         {
@@ -369,9 +387,11 @@ public sealed class SocialAggregatesTests
 
     // People wanted to know the hours their friends are most often online, to plan playing together.
     [Test, Regressions.Issue(1198)]
-    public async Task Issue_1198_best_time_to_play_counts_distinct_friends_online_per_hour_of_the_callers_week()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Issue_1198_best_time_to_play_counts_distinct_friends_online_per_hour_of_the_callers_week(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await SeedPresenceAsync(app);
         app.Vrchat.ClearRequests();
@@ -402,9 +422,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task A_friends_pattern_is_their_online_time_by_local_hour_and_weekday()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_friends_pattern_is_their_online_time_by_local_hour_and_weekday(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await SeedPresenceAsync(app);
 
@@ -445,9 +467,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task Own_activity_has_playtime_sessions_top_worlds_buckets_and_streaks()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Own_activity_has_playtime_sessions_top_worlds_buckets_and_streaks(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await SeedOwnWeekAsync(app);
         app.Vrchat.ClearRequests();
@@ -493,9 +517,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task The_utc_offset_moves_playtime_across_midnight_and_changes_the_streaks()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_utc_offset_moves_playtime_across_midnight_and_changes_the_streaks(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await SeedOwnWeekAsync(app);
 
@@ -522,9 +548,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task A_stay_whose_end_was_never_logged_runs_to_the_next_stay_and_a_day_at_most()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_stay_whose_end_was_never_logged_runs_to_the_next_stay_and_a_day_at_most(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await using (var db = app.CreateDbContext())
         {
@@ -546,9 +574,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task Invite_counts_are_per_user_and_split_by_direction_and_kind()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Invite_counts_are_per_user_and_split_by_direction_and_kind(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         var me = app.AccountId!;
         await using (var db = app.CreateDbContext())
@@ -589,9 +619,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task Friend_changes_are_counted_per_friend_and_kind_inside_the_window()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Friend_changes_are_counted_per_friend_and_kind_inside_the_window(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await using (var db = app.CreateDbContext())
         {
@@ -651,9 +683,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task Recall_finds_people_by_name_world_window_and_who_else_was_there()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Recall_finds_people_by_name_world_window_and_who_else_was_there(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await SeedMeetingsAsync(app);
         app.Vrchat.ClearRequests();
@@ -689,9 +723,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task Companions_are_ranked_by_the_days_they_were_seen_with_the_user()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Companions_are_ranked_by_the_days_they_were_seen_with_the_user(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await SeedMeetingsAsync(app);
 
@@ -708,9 +744,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task Friend_circles_come_from_the_stored_links_and_say_when_they_are_sparse()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Friend_circles_come_from_the_stored_links_and_say_when_they_are_sparse(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         var me = app.AccountId!;
         await using (var db = app.CreateDbContext())
@@ -745,9 +783,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task The_period_summary_bundles_the_parts_of_a_recap()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_period_summary_bundles_the_parts_of_a_recap(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await SeedOwnWeekAsync(app);
         await using (var db = app.CreateDbContext())
@@ -773,9 +813,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task An_account_with_nothing_stored_gets_empty_answers_that_say_nothing_was_observed()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_account_with_nothing_stored_gets_empty_answers_that_say_nothing_was_observed(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         var week = Between(At(0, 0), At(7, 0));
 
@@ -805,9 +847,11 @@ public sealed class SocialAggregatesTests
     }
 
     [Test]
-    public async Task A_period_is_named_or_given_as_instants_and_a_bad_one_or_an_unknown_account_is_refused()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_period_is_named_or_given_as_instants_and_a_bad_one_or_an_unknown_account_is_refused(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
 
         var named = await app.GetJsonAsync(app.AccountPath("social/me?window=2026-01&utcOffsetMinutes=60"));

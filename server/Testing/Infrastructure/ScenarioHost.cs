@@ -34,7 +34,8 @@ internal sealed record ScenarioHostSettings(
     bool Migrate,
     bool SingleInstanceGuard,
     TimeSpan SingleInstanceWait,
-    TimeSpan SingleInstanceCheck);
+    TimeSpan SingleInstanceCheck,
+    bool Local = false);
 
 /// <summary>
 /// The real API (its Program) on a TestServer, or on Kestrel for the browser tests. VRChat is the
@@ -67,6 +68,9 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
         {
             VRCX.Common.VrcxApplication.TestConfiguration.Value = new Dictionary<string, string?>
             {
+                ["VRCX:Local:Port"] = settings.KestrelPort?.ToString(),
+                ["VRCX:Local:Enabled"] = settings.Local.ToString(),
+                ["VRCX:Local:Directory"] = settings.ImageDirectory,
                 ["VRCX:DB:Conn"] = settings.DatabaseConnection,
                 ["VRCX:DB:SkipMigration"] = settings.Migrate ? "false" : "true",
                 ["VRCX:DB:Debug"] = "false",
@@ -147,7 +151,7 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
             // Hangfire normally resolves JobStorage.Current, which another host can replace and
             // dispose while this one registers its jobs. Its Redis storage also defaults to database
             // zero, so even separate connections would contend for the same recurring job locks.
-            services.Replace(ServiceDescriptor.Singleton<JobStorage>(sp =>
+            if (!settings.Local) services.Replace(ServiceDescriptor.Singleton<JobStorage>(sp =>
             {
                 var redis = sp.GetRequiredService<IConnectionMultiplexer>();
                 return new RedisStorage(redis, new RedisStorageOptions { Prefix = "vrcx:hangfire:", Db = redis.GetDatabase().Database });

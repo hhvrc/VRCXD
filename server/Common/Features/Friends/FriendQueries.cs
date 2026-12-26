@@ -330,16 +330,16 @@ public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPend
                     FriendNumber = null, CurrentName = f.Friend.DisplayName, DisplayName = null,
                     PreviousDisplayName = null, TrustLevel = null, PreviousTrustLevel = null,
                 }),
-            friendships.SelectMany(f => db.UserDisplayNameChanges.Where(c => c.UserId == f.FriendUserId && c.ChangedAt >= f.StartedAt && (f.EndedAt == null || c.ChangedAt <= f.EndedAt)),
-                    (f, c) => new { f, c })
+            friendships.Join(db.UserDisplayNameChanges, f => f.FriendUserId, c => c.UserId, (f, c) => new { f, c })
+                .Where(x => x.c.ChangedAt >= x.f.StartedAt && (x.f.EndedAt == null || x.c.ChangedAt <= x.f.EndedAt))
                 .Select(x => new FriendLogRow
                 {
                     Type = "DisplayName", Id = x.c.Id, At = x.c.ChangedAt, UserId = x.f.FriendUserId,
                     FriendNumber = x.f.FriendNumber, CurrentName = null, DisplayName = x.c.DisplayName,
                     PreviousDisplayName = x.c.PreviousDisplayName, TrustLevel = null, PreviousTrustLevel = null,
                 }),
-            friendships.SelectMany(f => db.UserTrustChanges.Where(c => c.UserId == f.FriendUserId && c.ChangedAt >= f.StartedAt && (f.EndedAt == null || c.ChangedAt <= f.EndedAt)),
-                    (f, c) => new { f, c })
+            friendships.Join(db.UserTrustChanges, f => f.FriendUserId, c => c.UserId, (f, c) => new { f, c })
+                .Where(x => x.c.ChangedAt >= x.f.StartedAt && (x.f.EndedAt == null || x.c.ChangedAt <= x.f.EndedAt))
                 // The original ignores a friend flipping between Trusted and Veteran: it is a VRChat display setting.
                 .Where(x => !(x.c.PreviousTrustLevel == "Trusted User" && x.c.TrustLevel == "Veteran User")
                     && !(x.c.PreviousTrustLevel == "Veteran User" && x.c.TrustLevel == "Trusted User"))

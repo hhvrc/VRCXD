@@ -18,7 +18,11 @@ using VRCX.Testing.FakeVrchat;
 var apiPort = args.Length > 0 ? int.Parse(args[0]) : 5299;
 var controlPort = args.Length > 1 ? int.Parse(args[1]) : 5298;
 
-await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { KestrelPort = apiPort });
+await using var app = await VrcxScenario.StartAsync(new ScenarioOptions
+{
+    KestrelPort = apiPort,
+    Local = Environment.GetEnvironmentVariable("VRCXD_E2E_SQLITE") == "1",
+});
 
 var world = app.Vrchat.World("wrld_e2e_lobby", "E2E Lobby");
 app.Vrchat.SetMe("usr_e2e_me", "E2E Tester");
@@ -171,11 +175,18 @@ control.MapPut("/desktop/registry/{key}", (string key, JsonNode? value) =>
 control.MapPost("/legacy/seed-status", async () =>
 {
     await using var db = app.CreateDbContext();
-    await db.Database.ExecuteSqlRawAsync("""
-        INSERT INTO user_status_changes (user_id, changed_at, status, status_description, previous_status, previous_status_description)
-        VALUES ('usr_e2e_alice', '2026-11-01T10:00:00Z', 'busy', 'on the server', 'active', 'server before'),
-               ('usr_e2e_bob', '2026-11-01T11:00:00Z', 'active', 'same', 'busy', '')
-        """);
+    db.UserStatusChanges.AddRange(
+        new VRCX.Common.VrcxDb.UserStatusChange
+        {
+            UserId = "usr_e2e_alice", ChangedAt = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero),
+            Status = "busy", StatusDescription = "on the server", PreviousStatus = "active", PreviousStatusDescription = "server before",
+        },
+        new VRCX.Common.VrcxDb.UserStatusChange
+        {
+            UserId = "usr_e2e_bob", ChangedAt = new DateTimeOffset(2026, 11, 1, 11, 0, 0, TimeSpan.Zero),
+            Status = "active", StatusDescription = "same", PreviousStatus = "busy", PreviousStatusDescription = "",
+        });
+    await db.SaveChangesAsync();
     return Results.NoContent();
 });
 control.MapGet("/legacy/status-descriptions", async () =>
