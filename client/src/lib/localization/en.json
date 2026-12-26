@@ -368,6 +368,7 @@
 	"view_favorite_edit_mode": "Edit Mode",
 	"view_favorite_copy": "Copy",
 	"view_favorite_edit_tags": "Edit tags",
+	"view_favorite_tags_account": "Saving shares these tags across your devices through your VRCXD account. VRChat won’t receive them.",
 	"view_favorite_tag_help": "Separate tags with commas. Search with #tag. Tags are saved for this account in this browser only.",
 	"view_favorite_clear": "Clear",
 	"view_favorite_select_all": "Select All",

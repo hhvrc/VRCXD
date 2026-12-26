@@ -26,15 +26,27 @@ export function readTags(key: string): Map<string, string[]> {
 	return result;
 }
 
-export function saveTags(key: string, id: string, input: string) {
-	// Read again so changes to other favorites in another tab survive.
+// Older browsers kept labels locally. Reading them must never send them to the server.
+// Saving a target explicitly moves only its labels to the account.
+export function forgetLocalTags(key: string, id: string) {
 	const current = readTags(key);
-	const tags = parseTags(input);
-	if (tags.length) current.set(id, tags);
-	else current.delete(id);
+	if (!current.delete(id)) return;
 	if (current.size) localStorage.setItem(key, JSON.stringify(Object.fromEntries(current)));
 	else localStorage.removeItem(key);
-	return current;
+}
+
+// A reconnect snapshot can predate a completed save, including a deletion.
+export function mergeTags(local: Map<string, string[]>, stored: Record<string, string[]>, edits: ReadonlyMap<string, string[]>) {
+	const result = new Map(local);
+	for (const [id, tags] of Object.entries(stored)) {
+		const previous = local.get(id);
+		result.set(id, previous ? parseTags([...tags, ...previous].join(',')) : tags);
+	}
+	for (const [id, tags] of edits) {
+		if (tags.length) result.set(id, tags);
+		else result.delete(id);
+	}
+	return result;
 }
 
 export function isFavoriteSearch(term: string) {

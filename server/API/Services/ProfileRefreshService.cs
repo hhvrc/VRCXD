@@ -134,16 +134,15 @@ public sealed class ProfileRefreshService(
     /// <summary>Someone the account's game log saw join its current instance whose profile was never read, earliest join first.</summary>
     private static async Task<string?> NextPlayerAsync(VrcxContext db, string accountId, string[] skip, CancellationToken ct)
     {
-        var location = await db.InstanceVisits.AsNoTracking()
+        // An account can be in several rooms at once. Keep one queue across its
+        // running clients so a newer log cannot starve the first room.
+        var locations = db.InstanceVisits
             .Where(v => v.UserId == accountId && v.LeftAt == null && v.Source == VisitSource.GameLog)
-            .OrderByDescending(v => v.JoinedAt)
-            .Select(v => v.InstanceLocation)
-            .FirstOrDefaultAsync(ct);
-        if (location is null) return null;
+            .Select(v => v.InstanceLocation);
         return await db.InstanceVisits.AsNoTracking()
-            .Where(v => v.InstanceLocation == location && v.LeftAt == null && v.Source == VisitSource.GameLog && v.UserId != accountId)
+            .Where(v => locations.Contains(v.InstanceLocation) && v.LeftAt == null && v.Source == VisitSource.GameLog && v.UserId != accountId)
             .Where(v => v.User.ProfileFetchedAt == null && !skip.Contains(v.UserId))
-            .OrderBy(v => v.JoinedAt)
+            .OrderBy(v => v.JoinedAt).ThenBy(v => v.UserId)
             .Select(v => v.UserId)
             .FirstOrDefaultAsync(ct);
     }

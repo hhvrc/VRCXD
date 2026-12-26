@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { accountPath, api } from '#lib/api/client.js';
-import { onLiveEvent } from '#lib/api/live.svelte.js';
-import { credits } from '#lib/content/credits.svelte.js';
+import { onLiveEvent, onReconnect } from '#lib/api/live.svelte.js';
+import { balanceReader } from '#lib/content/credits.svelte.js';
 import { ownedPurchasesAreStale, type StorePurchase } from '#lib/content/store-purchase.js';
 
 // The original's user store keeps the account's purchases (getAllProductPurchases) and reads them at
@@ -13,6 +13,7 @@ type Owned = { purchases: StorePurchase[]; fetchedAt: number };
 
 const owned = new SvelteMap<string, Owned>();
 const loading = new Map<string, Promise<void>>();
+let generation = 0;
 
 /** The account's purchases as last read; empty until the first read is back. */
 export function ownedPurchases(accountId: string): StorePurchase[] {
@@ -23,15 +24,18 @@ export function ownedPurchases(accountId: string): StorePurchase[] {
 export function refreshOwnedPurchases(accountId: string): Promise<void> {
 	const running = loading.get(accountId);
 	if (running) return running;
+	const started = generation;
+	const acceptBalance = balanceReader(accountId);
 	const read = (async () => {
 		try {
 			const result = await api.get<{ purchases?: StorePurchase[]; balance?: number | null }>(accountPath(accountId, '/purchases/owned'));
+			if (generation !== started) return;
 			owned.set(accountId, { purchases: result.purchases ?? [], fetchedAt: Date.now() });
-			credits.set(accountId, result.balance ?? null);
+			acceptBalance(result.balance);
 		} catch (err) {
 			console.error('Failed to load purchases', err);
 		} finally {
-			loading.delete(accountId);
+			if (generation === started) loading.delete(accountId);
 		}
 	})();
 	loading.set(accountId, read);
@@ -47,6 +51,21 @@ export function ensureOwnedPurchases(accountId: string): Promise<void> {
 // The original's refreshOwnedItems: an inventory content-refresh (a bundle consumed, an item bought)
 // re-reads the purchases, at most every 5 seconds. Only an account whose purchases are held is read.
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
+onReconnect(() => {
+	generation++;
+	for (const timer of pending.values()) clearTimeout(timer);
+	pending.clear();
+	loading.clear();
+	owned.clear();
+});
+
+/** An open store catches up immediately. Closed stores wait for the next visit. */
+export function watchOwnedPurchases(accountId: string) {
+	const read = () => void ensureOwnedPurchases(accountId);
+	read();
+	return onReconnect(read);
+}
+
 onLiveEvent((event) => {
 	if (event.event.case !== 'contentRefresh' || event.event.value.contentType !== 'inventory') return;
 	const accountId = event.event.value.accountId;

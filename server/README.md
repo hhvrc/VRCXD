@@ -94,6 +94,7 @@ notification sender) but have never fetched it. Stubs never produce history when
 | `instances` | One row per location tag, created when a tag is first seen, filled by `GET instances/…`. FK to world, owner user, group. |
 | `groups`, `group_roles`, `group_members`, `group_member_roles` | Groups, roles, memberships (with `membership_status`, `is_representing`, `left_at`) and roles per membership. |
 | `notifications` | v1 and v2 feeds in one table (`version`), payload as `jsonb`. |
+| `favorite_tags` | Personal labels per account, kind and target. Local and VRChat groups share them. |
 | `favorites`, `favorite_groups`, `player_moderations`, `user_notes` | VRChat-side per-account lists, synced wholesale. Favorites retain their position across pages of the last full list. |
 | `user_memos`, `world_memos`, `avatar_memos`, `avatar_tags`, `avatar_usages` | VRCXD's own local data. |
 | `video_plays`, `portal_spawns`, `sticker_spawns`, `resource_loads` | Game-log facts that are not presence. |

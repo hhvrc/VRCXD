@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net.Mime;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
@@ -8,6 +9,19 @@ using VRCX.Common.Features.Favorites;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.API.Controller.Favorites;
+
+public sealed record FavoriteTagsBody(FavoriteType Type, string TargetId, string[] Tags) : IValidatableObject
+{
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        var prefix = Type switch { FavoriteType.World => "wrld_", FavoriteType.Avatar => "avtr_", _ => "usr_" };
+        if (!Enum.IsDefined(Type) || string.IsNullOrEmpty(TargetId) || !TargetId.StartsWith(prefix, StringComparison.Ordinal)
+            || TargetId.Length <= prefix.Length || TargetId.Length > 128 || TargetId.Any(char.IsControl))
+            yield return new ValidationResult("Choose a valid favorite target.", [nameof(TargetId)]);
+        if (Tags is null || Tags.Length > 100 || Tags.Any(t => string.IsNullOrWhiteSpace(t) || t.Length > 128 || t.Contains(',') || t.Any(char.IsControl)))
+            yield return new ValidationResult("Use up to 100 tags of 1 to 128 characters each.", [nameof(Tags)]);
+    }
+}
 
 public sealed record AddFavoriteBody(string Type, string TargetId, string Group);
 
@@ -29,6 +43,26 @@ public sealed record RenameLocalFavoriteGroupBody(FavoriteType Type, string Name
 [ApiVersion("1")]
 public sealed class FavoritesController(FavoriteQueries queries, FavoriteActions actions) : AccountControllerBase
 {
+    /// <summary>Personal tags across local and remote groups of this kind.</summary>
+    [HttpGet("{accountId}/favorites/tags")]
+    [ProducesResponseType<Dictionary<string, string[]>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ExistingAccount]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> GetTags([FromRoute] string accountId, [FromQuery] FavoriteType type, CancellationToken cancellationToken) =>
+        Ok(await queries.TagsAsync(accountId, type, cancellationToken));
+
+    /// <summary>Replace one favorite's personal tags. An empty list clears them.</summary>
+    [HttpPut("{accountId}/favorites/tags")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ExistingAccount]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> SaveTags([FromRoute] string accountId, [FromBody] FavoriteTagsBody body, CancellationToken cancellationToken)
+    {
+        await actions.SaveTagsAsync(accountId, body.Type, body.TargetId, body.Tags, cancellationToken);
+        return NoContent();
+    }
+
     /// <summary>The account's VRChat favorites of one kind, with their groups.</summary>
     /// <param name="accountId"></param>
     /// <param name="type">friend, world or avatar</param>

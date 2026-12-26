@@ -88,7 +88,11 @@ test('upstream #1165 edit, reload, search and clear private favorite tags', asyn
 		await dialog.getByRole('button', { name: 'Save' }).click();
 		await expect(dialog).toBeHidden();
 	};
+	const key = `vrcxd.favoriteTags.${ACCOUNT_ID}.world`;
+	await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ wrld_not_edited: ['Private'] })), key);
 	await edit('VR, Dance, dance');
+	expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), key)).toEqual({ wrld_not_edited: ['Private'] });
+	await page.evaluate((key) => localStorage.removeItem(key), key);
 	await expect(grid.getByText('#VR #Dance')).toBeVisible();
 	await page.reload();
 	await main.getByPlaceholder('Search', { exact: true }).fill('#vr');

@@ -7,7 +7,7 @@
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { credits } from '#lib/content/credits.svelte.js';
-	import { ensureOwnedPurchases, ownedPurchases, refreshOwnedPurchases } from '#lib/content/owned-purchases.svelte.js';
+	import { watchOwnedPurchases, ownedPurchases, refreshOwnedPurchases } from '#lib/content/owned-purchases.svelte.js';
 	import { listingImageUrl, ownership, purchaseConfirming } from '#lib/content/store-purchase.js';
 	import { SECTION, PERSON_NAME, PERSON_SUBTEXT, CARD, PRICE, LISTING_IMAGE, LISTING_ROW } from '#lib/details.js';
 
@@ -28,7 +28,7 @@
 
 	$effect(() => {
 		const account = owner;
-		untrack(() => void ensureOwnedPurchases(account));
+		return untrack(() => watchOwnedPurchases(account));
 	});
 
 	function purchaseListing(listing: Listing) {

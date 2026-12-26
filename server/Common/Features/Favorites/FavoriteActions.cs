@@ -79,6 +79,23 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
     public Task<VrcxProblem?> RemoveAsync(string accountId, string targetId, CancellationToken ct) =>
         runner.RunAsync(accountId, _ => sync.RemoveFavoriteAsync(accountId, targetId, ct), ct);
 
+    public async Task SaveTagsAsync(string accountId, FavoriteType type, string targetId, string[] tags, CancellationToken ct)
+    {
+        if (tags.Length == 0)
+        {
+            await db.FavoriteTags.Where(t => t.OwnerUserId == accountId && t.Type == type && t.TargetId == targetId).ExecuteDeleteAsync(ct);
+            return;
+        }
+
+        // Editing two favorites in separate browsers must never replace the whole collection.
+        var labels = tags.Select(t => t.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO favorite_tags (owner_user_id, type, target_id, tags)
+            VALUES ({accountId}, {type}, {targetId}, {labels})
+            ON CONFLICT (owner_user_id, type, target_id) DO UPDATE SET tags = excluded.tags
+            """, ct);
+    }
+
     /// <summary>Reads every favorite from VRChat again.</summary>
     public Task<VrcxProblem?> RefreshAsync(string accountId, CancellationToken ct) =>
         runner.RunAsync(accountId, _ => sync.SyncFavoritesAsync(accountId, ct), ct);

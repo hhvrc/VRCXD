@@ -66,6 +66,16 @@ public sealed class PrintFavorite
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+/// <summary>Personal labels shared across the account's local and VRChat copies of a favorite.</summary>
+public sealed class FavoriteTags
+{
+    public required string OwnerUserId { get; set; }
+    public Account Owner { get; set; } = null!;
+    public required FavoriteType Type { get; set; }
+    public required string TargetId { get; set; }
+    public required string[] Tags { get; set; }
+}
+
 /// <summary>A favorite in a group only VRCX knows of: the original's local favorites. VRChat never sees these.</summary>
 public sealed class LocalFavorite
 {

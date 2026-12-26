@@ -97,6 +97,10 @@ public sealed record LocalFavoriteRefreshResponse(bool Available, int? Occupants
 /// </summary>
 public sealed class FavoriteQueries(VrcxContext db, IPresenceCache presence)
 {
+    public Task<Dictionary<string, string[]>> TagsAsync(string accountId, FavoriteType type, CancellationToken ct) =>
+        db.FavoriteTags.Where(t => t.OwnerUserId == accountId && t.Type == type)
+            .ToDictionaryAsync(t => t.TargetId, t => t.Tags, ct);
+
     /// <summary>The name the original gives a favorite slot, by VRChat's name for it; the name itself for one it does not know.</summary>
     public static string SlotDisplayName(string name)
     {

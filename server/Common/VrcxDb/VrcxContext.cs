@@ -170,6 +170,7 @@ public class VrcxContext : DbContext
     public DbSet<Notification> Notifications { get; set; }
 
     public DbSet<Favorite> Favorites { get; set; }
+    public DbSet<FavoriteTags> FavoriteTags { get; set; }
     public DbSet<LocalFavorite> LocalFavorites { get; set; }
     public DbSet<LocalFavoriteGroup> LocalFavoriteGroups { get; set; }
     public DbSet<ServerSetting> ServerSettings { get; set; }
@@ -1009,6 +1010,18 @@ public class VrcxContext : DbContext
 
             entity.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerUserId)
                 .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_local_favorite_groups_owner_user_id");
+        });
+
+        modelBuilder.Entity<FavoriteTags>(entity =>
+        {
+            entity.ToTable("favorite_tags");
+            entity.HasKey(x => new { x.OwnerUserId, x.Type, x.TargetId }).HasName("favorite_tags_pkey");
+            entity.Property(x => x.OwnerUserId).HasColumnName("owner_user_id");
+            entity.Property(x => x.Type).HasColumnName("type");
+            entity.Property(x => x.TargetId).HasColumnName("target_id");
+            entity.Property(x => x.Tags).HasColumnName("tags");
+            entity.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerUserId)
+                .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_favorite_tags_owner_user_id");
         });
 
         modelBuilder.Entity<LocalFavorite>(entity =>

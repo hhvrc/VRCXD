@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { isFavoriteSearch, readTags, saveTags, tagKey } from '#lib/favorites/custom-tags.js';
+	import { AccountTags } from '#lib/favorites/account-tags.js';
+	import { forgetLocalTags, isFavoriteSearch, parseTags, readTags, tagKey } from '#lib/favorites/custom-tags.js';
 	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
@@ -13,6 +14,7 @@
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { nameColour } from '#lib/people/user-colour.js';
+	import { onReconnect } from '#lib/api/live.svelte.js';
 	import { untrack } from 'svelte';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
 	import Copy from '@lucide/svelte/icons/copy';
@@ -156,17 +158,50 @@
 	const tagsKey = $derived(tagKey(account, type));
 	let customTags = $derived(readTags(tagsKey));
 	let editor = $state<{ key: string; id: string; name: string; value: string; error: string }>();
+	let savingTags = $state(false);
+	const accountTags = new AccountTags();
 
-	function submitTags(event: SubmitEvent) {
+	$effect(() => {
+		if (!account) return;
+		const key = tagsKey;
+		const path = base;
+		const kind = TYPE_ENUM[type];
+		const refresh = async () => {
+			try {
+				const rows = await accountTags.load(path, kind, key);
+				if (rows && key === tagsKey) customTags = rows;
+			} catch (error) {
+				if (key === tagsKey) notice = ApiError.from(error).message;
+			}
+		};
+		void refresh();
+		const stop = onReconnect(refresh);
+		return () => {
+			accountTags.cancel();
+			stop();
+		};
+	});
+
+	async function submitTags(event: SubmitEvent) {
 		event.preventDefault();
-		if (!editor || editor.key !== tagsKey) return;
+		if (!editor || editor.key !== tagsKey || savingTags) return;
+		const draft = editor;
+		const tags = parseTags(draft.value);
+		savingTags = true;
 		try {
-			customTags = saveTags(tagsKey, editor.id, editor.value);
+			await accountTags.save(base, TYPE_ENUM[type], draft.id, tags);
+			try {
+				forgetLocalTags(draft.key, draft.id);
+			} catch (error) {
+				notice = ApiError.from(error).message;
+			}
+			if (draft.key === tagsKey) customTags = accountTags.saved(customTags, draft.id, tags);
+			if (editor === draft) editor = undefined;
 		} catch (error) {
-			editor.error = ApiError.from(error).message;
-			return;
+			draft.error = ApiError.from(error).message;
+		} finally {
+			savingTags = false;
 		}
-		editor = undefined;
 	}
 
 	const searching = $derived(isFavoriteSearch(search));
@@ -899,11 +934,12 @@
 				<Dialog.Description>{m.view_favorite_tag_help()}</Dialog.Description>
 			</Dialog.Header>
 			<form class="grid gap-3" onsubmit={submitTags}>
-				<Input aria-label={m.view_favorite_edit_tags()} bind:value={editor.value} />
+				<p class="text-sm text-muted-foreground">{m.view_favorite_tags_account()}</p>
+				<Input aria-label={m.view_favorite_edit_tags()} bind:value={editor.value} disabled={savingTags} />
 				{#if editor.error}<p role="alert" class="text-sm text-destructive">{editor.error}</p>{/if}
 				<Dialog.Footer>
 					<Button type="button" variant="secondary" onclick={() => (editor = undefined)}>{m.view_login_qr_cancel()}</Button>
-					<Button type="submit">{m.dashboard_actions_save()}</Button>
+					<Button type="submit" disabled={savingTags}>{m.dashboard_actions_save()}</Button>
 				</Dialog.Footer>
 			</form>
 		{/if}

@@ -47,6 +47,7 @@ public sealed partial class ExistingAccountTests
     private static readonly Dictionary<string, string> Bodies = new()
     {
         ["/user-notes/copy-to-memos"] = """{"userIds":["usr_example"]}""",
+        ["/favorites/tags"] = """{"type":"world","targetId":"wrld_x","tags":["Dance"]}""",
         ["/favorites/local"] = """{"type":"avatar","targetId":"avtr_x","group":"Nice"}""",
         ["/favorites/local/groups"] = """{"type":"avatar","name":"Nice"}""",
     };

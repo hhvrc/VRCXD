@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
@@ -10,6 +11,41 @@ namespace VRCX.API.IntegrationTests.Tests;
 // move; these pin the parts no other test asks for.
 public sealed class FavoriteEndpointTests
 {
+    [Test]
+    public async Task Personal_tags_are_scoped_to_the_account_kind_and_target_without_contacting_vrchat()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using (var db = app.CreateDbContext())
+        {
+            db.Users.Add(new User { Id = "usr_second", DisplayName = "Second" });
+            db.Accounts.Add(new Account { UserId = "usr_second" });
+            await db.SaveChangesAsync();
+        }
+        app.Vrchat.ClearRequests();
+        var path = app.AccountPath("favorites/tags");
+        Task<HttpResponseMessage> Save(string id, params string[] tags) =>
+            app.Api.PutAsJsonAsync(path, new { type = "world", targetId = id, tags });
+
+        await Assert.That((await Save("wrld_one", "First")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await Save("wrld_two", "Other")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That((await Save("wrld_one", " Dance ", "dance")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        var other = await app.GetJsonAsync("/1/accounts/usr_second/favorites/tags?type=world");
+        await Assert.That(other.EnumerateObject().Count()).IsEqualTo(0);
+        var rows = await app.GetJsonAsync(path + "?type=world");
+        await Assert.That(rows.GetProperty("wrld_one").GetArrayLength()).IsEqualTo(1);
+        await Assert.That(rows.GetProperty("wrld_one")[0].GetString()).IsEqualTo("Dance");
+        await Assert.That((await app.GetJsonAsync(path + "?type=avatar")).EnumerateObject().Count()).IsEqualTo(0);
+        await Assert.That((await app.Api.GetAsync("/1/accounts/usr_missing/favorites/tags?type=world")).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await Save("usr_wrong", "invalid")).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await Save("wrld_one", new string('x', 129))).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await Save("wrld_one")).StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        rows = await app.GetJsonAsync(path + "?type=world");
+        await Assert.That(rows.TryGetProperty("wrld_one", out _)).IsFalse();
+        await Assert.That(rows.GetProperty("wrld_two")[0].GetString()).IsEqualTo("Other");
+        await Assert.That(app.Vrchat.Calls).IsEmpty();
+    }
+
     [Test]
     public async Task The_list_of_an_unknown_account_answers_account_not_found()
     {

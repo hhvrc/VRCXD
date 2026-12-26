@@ -1,4 +1,4 @@
-import { parseTags, tagKey } from '#lib/favorites/custom-tags.js';
+import { mergeTags, parseTags, tagKey } from '#lib/favorites/custom-tags.js';
 import { describe, expect, test } from 'vitest';
 import {
 	byPlayers,
@@ -242,3 +242,12 @@ for (const kind of ['friend', 'world', 'avatar'] as const) {
 		expect(searchCards('#', 'name', kind, lists, byName)).toEqual([]);
 	});
 }
+
+test('upstream #1165 a late snapshot keeps edits, removals and other browser labels', () => {
+	const local = new Map([['a', ['Local', 'VR']], ['b', ['Offline']]]);
+	const stored = { a: ['vr', 'Remote'], c: ['Old'], d: ['Removed'], e: ['Other'] };
+	const edits = new Map([['c', ['New']], ['d', []]]);
+	expect(Object.fromEntries(mergeTags(local, stored, edits))).toEqual({
+		a: ['vr', 'Remote', 'Local'], b: ['Offline'], c: ['New'], e: ['Other']
+	});
+});

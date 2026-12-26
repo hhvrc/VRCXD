@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226045823_ConcurrentGameLogs";
+    public override string LastMigrationId => "20261226054506_FavoriteTags";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -578,6 +578,31 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("favorite_groups");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.FavoriteTags", b =>
+            {
+                b.Property<string>("OwnerUserId")
+                    .HasColumnType("text")
+                    .HasColumnName("owner_user_id");
+
+                b.Property<FavoriteType>("Type")
+                    .HasColumnType("favorite_type")
+                    .HasColumnName("type");
+
+                b.Property<string>("TargetId")
+                    .HasColumnType("text")
+                    .HasColumnName("target_id");
+
+                b.Property<string[]>("Tags")
+                    .IsRequired()
+                    .HasColumnType("text[]")
+                    .HasColumnName("tags");
+
+                b.HasKey("OwnerUserId", "Type", "TargetId")
+                    .HasName("favorite_tags_pkey");
+
+                b.ToTable("favorite_tags");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.FriendLogHiddenEntry", b =>
@@ -2784,6 +2809,18 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
                     .HasConstraintName("fk_favorite_groups_owner_user_id");
+
+                b.Navigation("Owner");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.FavoriteTags", b =>
+            {
+                b.HasOne("VRCX.Common.VrcxDb.Account", "Owner")
+                    .WithMany()
+                    .HasForeignKey("OwnerUserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_favorite_tags_owner_user_id");
 
                 b.Navigation("Owner");
             });

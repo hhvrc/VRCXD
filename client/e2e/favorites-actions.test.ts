@@ -26,6 +26,7 @@ async function openWorlds(page: Page, duplicate = false, failSecond = false) {
 		}
 		const localGroups = groups.map((name) => ({ name, count: local.filter((w) => w.groupName === name).length, contains: true }));
 		if (!path) return route.fulfill({ json: { groups: [slot], favorites: remote } });
+		if (path === '/tags') return route.fulfill({ json: {} });
 		if (path === '/slots') return route.fulfill({ json: [{ ...slot, count: remote.length }] });
 		if (path === '/local') return route.fulfill({ json: local });
 		if (path === '/local/groups') return route.fulfill({ json: localGroups });

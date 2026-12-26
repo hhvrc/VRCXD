@@ -9,7 +9,7 @@
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import { credits } from '#lib/content/credits.svelte.js';
-	import { ensureOwnedPurchases, ownedPurchases, refreshOwnedPurchases } from '#lib/content/owned-purchases.svelte.js';
+	import { watchOwnedPurchases, ownedPurchases, refreshOwnedPurchases } from '#lib/content/owned-purchases.svelte.js';
 	import { listingCanBePurchased, listingImageUrl, listingIsOwned, purchaseConfirming } from '#lib/content/store-purchase.js';
 	import { commaNumber } from '#lib/helpers/format.js';
 
@@ -53,7 +53,7 @@
 		untrack(getWorldListings);
 		// The purchases are the shared copy the original keeps in its user store, not read per open.
 		const buyer = buyerId;
-		untrack(() => void ensureOwnedPurchases(buyer));
+		return untrack(() => watchOwnedPurchases(buyer));
 	});
 </script>
 

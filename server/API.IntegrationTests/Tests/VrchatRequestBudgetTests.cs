@@ -18,6 +18,37 @@ namespace VRCX.API.IntegrationTests.Tests;
 // GET /me on every sidebar reload, and the user dialog's live tabs on every open.
 public sealed class VrchatRequestBudgetTests
 {
+    [Test]
+    public async Task Concurrent_game_clients_share_one_player_refresh_per_tick()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.User("usr_first", "First", u => u.Status("busy", "here"));
+        app.Vrchat.User("usr_second", "Second", u => u.Status("busy", "here"));
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-shared-budget");
+        await pc.GameRunningAsync(true);
+        const string first = "output_log_2026-01-01_10-00-00.txt";
+        const string second = "output_log_2026-01-01_10-01-00.txt";
+        var at = DateTimeOffset.UtcNow.AddMinutes(-5);
+        await pc.SendLogAsync(
+            GameLog.UserAuthenticated(app.AccountId!, "Me").At(at).InFile(first),
+            GameLog.Location("wrld_first:1", "First").At(at.AddSeconds(1)).InFile(first),
+            GameLog.PlayerJoined("First", "usr_first").At(at.AddSeconds(2)).InFile(first),
+            GameLog.UserAuthenticated(app.AccountId!, "Me").At(at.AddSeconds(3)).InFile(second),
+            GameLog.Location("wrld_second:2", "Second").At(at.AddSeconds(4)).InFile(second),
+            GameLog.PlayerJoined("Second", "usr_second").At(at.AddSeconds(5)).InFile(second));
+
+        foreach (var id in new[] { "usr_first", "usr_second" })
+        {
+            app.Vrchat.ClearRequests();
+            await app.Jobs.ProfileRefreshAsync();
+            await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[] { $"GET users/{id}", $"GET profile/{id}" });
+        }
+        app.Vrchat.ClearRequests();
+        await app.Jobs.ProfileRefreshAsync();
+        await Assert.That(app.Vrchat.Calls).IsEmpty();
+    }
+
     private sealed class ProfileTick(DateTimeOffset at) : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = at;

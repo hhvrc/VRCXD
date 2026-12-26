@@ -42,7 +42,7 @@ This review covers the 8 open pull requests and 36 open issues in vrcx-team/VRCX
 | 1739 | See PR 1980 for stored membership coverage. |
 | 1713 | The current Player List filters by shared groups from stored, visible memberships. A missing membership is inconclusive. |
 | 1545 | Linux can show wrist and headset overlays through an opt-in OpenXR session on runtimes supporting `XR_EXTX_overlay`. Tested on Monado with simulated hardware. Windows still uses SteamVR. |
-| 1165 | Edit tags from Manage on favorite friends, worlds and avatars. Search with `#tag` across local and VRChat groups. Tags stay in this browser for the selected account. |
+| 1165 | Edit tags from Manage on favorite friends, worlds and avatars. Search with `#tag` across local and VRChat groups. Saving a target shares its tags across that account’s browsers. Older browser-only labels stay local until saved. |
 
 ## Rechecking the 707 prior exclusions
 
