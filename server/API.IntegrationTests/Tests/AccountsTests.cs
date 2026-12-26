@@ -33,6 +33,7 @@ public sealed class AccountsTests
         await using var app = await VrcxScenario.StartAsync();
         using var client = app.CreateClient(authenticated: false);
         var response = await client.GetAsync("/1/health");
+        await VrcxScenario.EnsureSuccessAsync(response, "GET /1/health");
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         await Assert.That(body.GetProperty("entries").TryGetProperty("database", out _)).IsTrue();

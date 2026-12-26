@@ -76,12 +76,20 @@ public static class VrcxMiddlewareHelper
         app.UseAuthentication();
         app.UseAuthorization();
 
-        app.UseOpenTelemetryPrometheusScrapingEndpoint(context =>
-        {
-            if (context.Request.Path != "/metrics") return false;
+        bool Scrape(HttpContext context) => context.Request.Path == "/metrics"
+            && IsAllowed(context.Connection.RemoteIpAddress, internalAllowedIpNetworks);
 
-            return IsAllowed(context.Connection.RemoteIpAddress, internalAllowedIpNetworks);
+        app.Use(async (HttpContext context, RequestDelegate next) =>
+        {
+            if (Scrape(context))
+            {
+                var checks = context.RequestServices.GetRequiredService<HealthCheckService>();
+                var metrics = context.RequestServices.GetRequiredService<CollectionMetrics>();
+                metrics.Update(await checks.CheckHealthAsync(context.RequestAborted));
+            }
+            await next(context);
         });
+        app.UseOpenTelemetryPrometheusScrapingEndpoint(Scrape);
 
         app.MapOpenApi("/openapi/{documentName}.json").WithDocumentPerVersion();
 
@@ -90,10 +98,24 @@ public static class VrcxMiddlewareHelper
                 .WithOpenApiRoutePattern("/openapi/{documentName}.json")
                 .AddDocument("1", "Version 1"));
 
-        app.MapHealthChecks(HealthCheckPaths.Health, new HealthCheckOptions
+        // Preserve the original combined report, including HTTP 200 for degraded accounts.
+        app.MapHealthChecks(HealthCheckPaths.Health, new HealthCheckOptions { ResponseWriter = WriteHealthReportAsync });
+        app.MapHealthChecks(HealthCheckPaths.Health + "/live", new HealthCheckOptions
+        {
+            Predicate = _ => false,
+            ResponseWriter = WriteHealthReportAsync
+        });
+        app.MapHealthChecks(HealthCheckPaths.Health + "/ready", new HealthCheckOptions
         {
             Predicate = registration => registration.Tags.Contains(HealthCheckTags.Ready),
-            ResponseWriter = WriteHealthReportAsync
+            ResponseWriter = WriteHealthReportAsync,
+            ResultStatusCodes = { [HealthStatus.Degraded] = StatusCodes.Status503ServiceUnavailable }
+        });
+        app.MapHealthChecks(HealthCheckPaths.Health + "/accounts", new HealthCheckOptions
+        {
+            Predicate = registration => registration.Name == HealthCheckNames.Accounts,
+            ResponseWriter = WriteHealthReportAsync,
+            ResultStatusCodes = { [HealthStatus.Degraded] = StatusCodes.Status503ServiceUnavailable }
         });
 
         app.MapControllers();

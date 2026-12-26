@@ -33,6 +33,7 @@ public sealed class LiveSocketHandler(
     TopicHub topicHub,
     VRCX.Common.Features.GameLog.CurrentInstanceWriter currentInstance,
     ILogger<LiveSocketHandler> logger,
+    Microsoft.Extensions.Hosting.IHostApplicationLifetime lifetime,
     TimeProvider time)
 {
     private const int MaxFrameBytes = 4 * 1024 * 1024;
@@ -51,7 +52,10 @@ public sealed class LiveSocketHandler(
         }
 
         using var socket = await context.WebSockets.AcceptWebSocketAsync();
-        var ct = context.RequestAborted;
+        // Kestrel drains upgraded requests before it aborts them. Waiting for RequestAborted
+        // alone can consume the host's entire shutdown budget with an idle page or agent.
+        using var connection = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
+        var ct = connection.Token;
         var session = new GameLogSession { ClientId = $"anon-{Guid.NewGuid():N}" };
         var ipc = new IpcSession();
         var muteEvents = false;

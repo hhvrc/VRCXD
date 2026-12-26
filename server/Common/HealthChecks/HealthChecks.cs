@@ -14,6 +14,7 @@ public static class HealthCheckNames
 {
     public const string Database = "database";
     public const string Accounts = "accounts";
+    public const string Schema = "schema";
 }
 
 /// <summary>Path the health endpoint is served on.</summary>
@@ -28,6 +29,7 @@ public static class HealthCheckPaths
 /// </summary>
 public sealed class HealthReportResponse
 {
+    public DeploymentManifest Build => DeploymentManifest.Current;
     public required HealthStatus Status { get; init; }
     public required double DurationMs { get; init; }
     public required IReadOnlyDictionary<string, HealthReportEntryResponse> Entries { get; init; }
@@ -64,7 +66,7 @@ public sealed class HealthReportEntryResponse
 /// which runs every few minutes, is recent. Degraded rather than unhealthy, since the server itself
 /// still serves; it names the accounts so a lost session is noticed instead of found weeks later.
 /// </summary>
-public sealed class AccountCollectionHealthCheck(Microsoft.EntityFrameworkCore.IDbContextFactory<VrcxDb.VrcxContext> dbFactory) : IHealthCheck
+public sealed class AccountCollectionHealthCheck(Microsoft.EntityFrameworkCore.IDbContextFactory<VrcxDb.VrcxContext> dbFactory, TimeProvider time) : IHealthCheck
 {
     /// <summary>A friend sync older than this means collection for the account has stalled.</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(20);
@@ -73,19 +75,27 @@ public sealed class AccountCollectionHealthCheck(Microsoft.EntityFrameworkCore.I
     {
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
         var accounts = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
-            db.Accounts.Select(a => new { a.UserId, a.SessionValid, a.LastFriendSyncAt }), cancellationToken);
-        var now = DateTimeOffset.UtcNow;
+            db.Accounts.Select(a => new { a.UserId, a.SessionValid, a.LastFriendSyncAt, a.LastFullSyncAt, a.SessionLostAt, a.SessionLostReason }), cancellationToken);
+        var now = time.GetUtcNow();
         var data = new Dictionary<string, object>();
         var problems = new List<string>();
         foreach (var a in accounts)
         {
             var age = a.LastFriendSyncAt is { } at ? now - at : (TimeSpan?)null;
-            data[a.UserId] = new { sessionValid = a.SessionValid, lastFriendSyncAt = a.LastFriendSyncAt, lastFriendSyncAgeSeconds = age?.TotalSeconds };
+            var state = !a.SessionValid ? a.SessionLostAt is null ? "inactive" : "lost"
+                : age is null ? "never_synced" : age > StaleAfter ? "stale" : "collecting";
+            data[a.UserId] = new CollectionStatus(state, a.SessionValid, a.LastFriendSyncAt, age?.TotalSeconds,
+                a.LastFullSyncAt, a.SessionLostAt, a.SessionLostReason);
+            // A logout or an import has no lost session to recover.
+            if (state == "inactive") continue;
             if (!a.SessionValid) problems.Add($"{a.UserId}: session invalid, log in again");
             else if (age is null || age > StaleAfter) problems.Add($"{a.UserId}: no friend sync for {(age is { } t ? $"{t.TotalMinutes:F0} min" : "ever")}");
         }
         return problems.Count == 0
-            ? HealthCheckResult.Healthy($"{accounts.Count} account(s) collecting", data)
+            ? HealthCheckResult.Healthy($"{accounts.Count(a => a.SessionValid)} account(s) collecting", data)
             : HealthCheckResult.Degraded(string.Join("; ", problems), data: data);
     }
 }
+
+public sealed record CollectionStatus(string State, bool SessionValid, DateTimeOffset? LastFriendSyncAt,
+    double? LastFriendSyncAgeSeconds, DateTimeOffset? LastFullSyncAt, DateTimeOffset? SessionLostAt, string? SessionLostReason);

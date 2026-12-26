@@ -80,7 +80,7 @@ services:
     expose:
       - "80"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost/1/health"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost/1/health/ready"]
       start_period: 60s
       interval: 15s
       retries: 5

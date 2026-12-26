@@ -85,7 +85,9 @@ jobs:
             type=raw,value=${{ needs.check.outputs.version }}
             type=raw,value=${{ needs.check.outputs.minor }}
             type=raw,value=stable
-          build-args: VERSION=${{ needs.check.outputs.version }}
+          build-args: |
+            VERSION=${{ needs.check.outputs.version }}
+            SOURCE_REVISION=${{ github.sha }}
 
   agent:
     needs: check

@@ -29,6 +29,9 @@ public abstract class LiveSocket : IAsyncDisposable
         _reader = Task.Run(ReadLoopAsync);
     }
 
+    /// <summary>Completes when the server closes or drops the connection, even if the test keeps the client alive.</summary>
+    public Task Completion => _reader;
+
     /// <summary>Every message received so far, in order.</summary>
     public IReadOnlyList<ServerMessage> Received
     {

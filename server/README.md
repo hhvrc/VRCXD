@@ -465,9 +465,61 @@ HTTPS: set `VRCX_SITE` to a domain that points at the server and forward ports 8
 `VRCX_PORT` and `VRCX_HTTPS_PORT`; Caddy fetches and renews the certificate. Without that the
 token travels in plain HTTP, so keep `VRCX_BIND` on the LAN address and do not forward the port.
 
-Watch `GET /1/health` (allowed from private networks): it says `degraded` and names the account
-when a VRChat session is lost or friend sync stalls, while still answering 200. To be told
-instead of having to look, give the account a webhook (Webhook, above).
+### Deployment and collection health
+
+The CIDRs in `VRCX__METRICS__ALLOWEDNETWORKS` protect all of these routes. Restrict the
+same routes at the reverse proxy because the server sees the proxy address. Account reports
+contain account IDs. Keep them private.
+
+| GET | Use | Response |
+| --- | --- | --- |
+| `/1/health/live` | Process liveness and build identity | 200 without contacting PostgreSQL, Redis or VRChat |
+| `/1/health/ready` | Installation and traffic readiness | 200 when PostgreSQL, Redis and the applied migration history pass, 503 otherwise |
+| `/1/health/accounts` | VRChat collection monitoring | 503 for a lost session, missing or stale friend sync, or an unavailable check |
+| `/1/health` | Combined diagnostics | 200 even for degraded accounts, 503 for an unhealthy dependency |
+| `/metrics` | Prometheus scrape | Runtime, HTTP, live and collection metrics |
+
+Each health response includes `build.version`, `build.revision` and `build.schema`. A source
+checkout normally supplies the Git SHA. When publishing from an archive, pass the full commit
+as `-p:SourceRevisionId=...` to dotnet publish or the `SOURCE_REVISION` Docker build argument.
+A null revision means the binary cannot establish its identity. After deploying, verify both
+the status and the expected commit, for example with the installer's full SHA in `EXPECTED_SHA`:
+
+```sh
+curl -fsS --max-time 10 "$API/1/health/ready" |
+  jq -e --arg sha "$EXPECTED_SHA" '($sha | length) == 40 and .status == "healthy" and .build.revision == $sha and .entries.schema.data.matchesBuild == true'
+```
+
+To inspect a release that supports the flag, run `dotnet VRCX.API.dll --deployment-info`
+in its unpacked directory. It prints the build object and exits before reading credentials,
+taking the server lock or opening a database connection. For rollback compare the candidate's
+`schema.fingerprint` with the **current database** value at
+`entries.schema.data.applied.fingerprint` in the readiness response. A 503 can still contain
+the applied history. Require a fresh reading after any migration attempt. Stop automatic
+rollback on missing evidence or a mismatch, including for older binaries without a manifest.
+The fingerprint covers all sorted EF migration IDs, so a shared latest ID alone is insufficient.
+It cannot detect manual DDL, changed migration contents or incompatible application data.
+The API never downgrades a database.
+
+The account check returns `entries.accounts.data` keyed by account ID. A logged-out or imported
+account is `inactive` and requires no recovery. A confirmed session failure is `lost`, with
+`sessionLostAt` and the last recovery reason where available. For valid sessions the states
+are `never_synced`, `collecting` and `stale` (over 20 minutes since friend sync). Each reports
+the last friend and full sync times. A new login can briefly be unsynced. Use the account
+webhook above for immediate session alerts.
+
+Prometheus scrapes refresh the checks directly. Collection metrics have no account identifiers.
+Useful alert expressions include:
+
+- `vrcxd_accounts{state="collecting"} < 1` for a server expected to track at least one account.
+- `vrcxd_accounts{state=~"lost|stale|never_synced"} > 0` sustained for several scrapes.
+- `vrcxd_health_check_up{check=~"schema|database|redis"} == 0` for failed dependencies.
+- `up{job="vrcxd"} == 0` for a failed scrape, using your configured job name.
+
+`vrcxd_latest_session_loss_timestamp_seconds` is zero when no session is lost.
+`vrcxd_oldest_friend_sync_age_seconds` tracks the oldest known sync among valid sessions.
+`vrcxd_build_info` labels the revision and migration. The deployment controller supplies
+the desired revision and checks it against the running one.
 
 ### Agent updates
 

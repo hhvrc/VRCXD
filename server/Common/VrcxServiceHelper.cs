@@ -75,7 +75,8 @@ public static class VrcxServiceHelper
                 name: HealthCheckNames.Database,
                 tags: [HealthCheckTags.Ready],
                 timeout: HealthCheckTimeout)
-            .AddCheck<AccountCollectionHealthCheck>(HealthCheckNames.Accounts, tags: [HealthCheckTags.Ready], timeout: HealthCheckTimeout);
+            .AddCheck<SchemaHealthCheck>(HealthCheckNames.Schema, tags: [HealthCheckTags.Ready], timeout: HealthCheckTimeout)
+            .AddCheck<AccountCollectionHealthCheck>(HealthCheckNames.Accounts, timeout: HealthCheckTimeout);
 
         return services;
     }
@@ -228,11 +229,14 @@ public static class VrcxServiceHelper
             };
         });
 
+        services.AddSingleton<CollectionMetrics>();
+
         // OpenTelemetry
         services.AddOpenTelemetry()
             .WithMetrics(metrics =>
             {
                 metrics
+                    .AddMeter(CollectionMetrics.MeterName)
                     .AddMeter(VRCX.Common.Services.Live.GameLogMetrics.MeterName)
                     .AddMeter(VRCX.Common.Services.Live.LiveMetrics.MeterName)
                     .AddMeter(VRCX.Common.Profiling.RequestMetrics.MeterName)

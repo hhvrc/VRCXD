@@ -12,6 +12,14 @@ using VRCX.Common.Extensions;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.Services.Sessions;
 
+// Inspect an unpacked release before it acquires the instance lock or applies migrations.
+if (args is ["--deployment-info"])
+{
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(VRCX.Common.HealthChecks.DeploymentManifest.Current,
+        System.Text.Json.JsonSerializerOptions.Web));
+    return 0;
+}
+
 // The one server process: the HTTP API and the MCP endpoint, the /1/ws websocket that pages and
 // the PC agents connect to, the live VRChat pipeline per account, and the Hangfire recurring jobs.
 var builder = VrcxApplication.CreateDefaultBuilder<Program>(args);
