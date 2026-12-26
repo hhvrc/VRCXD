@@ -489,6 +489,8 @@ public sealed class LegacyImportTests
         await ExecuteAsync(app, $"""
             INSERT INTO presence_events (user_id, at, kind, location, instance_location, previous_state) VALUES
               ('{Alice}', '{Iso(t0.AddHours(2).AddMinutes(45))}', 'online', '{Here}', '{Here}', 'offline'),
+              ('{Alice}', '{Iso(t0.AddHours(-1))}', 'online', '{Here}', '{Here}', 'offline'),
+              ('usr_dave', '{Iso(t0.AddHours(3))}', 'online', '{Here}', '{Here}', 'offline'),
               ('{Alice}', '{Iso(t0.AddHours(6))}', 'online', '{Here}', '{Here}', 'offline')
             """);
         using var fixture = Fixture.Create(t0);
@@ -507,13 +509,115 @@ public sealed class LegacyImportTests
         // After the file's newest presence row: the file says nothing about it, so it stays.
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}' AND at = '{Iso(t0.AddHours(6))}'")).IsEqualTo(1);
         // The file's own rows are all there: the feed's three and the stays it logged.
-        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}' AND at <= '{Iso(t0.AddHours(4))}'")).IsEqualTo(3);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}' AND at BETWEEN '{Iso(t0.AddHours(2))}' AND '{Iso(t0.AddHours(4))}'")).IsEqualTo(3);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM presence_events WHERE user_id = '{Alice}' AND at = '{Iso(t0.AddHours(-1))}'")).IsEqualTo(1);
+        await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM presence_events WHERE user_id = 'usr_dave'")).IsEqualTo(1);
         await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'")).IsEqualTo(2);
         // What has a real key is not history to replace.
         await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM user_memos")).IsGreaterThan(0);
         var deleted = imported.GetProperty("report").GetProperty("notes").EnumerateArray().Select(n => n.GetString()!)
             .Single(n => n.StartsWith("replace history: deleted", StringComparison.Ordinal) && n.Contains("friends' locations"));
         await Assert.That(deleted).StartsWith("replace history: deleted 1 ");
+    }
+
+    [Test]
+    public async Task An_ended_friendship_seen_seconds_apart_merges_once_and_keeps_the_earlier_start()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        app.Vrchat.Friend(Erin, "Erin");
+        await app.LoginAsync();
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        await ExecuteAsync(app, $"""
+            UPDATE friendships SET started_at = '{Iso(t0.AddHours(-40))}', ended_at = '{Iso(t0.AddDays(-1).AddSeconds(30))}'
+            WHERE owner_user_id = '{Me}' AND friend_user_id = '{Erin}'
+            """);
+        using var fixture = Fixture.Create(t0);
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var id = await UploadAsync(app, await File.ReadAllBytesAsync(fixture.Path), parts: 1);
+            var result = await RunAsync(app, $"/1/legacy-import/{id}/import");
+            await Assert.That(result.GetProperty("state").GetString()).IsEqualTo("imported");
+            var rows = await RowsAsync(app, $"SELECT started_at FROM friendships WHERE owner_user_id = '{Me}' AND friend_user_id = '{Erin}'",
+                r => r.GetFieldValue<DateTimeOffset>(0));
+            await Assert.That(rows.Single()).IsEqualTo(t0.AddDays(-2));
+        }
+    }
+
+    [Test]
+    public async Task Import_splits_an_open_friendship_when_the_file_saw_an_unfriend_and_refriend()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        app.Vrchat.Friend(Erin, "Erin");
+        await app.LoginAsync();
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        await ExecuteAsync(app, $"""
+            UPDATE friendships SET started_at = '{Iso(t0.AddDays(-4))}'
+            WHERE owner_user_id = '{Me}' AND friend_user_id = '{Erin}'
+            """);
+        using var fixture = Fixture.Create(t0, rejoined: true);
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var id = await UploadAsync(app, await File.ReadAllBytesAsync(fixture.Path), parts: 1);
+            var result = await RunAsync(app, $"/1/legacy-import/{id}/import");
+            await Assert.That(result.GetProperty("state").GetString()).IsEqualTo("imported");
+            var rows = await RowsAsync(app, $"SELECT started_at, ended_at FROM friendships WHERE owner_user_id = '{Me}' AND friend_user_id = '{Erin}' ORDER BY started_at",
+                r => (Start: r.GetFieldValue<DateTimeOffset>(0), End: r.IsDBNull(1) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(1)));
+            await Assert.That(rows.Count).IsEqualTo(2);
+            await Assert.That(rows[0].Start).IsEqualTo(t0.AddDays(-4));
+            await Assert.That(rows[0].End).IsEqualTo(t0.AddDays(-1));
+            await Assert.That(rows[1].Start).IsEqualTo(t0.AddHours(-1));
+            await Assert.That(rows[1].End).IsNull();
+        }
+    }
+
+    // A table the owner chose to leave alone is left alone by the replacing too: its rows are not
+    // imported, so deleting the server's would leave nothing in their place.
+    [Test]
+    public async Task Replacing_history_leaves_a_skipped_table_as_the_server_had_it()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        app.Vrchat.Friend(Alice, "Alice");
+        await app.LoginAsync();
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+
+        await using (var pc = await app.ConnectDesktopAsync("pc-skipped-visits"))
+            await pc.SendLogAsync(GameLog.Location(Here, "Club").At(t0), GameLog.PlayerJoined("Dave", "usr_dave").At(t0.AddSeconds(30)));
+        var visitsBefore = await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'");
+        // The server's own presence rows, older than the file's newest.
+        await ExecuteAsync(app, $"""
+            INSERT INTO presence_events (user_id, at, kind, location, previous_state) VALUES
+              ('{Alice}', '{Iso(t0.AddMinutes(5))}', 'online', 'private', 'offline'),
+              ('{Alice}', '{Iso(t0.AddHours(2).AddMinutes(45))}', 'online', 'private', 'offline')
+            """);
+        var before = await RowsAsync(app, "SELECT user_id, at, kind::text FROM presence_events ORDER BY at, user_id, kind",
+            r => (r.GetString(0), r.GetFieldValue<DateTimeOffset>(1), r.GetString(2)));
+        using var fixture = Fixture.Create(t0);
+        var uploadId = await UploadAsync(app, await File.ReadAllBytesAsync(fixture.Path), parts: 1);
+
+        var choices = new { skipTables = new[] { "presence_events", "stored_instance_visits (source game_log)" } };
+        var check = await app.Api.PostAsJsonAsync($"/1/legacy-import/{uploadId}/dry-run?replaceHistory=true", choices);
+        await VrcxScenario.EnsureSuccessAsync(check, "check");
+        await app.Services.GetRequiredService<LegacyImportRuns>().Running;
+        var preview = (await StatusAsync(app)).GetProperty("report").GetProperty("notes").EnumerateArray().Select(n => n.GetString()!).ToList();
+        await Assert.That(preview).DoesNotContain(n => n.Contains("friends' locations", StringComparison.Ordinal));
+        var response = await app.Api.PostAsJsonAsync($"/1/legacy-import/{uploadId}/import?replaceHistory=true", choices);
+        await VrcxScenario.EnsureSuccessAsync(response, "import");
+        await app.Services.GetRequiredService<LegacyImportRuns>().Running;
+        var imported = await StatusAsync(app);
+
+        await Assert.That(imported.GetProperty("state").GetString()).IsEqualTo("imported");
+        var after = await RowsAsync(app, "SELECT user_id, at, kind::text FROM presence_events ORDER BY at, user_id, kind",
+            r => (r.GetString(0), r.GetFieldValue<DateTimeOffset>(1), r.GetString(2)));
+        await Assert.That(after).IsEquivalentTo(before);
+        await Assert.That(await ScalarAsync(app, "SELECT count(*) FROM stored_instance_visits WHERE user_id = 'usr_dave'")).IsEqualTo(1);
+        await Assert.That(await ScalarAsync(app, $"SELECT count(*) FROM stored_instance_visits WHERE user_id = '{Me}' AND source = 'game_log'")).IsEqualTo(visitsBefore);
+        var notes = imported.GetProperty("report").GetProperty("notes").EnumerateArray().Select(n => n.GetString()!).ToList();
+        await Assert.That(notes).DoesNotContain(n => n.Contains("friends' locations", StringComparison.Ordinal));
+        // The tables that were not skipped are still replaced.
+        await Assert.That(notes).Contains(n => n.StartsWith("replace history: deleted", StringComparison.Ordinal) && n.Contains("status changes", StringComparison.Ordinal));
     }
 
     // A real file's import failed in the presence step: a friend's GPS row named a world after the
@@ -736,7 +840,7 @@ public sealed class LegacyImportTests
             }
         }
 
-        public static Fixture Create(DateTimeOffset t0)
+        public static Fixture Create(DateTimeOffset t0, bool rejoined = false)
         {
             var directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vrcx-legacy-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
@@ -843,6 +947,11 @@ public sealed class LegacyImportTests
                     T(s(at)), type, id, name, previousName, trust, previousTrust, number);
             History(me, -2 * 86400, "Friend", Erin, "Erin", null, null, null, 6);
             History(me, -86400, "Unfriend", Erin, "Erin", null, null, null, null);
+            if (rejoined)
+            {
+                History(me, -3600, "Friend", Erin, "Erin", null, null, null, 9);
+                Run($"INSERT INTO {me}_friend_log_current VALUES (@p0, 'Erin', 'User', 9)", Erin);
+            }
             History(me, -86400, "Friend", Dave, "Dave", null, null, null, 8);
             History(me, 1000, "DisplayName", Alice, "Alice", "Alice Old", null, null, null);
             History(me, 1100, "TrustLevel", Alice, "Alice", null, "Known User", "User", null);

@@ -163,7 +163,22 @@ public sealed class NotificationRouter : IDisposable
         await _gate.WaitAsync(ct);
         try
         {
-            return await HandleAsync(events, hinted, null, ct) ?? [];
+            // Keep the drained batch until its reads succeed. Once delivery starts a retry
+            // could duplicate a toast or a webhook, so only retry preparation.
+            var prepared = false;
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await HandleAsync(events, hinted, null, ct, prepared: () => prepared = true) ?? [];
+                }
+                catch (Exception ex) when (!prepared && attempt < 4 && !ct.IsCancellationRequested
+                    && ex is TimeoutException or System.Data.Common.DbException or StackExchange.Redis.RedisException)
+                {
+                    _logger.LogWarning(ex, "Notification reads failed on attempt {Attempt}, retrying the batch", attempt);
+                    await Task.Delay(TimeSpan.FromMilliseconds(100 * (1 << (attempt - 1))), ct);
+                }
+            }
         }
         finally
         {
@@ -217,7 +232,7 @@ public sealed class NotificationRouter : IDisposable
     // instances asks each join about its own.
     private sealed record Candidate(string AccountId, NotificationEvent Event, DateTimeOffset? EnteredAt = null);
 
-    private async Task<List<RoutedNotification>?> HandleAsync(List<ServerEvent> events, HashSet<string> hinted, (string AccountId, NotificationEvent Event)? forced, CancellationToken ct, string? selection = null)
+    private async Task<List<RoutedNotification>?> HandleAsync(List<ServerEvent> events, HashSet<string> hinted, (string AccountId, NotificationEvent Event)? forced, CancellationToken ct, string? selection = null, Action? prepared = null)
     {
         // Who set off for another instance since the last pass: read from where presence is kept.
         var travelling = new List<(string UserId, string Destination, DateTimeOffset At)>();
@@ -230,14 +245,10 @@ public sealed class NotificationRouter : IDisposable
                 if (seen.GetValueOrDefault(id) is { Location: "traveling", TravelingToLocation: { Length: > 0 } destination } presence)
                 {
                     if (_travelling.GetValueOrDefault(id) == destination) continue;
-                    _travelling[id] = destination;
                     travelling.Add((id, destination, presence.TravelingSince ?? _time.GetUtcNow()));
                 }
-                else if (_travelling.Remove(id)) arrived.Add(id);
+                else if (_travelling.ContainsKey(id)) arrived.Add(id);
             }
-            foreach (var state in _states.Values)
-                foreach (var id in arrived)
-                    if (state.Travellers.Remove(id)) state.WristDirty = true;
         }
 
         // Most events are none of the router's business (now playing positions, content changes):
@@ -289,6 +300,7 @@ public sealed class NotificationRouter : IDisposable
 
         // The game log rows the batch announced: every Event, Video, Portal and Avatar row stored since the last pass, and every
         // External row that asks for a notification.
+        var cursors = new List<(AccountState State, string Type, string Key)>();
         var gameLogRows = new List<(string AccountId, GameLogRowResponse Row)>();
         foreach (var group in relevant.Where(e => e.EventCase == ServerEvent.EventOneofCase.GameLog).GroupBy(e => e.GameLog.AccountId))
         {
@@ -306,7 +318,7 @@ public sealed class NotificationRouter : IDisposable
                     ? recent.Where(r => r.Id > last)
                     : recent.Where(r => r.CreatedAt >= recent[0].CreatedAt - FirstPassWindow)).ToArray();
                 if (newer.Length == 0) continue;
-                state.LastGameLog[type] = newer.MaxBy(r => r.Id)!.Key;
+                cursors.Add((state, type, newer.MaxBy(r => r.Id)!.Key));
                 gameLogRows.AddRange(newer.OrderBy(r => r.Id).Select(r => (group.Key, r)));
             }
             // As the original's External case, which queues each one that asks to notify as it comes:
@@ -405,6 +417,16 @@ public sealed class NotificationRouter : IDisposable
                 .Where(v => here.Contains(v.InstanceLocation) && v.LeftAt == null && v.Source == VisitSource.GameLog)
                 .Select(v => new { v.InstanceLocation, v.UserId }).ToListAsync(ct))
             .GroupBy(v => v.InstanceLocation).ToDictionary(g => g.Key, g => g.Select(v => v.UserId).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+
+        // Finish the shared reads before advancing any game-log or travel cursor.
+        var carrying = await _webhooks.CarryingFeedNotificationsAsync(accountIds, ct);
+        prepared?.Invoke();
+        foreach (var (state, type, key) in cursors) state.LastGameLog[type] = key;
+        foreach (var (id, destination, _) in travelling) _travelling[id] = destination;
+        foreach (var id in arrived) _travelling.Remove(id);
+        foreach (var state in _states.Values)
+            foreach (var id in arrived)
+                if (state.Travellers.Remove(id)) state.WristDirty = true;
 
         // The account's own leaves of this batch first: a leave logged with the account's own
         // departure is held back whichever of the two the log lists first.
@@ -547,7 +569,6 @@ public sealed class NotificationRouter : IDisposable
         candidates.AddRange(photon.Select(p => new Candidate(p.AccountId, p.Event)));
         if (forced is { } test) candidates.Add(new(test.AccountId, test.Event));
 
-        var carrying = candidates.Count == 0 ? null : await _webhooks.CarryingFeedNotificationsAsync(accountIds, ct);
         var routed = new List<RoutedNotification>();
         var toWebhook = new Dictionary<FeedDestination, List<QueuedWebhookNotification>>();
         Dictionary<string, DesktopAlarm>? sounds = null;
@@ -648,7 +669,15 @@ public sealed class NotificationRouter : IDisposable
                     if (sounds is null)
                     {
                         var owners = candidates.Select(c => c.AccountId).Distinct().Where(id => accounts[id].Settings.HasDesktopAlarm).ToArray();
-                        sounds = await db.DesktopAlarms.AsNoTracking().Where(s => owners.Contains(s.AccountId)).ToDictionaryAsync(s => s.AccountId, ct);
+                        try
+                        {
+                            sounds = await db.DesktopAlarms.AsNoTracking().Where(s => owners.Contains(s.AccountId)).ToDictionaryAsync(s => s.AccountId, ct);
+                        }
+                        catch (Exception ex) when (!ct.IsCancellationRequested)
+                        {
+                            _logger.LogWarning(ex, "Could not load alarm sounds for this batch");
+                            sounds = [];
+                        }
                     }
                     if (sounds.TryGetValue(account.Id, out var sound) && sound.Name == account.Settings.NotificationAlarmSound)
                         show.AlarmPcm = Google.Protobuf.ByteString.CopyFrom(sound.Pcm);
@@ -660,8 +689,15 @@ public sealed class NotificationRouter : IDisposable
                     if (visual && imageUrl.Length > 0 && pictured.GetValueOrDefault(account.Id) < MaxImagesPerBatch)
                     {
                         pictured[account.Id] = pictured.GetValueOrDefault(account.Id) + 1;
-                        if (await _images.GetAsync(imageUrl, ct) is { } image)
-                            show.Image = Google.Protobuf.ByteString.CopyFrom(await File.ReadAllBytesAsync(image.Path, ct));
+                        try
+                        {
+                            if (await _images.GetAsync(imageUrl, ct) is { } image)
+                                show.Image = Google.Protobuf.ByteString.CopyFrom(await File.ReadAllBytesAsync(image.Path, ct));
+                        }
+                        catch (Exception ex) when (!ct.IsCancellationRequested)
+                        {
+                            _logger.LogWarning(ex, "Sending a notification without its unavailable image");
+                        }
                     }
                     if (await _desktops.PostAsync(desktop.ClientId, new ClientAction { ShowNotification = show }, ct))
                     {
@@ -723,10 +759,9 @@ public sealed class NotificationRouter : IDisposable
         {
             var state = State(account.Id);
             if (!state.WristDirty || DesktopOf(account.Id) is not { Desktop: var desktop, Row: var row } || !desktop.Can(Capability.Openvr)) continue;
-            state.WristDirty = false;
             var stay = stays.GetValueOrDefault(account.Id);
             var feed = await WristFeedAsync(db, account, state, desktop, row, stay?.InstanceLocation, stay?.JoinedAt, stay is null ? null : players.GetValueOrDefault(stay.InstanceLocation), ct);
-            await _desktops.PostAsync(desktop.ClientId, new ClientAction { UpdateWristFeed = feed }, ct);
+            if (await _desktops.PostAsync(desktop.ClientId, new ClientAction { UpdateWristFeed = feed }, ct)) state.WristDirty = false;
         }
         return routed;
     }

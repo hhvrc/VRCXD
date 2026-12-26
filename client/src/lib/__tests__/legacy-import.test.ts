@@ -134,13 +134,14 @@ test('sizes read as the page shows them', () => {
 describe('replacing history', () => {
 	test('is asked for only when the switch is on, for the check and the import alike', async () => {
 		const urls: string[] = [];
-		vi.stubGlobal('fetch', async (url: string) => {
+		vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+			if (url.includes('/dry-run?')) expect(JSON.parse(String(init.body))).toEqual({ skipTables: ['presence_events'], overwrite: {} });
 			urls.push(url);
 			return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
 		});
 		try {
 			await legacyImportApi.dryRun('up 1');
-			await legacyImportApi.dryRun('up 1', true);
+			await legacyImportApi.dryRun('up 1', true, { skipTables: ['presence_events'], overwrite: {} });
 			await legacyImportApi.import('up 1', true);
 			await legacyImportApi.import('up 1');
 		} finally {

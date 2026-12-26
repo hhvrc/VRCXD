@@ -14,6 +14,37 @@ namespace VRCX.API.IntegrationTests.Tests;
 // Current presence in a real Redis, with the log in a real Postgres behind it.
 public sealed class RedisPresenceTests
 {
+    private sealed class TimedOutQueue : IPendingPresenceQueue
+    {
+        public TaskCompletionSource Recovered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _sweeps;
+        public Task ScheduleAsync(string userId, PendingPresence pending, CancellationToken ct) => throw new TimeoutException();
+        public Task CancelAsync(string userId, CancellationToken ct) => throw new TimeoutException();
+        public Task<bool> StillPendingAsync(string userId, PendingPresence pending, CancellationToken ct) => throw new NotSupportedException();
+        public Task CompleteAsync(string userId, PendingPresence pending, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlySet<string>> PendingAsync(IReadOnlyCollection<string> userIds, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<(string UserId, PendingPresence Pending)>> TakeDueAsync(DateTimeOffset cutoff, CancellationToken ct)
+        {
+            if (_sweeps++ == 0) throw new TimeoutException();
+            Recovered.TrySetResult();
+            return Task.FromResult<IReadOnlyList<(string, PendingPresence)>>([]);
+        }
+    }
+
+    [Test]
+    public async Task A_redis_timeout_falls_back_and_the_next_presence_tick_still_runs()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var queue = new TimedOutQueue();
+        var debouncer = ActivatorUtilities.CreateInstance<PresenceDebouncer>(app.Services, queue);
+        await Assert.That(await debouncer.ScheduleAsync("usr_timeout", PresenceKind.Offline, null, DateTimeOffset.UtcNow, default)).IsFalse();
+        await debouncer.CancelAsync("usr_timeout", default);
+        using var service = ActivatorUtilities.CreateInstance<PendingPresenceService>(app.Services, debouncer);
+        await service.StartAsync(default);
+        await queue.Recovered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await service.StopAsync(default);
+    }
+
     private static async Task MoveAsync(VrcxScenario app, string userId, PresenceKind kind, string? location, DateTimeOffset at)
     {
         await using var db = app.CreateDbContext();
@@ -184,6 +215,30 @@ public sealed class RedisPresenceTests
         await Assert.That(due.Single().UserId).IsEqualTo("usr_pending_a");
         await Assert.That((due.Single().Pending.Kind, due.Single().Pending.Platform)).IsEqualTo((PresenceKind.Offline, "android"));
         await Assert.That((await queue.TakeDueAsync(t0.AddSeconds(1), CancellationToken.None)).Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_stranded_pending_change_is_repaired_and_a_lost_reply_does_not_lose_it()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var queue = app.Services.GetRequiredService<IPendingPresenceQueue>();
+        var redis = app.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        var now = DateTimeOffset.UtcNow;
+        const string id = "usr_orphan";
+        var first = new PendingPresence(PresenceKind.Offline, null, now);
+        await redis.HashSetAsync("vrcx:presence:pending:data", id, JsonSerializer.Serialize(first));
+        await queue.ScheduleAsync(id, first with { StartedAt = now.AddMinutes(1) }, default);
+        await Assert.That((await queue.TakeDueAsync(now, default)).Single().Pending).IsEqualTo(first);
+        await Assert.That((await queue.TakeDueAsync(now.AddSeconds(1), default)).Count).IsEqualTo(0);
+        await Assert.That((await queue.TakeDueAsync(now.AddSeconds(31), default)).Single().Pending).IsEqualTo(first);
+        await queue.CancelAsync(id, default);
+        var next = first with { StartedAt = now.AddMinutes(2) };
+        await queue.ScheduleAsync(id, next, default);
+        await queue.CompleteAsync(id, first, default);
+        await Assert.That(await queue.StillPendingAsync(id, first, default)).IsFalse();
+        await Assert.That(await queue.StillPendingAsync(id, next, default)).IsTrue();
+        await queue.CompleteAsync(id, next, default);
+        await Assert.That((await queue.PendingAsync([id], default)).Count).IsEqualTo(0);
     }
 
     [Test]

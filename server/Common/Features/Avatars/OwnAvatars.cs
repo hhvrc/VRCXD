@@ -129,10 +129,12 @@ public sealed class OwnAvatars(
         return await runner.RunAsync(accountId, async client =>
         {
             var me = await client.SelectAvatarAsync(avatarId, cancellationToken);
+            // Once VRChat accepted the change, leaving the room cannot undo it. Finish the
+            // local transaction even if the caller stopped waiting for the response.
             var now = time.GetUtcNow();
-            await store.UpsertCurrentUserAsync(db, me, now, cancellationToken);
-            await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar ?? avatarId, now, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
+            await store.UpsertCurrentUserAsync(db, me, now, CancellationToken.None);
+            await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar ?? avatarId, now, CancellationToken.None);
+            await db.SaveChangesAsync(CancellationToken.None);
         }, cancellationToken);
     }
 

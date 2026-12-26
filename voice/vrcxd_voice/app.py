@@ -1,0 +1,161 @@
+"""The HTTP interface: POST /v1/command, POST /v1/rehearse and GET /ready."""
+
+import asyncio
+import contextlib
+import hmac
+import logging
+import time
+from collections.abc import Awaitable, Callable
+
+from starlette.applications import Starlette
+from starlette.requests import ClientDisconnect, Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from .chooser import Chooser
+from .config import Config
+from .matcher import Matched, Unmatched, match
+from .openai_api import ServiceUnavailable
+from .protocol import MAX_BODY_BYTES, BadRequest, Command, Rehearsal, parse_command, parse_rehearsal
+from .speech import Speech
+
+# How long a client may take to send its body, so that a stalled one does not keep its place.
+BODY_SECONDS = 10.0
+
+log = logging.getLogger("vrcxd_voice")
+
+
+class _TooLarge(Exception):
+    pass
+
+
+class Worker:
+    def __init__(self, config: Config, speech: Speech, chooser: Chooser | None) -> None:
+        self._token = config.token.encode()
+        self._timeout = config.timeout
+        self._capacity = config.concurrency + config.queue
+        self._admitted = 0
+        self._running = asyncio.Semaphore(config.concurrency)
+        self._speech = speech
+        self._chooser = chooser
+
+    async def ready(self, request: Request) -> Response:
+        # The speech model is loaded before the port opens, so an answer at all means ready. The
+        # language model is not part of this: most commands do not need it.
+        return JSONResponse({"ready": True})
+
+    async def command(self, request: Request) -> Response:
+        return await self._serve(request, "command", parse_command, self._recognize)
+
+    async def rehearse(self, request: Request) -> Response:
+        return await self._serve(request, "rehearse", parse_rehearsal, self._rehearse)
+
+    async def _serve[T](
+        self,
+        request: Request,
+        name: str,
+        parse: Callable[[bytes], T],
+        run: Callable[[T], Awaitable[tuple[dict[str, object], str]]],
+    ) -> Response:
+        # Both endpoints share the token, the places and the timeouts.
+        # Before anything of the body is read, and without telling a missing token from a wrong one.
+        if not self._authorized(request):
+            return _error(401, "unauthorized", {"WWW-Authenticate": "Bearer"})
+        # Counted before the body is read too, which bounds the memory recordings can take.
+        if self._admitted >= self._capacity:
+            return _error(429, "busy", {"Retry-After": "1"})
+        self._admitted += 1
+        started = time.monotonic()
+        step = "none"
+        try:
+            async with asyncio.timeout(BODY_SECONDS):
+                body = await _read_body(request)
+            parsed = parse(body)
+            del body
+            async with asyncio.timeout(self._timeout):
+                async with self._running:
+                    content, step = await run(parsed)
+            response = JSONResponse(content)
+        except BadRequest as error:
+            response = _error(400, str(error))
+        except _TooLarge:
+            response = _error(413, "the body is too large")
+        except ClientDisconnect:
+            response = _error(400, "the body is incomplete")
+        except TimeoutError:
+            response = _error(503, "timeout")
+        except ServiceUnavailable as error:
+            log.warning("%s", error)
+            response = _error(503, "a recognition service is unavailable")
+        except Exception as error:
+            # Only the type: a message or a traceback of a library could quote what was said.
+            log.error("%s failed with %s", name, type(error).__name__)
+            response = _error(500, "internal error")
+        finally:
+            self._admitted -= 1
+        # Neither what was said nor what was chosen, only how it went.
+        log.info(
+            "%s status=%d step=%s ms=%d", name, response.status_code, step, (time.monotonic() - started) * 1000
+        )
+        return response
+
+    def _authorized(self, request: Request) -> bool:
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        return scheme.lower() == "bearer" and hmac.compare_digest(token.strip().encode(), self._token)
+
+    async def _rehearse(self, rehearsal: Rehearsal) -> tuple[dict[str, object], str]:
+        # Only the agent's setup asks for this, to show how a phrase is heard. The matcher and the
+        # language model have no part in it.
+        transcript = await self._speech.transcribe(rehearsal.audio, rehearsal.language)
+        return {"transcript": transcript or None}, "speech" if transcript else "none"
+
+    async def _recognize(self, command: Command) -> tuple[dict[str, object], str]:
+        id, step = await self._choose(command)
+        return {"id": id}, step
+
+    async def _choose(self, command: Command) -> tuple[int | None, str]:
+        if not command.choices:
+            return None, "none"
+        transcript = await self._speech.transcribe(command.audio, command.language)
+        if not transcript:
+            return None, "none"
+        found = match(transcript, command.choices)
+        if isinstance(found, Matched):
+            return found.id, "matcher"
+        # The only place the language model is reached from, and only with the request's own consent.
+        if isinstance(found, Unmatched) and command.allow_ai and self._chooser is not None:
+            return await self._chooser.choose(transcript, command.choices), "model"
+        return None, "none"
+
+
+async def _read_body(request: Request) -> bytes:
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_BODY_BYTES:
+            raise _TooLarge
+    return bytes(body)
+
+
+def _error(status: int, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse({"error": message}, status, headers)
+
+
+def create_app(config: Config, speech: Speech, chooser: Chooser | None) -> Starlette:
+    worker = Worker(config, speech, chooser)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: Starlette):
+        yield
+        await speech.close()
+        if chooser is not None:
+            await chooser.close()
+
+    return Starlette(
+        routes=[
+            Route("/v1/command", worker.command, methods=["POST"]),
+            Route("/v1/rehearse", worker.rehearse, methods=["POST"]),
+            Route("/ready", worker.ready, methods=["GET"]),
+        ],
+        lifespan=lifespan,
+    )

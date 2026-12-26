@@ -124,7 +124,7 @@
 			</SettingsItem>
 			<SettingsItem label={m.view_settings_advanced_legacy_import_uploaded({ size: formatBytes(status.size) })}>
 				<div class="flex gap-2">
-					<Button size="sm" variant="outline" disabled={busy} onclick={() => act(() => legacyImportApi.dryRun(status!.uploadId!, replaceHistory))}>{m.view_settings_advanced_legacy_import_check()}</Button>
+					<Button size="sm" variant="outline" disabled={busy} onclick={() => act(() => legacyImportApi.dryRun(status!.uploadId!, replaceHistory, review.body))}>{m.view_settings_advanced_legacy_import_check()}</Button>
 					<Button size="sm" variant="outline" disabled={busy} title={m.view_settings_advanced_legacy_import_compare_description()} onclick={() => act(() => review.start(status!.uploadId!))}>{m.view_settings_advanced_legacy_import_compare()}</Button>
 					<Button size="sm" disabled={busy || status.state !== 'checked' || review.unconfirmed.length > 0} onclick={() => act(() => legacyImportApi.import(status!.uploadId!, replaceHistory, review.body))}>{m.view_settings_advanced_legacy_import_import()}</Button>
 					<Button size="sm" variant="ghost" disabled={busy} onclick={() => act(() => legacyImportApi.discard())}>{m.view_settings_advanced_legacy_import_discard()}</Button>

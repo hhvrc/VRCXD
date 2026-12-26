@@ -100,7 +100,9 @@ public interface IPendingPresenceQueue
     /// <summary>Keeps the first start time when the user is already waiting.</summary>
     Task ScheduleAsync(string userId, PendingPresence pending, CancellationToken ct);
     Task CancelAsync(string userId, CancellationToken ct);
-    /// <summary>Removes and returns everything started at or before the cutoff.</summary>
+    Task<bool> StillPendingAsync(string userId, PendingPresence pending, CancellationToken ct);
+    Task CompleteAsync(string userId, PendingPresence pending, CancellationToken ct);
+    /// <summary>Claims transitions started at or before the cutoff until completed or the lease expires.</summary>
     Task<IReadOnlyList<(string UserId, PendingPresence Pending)>> TakeDueAsync(DateTimeOffset cutoff, CancellationToken ct);
     /// <summary>Which of these users are waiting to go offline (the original's pendingOffline).</summary>
     Task<IReadOnlySet<string>> PendingAsync(IReadOnlyCollection<string> userIds, CancellationToken ct);

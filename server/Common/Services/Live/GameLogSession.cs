@@ -18,6 +18,8 @@ public sealed class GameLogStream
     public string? CurrentInstanceLocation { get; set; }
     /// <summary>When it entered that instance.</summary>
     public DateTimeOffset? EnteredAt { get; set; }
+    /// <summary>When the account's own join was logged there, until the end of the batch hands it to the safe avatar. Only set for an account that has one.</summary>
+    public DateTimeOffset? OwnJoinAt { get; set; }
     /// <summary>Who this log has in the instance besides the account itself, so that leaving in one client does not remove them from another's.</summary>
     public HashSet<string> Present { get; private init; } = new(StringComparer.Ordinal);
     /// <summary>The client started in desktop mode (true) or with OpenVR (false); null until its log says.</summary>
@@ -40,7 +42,7 @@ public sealed class GameLogStream
 
     public GameLogStream Copy() => new()
     {
-        FileName = FileName, AccountId = AccountId, CurrentInstanceLocation = CurrentInstanceLocation, EnteredAt = EnteredAt,
+        FileName = FileName, AccountId = AccountId, CurrentInstanceLocation = CurrentInstanceLocation, EnteredAt = EnteredAt, OwnJoinAt = OwnJoinAt,
         Present = new(Present, StringComparer.Ordinal), NoVr = NoVr, Ended = Ended, LogOff = LogOff, LastResourceLoadUrl = LastResourceLoadUrl,
         LastVideoUrl = LastVideoUrl, AvatarsByName = new(AvatarsByName, StringComparer.Ordinal), NowPlaying = NowPlaying,
     };

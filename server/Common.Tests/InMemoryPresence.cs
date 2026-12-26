@@ -40,8 +40,17 @@ public sealed class InMemoryPendingPresenceQueue : IPendingPresenceQueue
     public Task<IReadOnlyList<(string UserId, PendingPresence Pending)>> TakeDueAsync(DateTimeOffset cutoff, CancellationToken ct)
     {
         var due = _pending.Where(p => p.Value.StartedAt <= cutoff).ToList();
-        foreach (var entry in due) _pending.TryRemove(entry.Key, out _);
+
         return Task.FromResult<IReadOnlyList<(string, PendingPresence)>>(due.Select(p => (p.Key, p.Value)).ToList());
+    }
+
+    public Task<bool> StillPendingAsync(string userId, PendingPresence pending, CancellationToken ct) =>
+        Task.FromResult(_pending.GetValueOrDefault(userId) == pending);
+
+    public Task CompleteAsync(string userId, PendingPresence pending, CancellationToken ct)
+    {
+        _pending.TryRemove(new KeyValuePair<string, PendingPresence>(userId, pending));
+        return Task.CompletedTask;
     }
 
     public Task<IReadOnlySet<string>> PendingAsync(IReadOnlyCollection<string> userIds, CancellationToken ct) =>

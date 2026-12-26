@@ -89,6 +89,7 @@ public static class SettingsError
 {
     /// <summary>The original refuses to turn the game log off while VRChat runs ("VRChat must be closed").</summary>
     public static VrcxProblem GameRunning => new("Settings.GameRunning", "VRChat must be closed to turn off the game log", HttpStatusCode.Conflict);
+    public static VrcxProblem InvalidSafeAvatar => new("Settings.InvalidSafeAvatar", "The safe avatar must be an avatar id (avtr_ and a UUID)", HttpStatusCode.BadRequest);
 }
 
 public static class SearchError

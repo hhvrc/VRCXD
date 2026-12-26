@@ -33,6 +33,9 @@ public sealed record DesktopClient(
 /// </summary>
 public sealed record PlayedInstance(string? AccountId, string? Location, IReadOnlySet<string> Present, bool LogOff = false);
 
+/// <summary>The only game on a PC. <paramref name="Run"/> is new for every connection and every start of the game.</summary>
+public sealed record SoleGame(Guid Run, string AccountId, string Location);
+
 /// <summary>
 /// The desktop apps holding a live socket, and the way to ask one to do something on its PC.
 /// Only the latest connection of a client id counts, so a reconnect replaces the old socket.
@@ -58,7 +61,17 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
         public bool? IpcListening { get; set; }
         public IReadOnlyList<string> ReportedCapabilities => IpcListening is { } listening
             ? [.. Capabilities, listening ? "ipc_listening" : "ipc_waiting"] : Capabilities;
-        public bool GameRunning { get; set; }
+        /// <summary>See <see cref="SoleGame"/>.</summary>
+        public Guid Run { get; private set; } = Guid.NewGuid();
+        public bool GameRunning
+        {
+            get;
+            set
+            {
+                if (field != value) Run = Guid.NewGuid();
+                field = value;
+            }
+        }
         public bool SteamVrRunning { get; set; }
         public bool HmdAfk { get; set; }
         public string LaunchArguments { get; set; } = "";
@@ -162,7 +175,7 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
                 if (redis is not null) writes.Add(redis.GetDatabase().StringSetAsync("tray:" + id, JsonSerializer.Serialize(badge)));
             }
             try { await Task.WhenAll(writes); }
-            catch (RedisException) { /* The in-memory badge still reaches the PC. */ }
+            catch (Exception redisError) when (redisError is RedisException or TimeoutException) { /* The in-memory badge still reaches the PC. */ }
             foreach (var (_, pc) in _connections)
             {
                 var audio = pc.AccountId is { } account && BrowserPlaysAudio(account);
@@ -255,6 +268,19 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
     public bool OthersPlayOn(string clientId, string accountId) =>
         _connections.TryGetValue(clientId, out var c) && c.GameRunning
         && c.Playing.Any(p => p.AccountId != accountId && (p.AccountId is not null || c.Playing.Count > 1));
+
+    /// <summary>
+    /// The one game this PC runs, signed in and in an instance; null when there is any doubt which
+    /// is meant: another client on the PC, even one its log has not named an account for, or the
+    /// same account playing on another PC as well.
+    /// </summary>
+    public SoleGame? SoleGameOn(string clientId)
+    {
+        if (!_connections.TryGetValue(clientId, out var c) || !c.EffectiveGameRunning) return null;
+        if (c.Playing is not [{ AccountId: { } accountId, Location: { } location, LogOff: false }]) return null;
+        if (_connections.Any(o => o.Key != clientId && o.Value.GameRunning && o.Value.Playing.Any(p => p.AccountId == accountId))) return null;
+        return new SoleGame(c.Run, accountId, location);
+    }
 
     /// <summary>A PC that explicitly accepts desktop toasts for a secondary running account.</summary>
     public bool AcceptsSecondaryToasts(string clientId, string accountId) =>

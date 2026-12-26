@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using VRCX.Common.Features.Accounts;
+using VRCX.Common.Features.Avatars;
 using VRCX.Common.Features.GameLog;
 using VRCX.Common.Live;
 using VRCX.Common.Services.Ingestion;
@@ -27,6 +28,7 @@ public sealed partial class GameLogIngestor(
     YouTubeLookup youTube,
     ILogger<GameLogIngestor> logger,
     DesktopClients desktops,
+    SafeAvatarSwitcher safeAvatars,
     TimeProvider time)
 {
     /// <summary>Loads (or creates) the client's game_log_clients row into the session, so a reconnect continues where it left off.</summary>
@@ -66,6 +68,35 @@ public sealed partial class GameLogIngestor(
 
     /// <summary>Stores a batch of parsed log lines in one unit of work and publishes what changed. Returns how many entries were understood and the actions to send back.</summary>
     public async Task<GameLogBatchResult> HandleBatchAsync(GameLogSession session, IReadOnlyList<LogEntry> entries, CancellationToken ct)
+    {
+        var result = await StoreBatchAsync(session, entries, ct);
+        TellSafeAvatars(session);
+        return result;
+    }
+
+    /// <summary>
+    /// Says where the PC's clients are now and which of them just entered, once the whole batch is stored:
+    /// an instance the batch only passed through does not count. The swap does not run in here.
+    /// A replaced connection that is still working through what it had received says nothing, as with
+    /// <see cref="DesktopClients.SetPlaying"/>: where it thinks the clients are would give up, or
+    /// take the place of, the swap the new connection asked for.
+    /// </summary>
+    private void TellSafeAvatars(GameLogSession session)
+    {
+        var current = desktops.IsCurrent(session.ClientId, session.Connection);
+        if (current)
+            safeAvatars.Playing(session.ClientId, [.. session.Running
+                .Where(l => !l.LogOff && l.AccountId is not null && l.CurrentInstanceLocation is not null)
+                .Select(l => new AccountStay(l.AccountId!, l.CurrentInstanceLocation!))]);
+        foreach (var log in session.Logs)
+        {
+            if (current && log is { Ended: false, LogOff: false, OwnJoinAt: { } joined, AccountId: { } account, CurrentInstanceLocation: { } here })
+                safeAvatars.Entered(session.ClientId, account, here, log.EnteredAt ?? joined, joined);
+            log.OwnJoinAt = null;
+        }
+    }
+
+    private async Task<GameLogBatchResult> StoreBatchAsync(GameLogSession session, IReadOnlyList<LogEntry> entries, CancellationToken ct)
     {
         var before = session.Snapshot();
         try
@@ -615,6 +646,10 @@ public sealed partial class GameLogIngestor(
                     break;
 
                 case LogEntry.EntryOneofCase.PlayerJoined:
+                    // The Location line is where the client is going; its own join says that it is there.
+                    if (log.AccountId is { } own && entry.PlayerJoined.UserId == own && log.CurrentInstanceLocation is not null
+                        && settingsOf.GetValueOrDefault(own)?.SafeAvatarId is { Length: > 0 })
+                        log.OwnJoinAt = at;
                     await PlayerAsync(db, session, log, lookups, entry.PlayerJoined, joined: true, at, published, ct);
                     accepted++;
                     break;
@@ -926,6 +961,7 @@ public sealed partial class GameLogIngestor(
         if (await db.GameLogClients.FindAsync([session.ClientId], ct) is { } row) row.OpenLogs = [];
         await db.SaveChangesAsync(ct);
         desktops.SetPlaying(session.ClientId, session.Connection, []);
+        TellSafeAvatars(session);
         await clientState.SetAsync(session.ClientId, new GameClientLive(null, time.GetUtcNow()), ct);
         foreach (var e in published) bus.Publish(e);
     }
@@ -1100,6 +1136,7 @@ public sealed partial class GameLogIngestor(
     {
         if (log.CurrentInstanceLocation is not { } location) return;
         log.CurrentInstanceLocation = null;
+        log.OwnJoinAt = null;
         log.Present.Clear();
 
         var staying = Others(session, log).Where(o => o.Location == location).ToList();

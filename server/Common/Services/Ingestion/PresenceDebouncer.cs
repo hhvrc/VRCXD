@@ -32,7 +32,7 @@ public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, 
             friends.PresencePendingChanged(userId);
             return true;
         }
-        catch (RedisException ex)
+        catch (Exception ex) when (ex is RedisException or TimeoutException)
         {
             logger.LogWarning(ex, "Redis is unavailable, applying the {Kind} for {User} without waiting", kind, userId);
             return false;
@@ -46,7 +46,7 @@ public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, 
             await queue.CancelAsync(userId, ct);
             friends.PresencePendingChanged(userId);
         }
-        catch (RedisException ex)
+        catch (Exception ex) when (ex is RedisException or TimeoutException)
         {
             logger.LogWarning(ex, "Redis is unavailable, could not cancel the pending change for {User}", userId);
         }
@@ -62,12 +62,18 @@ public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, 
             {
                 // A pipeline event for them may be under way for some account: one at a time.
                 using var presenceHeld = await _presenceLocks.AcquireAsync([userId], ct);
+                if (!await queue.StillPendingAsync(userId, pending, ct)) continue;
                 await using var db = await dbFactory.CreateDbContextAsync(ct);
                 var user = await db.Users.FindAsync([userId], ct);
-                if (user is null || (await store.GetPresenceAsync(db, userId, ct)).State != UserState.Online) continue;
+                if (user is null || (await store.GetPresenceAsync(db, userId, ct)).State != UserState.Online)
+                {
+                    await queue.CompleteAsync(userId, pending, ct);
+                    continue;
+                }
                 var presence = await store.ApplyPresenceAsync(db, user, pending.Kind, null, null, pending.Platform, now, ct);
                 await db.SaveChangesAsync(ct);
                 if (presence is not null) bus.Publish(LiveEvents.Presence(user, presence));
+                await queue.CompleteAsync(userId, pending, ct);
                 applied++;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -91,7 +97,7 @@ public sealed class PendingPresenceService(PresenceDebouncer debouncer, ILogger<
             {
                 await debouncer.SweepAsync(DateTimeOffset.UtcNow, stoppingToken);
             }
-            catch (RedisException ex)
+            catch (Exception ex) when (ex is RedisException or TimeoutException)
             {
                 // Still queued in Redis, so the next tick after it returns picks them up.
                 logger.LogWarning(ex, "Redis is unavailable, pending presence changes are waiting");

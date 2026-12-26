@@ -65,6 +65,7 @@ public sealed class AccountSettingsStore(
     {
         var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, cancellationToken);
         if (account is null) return AccountError.AccountNotFound;
+        if (!TrySafeAvatar(body.SafeAvatarSupplied ? body.SafeAvatarId : account.Settings.SafeAvatarId, out var safeAvatarId)) return SettingsError.InvalidSafeAvatar;
         var pc = await desktop.FindAsync(accountId, cancellationToken);
         // As the original: the game log is not turned off while VRChat runs, a second client on
         // another account's PC included.
@@ -87,6 +88,7 @@ public sealed class AccountSettingsStore(
             // The original's setAutoLoginDelaySeconds keeps it within 0 to 10.
             AutoLoginDelaySeconds = Math.Clamp(body.AutoLoginDelaySeconds, 0, 10),
             UgcFolderPath = body.UgcFolderPath?.Trim() ?? "",
+            SafeAvatarId = safeAvatarId,
         };
         await db.SaveChangesAsync(cancellationToken);
         await agentSettings.SendAsync(pc, account.Settings, cancellationToken);
@@ -95,6 +97,18 @@ public sealed class AccountSettingsStore(
         discordPresence.AccountChanged(accountId);
         photon.SettingsChanged(accountId);
         return account.Settings;
+
+        // Refused, not dropped: an id that quietly became "off" would leave the user unprotected.
+        static bool TrySafeAvatar(string? given, out string? id)
+        {
+            id = null;
+            if (string.IsNullOrWhiteSpace(given)) return true;
+            given = given.Trim();
+            if (!given.StartsWith("avtr_", StringComparison.Ordinal) || !Guid.TryParseExact(given["avtr_".Length..], "D", out var uuid)) return false;
+            // As VRChat writes it, since it is compared with the avatar VRChat says is worn.
+            id = $"avtr_{uuid:D}";
+            return true;
+        }
 
         // A keyword longer than a bio (512) can never match. It is dropped, not cut, since the cut one would match more.
         static string[] Keywords(string?[]? keywords) => (keywords ?? []).Select(k => k?.Trim() ?? "")

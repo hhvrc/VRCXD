@@ -364,6 +364,10 @@ public static class VrcxServiceHelper
         services.AddScoped<VRCX.Common.Features.Desktop.AccountDesktop>();
         services.AddScoped<VRCX.Common.Features.Worlds.AccountWorlds>();
         services.AddScoped<VRCX.Common.Features.Avatars.OwnAvatars>();
+        services.AddSingleton<VRCX.Common.Features.Voice.VoiceCommandIds>();
+        services.AddScoped<VRCX.Common.Features.Voice.VoiceCommands>();
+        services.AddSingleton<VRCX.Common.Features.Avatars.SafeAvatarSwitcher>();
+        services.AddHostedService(sp => sp.GetRequiredService<VRCX.Common.Features.Avatars.SafeAvatarSwitcher>());
         services.AddScoped<VRCX.Common.Features.Instances.InstanceQueries>();
         services.AddSingleton<VrchatReadCache>();
         services.AddSingleton<VRCX.Common.Features.Content.ContentRefresh>();

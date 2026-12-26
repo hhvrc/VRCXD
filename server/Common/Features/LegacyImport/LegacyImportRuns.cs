@@ -245,7 +245,7 @@ public sealed class LegacyImportRuns(
         start[..Math.Min(start.Length, SqliteHeader.Length)].SequenceEqual(SqliteHeader.AsSpan(0, Math.Min(start.Length, SqliteHeader.Length)));
 
     /// <summary>Reads the uploaded file and reports what an import would add (and, replacing history, delete), writing nothing.</summary>
-    public Result<LegacyImportStatus> Check(string uploadId, bool replaceHistory = false) => Begin(uploadId, dryRun: true, replaceHistory);
+    public Result<LegacyImportStatus> Check(string uploadId, bool replaceHistory = false, ImportChoices? choices = null) => Begin(uploadId, dryRun: true, replaceHistory, choices: choices);
 
     /// <summary>
     /// Imports the uploaded file. Safe to run again: rows already there are not added twice. With
@@ -309,7 +309,7 @@ public sealed class LegacyImportRuns(
     private Result<LegacyImportStatus> Begin(string uploadId, bool dryRun, bool replaceHistory, bool compare = false, ImportChoices? choices = null)
     {
         var options = Options(dryRun, replaceHistory, compare, choices);
-        if (!dryRun && LegacyImporter.CheckChoices(options) is { } unsafeChoice) return LegacyImportError.InvalidChoice(unsafeChoice);
+        if (LegacyImporter.CheckChoices(options) is { } unsafeChoice) return LegacyImportError.InvalidChoice(unsafeChoice);
         Restore();
         lock (_lock)
         {

@@ -102,6 +102,17 @@ The unit uses `KillMode=process`, so stopping the agent leaves what it started r
 
 `VRCXD_LOG=debug` makes the logs more detailed.
 
+## Avatars, shortcuts and voice
+
+Choose **Set as Safe Avatar** on an avatar or paste its ID in **Settings → Social → Safe Avatar**.
+On a live join to a room without an 18+ gate, the server requests that avatar for the account.
+This needs the agent and game log. Others may see your old avatar before the request takes effect.
+No microphone, speech service or open browser is needed.
+
+[Shortcuts and voice](../docs/voice.md) use a separate file for this PC user. Run
+`vrcxd-agent voice-setup` to create the example. Voice is off by default. Quit the agent for [interactive calibration and vocabulary training](../docs/voice.md#train-recognition-on-the-pc).
+On Windows use the waiting PowerShell command in that section so the shell does not read your answers.
+
 ## VR overlays without SteamVR
 
 On Linux the agent can show its wrist feed and its in-headset notifications through OpenXR when

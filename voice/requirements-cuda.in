@@ -1,0 +1,3 @@
+# CTranslate2 needs cuBLAS for CUDA 12 and cuDNN 9. The driver comes from the host.
+nvidia-cublas-cu12==12.9.3.13
+nvidia-cudnn-cu12==9.29.0.40

@@ -956,6 +956,133 @@
         }
       }
     },
+    "/1/voice/{clientId}/context": {
+      "get": {
+        "tags": [
+          "Voice"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "clientId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceContext"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/1/voice/{clientId}/command": {
+      "post": {
+        "tags": [
+          "Voice"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "clientId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceCommandRequest"
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceCommandRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceCommandResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/accounts/{accountId}/invites/{userId}/photo": {
       "post": {
         "tags": [
@@ -5755,6 +5882,16 @@
               }
             }
           },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
             "content": {
@@ -9319,6 +9456,46 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImportChoices"
+                  }
+                ]
+              }
+            },
+            "text/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImportChoices"
+                  }
+                ]
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImportChoices"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -22284,6 +22461,13 @@
             ],
             "description": "Seconds to wait, 0 to 10 (VRCX_autoLoginDelaySeconds).",
             "format": "int32"
+          },
+          "safeAvatarId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The avatar put on when the account\u0027s game enters an instance that is not 18\u002B (avtr_ and a UUID);\nnull, or empty in a request, is off. VRCXD\u0027s own ()."
           }
         },
         "description": "Per-account app settings (a jsonb column on accounts). Defaults match the original\u0027s."
@@ -35293,6 +35477,90 @@
         ],
         "description": "Where an instance_visits row came from."
       },
+      "VoiceCommandRequest": {
+        "required": [
+          "accountId",
+          "session",
+          "commandId",
+          "action"
+        ],
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string",
+            "description": "The session of the context the command was spoken in."
+          },
+          "commandId": {
+            "type": "string",
+            "description": "A new id per spoken command; one received before is refused.",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string",
+            "description": "wear, whoJoined, dndOn or dndOff."
+          },
+          "avatarId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The avatar to wear; for wear only."
+          }
+        }
+      },
+      "VoiceCommandResponse": {
+        "required": [
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "description": "What to say back."
+      },
+      "VoiceContext": {
+        "required": [
+          "accountId",
+          "session",
+          "avatarId",
+          "safeAvatarId",
+          "restricted"
+        ],
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "The account the PC\u0027s one VRChat client is signed in to."
+          },
+          "session": {
+            "type": "string",
+            "description": "Names this PC connection, game, account and stay in an instance; a command must send it back, and it ends when any of them changes."
+          },
+          "avatarId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The avatar the account wears, as last stored. Null is written out, unlike elsewhere in the API: the reader is not a browser."
+          },
+          "safeAvatarId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "restricted": {
+            "type": "boolean",
+            "description": "Only the safe avatar may be worn here: one is set, and the instance is not age gated (18\u002B)."
+          }
+        },
+        "description": "What a command spoken at a PC would act on."
+      },
       "VrchatConfigBody": {
         "required": [
           "json"
@@ -36011,6 +36279,9 @@
     },
     {
       "name": "Users"
+    },
+    {
+      "name": "Voice"
     },
     {
       "name": "Worlds"

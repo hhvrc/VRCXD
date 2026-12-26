@@ -18,6 +18,23 @@ namespace VRCX.API.IntegrationTests.Tests;
 // router's loop, which the scenario does not run on its own.
 public sealed class NotificationRouterTests
 {
+    [Test]
+    public async Task A_transient_read_failure_retries_the_drained_batch_before_delivery_only()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await LoginAsync(app);
+        await SaveAsync(app, s => Scope(s, "Online", "Friends"));
+        await using var pc = await ConnectPcAsync(app);
+        await RouteAsync(app, pc);
+        await app.Pipeline.FriendOnlineAsync(alice, Here);
+        app.Sql.FailNextRead();
+        var routed = await app.Jobs.NotificationsAsync();
+        await Assert.That(routed.Single().Channels).Contains("desktop");
+        await Assert.That((await pc.NextNotificationAsync()).Title).IsEqualTo("Alice");
+        await Assert.That(await app.Jobs.NotificationsAsync()).IsEmpty();
+    }
+
     private const string Here = "wrld_n0:100~region(eu)";
     private const string WebhookUrl = "https://hooks.test/api/webhooks/1234/notify-token-AbCd";
 

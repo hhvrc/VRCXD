@@ -37,6 +37,16 @@ public sealed class SqlCommandCounter : DbCommandInterceptor
         .GroupBy(c => c.ReplaceLineEndings(" ") is var one && one.Length > 160 ? one[..160] + "..." : one)
         .Select(g => $"  {g.Count(),4} x {g.Key}"));
 
+    private int _failRead;
+    public void FailNextRead() => Interlocked.Exchange(ref _failRead, 1);
+
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        if (Interlocked.Exchange(ref _failRead, 0) == 1) throw new TimeoutException("Simulated read timeout");
+        return ValueTask.FromResult(result);
+    }
+
     private void Record(DbCommand command) => _commands.Enqueue(command.CommandText);
 
     public override DbDataReader ReaderExecuted(DbCommand command, CommandExecutedEventData eventData, DbDataReader result)

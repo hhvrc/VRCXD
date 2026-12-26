@@ -50,7 +50,7 @@ export type LegacyImportTransport = {
 
 export const legacyImportApi: LegacyImportTransport & {
 	/** With replaceHistory the report also says what of this server's history an import would delete. */
-	dryRun(uploadId: string, replaceHistory?: boolean): Promise<unknown>;
+	dryRun(uploadId: string, replaceHistory?: boolean, choices?: ImportChoices): Promise<unknown>;
 	/** The choices from the review (tables to skip, columns to overwrite) ride in the body; none is the plain import. */
 	import(uploadId: string, replaceHistory?: boolean, choices?: ImportChoices): Promise<unknown>;
 	discard(): Promise<void>;
@@ -58,7 +58,7 @@ export const legacyImportApi: LegacyImportTransport & {
 	start: (size) => api.post<UploadPosition>('/1/legacy-import', { size }),
 	put: (uploadId, offset, part) => api.putBytes<UploadPosition>(`/1/legacy-import/${encodeURIComponent(uploadId)}`, part, { offset }),
 	position: () => api.get<UploadPosition>('/1/legacy-import'),
-	dryRun: (uploadId, replaceHistory = false) => api.post(`/1/legacy-import/${encodeURIComponent(uploadId)}/dry-run${replaceHistory ? '?replaceHistory=true' : ''}`),
+	dryRun: (uploadId, replaceHistory = false, choices) => api.post(`/1/legacy-import/${encodeURIComponent(uploadId)}/dry-run${replaceHistory ? '?replaceHistory=true' : ''}`, choices && { skipTables: choices.skipTables, overwrite: {} }),
 	import: (uploadId, replaceHistory = false, choices) => api.post(`/1/legacy-import/${encodeURIComponent(uploadId)}/import${replaceHistory ? '?replaceHistory=true' : ''}`, choices),
 	discard: () => api.delete('/1/legacy-import')
 };

@@ -297,6 +297,18 @@ receiver's `Retry-After` up to 30 seconds), anything else is not.
 `lastWebhookDelivery` (`at`, `event`, `delivered`, `result`) for the original receiver.
 `failedWebhooks` counts failed last deliveries across all destinations.
 
+### Safe avatar
+
+`safeAvatarId` in the account's settings (`avtr_` and a UUID; null or empty is off) is the avatar
+`SafeAvatarSwitcher` (`Common/Features/Avatars/`) puts on when the account's own game enters an
+instance that is not 18+. Entering is the account's own `OnPlayerJoined` in the PC's game log, at
+most a minute old and not from before the server started. An instance is 18+ when its tag has
+`~ageGate` or VRChat's API said so; one that is not named (`private`) is left alone. A stay costs at
+most one `PUT avatars/{id}/select`, beside the ingest and not retried, and none when the server knows the
+avatar is on. After a pipeline gap the server treats the cached avatar as uncertain until it
+refreshes the account. It is given up when the account leaves first or VRChat takes over a minute. The avatar worn
+before is not put back.
+
 ### Status automation
 
 Two things can change an account's status for it, and only one of them at a time.

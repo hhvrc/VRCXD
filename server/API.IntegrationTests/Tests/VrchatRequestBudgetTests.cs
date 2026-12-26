@@ -5,11 +5,13 @@ using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using VRCX.API.Services;
+using VRCX.Common.Live;
 using VRCX.Common.Services;
 using VRCX.Common.Services.Sessions;
 using VRCX.Common.Services.Sync;
 using VRCX.Testing;
 using VRCX.Testing.Desktop;
+using VRCX.Testing.FakeVrchat;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -48,6 +50,28 @@ public sealed class VrchatRequestBudgetTests
         await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[] { "GET users/usr_copy", "POST userNotes" });
         await Assert.That((await app.GetJsonAsync(app.AccountPath("user-notes"))).GetArrayLength()).IsEqualTo(0);
         await Assert.That((await app.GetJsonAsync("/1/users/usr_copy/memo")).GetProperty("memo").GetString()).IsEqualTo("Other\nOriginal");
+    }
+
+    [Test]
+    public async Task Voice_commands_ask_VRChat_only_to_wear_an_avatar()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-voice-budget");
+        await pc.GameRunningAsync(true);
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location("wrld_voice:1", "Voice"));
+        app.Vrchat.ClearRequests();
+
+        var session = (await app.GetJsonAsync("/1/voice/pc-voice-budget/context")).GetProperty("session").GetString();
+        foreach (var action in new[] { "whoJoined", "dndOn", "dndOff", "wear" })
+        {
+            await Assert.That(app.Vrchat.Calls).IsEmpty();
+            using var response = await app.Api.PostAsJsonAsync("/1/voice/pc-voice-budget/command",
+                new { accountId = app.AccountId, session, commandId = Guid.NewGuid(), action, avatarId = action == "wear" ? "avtr_budget" : null });
+            response.EnsureSuccessStatusCode();
+        }
+
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[] { "PUT avatars/avtr_budget/select" });
     }
 
     [Test]
@@ -674,6 +698,21 @@ public sealed class VrchatRequestBudgetTests
         await Assert.That(app.Vrchat.CountOf("GET", $"users/{bob.Id}")).IsEqualTo(1);
     }
 
+    [Test]
+    public async Task A_resumed_session_or_reconnect_catches_up_only_on_a_working_socket()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_budget_gap", "Alice");
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+        await app.Pipeline.OpenAfterGapAsync(false);
+        await app.Pipeline.OpenAfterGapAsync(false);
+        await Assert.That(app.Vrchat.Calls.Count).IsEqualTo(0);
+        await app.Pipeline.OpenAfterGapAsync(true);
+        await Assert.That(app.Vrchat.CountOf("GET", "auth/user")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", "notifications")).IsEqualTo(1);
+    }
+
     // A socket that keeps dropping reconnects faster than the friend list can be read.
     [Test]
     public async Task Reconnects_while_the_friend_list_is_being_read_cost_one_more_read_not_one_each()
@@ -976,6 +1015,53 @@ public sealed class VrchatRequestBudgetTests
         string[] calls;
         lock (app.Vrchat.Calls) calls = app.Vrchat.Calls.ToArray();
         await Assert.That(calls).IsEquivalentTo(ids.Select(id => $"PUT avatars/{id}"));
+    }
+
+    // ---- the safe avatar ----------------------------------------------------
+
+    // Entering an instance that is not 18+ is one PUT avatars/{id}/select. The players who follow, a
+    // resent batch and the next instance, with the avatar on by then, cost nothing; no avatar or
+    // instance is read for it. A refusal is not asked again until the next instance.
+    [Test]
+    public async Task The_safe_avatar_costs_one_request_an_entry_and_none_while_it_is_on()
+    {
+        const string safe = "avtr_0a1b2c3d-1111-4222-8333-444455556667";
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe();
+        app.Vrchat.Avatar(safe, "Safe");
+        await app.LoginAsync();
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { safeAvatarId = safe }), "save settings");
+        await using var pc = await app.ConnectDesktopAsync("pc-budget-safe");
+        var switcher = app.Services.GetRequiredService<VRCX.Common.Features.Avatars.SafeAvatarSwitcher>();
+        app.Vrchat.ClearRequests();
+
+        LogEntry[] Enter(int instance)
+        {
+            var at = app.Time.GetUtcNow();
+            var location = $"wrld_budget_safe:{instance}~region(eu)";
+            return [GameLog.LocationDestination(location).At(at), GameLog.Location(location, "Safe").At(at.AddMilliseconds(1)), GameLog.PlayerJoined("Me", app.AccountId).At(at.AddMilliseconds(2))];
+        }
+        async Task SendAsync(params LogEntry[] entries)
+        {
+            await pc.SendLogAsync(entries);
+            await switcher.IdleAsync();
+        }
+
+        var refused = true;
+        app.Vrchat.On("PUT", $"avatars/{safe}/select", _ => refused
+            ? FakeVrchatApi.Error(HttpStatusCode.Forbidden, "no")
+            : FakeVrchatApi.Ok(app.Vrchat.Me!.Set("currentAvatar", safe).Json));
+        var first = Enter(1);
+        await SendAsync(first);
+        await SendAsync(GameLog.PlayerJoined("Me", app.AccountId));
+        for (var i = 0; i < 5; i++) await SendAsync(GameLog.PlayerJoined($"Guest {i}", $"usr_budget_safe{i}"));
+        await SendAsync(first);
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(new[] { $"PUT avatars/{safe}/select" });
+
+        refused = false;
+        await SendAsync(Enter(2));
+        await SendAsync(Enter(3));
+        await Assert.That(app.Vrchat.Calls).IsEquivalentTo(Enumerable.Repeat($"PUT avatars/{safe}/select", 2));
     }
 
     // ---- the Explore Instances page -----------------------------------------

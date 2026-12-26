@@ -73,7 +73,7 @@ public sealed class LegacyImportController(LegacyImportRuns runs) : VrcxControll
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public IActionResult DryRun([FromRoute] string uploadId, [FromQuery] bool replaceHistory = false) => Answer(runs.Check(uploadId, replaceHistory));
+    public IActionResult DryRun([FromRoute] string uploadId, [FromQuery] bool replaceHistory = false, [FromBody] ImportChoices? choices = null) => Answer(runs.Check(uploadId, replaceHistory, choices));
 
     /// <summary>
     /// Imports the uploaded file in the background and deletes it after. Safe to repeat. With

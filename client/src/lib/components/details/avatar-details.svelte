@@ -1,8 +1,11 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import LoadFallback from '#lib/components/details/load-fallback.svelte';
 	import { openItem } from '#lib/helpers/open-item.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { AvatarDetails } from '#lib/avatars/avatar-details.svelte.js';
+	import { parseAvatarId, safeAvatar } from '#lib/avatars/safe-avatar.svelte.js';
+	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 	import { onItemChanged } from '#lib/api/live.svelte.js';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
@@ -12,6 +15,8 @@
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import MoreHorizontal from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
+	import Shield from '@lucide/svelte/icons/shield';
+	import ShieldOff from '@lucide/svelte/icons/shield-off';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import UserIcon from '@lucide/svelte/icons/user';
@@ -60,6 +65,10 @@
 	const fileAnalysis = $derived(details.fileAnalysis);
 	const base = $derived(details.base);
 	const isOwner = $derived(details.isOwner);
+	// The server takes only a VRChat avatar id, so an old one (b_...) is not offered as safe.
+	const canBeSafe = $derived(!!parseAvatarId(avatarId));
+	const safeAvatarId = $derived(accountSettings.settings?.safeAvatarId ?? null);
+	const isSafe = $derived(canBeSafe && safeAvatarId === parseAvatarId(avatarId));
 	let refreshing = $state(false);
 	let imageError = $state(false);
 	let activeTab = $state('info');
@@ -111,6 +120,11 @@
 
 
 
+	// The account's settings, kept by this server, say whether this is its safe avatar.
+	$effect(() => {
+		if (owner && canBeSafe) untrack(() => void safeAvatar.loadBadge());
+	});
+
 	$effect(() => onItemChanged('avatar', () => avatarId, () => details.load(avatarId)));
 </script>
 
@@ -144,6 +158,7 @@
 					</div>
 					<div class="col-span-2 flex flex-wrap items-center">
 						<Badge variant="outline" class="mt-1.5 mr-1.5">{avatar.releaseStatus === 'public' ? 'Public' : 'Private'}</Badge>
+						{#if isSafe}<Badge variant="outline" class="mt-1.5 mr-1.5" title={m.safe_avatar_description()}><Shield /> {m.safe_avatar_header()}</Badge>{/if}
 						{@render platformBadge('standalonewindows')}
 						{@render platformBadge('android')}
 						{@render platformBadge('ios')}
@@ -179,6 +194,11 @@
 								<DropdownMenu.Item disabled={refreshing} onSelect={refresh}><RefreshCw class="size-4" /> {m.dialog_avatar_actions_refresh()}</DropdownMenu.Item>
 								<ShareMenu kind="avatar" url={vrchatUrl('avatar', avatarId)} name={avatar.name} id={avatarId} {actions} />
 								<DropdownMenu.Separator />
+								{#if isSafe}
+									<DropdownMenu.Item disabled={safeAvatar.busy} onSelect={() => safeAvatar.change(null)}><ShieldOff class="size-4" /> {m.safe_avatar_clear()}</DropdownMenu.Item>
+								{:else if canBeSafe}
+									<DropdownMenu.Item disabled={safeAvatar.busy} onSelect={() => safeAvatar.change(avatarId)}><Shield class="size-4" /> {safeAvatarId ? m.safe_avatar_replace() : m.safe_avatar_set()}</DropdownMenu.Item>
+								{/if}
 								{#if isBlocked}
 									<DropdownMenu.Item onSelect={() => details.unblock()}><CheckCircle class="size-4" /> {m.dialog_avatar_actions_unblock()}</DropdownMenu.Item>
 								{:else}

@@ -1,0 +1,5 @@
+# Lets the worker out of its isolated network, for a transcription service or a language model
+# elsewhere. Only for that: without this file no address outside can be reached.
+services:
+  worker:
+    networks: [edge, inside]

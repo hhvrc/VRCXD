@@ -307,17 +307,52 @@ pub fn restart(exe: &Path) -> std::io::Error {
 /// agent has no HTTP client besides its websocket's handshake, so this is a small HTTP/1.1 one on
 /// the same TLS (rustls with the system's roots).
 async fn get(config: &Config, path: &str, max: usize) -> Result<Vec<u8>, String> {
-    let url = url::Url::parse(config.server_address.trim()).map_err(|e| e.to_string())?;
+    request(&config.server_address, path, Auth::Server(&config.bearer_token), None, max).await
+}
+
+pub(crate) enum Auth<'a> {
+    Server(&'a str),
+    Voice(&'a str),
+}
+
+pub(crate) fn voice_transport(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        || (url.scheme() == "http"
+            && match url.host() {
+                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                _ => false,
+            })
+}
+
+/// Voice uses the same certificate store and response limits as updates. The inference service
+/// has a separate credential and never receives the VRCXD token.
+pub(crate) async fn request(
+    address: &str,
+    path: &str,
+    auth: Auth<'_>,
+    body: Option<&str>,
+    max: usize,
+) -> Result<Vec<u8>, String> {
+    let url = url::Url::parse(address.trim()).map_err(|e| e.to_string())?;
     let host = url.host_str().ok_or("the server address has no host")?.to_owned();
     let port = url.port_or_known_default().ok_or("the server address has no port")?;
     let full_path = format!("{}/{path}", url.path().trim_end_matches('/'));
-    let token = config.bearer_token.trim();
-    if token.chars().any(char::is_control) {
-        return Err("the token is not a valid header".into());
+    let (header, token) = match auth {
+        Auth::Server(t) => ("VrcxToken: ", t.trim()),
+        Auth::Voice(t) if voice_transport(&url) => ("Authorization: Bearer ", t.trim()),
+        Auth::Voice(_) => return Err("voice requires HTTPS".into()),
+    };
+    if token.is_empty() || token.chars().any(char::is_control) || path.chars().any(char::is_control) {
+        return Err("invalid request".into());
     }
     let host_header = url.port().map_or_else(|| host.clone(), |p| format!("{host}:{p}"));
+    let method = if body.is_some() { "POST" } else { "GET" };
+    let content =
+        body.map(|b| format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len())).unwrap_or_default();
     let request = format!(
-        "GET {full_path} HTTP/1.1\r\nHost: {host_header}\r\nVrcxToken: {token}\r\nUser-Agent: vrcxd-agent/{VERSION}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+        "{method} {full_path} HTTP/1.1\r\nHost: {host_header}\r\n{header}{token}\r\nUser-Agent: vrcxd-agent/{VERSION}\r\nAccept-Encoding: identity\r\nConnection: close\r\n{content}\r\n{}",
+        body.unwrap_or_default()
     );
     let fetch = async {
         let tcp = tokio::net::TcpStream::connect((host.trim_start_matches('[').trim_end_matches(']'), port))
@@ -340,9 +375,15 @@ async fn get(config: &Config, path: &str, max: usize) -> Result<Vec<u8>, String>
     };
     let raw = tokio::time::timeout(REQUEST_TIMEOUT, fetch).await.map_err(|_| format!("{full_path} timed out"))??;
     match parse_response(&raw)? {
-        (200, body) => Ok(body),
+        (200, body) if body.len() <= max => Ok(body),
+        (200, _) => Err("the answer is too large".into()),
         (status, _) => Err(format!("{full_path} answered {status}")),
     }
+}
+
+/// Only the status is safe to display for voice requests. A URL can contain private data.
+pub(crate) fn response_status(error: &str) -> Option<u16> {
+    error.rsplit_once(" answered ")?.1.parse().ok()
 }
 
 fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {

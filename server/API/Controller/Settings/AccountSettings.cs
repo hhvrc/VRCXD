@@ -63,9 +63,11 @@ public sealed partial class AccountSettingsController
 
     /// <summary>Replaces the account's app settings. Takes effect on the next log line the desktop app ships.</summary>
     /// <response code="200">The stored settings</response>
+    /// <response code="400">The safe avatar is not an avatar id</response>
     /// <response code="404">No such account</response>
     [HttpPut("{accountId}/settings")]
     [ProducesResponseType<AccountSettings>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
     public async Task<IActionResult> PutSettings([FromRoute] string accountId, [FromBody] AccountSettings body, CancellationToken cancellationToken) =>

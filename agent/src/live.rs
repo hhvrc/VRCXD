@@ -158,6 +158,7 @@ pub(crate) fn connection_lost() {
     actions::notify::stop_alarm();
     crate::tray::set_dot(false);
     crate::discord::clear();
+    crate::voice::connection(None);
 }
 
 fn encode(message: client_message::Message) -> Message {
@@ -271,6 +272,7 @@ impl Shipper {
                         }
                         Some(server_message::Message::GameLogResume(resume)) => {
                             self.resume(resume);
+                            crate::voice::connection(Some(&self.config));
                             resumed = true;
                             next_poll = Instant::now();
                         }

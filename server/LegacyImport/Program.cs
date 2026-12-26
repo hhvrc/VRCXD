@@ -41,7 +41,7 @@ for (var i = 0; i < args.Length; i++)
                   --compare                   compare the file's friend feeds with what this server holds, one row to one row, and report
                                               how many match, differ, or are only on one side; nothing is written
                   --report-dir DIR            with --compare, also write compare.json and compare.md there (they hold real names and ids: keep them out of the repository)
-                  --skip-table NAME           leave this server table alone (a friend feed table: presence_events, user_status_changes, user_bio_changes, user_avatar_changes)
+                  --skip-table NAME           leave this comparison target alone, including during history replacement
                   --overwrite-table NAME:COLS replace the server's value with the file's, in the named comma-separated columns, where both hold one and they differ
                                               (for example user_status_changes:status_description). Off unless given; the old values are printed. Back up first
                   --replace-history           first delete this server's feeds, name/trust changes, friend requests and game log

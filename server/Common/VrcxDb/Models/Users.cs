@@ -210,6 +210,23 @@ public sealed record AccountSettings
     public bool AutoLoginDelayEnabled { get; init; }
     /// <summary>Seconds to wait, 0 to 10 (VRCX_autoLoginDelaySeconds).</summary>
     public int AutoLoginDelaySeconds { get; init; }
+    /// <summary>
+    /// The avatar put on when the account's game enters an instance that is not 18+ (avtr_ and a UUID);
+    /// null, or empty in a request, is off. VRCXD's own (<see cref="VRCX.Common.Features.Avatars.SafeAvatarSwitcher"/>).
+    /// </summary>
+    public string? SafeAvatarId
+    {
+        get;
+        init
+        {
+            field = value;
+            SafeAvatarSupplied = true;
+        }
+    }
+
+    // Older clients replace the settings without this field. Only an explicit clear should
+    // disable an existing safe avatar.
+    internal bool SafeAvatarSupplied { get; private init; }
 }
 
 public sealed class DesktopAlarm

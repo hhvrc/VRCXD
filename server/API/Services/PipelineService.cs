@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using VRCX.Common.Features.Avatars;
 using VRCX.Common.Services.Automation;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Sessions;
@@ -13,12 +14,15 @@ namespace VRCX.API.Services;
 /// place new logins (made through the API host) get picked up: every tick resumes any account
 /// row this process has no client for yet.
 /// </summary>
-public sealed class PipelineService(IAccountSessionManager sessions, IPipelineIngestor ingestor, AccountAutomation automation, ILogger<PipelineService> logger, IAccountSyncService? sync = null) : BackgroundService
+public sealed class PipelineService(IAccountSessionManager sessions, IPipelineIngestor ingestor, AccountAutomation automation, ILogger<PipelineService> logger, IAccountSyncService? sync = null, SafeAvatarSwitcher? safeAvatars = null) : BackgroundService
 {
     private readonly ConcurrentDictionary<string, Task> _connections = new();
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Program resumed the saved sessions before starting the host. A fresh login already
+        // starts its own full sync, so only these accounts need a catch-up on their first socket.
+        var resumed = sessions.ActiveAccountIds.ToHashSet(StringComparer.Ordinal);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
         do
         {
@@ -34,16 +38,15 @@ public sealed class PipelineService(IAccountSessionManager sessions, IPipelineIn
             foreach (var accountId in sessions.ActiveAccountIds)
             {
                 if (_connections.TryGetValue(accountId, out var existing) && !existing.IsCompleted) continue;
-                _connections[accountId] = RunAsync(accountId, stoppingToken);
+                _connections[accountId] = RunAsync(accountId, resumed.Remove(accountId), stoppingToken);
             }
         } while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
-    private async Task RunAsync(string accountId, CancellationToken ct)
+    private async Task RunAsync(string accountId, bool missedEvents, CancellationToken ct)
     {
+        if (missedEvents) safeAvatars?.Disconnected(accountId);
         var backoff = TimeSpan.FromSeconds(1);
-        // Whether a connection that worked has closed: what the next one missed has to be read again.
-        var missedEvents = false;
         while (!ct.IsCancellationRequested)
         {
             var client = sessions.Get(accountId);
@@ -52,27 +55,27 @@ public sealed class PipelineService(IAccountSessionManager sessions, IPipelineIn
             // when the account logs out, when VRChat ended the session, and when it logs in anew.
             // Without this the socket stayed open, and its frames were stored, until VRChat closed it.
             using var session = CancellationTokenSource.CreateLinkedTokenSource(ct, client.Disposed);
+            var accepted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
                 var token = await client.GetPipelineTokenAsync(session.Token);
                 logger.LogInformation("Pipeline connecting for {Account}", accountId);
                 await DeleteOldPrintsAsync(accountId, session.Token);
                 PipelineErrorEvent? error = null;
-                var resync = missedEvents;
-                var opened = false;
                 await foreach (var e in PipelineConnection.ReadAsync(token, logger, client.Endpoint.Pipeline, session.Token, onConnected: () =>
                 {
-                    opened = true;
-                    if (resync) _ = ResyncAfterReconnectAsync(accountId, ct);
+                    if (missedEvents) _ = CatchUpOnOpenAsync(accountId, accepted.Task, ct);
                 }))
                 {
                     // An error frame is no sign of a good connection: keep backing off.
                     if (e is PipelineErrorEvent err)
                     {
+                        accepted.TrySetResult(false);
                         error = err;
                         logger.LogWarning("Pipeline for {Account} answered an error: {Error}", accountId, err.Message);
                         continue;
                     }
+                    accepted.TrySetResult(true);
                     backoff = TimeSpan.FromSeconds(1);
                     // The frames behind this one do not wait for VRChat to answer about a friend.
                     await DispatchAsync(accountId, e, session.Token, awaitRefetch: false);
@@ -80,8 +83,6 @@ public sealed class PipelineService(IAccountSessionManager sessions, IPipelineIn
                 // A token VRChat says has no session: ask whether the session itself is gone, so a dead
                 // login is invalidated instead of asking for a new token forever.
                 if (error is { IsAuthError: true }) await client.GetCurrentUserAsync(session.Token);
-                // A connection VRChat only answered with an error told nothing, so it missed nothing.
-                missedEvents = opened ? error is null : missedEvents;
                 logger.LogInformation("Pipeline closed for {Account}; reconnecting", accountId);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -103,12 +104,32 @@ public sealed class PipelineService(IAccountSessionManager sessions, IPipelineIn
             }
             catch (Exception ex)
             {
-                missedEvents = true;
                 logger.LogWarning(ex, "Pipeline for {Account} failed; retrying in {Backoff}", accountId, backoff);
+            }
+            finally
+            {
+                accepted.TrySetResult(false);
+                safeAvatars?.Disconnected(accountId);
+                missedEvents = true;
             }
             await Task.Delay(backoff, ct);
             backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 60));
         }
+    }
+
+    /// <summary>
+    /// Do not spend friend-list pages on a handshake immediately followed by an error. A quiet
+    /// account may receive no frames at all, so an open socket also qualifies after five seconds.
+    /// </summary>
+    public async Task CatchUpOnOpenAsync(string accountId, Task<bool> accepted, CancellationToken ct)
+    {
+        try
+        {
+            if (!await accepted.WaitAsync(TimeSpan.FromSeconds(5), ct)) return;
+        }
+        catch (TimeoutException) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+        await ResyncAfterReconnectAsync(accountId, ct);
     }
 
     /// <summary>
@@ -122,37 +143,48 @@ public sealed class PipelineService(IAccountSessionManager sessions, IPipelineIn
         // A socket that keeps dropping reconnects every few seconds, and the friend list takes
         // longer than that to read: while one read is under way a reconnect only asks for one more
         // after it, however many reconnects there are.
-        if (!_resyncs.TryAdd(accountId, false))
+        lock (_resyncs)
         {
-            _resyncs[accountId] = true;
-            return;
-        }
-        try
-        {
-            do
+            if (!_resyncs.TryAdd(accountId, false))
             {
-                _resyncs[accountId] = false;
+                _resyncs[accountId] = true;
+                return;
+            }
+        }
+        while (true)
+        {
+            var again = false;
+            try
+            {
+                var gap = safeAvatars?.Gap(accountId) ?? 0;
                 logger.LogInformation("Pipeline reconnected for {Account}; reading notifications and friends again", accountId);
                 await sync.SyncNotificationsAsync(accountId, ct);
                 await sync.SyncFriendsAsync(accountId, ct);
-            } while (_resyncs.TryGetValue(accountId, out var again) && again && !ct.IsCancellationRequested);
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not VrchatUnauthorizedException)
-        {
-            logger.LogWarning(ex, "Could not read notifications and friends again for {Account} after the pipeline reconnected", accountId);
-        }
-        catch (VrchatUnauthorizedException)
-        {
-            await sessions.InvalidateAsync(accountId, CancellationToken.None);
-        }
-        finally
-        {
-            _resyncs.TryRemove(accountId, out _);
+                safeAvatars?.CaughtUp(accountId, gap);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is not VrchatUnauthorizedException)
+            {
+                logger.LogWarning(ex, "Could not read notifications and friends again for {Account} after the pipeline reconnected", accountId);
+            }
+            catch (VrchatUnauthorizedException)
+            {
+                await sessions.InvalidateAsync(accountId, CancellationToken.None);
+            }
+            finally
+            {
+                // Checking for another request and releasing ownership must be atomic.
+                lock (_resyncs)
+                {
+                    again = _resyncs[accountId] && !ct.IsCancellationRequested && sessions.Get(accountId) is not null;
+                    if (again) _resyncs[accountId] = false;
+                    else _resyncs.Remove(accountId);
+                }
+            }
+            if (!again) return;
         }
     }
 
-    // Per account with a resync under way: whether another reconnect asked for one more after it.
-    private readonly ConcurrentDictionary<string, bool> _resyncs = new();
+    private readonly Dictionary<string, bool> _resyncs = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The original's getUser for a friend whose presence contradicts itself. It is not awaited

@@ -4,10 +4,75 @@
 //! original's DevTools and Force Crash belong to its window, which the agent does not have; the
 //! state line and the logs folder stand in for the window the agent lacks.
 //!
+//! The original has no voice control. Its microphone switch, push to talk and feedback are here
+//! because the agent has no window, and are shown only once voice is configured.
+//!
 //! On Linux, export the same menu over StatusNotifierItem when a session bus is available.
 
 use std::sync::LazyLock;
 use tokio::sync::watch;
+
+use crate::voice;
+
+#[cfg(any(windows, test))]
+mod hotkey;
+
+static VOICE: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::channel(()).0);
+
+/// Shows the voice control's status again and takes up a changed push-to-talk key. Call it from
+/// any thread when the voice settings or the status change; it only wakes the tray.
+pub fn refresh_voice() {
+    VOICE.send_replace(());
+}
+
+/// What the tray shows of the voice control.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Voice {
+    enabled: bool,
+    status: String,
+    /// The line about the push-to-talk key, when one is set.
+    hotkey: Option<String>,
+}
+
+impl Voice {
+    /// None while voice is not configured.
+    fn read(hotkey: Option<String>) -> Option<Self> {
+        voice::configured().then(|| Self { enabled: voice::enabled(), status: voice::status(), hotkey })
+    }
+
+    /// The status on one line, short enough for a menu: it may quote what was heard or a long error.
+    fn line(&self) -> String {
+        const MAX: usize = 100;
+        let mut text = self.status.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            text = if self.enabled { "ready" } else { "microphone off" }.to_owned();
+        }
+        if let Some((end, _)) = text.char_indices().nth(MAX) {
+            text.truncate(end);
+            text.push('…');
+        }
+        format!("Voice: {text}")
+    }
+}
+
+/// Carries out a voice command of the menu.
+fn run_voice(command: Command) {
+    match command {
+        Command::EnableMicrophone => voice::set_enabled(true),
+        Command::DisableMicrophone => voice::set_enabled(false),
+        Command::PushToTalk => push_to_talk(),
+        Command::CancelVoice => voice::cancel(),
+        _ => return,
+    }
+    refresh_voice();
+}
+
+/// The microphone may have been turned off since the menu was drawn or the key was registered.
+fn push_to_talk() {
+    if voice::configured() && voice::enabled() {
+        voice::push();
+    }
+}
 
 static DOT: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::channel(false).0);
 
@@ -53,6 +118,10 @@ pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
                     crate::actions::notify::stop_alarm();
                     return;
                 }
+                Command::EnableMicrophone | Command::DisableMicrophone | Command::PushToTalk | Command::CancelVoice => {
+                    run_voice(command);
+                    return;
+                }
                 Command::Quit => {
                     if let Some(tx) = self.quit.take() {
                         let _ = tx.send(());
@@ -86,11 +155,19 @@ pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             use ksni::menu::StandardItem;
-            menu(Status::read().map(|s| s.state).as_deref(), &Config::load().web_base())
+            // Linux has no shortcut that works on every desktop without a library of its own.
+            let hotkey = voice::hotkey()
+                .filter(|key| !key.trim().is_empty())
+                .map(|_| "Push-to-talk key: works on Windows only".to_owned());
+            let voice = Voice::read(hotkey);
+            menu(Status::read().map(|s| s.state).as_deref(), &Config::load().web_base(), voice.as_ref())
                 .into_iter()
                 .map(|entry| match entry {
                     Entry::Separator => ksni::MenuItem::Separator,
-                    Entry::Note(label) => StandardItem { label, enabled: false, ..Default::default() }.into(),
+                    // A single underscore marks the next letter as the item's access key.
+                    Entry::Note(label) => {
+                        StandardItem { label: label.replace('_', "__"), enabled: false, ..Default::default() }.into()
+                    }
                     Entry::Item { command, label, enabled } => StandardItem {
                         label: label.into(),
                         enabled,
@@ -103,12 +180,19 @@ pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
         }
     }
     let mut dots = DOT.subscribe();
+    let mut voice = VOICE.subscribe();
     let icon = Icon { dot: *dots.borrow_and_update(), quit: Some(quit) };
     let Ok(handle) = icon.spawn().await else {
         tracing::info!("no desktop tray available");
         return;
     };
-    while dots.changed().await.is_ok() {
+    loop {
+        // An update draws the menu again, which is all a change of the voice status needs.
+        tokio::select! {
+            Ok(()) = dots.changed() => {}
+            Ok(()) = voice.changed() => {}
+            else => return,
+        }
         let dot = *dots.borrow_and_update();
         handle.update(move |tray| tray.dot = dot).await;
     }
@@ -133,26 +217,60 @@ pub enum Command {
     OpenLogs = 2,
     Quit = 3,
     StopAlarm = 4,
+    EnableMicrophone = 5,
+    DisableMicrophone = 6,
+    PushToTalk = 7,
+    CancelVoice = 8,
 }
 
 #[cfg(any(windows, test))]
 impl Command {
     fn from_id(id: usize) -> Option<Self> {
-        [Self::OpenWeb, Self::OpenLogs, Self::StopAlarm, Self::Quit].into_iter().find(|c| *c as usize == id)
+        [
+            Self::OpenWeb,
+            Self::OpenLogs,
+            Self::Quit,
+            Self::StopAlarm,
+            Self::EnableMicrophone,
+            Self::DisableMicrophone,
+            Self::PushToTalk,
+            Self::CancelVoice,
+        ]
+        .into_iter()
+        .find(|c| *c as usize == id)
     }
 }
 
-/// The menu for the agent's state (`status.json`'s, when there is one) and its web client address.
-pub fn menu(state: Option<&str>, web_base: &str) -> Vec<Entry> {
-    vec![
+/// The menu for the agent's state (`status.json`'s, when there is one), its web client address
+/// and the voice control, when it is configured.
+pub fn menu(state: Option<&str>, web_base: &str, voice: Option<&Voice>) -> Vec<Entry> {
+    let mut entries = vec![
         Entry::Note(state_line(state)),
         Entry::Separator,
         Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: !web_base.is_empty() },
         Entry::Item { command: Command::StopAlarm, label: "Stop alarm", enabled: true },
         Entry::Item { command: Command::OpenLogs, label: "Open logs folder", enabled: true },
         Entry::Separator,
-        Entry::Item { command: Command::Quit, label: "Quit", enabled: true },
-    ]
+    ];
+    if let Some(voice) = voice {
+        // Enable and disable are two commands rather than one toggle, so a menu left open while
+        // the switch changes elsewhere still does what it says.
+        let (switch, label) = if voice.enabled {
+            (Command::DisableMicrophone, "Disable microphone")
+        } else {
+            (Command::EnableMicrophone, "Enable microphone")
+        };
+        entries.push(Entry::Note(voice.line()));
+        entries.extend(voice.hotkey.clone().map(Entry::Note));
+        entries.extend([
+            Entry::Item { command: switch, label, enabled: true },
+            Entry::Item { command: Command::PushToTalk, label: "Push to talk", enabled: voice.enabled },
+            Entry::Item { command: Command::CancelVoice, label: "Cancel voice command", enabled: voice.enabled },
+            Entry::Separator,
+        ]);
+    }
+    entries.push(Entry::Item { command: Command::Quit, label: "Quit", enabled: true });
+    entries
 }
 
 fn state_line(state: Option<&str>) -> String {
@@ -168,9 +286,12 @@ fn state_line(state: Option<&str>) -> String {
 /// The text shown on hover. The shell holds at most 127 UTF-16 units of it, so a long state (a
 /// connection error) is cut short with an ellipsis rather than mid-character by the shell.
 #[cfg(any(windows, test))]
-pub fn tooltip(state: Option<&str>) -> Vec<u16> {
+pub fn tooltip(state: Option<&str>, voice: Option<&Voice>) -> Vec<u16> {
     const MAX: usize = 127;
-    let text = format!("VRCXD agent: {}", state_line(state));
+    let mut text = format!("VRCXD agent: {}", state_line(state));
+    if let Some(voice) = voice {
+        text = format!("{text}\n{}", voice.line());
+    }
     let wide: Vec<u16> = text.encode_utf16().collect();
     if wide.len() <= MAX {
         return wide;
@@ -208,10 +329,11 @@ mod imp {
         IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
         PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow,
         TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
-        WM_CONTEXTMENU, WM_DESTROY, WM_MOUSEMOVE, WM_NULL, WNDCLASSW,
+        WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_MOUSEMOVE, WM_NULL, WNDCLASSW,
     };
 
-    use super::{Command, Entry, menu, tooltip};
+    use super::hotkey::{self, Binding};
+    use super::{Command, Entry, Voice, menu, tooltip, voice};
     use crate::config::Config;
     use crate::platform::{self, wide};
     use crate::status::Status;
@@ -220,12 +342,14 @@ mod imp {
     /// Enter or Space on the focused icon; shellapi.h defines it, windows-sys does not.
     const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
     const UPDATE_DOT: u32 = WM_APP + 2;
+    const UPDATE_VOICE: u32 = WM_APP + 3;
 
     struct State {
         quit: Option<oneshot::Sender<()>>,
         icon: HICON,
         taskbar_created: u32,
         tip_read: Option<Instant>,
+        hotkey: Binding,
     }
 
     thread_local! {
@@ -265,10 +389,18 @@ mod imp {
             }
             let window = window?;
             let mut dots = super::DOT.subscribe();
+            let mut voice = super::VOICE.subscribe();
+            // What voice announced before the subscription above would otherwise be missed.
+            voice.mark_changed();
             let updates = tokio::spawn(async move {
-                while dots.changed().await.is_ok() {
+                loop {
+                    let message = tokio::select! {
+                        Ok(()) = dots.changed() => UPDATE_DOT,
+                        Ok(()) = voice.changed() => UPDATE_VOICE,
+                        else => return,
+                    };
                     // SAFETY: no pointers cross threads. The tray thread owns its icons.
-                    unsafe { PostMessageW(window as HWND, UPDATE_DOT, 0, 0) };
+                    unsafe { PostMessageW(window as HWND, message, 0, 0) };
                 }
             });
             Some(Self { window, thread: Some(thread), updates })
@@ -307,6 +439,7 @@ mod imp {
                     // gone then and is added again. A message-only window would not hear it.
                     taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
                     tip_read: None,
+                    hotkey: Binding::default(),
                 })
             });
             let window = CreateWindowExW(
@@ -380,7 +513,7 @@ mod imp {
     }
 
     fn set_tip(data: &mut NOTIFYICONDATAW) {
-        let tip = tooltip(Status::read().map(|s| s.state).as_deref());
+        let tip = tooltip(Status::read().map(|s| s.state).as_deref(), Voice::read(None).as_ref());
         data.szTip[..tip.len()].copy_from_slice(&tip);
     }
 
@@ -414,17 +547,34 @@ mod imp {
             true
         });
         if due {
-            let mut data = icon_data(window);
-            data.uFlags = NIF_TIP | NIF_SHOWTIP;
-            set_tip(&mut data);
-            // SAFETY: as in add_icon.
-            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+            show_tip(window);
         }
+    }
+
+    fn show_tip(window: HWND) {
+        let mut data = icon_data(window);
+        data.uFlags = NIF_TIP | NIF_SHOWTIP;
+        set_tip(&mut data);
+        // SAFETY: as in add_icon.
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+    }
+
+    /// Holds the push-to-talk key while the microphone is on, and leaves it to other programs while
+    /// it is off. Returns the menu's line about the key.
+    fn sync_hotkey(window: HWND) -> Option<String> {
+        let wanted = if voice::configured() && voice::enabled() { voice::hotkey() } else { None };
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let binding = &mut s.as_mut()?.hotkey;
+            binding.update(wanted, |key| hotkey::register(window, key), || hotkey::unregister(window));
+            binding.note.clone()
+        })
     }
 
     fn show_menu(window: HWND) {
         let config = Config::load();
-        let entries = menu(Status::read().map(|s| s.state).as_deref(), &config.web_base());
+        let voice = Voice::read(sync_hotkey(window));
+        let entries = menu(Status::read().map(|s| s.state).as_deref(), &config.web_base(), voice.as_ref());
         // SAFETY: the menu is destroyed below; the labels outlive AppendMenuW, which copies them.
         // SetForegroundWindow and the WM_NULL after are what make the menu close when the user
         // clicks elsewhere (the shell's documented quirk for notification icon menus).
@@ -435,7 +585,10 @@ mod imp {
             }
             for entry in &entries {
                 match entry {
-                    Entry::Note(text) => AppendMenuW(popup, MF_STRING | MF_GRAYED, 0, wide(text).as_ptr()),
+                    // A single & marks the next letter as the item's access key.
+                    Entry::Note(text) => {
+                        AppendMenuW(popup, MF_STRING | MF_GRAYED, 0, wide(text.replace('&', "&&")).as_ptr())
+                    }
                     Entry::Item { command, label, enabled } => AppendMenuW(
                         popup,
                         if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED },
@@ -472,6 +625,9 @@ mod imp {
                 let _ = platform::open_url(&config.web_base()).inspect_err(|e| warn!("{e}"));
             }
             Command::StopAlarm => crate::actions::notify::stop_alarm(),
+            Command::EnableMicrophone | Command::DisableMicrophone | Command::PushToTalk | Command::CancelVoice => {
+                super::run_voice(command)
+            }
             Command::OpenLogs => {
                 let logs = platform::data_dir().join("logs");
                 let _ = platform::open_url(&logs.to_string_lossy()).inspect_err(|e| warn!("{e}"));
@@ -511,6 +667,15 @@ mod imp {
                 });
                 0
             }
+            UPDATE_VOICE => {
+                sync_hotkey(window);
+                show_tip(window);
+                0
+            }
+            WM_HOTKEY => {
+                super::run_voice(Command::PushToTalk);
+                0
+            }
             CALLBACK => {
                 // NOTIFYICON_VERSION_4: the event is the low word of lparam.
                 match (lparam & 0xffff) as u32 {
@@ -535,6 +700,7 @@ mod imp {
                 0
             }
             WM_DESTROY => {
+                hotkey::unregister(window);
                 if let Some(state) = STATE.with(|s| s.borrow_mut().take()) {
                     // SAFETY: the icon was made by load_icon; a stock icon ignores this.
                     unsafe { DestroyIcon(state.icon) };
@@ -569,7 +735,7 @@ mod tests {
 
     #[test]
     fn the_menu_shows_the_state_and_offers_the_web_client_when_there_is_one() {
-        let entries = menu(Some("connected"), "http://server:5280");
+        let entries = menu(Some("connected"), "http://server:5280", None);
         assert_eq!(entries[0], Entry::Note("Connected".into()));
         assert_eq!(entries[2], Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: true });
         assert!(entries.contains(&Entry::Item { command: Command::StopAlarm, label: "Stop alarm", enabled: true }));
@@ -578,14 +744,23 @@ mod tests {
 
     #[test]
     fn without_an_address_the_web_client_is_greyed_out() {
-        let entries = menu(None, "");
+        let entries = menu(None, "", None);
         assert_eq!(entries[0], Entry::Note("Starting".into()));
         assert_eq!(entries[2], Entry::Item { command: Command::OpenWeb, label: "Open VRCXD", enabled: false });
     }
 
     #[test]
     fn each_command_comes_back_from_its_menu_id() {
-        for command in [Command::OpenWeb, Command::OpenLogs, Command::StopAlarm, Command::Quit] {
+        for command in [
+            Command::OpenWeb,
+            Command::OpenLogs,
+            Command::StopAlarm,
+            Command::Quit,
+            Command::EnableMicrophone,
+            Command::DisableMicrophone,
+            Command::PushToTalk,
+            Command::CancelVoice,
+        ] {
             assert_eq!(Command::from_id(command as usize), Some(command));
         }
         assert_eq!(Command::from_id(0), None);
@@ -593,12 +768,81 @@ mod tests {
 
     #[test]
     fn the_tooltip_fits_the_shell_and_cuts_a_long_state_whole() {
-        assert_eq!(String::from_utf16(&tooltip(Some("connected"))).unwrap(), "VRCXD agent: Connected");
+        assert_eq!(String::from_utf16(&tooltip(Some("connected"), None)).unwrap(), "VRCXD agent: Connected");
         let long = format!("could not connect: {}", "é".repeat(200));
-        let tip = tooltip(Some(&long));
+        let tip = tooltip(Some(&long), None);
         assert!(tip.len() <= 127);
         let text = String::from_utf16(&tip).unwrap();
         assert!(text.starts_with("VRCXD agent: Could not connect: é"));
         assert!(text.ends_with('…'));
+    }
+
+    fn voice(enabled: bool, status: &str) -> Voice {
+        Voice { enabled, status: status.into(), hotkey: None }
+    }
+
+    fn item(entries: &[Entry], wanted: Command) -> Option<(&'static str, bool)> {
+        entries.iter().find_map(|entry| match entry {
+            Entry::Item { command, label, enabled } if *command == wanted => Some((*label, *enabled)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_microphone_switch_offers_the_other_state_and_push_to_talk_needs_it_on() {
+        let on = menu(None, "", Some(&voice(true, "listening")));
+        assert!(on.contains(&Entry::Note("Voice: listening".into())));
+        assert_eq!(item(&on, Command::DisableMicrophone), Some(("Disable microphone", true)));
+        assert_eq!(item(&on, Command::EnableMicrophone), None);
+        assert_eq!(item(&on, Command::PushToTalk), Some(("Push to talk", true)));
+        assert_eq!(item(&on, Command::CancelVoice), Some(("Cancel voice command", true)));
+
+        let off = menu(None, "", Some(&voice(false, "")));
+        assert!(off.contains(&Entry::Note("Voice: microphone off".into())));
+        assert_eq!(item(&off, Command::EnableMicrophone), Some(("Enable microphone", true)));
+        assert_eq!(item(&off, Command::DisableMicrophone), None);
+        assert_eq!(item(&off, Command::PushToTalk), Some(("Push to talk", false)));
+        assert_eq!(item(&off, Command::CancelVoice), Some(("Cancel voice command", false)));
+    }
+
+    #[test]
+    fn voice_is_absent_until_it_is_configured() {
+        let entries = menu(None, "", None);
+        for command in
+            [Command::EnableMicrophone, Command::DisableMicrophone, Command::PushToTalk, Command::CancelVoice]
+        {
+            assert_eq!(item(&entries, command), None);
+        }
+        assert_eq!(entries.iter().filter(|e| matches!(e, Entry::Note(_))).count(), 1);
+    }
+
+    #[test]
+    fn the_menu_says_which_push_to_talk_key_is_set_or_why_none_is() {
+        let note = "Push-to-talk key F9 not set: already registered";
+        let entries = menu(None, "", Some(&Voice { hotkey: Some(note.into()), ..voice(true, "") }));
+        assert!(entries.contains(&Entry::Note("Voice: ready".into())));
+        assert!(entries.contains(&Entry::Note(note.into())));
+    }
+
+    #[test]
+    fn a_long_voice_status_is_cut_to_one_short_line() {
+        assert_eq!(voice(true, "microphone failed:\n  no\tdevice ").line(), "Voice: microphone failed: no device");
+        let line = voice(true, &"é".repeat(200)).line();
+        assert_eq!(line, format!("Voice: {}…", "é".repeat(100)));
+    }
+
+    #[test]
+    fn the_tooltip_carries_the_voice_status_within_the_shells_limit() {
+        let tip = tooltip(Some("connected"), Some(&voice(true, "sent: invite")));
+        assert_eq!(String::from_utf16(&tip).unwrap(), "VRCXD agent: Connected\nVoice: sent: invite");
+        assert!(tooltip(Some("connected"), Some(&voice(true, &"𝄞".repeat(200)))).len() <= 127);
+    }
+
+    #[test]
+    fn a_voice_refresh_wakes_the_tray() {
+        let mut updates = VOICE.subscribe();
+        updates.borrow_and_update();
+        refresh_voice();
+        assert!(updates.has_changed().unwrap());
     }
 }

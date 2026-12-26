@@ -5,6 +5,7 @@ using VRCX.Common.Features.Friends;
 using VRCX.Common.Live;
 using VRCX.Common.Live.Topics;
 using VRCX.Common.Services.Ingestion;
+using VRCX.Common.Services.Presence;
 using VRCX.Common.Services.Sync;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
@@ -117,11 +118,13 @@ public sealed class FriendsTopicTests
     {
         var (app, alice, _) = await StartAsync();
         await using var _ = app;
-        app.Services.GetRequiredService<FriendsTopic>().CoalesceWindow = TimeSpan.FromSeconds(1);
+        var window = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Services.GetRequiredService<FriendsTopic>().DelayAsync = _ => window.Task;
         await using var live = await app.ConnectLiveAsync();
         await live.SubscribeSnapshotAsync(1, "friends", app.AccountId);
 
         for (var i = 0; i < 5; i++) await app.Pipeline.FriendLocationAsync(alice, $"wrld_burst:{i}~region(eu)");
+        window.SetResult();
 
         var delta = await live.DeltaAsync(1);
         await Assert.That(delta.Friends.Upserts.Single().Location).IsEqualTo("wrld_burst:4~region(eu)");
@@ -148,6 +151,18 @@ public sealed class FriendsTopicTests
         var offline = (await live.DeltaAsync(1)).Friends.Upserts.Single();
         await Assert.That(offline.PendingOffline).IsFalse();
         await Assert.That(offline.State).IsEqualTo("offline");
+    }
+
+    [Test]
+    public async Task An_offline_friend_is_not_pending_while_the_queue_still_holds_the_lease()
+    {
+        var (app, _, _) = await StartAsync();
+        await using var _ = app;
+        var queue = app.Services.GetRequiredService<IPendingPresenceQueue>();
+        await queue.ScheduleAsync("usr_bob", new PendingPresence(PresenceKind.Offline, null, app.Time.GetUtcNow()), default);
+        await using var live = await app.ConnectLiveAsync();
+        var snapshot = await live.SubscribeSnapshotAsync(1, "friends", app.AccountId);
+        await Assert.That(Row(snapshot, "usr_bob").PendingOffline).IsFalse();
     }
 
     [Test]

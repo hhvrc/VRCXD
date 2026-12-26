@@ -67,17 +67,52 @@ class AccountSettingsState {
 		try {
 			const path = accountPath(owner, '/settings');
 			const settings = await api.get<AccountSettings>(path);
-			if (!current()) return;
-			this.settings = settings;
+			// A refresh() that answered first is as new, and may already carry a change.
+			if (!current() || this.edits) return;
 			this.youtubeKeyDraft = settings.youtubeApiKey;
-			this.error = '';
-			this.edits = new PendingEdits(settings, current, (value) => this.settings = value);
+			this.adopt(settings, current);
 		} catch (err) {
-			if (current()) {
+			if (current() && !this.edits) {
 				this.settings = null;
 				this.edits = undefined;
 				this.error = ApiError.from(err).message;
 			}
+		}
+	}
+
+	private adopt(settings: AccountSettings, current: () => boolean) {
+		this.settings = settings;
+		this.error = '';
+		this.edits = new PendingEdits(settings, current, (value) => this.settings = value);
+	}
+
+	/**
+	 * Reads the settings again without taking the shown ones away, for a view outside the settings
+	 * page, which may be opened over it or hours after the last read. A save replaces every setting
+	 * but the safe avatar, so one made on an old copy would undo what another browser changed. Tells whether there are
+	 * settings to change.
+	 */
+	async refresh(): Promise<boolean> {
+		const owner = vrchatAuth.ownerUserId;
+		this.reset(owner ?? '');
+		if (!owner) return false;
+		const current = this.guard();
+		const edits = this.edits;
+		const tail = edits?.settled();
+		await tail;
+		if (!current()) return false;
+		try {
+			const settings = await api.get<AccountSettings>(accountPath(owner, '/settings'));
+			if (!current()) return false;
+			// A change made meanwhile, or another read, is newer than this answer.
+			if (edits !== this.edits || tail !== edits?.settled()) return !!this.edits;
+			// The key being typed on the page underneath is kept.
+			if (!this.settings || this.youtubeKeyDraft === this.settings.youtubeApiKey) this.youtubeKeyDraft = settings.youtubeApiKey;
+			this.adopt(settings, current);
+			return true;
+		} catch (err) {
+			if (current()) this.error = ApiError.from(err).message;
+			return false;
 		}
 	}
 
@@ -86,7 +121,11 @@ class AccountSettingsState {
 		const path = accountPath(this.owner, '/settings');
 		const current = this.guard();
 		return this.edits.save((settings) => ({ ...settings, ...patch }), async (next) => {
-			const saved = await api.put<AccountSettings>(path, next);
+			const body = { ...next };
+			// The server keeps the safe avatar when a save leaves it out. This copy of it may be older than
+			// what another browser chose, so only a change of it is sent.
+			if (!('safeAvatarId' in patch)) delete body.safeAvatarId;
+			const saved = await api.put<AccountSettings>(path, body);
 			if (current()) this.error = '';
 			return saved;
 		}, (err) => this.error = ApiError.from(err).message);

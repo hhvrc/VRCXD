@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
+	import SafeAvatarSetting from '#lib/components/settings/safe-avatar-setting.svelte';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
 	import SettingsItem from '#lib/components/settings/settings-item.svelte';
 	import SettingsSelect from '#lib/components/settings/settings-select.svelte';
@@ -11,7 +12,7 @@
 	import type { AccountSettings } from '#lib/api/types.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 
-	// The settings page's Social tab: the recent action cooldown, friend requests and favorites.
+	// The settings page's Social tab: the recent action cooldown, the safe avatar, friend requests and favorites.
 	const settings = $derived(accountSettings.settings);
 	const saveSettings = (patch: Partial<AccountSettings>) => accountSettings.save(patch);
 
@@ -35,6 +36,7 @@
 				</SettingsItem>
 			{/if}
 		</SettingsGroup>
+		<SafeAvatarSetting current={settings.safeAvatarId ?? null} />
 		<SettingsGroup title={m.view_settings_social_friend_requests_header()}>
 			{#if accountSettings.error}
 				<p class="text-sm text-destructive">{accountSettings.error}</p>

@@ -45,8 +45,7 @@ public sealed record LegacyImportOptions
     /// <summary>How many example rows the report keeps per table and class.</summary>
     public int CompareSamples { get; init; } = 200;
     /// <summary>
-    /// Target tables to leave alone whatever the file holds (today the friend feed tables only: presence_events,
-    /// user_status_changes, user_bio_changes, user_avatar_changes).
+    /// Comparison targets to leave alone during both history replacement and import.
     /// </summary>
     public IReadOnlySet<string> SkipTables { get; init; } = new HashSet<string>();
     /// <summary>

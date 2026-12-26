@@ -155,10 +155,42 @@ public sealed partial class LegacyImporter
         if (!Skipped("friendships (started_at)") && !Skipped("friendships (ended_at)")) await InTransactionAsync(friendships, async pg =>
         {
             var existing = await pg.Db.Friendships.Where(f => f.OwnerUserId == account.UserId).ToListAsync(_ct);
-            foreach (var i in intervals)
+            // Two watchers can see the same unfriend seconds apart. Pair each end once, even
+            // if this server first learned of the friendship much later than the file did.
+            var matched = new HashSet<Friendship>();
+            var byFriend = existing.ToLookup(f => f.FriendUserId);
+            var latestStart = intervals.GroupBy(i => i.FriendId).ToDictionary(g => g.Key, g => g.Max(i => i.Start));
+            foreach (var i in intervals.OrderBy(i => i.Start))
             {
-                var mine = existing.Where(f => f.FriendUserId == i.FriendId).ToList();
-                var same = mine.FirstOrDefault(f => f.StartedAt == i.Start);
+                var mine = byFriend[i.FriendId];
+                var same = mine.FirstOrDefault(f => f.StartedAt == i.Start && !matched.Contains(f));
+                if (i.End is { } end)
+                {
+                    same ??= mine.Where(f => !matched.Contains(f) && f.EndedAt is { } at
+                        && (at - end).Duration() <= _options.MatchWindow && at >= i.Start && f.StartedAt <= end)
+                        .MinBy(f => (f.EndedAt!.Value - end).Duration());
+                    // An open server interval can span a gap the file caught. Split it only
+                    // when the file also supplies the subsequent friendship.
+                    if (latestStart[i.FriendId] > end)
+                    {
+                        same ??= mine.FirstOrDefault(f => f.EndedAt is null && f.StartedAt <= end && !matched.Contains(f));
+                        if (same is { EndedAt: null })
+                        {
+                            same.EndedAt = end;
+                            if (same.LastConfirmedAt > end) same.LastConfirmedAt = end;
+                            friendships.Updated++;
+                        }
+                    }
+                    if (same is not null)
+                    {
+                        matched.Add(same);
+                        if (same.StartedAt > i.Start)
+                        {
+                            same.StartedAt = i.Start;
+                            friendships.Updated++;
+                        }
+                    }
+                }
                 if (same is not null)
                 {
                     if (same.DisplayName is null && i.DisplayName is not null) same.DisplayName = i.DisplayName;
@@ -189,7 +221,7 @@ public sealed partial class LegacyImporter
                     LastConfirmedAt = i.End ?? last, DisplayName = i.DisplayName, EndedDisplayName = i.EndedDisplayName,
                 };
                 pg.Db.Friendships.Add(row);
-                existing.Add(row);
+
                 friendships.Inserted++;
             }
             await pg.Db.SaveChangesAsync(_ct);

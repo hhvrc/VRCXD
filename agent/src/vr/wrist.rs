@@ -34,9 +34,10 @@ const TEXT_MUTED: &str = "#71717a";
 struct State {
     feed: Option<WristFeed>,
     changed: bool,
+    voice: Option<(std::time::Instant, String)>,
 }
 
-static FEED: Mutex<State> = Mutex::new(State { feed: None, changed: true });
+static FEED: Mutex<State> = Mutex::new(State { feed: None, changed: true, voice: None });
 
 /// The server's wrist feed (the original's wristFeedUpdate): it decides the rows, with no page open.
 pub fn set_feed(feed: WristFeed) {
@@ -46,12 +47,28 @@ pub fn set_feed(feed: WristFeed) {
     }
 }
 
+/// A local acknowledgement lasts a few seconds, without replacing any server rows.
+pub fn voice_feedback(text: &str) {
+    if let Ok(mut state) = FEED.lock() {
+        state.voice = Some((std::time::Instant::now(), text.into()));
+        state.changed = true;
+    }
+}
+
 /// The feed and whether it changed since the last call.
 pub fn feed() -> (WristFeed, bool) {
     match FEED.lock() {
         Ok(mut state) => {
-            let changed = std::mem::take(&mut state.changed);
-            (state.feed.clone().unwrap_or_default(), changed)
+            let mut feed = state.feed.clone().unwrap_or_default();
+            if let Some((when, text)) = &state.voice {
+                if when.elapsed() < std::time::Duration::from_secs(4) {
+                    feed.rows.insert(0, WristRow { name: "Voice".into(), text: text.clone(), ..Default::default() });
+                } else {
+                    state.voice = None;
+                    state.changed = true;
+                }
+            }
+            (feed, std::mem::take(&mut state.changed))
         }
         Err(_) => (WristFeed::default(), false),
     }

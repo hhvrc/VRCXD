@@ -180,7 +180,8 @@ public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPend
                 // The original's computeUserPlatform: VRChat's platform unless it is empty, offline or web.
                 Platform = where?.Platform is { Length: > 0 } live && live is not ("offline" or "web") ? live : f.LastPlatform,
                 Nickname = string.IsNullOrEmpty(f.Memo) ? null : f.Memo.Split('\n')[0],
-                PendingOffline = waiting.Contains(f.Id),
+                // The queue keeps its lease until after the offline event commits.
+                PendingOffline = where?.State == UserState.Online && waiting.Contains(f.Id),
                 NameHue = NameHue(f.Id),
                 IconFrame = string.IsNullOrEmpty(f.IconFrame) ? null : f.IconFrame,
                 ProfileEffect = string.IsNullOrEmpty(f.ProfileEffect) ? null : f.ProfileEffect,

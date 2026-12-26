@@ -23,6 +23,7 @@ mod settings;
 mod status;
 mod tray;
 mod update;
+mod voice;
 mod vr;
 
 mod proto {
@@ -88,6 +89,17 @@ enum Command {
         /// Monado or WiVRn; off by default).
         #[arg(long)]
         openxr_overlay: Option<bool>,
+    },
+    /// Write a disabled, per-user example voice configuration, or validate the existing file.
+    VoiceSetup,
+    /// Calibrate the microphone and teach voice commands interactively with the agent stopped.
+    VoiceTrain,
+    /// Run a configured shortcut directly without opening the microphone or calling inference.
+    Shortcut {
+        phrase: String,
+        /// Permit replacing a saved outfit.
+        #[arg(long)]
+        confirm: bool,
     },
     /// Show the settings and what the running agent is doing.
     Status,
@@ -200,6 +212,9 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::VoiceSetup => voice::setup(),
+        Command::VoiceTrain => voice::training::run(),
+        Command::Shortcut { phrase, confirm } => voice::shortcut(&phrase, confirm),
         Command::Status => {
             let config = Config::load();
             println!("Settings        {}", config::path().display());
@@ -346,6 +361,7 @@ fn run(console: bool) -> ExitCode {
             .ok();
         tokio::spawn(launcher::run(game_rx.clone()));
         tokio::spawn(discord::run());
+        let _voice = voice::start(game_rx.clone());
 
         let (ipc_in, mut ipc_rx) = mpsc::channel::<ipc::Incoming>(256);
         let (ipc_out, _) = broadcast::channel::<Vec<u8>>(64);

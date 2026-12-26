@@ -26,6 +26,9 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
     /// <remarks>Settable so tests can widen it to prove coalescing.</remarks>
     public TimeSpan CoalesceWindow { get; set; } = DefaultCoalesceWindow;
 
+    /// <summary>Tests can hold a window open across a burst regardless of database latency.</summary>
+    public Func<TimeSpan, Task> DelayAsync { get; set; } = Task.Delay;
+
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Feed> _feeds = new(StringComparer.Ordinal);
 
@@ -237,7 +240,7 @@ public abstract class AccountRowsTopic<TRow>(ILogger logger) : ILiveTopic where 
     private void Schedule(Feed feed) =>
         _ = Task.Run(async () =>
         {
-            await Task.Delay(CoalesceWindow);
+            await DelayAsync(CoalesceWindow);
             await FlushAsync(feed);
         });
 

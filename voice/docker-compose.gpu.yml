@@ -1,0 +1,20 @@
+# Whisper and the language model on an NVIDIA card. Sized for 12 GB, an RTX 3060 (README.md).
+services:
+  worker:
+    image: vrcxd-voice:cuda
+    build:
+      target: cuda
+    environment:
+      VOICE_DEVICE: cuda
+      VOICE_COMPUTE_TYPE: ${VOICE_COMPUTE_TYPE:-int8_float16}
+    deploy: &gpu
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${VOICE_GPU:-0}"]
+              capabilities: [gpu]
+
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda-v1.2.0
+    deploy: *gpu

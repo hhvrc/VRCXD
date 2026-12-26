@@ -39,7 +39,7 @@ test('a trust colour takes a typed hex code, refuses a broken one and follows a 
 	await expect(trigger).toContainText('#CCCCCC', { ignoreCase: true });
 
 	await trigger.click();
-	const hex = page.locator('input.font-mono');
+	const hex = page.locator('input[type="color"] + input[maxlength="7"]');
 	await expect(hex).toHaveValue('#cccccc');
 	await hex.fill('#12ab34');
 	await hex.press('Enter');

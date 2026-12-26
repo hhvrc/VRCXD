@@ -20,9 +20,10 @@ apply only there.
 | `server/LegacyImport/` | The command line import of an original VRCX database; the importer is `server/Common/Features/LegacyImport/` | `server/LegacyImport/README.md` |
 | `client/` | SvelteKit static web client, Svelte 5 runes, paraglide i18n | `client/README.md`, `client/AGENTS.md` |
 | `agent/` | Headless Rust agent for the PC that runs VRChat | `agent/README.md`, `agent/AGENTS.md` |
+| `voice/` | Optional speech worker for voice commands and calibration | `docs/voice.md`, `voice/README.md` |
 | `docs/desktop-ipc.md` | The VRCX named pipe the agent runs | |
 | `legacy/` | The original VRCX sources, unchanged. Reference only | |
-| `.github/workflows/` | CI per part (`server.yml`, `client.yml`, `agent.yml`), `e2e.yml` and `repo.yml`; `audit.yml` and `stale.yml` on a schedule; `release.yml` and `publish.yml` for releases | |
+| `.github/workflows/` | CI per part (`server.yml`, `client.yml`, `agent.yml`, `voice.yml`), `e2e.yml` and `repo.yml`; `audit.yml` and `stale.yml` on a schedule; `release.yml` and `publish.yml` for releases | |
 
 ## Commands
 

@@ -454,6 +454,8 @@ export type AccountSettings = {
 	/** 0 either hand, 1 left, 2 right. */
 	overlayHand: number;
 	favoriteFriendGroups: string[];
+	/** The avatar the server switches to on joining an instance that is not 18+; null or absent is off. */
+	safeAvatarId?: string | null;
 	/** The original's VRCX_avatarAutoCleanup: Off, 30, 90, 180 or 365 days. */
 	avatarAutoCleanup: string;
 	/** When the server last ran the auto-cleanup; it ignores what the client sends. */

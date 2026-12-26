@@ -15,7 +15,7 @@ export type LaunchCommand =
 	| { kind: 'invalid'; message: string }
 	| { kind: 'unknown' };
 
-const AVATAR_ID = /^avtr_[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$/;
+export const AVATAR_ID = /^avtr_[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$/;
 
 /** "vrcx://world/wrld_..." or "world/wrld_...", as the desktop passes it on. */
 export function parseLaunchCommand(raw: string): LaunchCommand {

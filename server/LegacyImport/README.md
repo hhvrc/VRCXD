@@ -20,7 +20,7 @@ The endpoints, under the API token like everything else:
 | `GET /1/legacy-import` | The upload, the step running and the last report. The page follows the same status on the live socket's `legacy_import` topic (`docs/live-topics.md`) |
 | `POST /1/legacy-import` `{"size": n}` | Starts an upload, replacing the last one |
 | `PUT /1/legacy-import/{uploadId}?offset=n` | One part as the raw body, at most 64 MiB, starting where the file ends. A 409 says where that is |
-| `POST /1/legacy-import/{uploadId}/dry-run` | Reads the file in the background and reports what an import would add |
+| `POST /1/legacy-import/{uploadId}/dry-run` | Accepts the same optional choices as import and previews the selected tables in the background |
 | `POST /1/legacy-import/{uploadId}/import` | Imports in the background and deletes the file |
 | `...?replaceHistory=true` on either | First deletes this server's history of the kinds the file holds; see below. The check only lists what would go |
 | `DELETE /1/legacy-import` | Forgets the upload and deletes the file |
@@ -43,7 +43,7 @@ dotnet run --project LegacyImport -- --connection "Host=...;Database=vrcx;Userna
 | `--sqlite PATH` | The file. Defaults to `%APPDATA%\VRCX\VRCX.sqlite3`. |
 | `--compare` | Compare the file's feeds, history and saved state with what this server holds and print, per table, how many rows match, differ in a field, or are only on one side, the window compared and the clock offset between the two apps. Writes nothing; needs Postgres. Rows are paired one to one by user, kind and time within `--match-window-seconds`. Remaining bio changes can match by identical before and after text and links. Status and avatar changes can also match by identical transition within one hour. File-only samples prioritize times when the server was running. These pairs do not contribute to the clock offset or change overwrite behavior. The window runs from the server's first row to ten minutes before the older of the two newest rows. Avatar usage and tags, mutual graph links and metadata, the latest user profiles and imported settings are compared by key without a time window. These checks offer no overwrite. Settings report equality only and skip saved credentials. |
 | `--report-dir DIR` | With `--compare`, also write `compare.json` (every number and kept sample) and `compare.md` (summary and samples) there. They hold real names and ids; use `import-reports/` at the repository root, which git ignores. |
-| `--skip-table NAME` | Leave a table alone whatever the file holds. Only the friend feed tables take a choice for now: `presence_events`, `user_status_changes`, `user_bio_changes`, `user_avatar_changes`. Any other name is refused. |
+| `--skip-table NAME` | Leave a table alone whatever the file holds. Use the comparison target name, including qualifiers like `stored_instance_visits (source game_log)`. Skipped targets are also excluded from replacement. |
 | `--overwrite-table NAME:COLS` | Replace this server's value with the file's in the named comma-separated columns, where both hold a value and they differ (for example `user_status_changes:status_description`). Off unless given, never for every column, and the old values are printed so they can be put back; back the database up first. Columns the server refills from VRChat (names) will be changed back by the next sync. Not for `duration` or `bio_links`. |
 | `--dry-run` | Read the file only and print what would be imported. Postgres is not contacted. |
 | `--replace-history` | First delete this server's history of the kinds the file holds; see below. |
@@ -87,7 +87,7 @@ The original and this server may both have watched the same things.
 
 - **Game log visits.** A stay (or a player's visit) with the same user, instance, `game_log` source and a join time within 2 seconds is the same row. If this server's copy was left open, it takes the original's leave time. For the account's own completed stays only, a later server join also matches if it is at most 30 seconds late, the server leave is at most 10 seconds earlier, and each side has just one candidate. The server keeps its recorded times.
 - **Feed rows.** A presence event, status, bio or avatar change for the same user and the same value within the match window is the same event.
-- **Friendships.** Friend sync records a friendship as starting at this server's first sync. If the original knew of it earlier, it now starts then, and it takes the original's friend number.
+- **Friendships.** Friend sync records a friendship as starting at this server's first sync. If the original knew of it earlier, it now starts then, and it takes the original's friend number. Overlapping friendships with nearby end times are matched once per person. If the file shows an unfriend and a later friendship inside an open interval, the import splits that interval.
 - **Everything else** has a real key: notification ids, avatar and world ids, (owner, target) pairs, and (at, url) for video plays and resource loads.
 
 ### Replacing this server's history
@@ -95,10 +95,10 @@ The original and this server may both have watched the same things.
 What the two apps logged as they watched has no key, and two apps log the same moment differently:
 seconds apart, or not at all when one missed it. The match above can then keep both copies. The
 switch "Replace this server's history" on the Settings page (or `--replace-history`) first deletes
-this server's rows of those kinds, each up to the newest row the file has of it, so the file's
+this server's rows of those kinds, each between its first and last timestamps in the file, so the file's
 copy is the only one:
 
-| Deleted here | Up to the file's newest row in |
+| Deleted here | Time range taken from |
 | --- | --- |
 | `presence_events` | `P_feed_gps`, `P_feed_online_offline` (every account) |
 | `user_status_changes`, `user_bio_changes`, `user_avatar_changes` | `P_feed_status`, `P_feed_bio`, `P_feed_avatar` |
@@ -108,7 +108,9 @@ copy is the only one:
 | `video_plays`, `portal_spawns`, `resource_loads` | `gamelog_video_play`, `gamelog_portal_spawn`, `gamelog_resource_load` |
 | `game_log_events` of kind `Event` and `External` | `gamelog_event`, `gamelog_external` |
 
-Rows after the file's newest are kept: the file says nothing about that time. Friendships,
+Older and newer rows stay. Friend feed and profile history is limited to people represented
+in the corresponding source tables. Game log rows in the selected period can belong to any PC.
+Use Skip to exclude a target from both replacement and import. Friendships,
 notifications, memos, notes, favorites and everything else with a real key are not touched, and
 neither are the visits this server saw over the pipeline. The deletes run in one transaction
 before the import; the report's notes say how many rows of each went. Off by default.
