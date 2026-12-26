@@ -30,6 +30,17 @@
 			{/if}
 			<SettingsSwitch label={m.view_settings_general_friend_requests_header()} description={m.view_settings_general_friend_requests_header_tooltip()} checked={settings.autoDeclineFriendRequests} onchange={(v) => saveSettings({ autoDeclineFriendRequests: v })} />
 			<SettingsSwitch label={m.view_settings_decline_brief_visits()} description={m.view_settings_decline_brief_visits_hint()} checked={settings.autoDeclineBriefVisits} disabled={!settings.autoDeclineFriendRequests} onchange={(v) => saveSettings({ autoDeclineBriefVisits: v })} />
+			{#if settings.autoDeclineFriendRequests && settings.autoDeclineBriefVisits}
+				<SettingsItem label={m.view_settings_decline_visit_minutes()}>
+					<Input type="number" aria-label={m.view_settings_decline_visit_minutes()} min="1" max="1440" step="1" required class="w-32" value={settings.autoDeclineVisitMinutes ?? 1}
+						onchange={(e) => {
+							const input = e.currentTarget;
+							if (input.validity.valid) void saveSettings({ autoDeclineVisitMinutes: input.valueAsNumber });
+							else input.value = String(settings.autoDeclineVisitMinutes ?? 1);
+						}} />
+				</SettingsItem>
+			{/if}
+			<SettingsSwitch label={m.view_settings_decline_outside_instance()} description={m.view_settings_decline_outside_instance_hint()} checked={settings.autoDeclineOutsideInstance ?? false} disabled={!settings.autoDeclineFriendRequests} onchange={(v) => saveSettings({ autoDeclineOutsideInstance: v })} />
 		</SettingsGroup>
 		<SettingsGroup title={m.dialog_world_info_favorites()}>
 			<SettingsItem label={m.view_settings_general_favorites_header()} description={m.view_settings_general_favorites_header_tooltip()}>

@@ -115,8 +115,11 @@ public sealed record AccountSettings
     public string[] AutoAcceptInviteStatuses { get; init; } = [];
     /// <summary>Decline friend requests from people never seen in an instance (the original's VRCX_autoDeclineFriendRequests).</summary>
     public bool AutoDeclineFriendRequests { get; init; }
-    /// <summary>Ignore completed encounters under one minute when checking spam friend requests.</summary>
+    /// <summary>Require a minimum overlap for completed encounters.</summary>
     public bool AutoDeclineBriefVisits { get; init; }
+    public int AutoDeclineVisitMinutes { get; init; } = 1;
+    /// <summary>While the game log has a current room, keep only requests from players still there.</summary>
+    public bool AutoDeclineOutsideInstance { get; init; }
     /// <summary>Delete the oldest prints that aren't favorites when the account is near its print limit (the original's VRCX_autoDeleteOldPrints).</summary>
     public bool AutoDeleteOldPrints { get; init; }
     /// <summary>Start VRChat again in its last instance when it closes without quitting (the original's VRCX_relaunchVRChatAfterCrash).</summary>

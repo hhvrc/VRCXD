@@ -399,6 +399,8 @@ export type AccountSettings = {
 	autoAcceptInviteStatuses: string[];
 	autoDeclineFriendRequests: boolean;
 	autoDeclineBriefVisits: boolean;
+	autoDeclineVisitMinutes: number;
+	autoDeclineOutsideInstance: boolean;
 	autoDeleteOldPrints: boolean;
 	relaunchVrchatAfterCrash: boolean;
 	autoSweepVrchatCache: boolean;

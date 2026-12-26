@@ -44,6 +44,7 @@ public sealed class AccountSettingsStore(
         var gameLogChanged = body.GameLogDisabled != account.Settings.GameLogDisabled;
         account.Settings = body with
         {
+            AutoDeclineVisitMinutes = Math.Clamp(body.AutoDeclineVisitMinutes, 1, 1440),
             YoutubeApiKey = body.YoutubeApiKey?.Trim() ?? "",
             // VRChat's limit, which the original's inputs enforce too.
             AutoStateChangeAloneDesc = Clip(body.AutoStateChangeAloneDesc),

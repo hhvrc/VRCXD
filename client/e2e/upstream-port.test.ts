@@ -191,3 +191,29 @@ test('saving the world tags dialog without touching the disclosure does not send
 	await expect.poll(() => saves.length).toBe(1);
 	expect(saves[0]).not.toHaveProperty('aiDisclosure');
 });
+
+test('upstream #1984 friend request filters preserve the visit threshold when current instance filtering is enabled', async ({ page }) => {
+	const path = `/1/accounts/${ACCOUNT_ID}/settings`;
+	const saves: Record<string, unknown>[] = [];
+	await page.route((url) => url.pathname === path, async (route) => {
+		if (route.request().method() !== 'PUT') return route.continue();
+		const body = route.request().postDataJSON();
+		saves.push(body);
+		await route.fulfill({ json: body });
+	});
+	await page.goto('/settings');
+	await waitForSidebar(page);
+	await page.getByRole('tab', { name: 'Social', exact: true }).click();
+	const current = page.getByRole('switch', { name: 'Only keep requests from players in your current instance' });
+	await expect(current).toBeDisabled();
+	await page.getByRole('switch', { name: 'Auto-decline Spam Friend Requests' }).click();
+	await page.getByRole('switch', { name: 'Ignore brief visits when filtering friend requests' }).click();
+	const minutes = page.getByRole('spinbutton', { name: 'Minimum time together in minutes' });
+	await expect(minutes).toHaveValue('1');
+	await minutes.fill('5');
+	await minutes.blur();
+	await current.click();
+	await expect.poll(() => saves.at(-1)).toMatchObject({
+		autoDeclineFriendRequests: true, autoDeclineBriefVisits: true, autoDeclineVisitMinutes: 5, autoDeclineOutsideInstance: true
+	});
+});

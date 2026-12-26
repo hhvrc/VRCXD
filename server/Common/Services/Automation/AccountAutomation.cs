@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using VRCX.Common.Features.Accounts;
+using VRCX.Common.Features.Locations;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Presence;
@@ -40,6 +41,7 @@ public sealed class AccountAutomation(
     ILiveEventBus bus,
     GameClientRegistry clients,
     IPresenceCache presence,
+    DesktopClients desktops,
     IGameClientState clientState,
     VRCX.Common.Features.StatusAutomation.StatusAutomationRunner statusRules,
     ILogger<AccountAutomation> logger)
@@ -171,14 +173,25 @@ public sealed class AccountAutomation(
         // Only this account's game log: joins in instances while the account was in them itself.
         var visits = db.InstanceVisits.AsNoTracking().Where(v => v.Source == VisitSource.GameLog);
         var candidates = visits.Where(v => (senderId != null && v.UserId == senderId) || (senderName != null && v.User.DisplayName == senderName));
-        // A bot can briefly join and leave before sending the request. When opted in, require
-        // a full minute together, measured from the later join to the earlier leave. Keep
-        // requests while both are still present, even at the start of a conversation.
-        var seen = settings.AutoDeclineBriefVisits
-            ? await candidates.AnyAsync(v => visits.Any(me => me.UserId == accountId && me.InstanceLocation == v.InstanceLocation
-                && (v.LeftAt == null || (v.LeftAt >= v.JoinedAt.AddMinutes(1) && v.LeftAt >= me.JoinedAt.AddMinutes(1)))
-                && (me.LeftAt == null || (me.LeftAt >= v.JoinedAt.AddMinutes(1) && me.LeftAt >= me.JoinedAt.AddMinutes(1)))), ct)
-            : await VRCX.Common.Features.GameLog.GameLogScope.SeenBy(candidates, db.InstanceVisits, accountId).AnyAsync(ct);
+        // Upstream #1984. Fall back to the usual encounter rules when the game log cannot
+        // identify the current room. A stale open stay can be superseded by a VRChat move.
+        var room = settings.AutoDeclineOutsideInstance && !settings.GameLogDisabled
+            ? await CurrentLocations.CurrentLocationAsync(db, presence, desktops, accountId, ct)
+            : null;
+        bool seen;
+        if (room is { FromGameLog: true })
+            seen = await candidates.AnyAsync(v => v.InstanceLocation == room.Location && v.LeftAt == null, ct);
+        else if (settings.AutoDeclineBriefVisits)
+        {
+            // Measure from the later join to the earlier departure. Someone still here
+            // can send a request even at the start of a conversation.
+            var minutes = settings.AutoDeclineVisitMinutes;
+            seen = await candidates.AnyAsync(v => visits.Any(me => me.UserId == accountId && me.InstanceLocation == v.InstanceLocation
+                && (v.LeftAt == null || (v.LeftAt >= v.JoinedAt.AddMinutes(minutes) && v.LeftAt >= me.JoinedAt.AddMinutes(minutes)))
+                && (me.LeftAt == null || (me.LeftAt >= v.JoinedAt.AddMinutes(minutes) && me.LeftAt >= me.JoinedAt.AddMinutes(minutes)))), ct);
+        }
+        else
+            seen = await VRCX.Common.Features.GameLog.GameLogScope.SeenBy(candidates, db.InstanceVisits, accountId).AnyAsync(ct);
         if (seen) return false;
         if (sessions.Get(accountId) is not { } client) return false;
 

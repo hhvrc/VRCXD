@@ -21752,7 +21752,19 @@
           },
           "autoDeclineBriefVisits": {
             "type": "boolean",
-            "description": "Ignore completed encounters under one minute when checking spam friend requests."
+            "description": "Require a minimum overlap for completed encounters."
+          },
+          "autoDeclineVisitMinutes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "autoDeclineOutsideInstance": {
+            "type": "boolean",
+            "description": "While the game log has a current room, keep only requests from players still there."
           },
           "autoDeleteOldPrints": {
             "type": "boolean",

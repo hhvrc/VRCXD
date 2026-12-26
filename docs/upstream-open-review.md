@@ -25,7 +25,7 @@ This review covers the 8 open pull requests and 36 open issues in vrcx-team/VRCX
 | 1988, 1225 | User Notes includes non-friends, search, last seen and a multi-select copy to memos. Existing memo text is preserved. VRChat notes remain in place and the copy does not free note slots. |
 | 1987, 1921, 1705, 1686 | The original's desktop window and embedded renderer are absent. See the [desktop review](upstream-desktop-review.md). |
 | 1985 | Launch actions wrap to keep the mode selector reachable with long translations. |
-| 1984 | An optional rule ignores completed encounters under a minute. It keeps requests from people still present. No rank, account age or bio rules. |
+| 1984 | Set a minimum visit length or keep requests only from players in the current game-log instance. Without a current game-log room, visit history applies. Rank, account age and bio rules remain open. |
 | 1982 | Move a favorite between groups from its picker. VRChat uses two requests. If adding fails, the client attempts to restore the original group. |
 | 1981 | A verified user can already change Display Age Verification in the profile. |
 | 1977 | Bulk delete applies to the selected local notification log entries. No bulk replies or friend request decisions. |

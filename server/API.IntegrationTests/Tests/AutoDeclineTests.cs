@@ -33,6 +33,7 @@ public sealed class AutoDeclineTests
             Stay(app.AccountId!, 100, null);
             Stay("usr_brief", 0, 159);
             Stay("usr_minute", 0, 160);
+            Stay("usr_two", 0, 220);
             Stay("usr_here", 3599, null);
             await db.SaveChangesAsync();
         }
@@ -47,6 +48,24 @@ public sealed class AutoDeclineTests
         app.Vrchat.Json("auth/user/notifications/not_brief/hide", """{"id":"not_brief"}""");
         await Assert.That(await Decline("brief")).IsTrue();
         app.Vrchat.AssertCalled("PUT", "auth/user/notifications/not_brief/hide");
+
+        await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { autoDeclineFriendRequests = true, autoDeclineBriefVisits = true, autoDeclineVisitMinutes = 2 });
+        await Assert.That(await Decline("two")).IsFalse();
+        app.Vrchat.Json("auth/user/notifications/not_minute/hide", """{"id":"not_minute"}""");
+        await Assert.That(await Decline("minute")).IsTrue();
+        app.Vrchat.AssertCalled("PUT", "auth/user/notifications/not_minute/hide");
+
+        await app.Api.PutAsJsonAsync(app.AccountPath("settings"), new { autoDeclineFriendRequests = true, autoDeclineOutsideInstance = true });
+        await Assert.That(await Decline("here")).IsFalse();
+        app.Vrchat.AssertNotCalled("PUT", "auth/user/notifications/not_here/hide");
+        app.Vrchat.Json("auth/user/notifications/not_two/hide", """{"id":"not_two"}""");
+        await Assert.That(await Decline("two")).IsTrue();
+        app.Vrchat.AssertCalled("PUT", "auth/user/notifications/not_two/hide");
+
+        await using var ended = app.CreateDbContext();
+        ended.InstanceVisits.Single(v => v.UserId == app.AccountId && v.InstanceLocation == "wrld_brief:1").LeftAt = at.AddSeconds(3600);
+        await ended.SaveChangesAsync();
+        await Assert.That(await Decline("minute")).IsFalse();
     }
 
     // Spam accounts nobody had met filled the notifications with friend requests.
