@@ -13,6 +13,7 @@ describe("the account's PC as the page keeps it", () => {
 		expect(desktopFrom({ connected: false, gameRunning: false, clientName: null, lastLaunchArguments: null, os: null })).toEqual({
 			connected: false,
 			gameRunning: false,
+			clientId: null,
 			clientName: '',
 			gameStartedAt: null,
 			lastGameStartedAt: null,

@@ -32,10 +32,6 @@ export function planSidebarEvent(event: ServerEvent, ctx: SidebarContext): Sideb
 		case 'visit':
 			// Your own move changes your current location; the game's instance is the topic's.
 			return e.value.userId === ctx.owner ? { me: true } : {};
-		case 'desktop':
-			// The PC's agent or the game started or stopped: your current location follows the game
-			// while it runs.
-			return { me: true };
 		case 'account':
 			return e.value.accountId === ctx.owner ? { me: true } : {};
 		case 'content':

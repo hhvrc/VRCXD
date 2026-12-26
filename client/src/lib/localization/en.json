@@ -3254,6 +3254,8 @@
 	"onboarding_whatsnew_releases_2026_05_03_items_auto_status_description": "Auto-switch status based on friend presence, filtered by group.",
 	"onboarding_whatsnew_releases_2026_05_03_items_right_click_menus_title": "Context Menus",
 	"onboarding_whatsnew_releases_2026_05_03_items_right_click_menus_description": "Right-click on friends, tables, and headers for quick actions.",
+	"status_bar_pc_unavailable": "PC status unavailable",
+	"status_bar_pc_waiting": "Waiting for PC status…",
 	"status_bar_game": "Game",
 	"status_bar_game_running": "VRChat is running",
 	"status_bar_game_stopped": "VRChat is not running",

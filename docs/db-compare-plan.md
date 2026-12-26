@@ -31,7 +31,9 @@ The import review also compares these tables.
 - Table 4, the game log: the visits the import would write (the PC's own stays and other players
   paired from their join and leave lines, by `ReadGameLog`, `StayRows` and `PlayerRows`, shared with
   the import) against `stored_instance_visits` of source `game_log`, by user, instance and join time
-  within the import's own two seconds, with the leave time within two seconds; and the players the
+  within two seconds. For the account's own closed stays, both compare and import also pair a unique
+  server stay starting up to 30 seconds later and ending up to 10 seconds earlier. Leave times still
+  compare within two seconds. Compare the players the
   log names only by display name against `unidentified_visits`.
 
 - Table 5, the parsers' rows: video plays, portal spawns, resource loads and the event and external

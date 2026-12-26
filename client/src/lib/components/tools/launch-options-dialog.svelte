@@ -5,7 +5,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { pickPath } from '#lib/agent/agent.js';
 	import { toastError } from '#lib/helpers/feedback.js';
-	import { agentCan, desktop, refreshDesktop } from '#lib/agent/desktop.svelte.js';
+	import { agentCan, desktop } from '#lib/agent/desktop.svelte.js';
 
 	// The original's LaunchOptionsDialog. How VRChat is started is the PC's own setting, which the
 	// server never sends (LaunchVrchat in vrcx_live.proto), so nothing here can type an argument or a
@@ -21,8 +21,6 @@
 	$effect(() => {
 		if (open && !wasOpen) {
 			chosen = '';
-			// The original asks GetVRChatLaunchArguments each time the dialog opens.
-			refreshDesktop();
 		}
 		wasOpen = open;
 	});

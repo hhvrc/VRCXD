@@ -1,4 +1,4 @@
-import { expect, test, waitForSidebar } from './fixtures';
+import { control, expect, test, waitForSidebar } from './fixtures';
 
 // The Screenshot Manager's folder (Tools, Screenshot Metadata; upstream 3db59411 and 0dfb3344) on
 // the browser's own file handles. The folder picker cannot be driven, so it is replaced by one that
@@ -55,39 +55,48 @@ test.beforeEach(async ({ page }) => {
 
 test('PC Photos works without a directory picker and uses metadata pages for search', async ({ page }) => {
 	await page.addInitScript(() => Reflect.deleteProperty(window, 'showDirectoryPicker'));
-	await page.route('**/1/accounts/*/desktop', (route) => route.fulfill({ json: {
-		connected: true, gameRunning: false, capabilities: ['photo_library']
-	} }));
-	const png = await page.evaluate(async (path) => {
-		const [dir, name] = path.split('/');
-		const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('VRChat');
-		const file = await (await (await root.getDirectoryHandle(dir)).getFileHandle(name)).getFile();
-		return Array.from(new Uint8Array(await file.arrayBuffer()));
-	}, PHOTOS[0]);
-	const files = [PHOTOS[0], PHOTOS[1]].map((path, i) => ({ path, size: png.length, modifiedMs: i + 1 }));
-	const reads: string[] = [];
-	await page.route('**/1/accounts/*/agent/photos', (route) => {
-		const body = route.request().postDataJSON();
-		if (body.relativePath) {
-			reads.push(body.relativePath);
-			return route.fulfill({ json: { data: Buffer.from(png).toString('base64'), size: png.length } });
-		}
-		const file = files[body.after ? 1 : 0];
-		return route.fulfill({ json: {
-			files: [{ ...file, metadata: body.metadataOnly ? Buffer.from(png).toString('base64') : undefined }],
-			more: !body.after
-		} });
+	const statusReads: string[] = [];
+	page.on('request', (request) => {
+		if (new URL(request.url()).pathname.endsWith('/desktop')) statusReads.push(request.url());
 	});
-	await page.reload();
-	const main = page.getByRole('main');
-	await main.getByRole('button', { name: 'PC Photos' }).click();
-	await expect(main.getByText(base(PHOTOS[1]), { exact: true })).toBeVisible();
-	expect(reads).toEqual([PHOTOS[1]]);
-	const searched = page.waitForRequest((r) => r.url().endsWith('/agent/photos') && r.postDataJSON().metadataOnly && !!r.postDataJSON().after);
-	await main.getByPlaceholder('Search', { exact: true }).fill('NoSuchPlayer');
-	await searched;
-	await expect(main.getByText('No results found', { exact: true })).toBeVisible();
-	expect(reads).toEqual([PHOTOS[1]]);
+	await control('/desktop/connect');
+	try {
+		const png = await page.evaluate(async (path) => {
+			const [dir, name] = path.split('/');
+			const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('VRChat');
+			const file = await (await (await root.getDirectoryHandle(dir)).getFileHandle(name)).getFile();
+			return Array.from(new Uint8Array(await file.arrayBuffer()));
+		}, PHOTOS[0]);
+		const files = [PHOTOS[0], PHOTOS[1]].map((path, i) => ({ path, size: png.length, modifiedMs: i + 1 }));
+		const reads: string[] = [];
+		await page.route('**/1/accounts/*/agent/photos', (route) => {
+			const body = route.request().postDataJSON();
+			if (body.relativePath) {
+				reads.push(body.relativePath);
+				return route.fulfill({ json: { data: Buffer.from(png).toString('base64'), size: png.length } });
+			}
+			const file = files[body.after ? 1 : 0];
+			return route.fulfill({ json: {
+				files: [{ ...file, metadata: body.metadataOnly ? Buffer.from(png).toString('base64') : undefined }],
+				more: !body.after
+			} });
+		});
+		await page.reload();
+		const main = page.getByRole('main');
+		await main.getByRole('button', { name: 'PC Photos' }).click();
+		await expect(main.getByText(base(PHOTOS[1]), { exact: true })).toBeVisible();
+		expect(reads).toEqual([PHOTOS[1]]);
+		const searched = page.waitForRequest((r) => r.url().endsWith('/agent/photos') && r.postDataJSON().metadataOnly && !!r.postDataJSON().after);
+		await main.getByPlaceholder('Search', { exact: true }).fill('NoSuchPlayer');
+		await searched;
+		await expect(main.getByText('No results found', { exact: true })).toBeVisible();
+		expect(reads).toEqual([PHOTOS[1]]);
+		expect(statusReads).toEqual([]);
+	} finally {
+		await control('/desktop/disconnect');
+	}
+	await expect(page.getByRole('main').getByRole('button', { name: 'PC Photos' })).toHaveCount(0);
+	await expect(page.getByRole('main').getByPlaceholder('Search', { exact: true })).toBeDisabled();
 });
 
 test('upstream #529 #536 the picked folder is walked by file and by folder, in detail and in the grid', async ({ page }) => {

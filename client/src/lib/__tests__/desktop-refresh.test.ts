@@ -1,43 +1,72 @@
-import { beforeEach, expect, test, vi } from 'vitest';
-import { clearDesktop, desktop, refreshDesktop, type DesktopStatus } from '../agent/desktop.svelte.js';
-import { vrchatAuth } from '../api/vrchat-auth.svelte.js';
+import { expect, test, vi } from 'vitest';
+import { create } from '@bufbuild/protobuf';
+import { DesktopStateSchema } from '../gen/vrcx_live_pb.js';
+import type { TopicListener } from '../api/topics.svelte.js';
+import { desktopCodec, desktopFrom, type DesktopState } from '../live/topics/desktop.js';
+import { agentCan, desktop, desktopStream, followDesktop } from '../agent/desktop.svelte.js';
 
-const get = vi.hoisted(() => vi.fn());
-vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
-vi.mock('#lib/api/client.js', async () => ({ api: { get }, accountPath: (await import('./helpers/mocks.js')).accountPath }));
+const handles = vi.hoisted(() => new Map<string, TopicListener<DesktopState>>());
+vi.mock('../api/topics.svelte.js', () => ({
+	subscribeTopic: (topic: string, owner: string) => ({
+		listen(listener: TopicListener<DesktopState>) {
+			expect(topic).toBe('desktop');
+			handles.set(owner, listener);
+			listener(undefined, 'connecting');
+		},
+		release() { handles.delete(owner); }
+	})
+}));
 
-const pc = { connected: true, gameRunning: true, clientName: 'PC', capabilities: ['launch'], lastLaunchArguments: 'args', gameStartedAt: 'start', folders: { photos: 'p' } };
-beforeEach(() => {
-	get.mockReset();
-	vrchatAuth.ownerUserId = 'usr_me';
-	clearDesktop();
-});
+const pc = desktopFrom({ connected: true, gameRunning: true, clientName: 'PC', capabilities: ['launch'], lastLaunchArguments: '--fps=90' });
 
-test.each([true, false])('an old account cannot replace or clear a newer PC (failure %s)', async (failure) => {
-	get.mockResolvedValueOnce(pc);
-	await refreshDesktop();
-	const pending = Promise.withResolvers<DesktopStatus>();
-	get.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ ...pc, clientName: 'New' });
-	const old = refreshDesktop();
-	vrchatAuth.ownerUserId = 'usr_next';
-	const next = refreshDesktop();
-	expect(desktop).toMatchObject({ clientName: '', capabilities: [], gameStartedAt: null, lastLaunchArguments: '', folders: null });
-	await next;
-	if (failure) pending.reject(new Error('late'));
-	else pending.resolve({ connected: false, gameRunning: false });
-	await old;
-	expect(desktop).toMatchObject({ ...pc, clientName: 'New' });
-});
-
-test('a burst shares a trailing read and disconnect invalidates a pending response', async () => {
-	get.mockResolvedValueOnce({ connected: false, gameRunning: false }).mockResolvedValueOnce(pc);
-	await Promise.all([refreshDesktop(), refreshDesktop(), refreshDesktop()]);
-	expect(get).toHaveBeenCalledTimes(2);
-	expect(desktop.clientName).toBe('PC');
-	get.mockResolvedValueOnce(pc);
-	const pending = refreshDesktop();
-	clearDesktop();
-	await pending;
+test('switching accounts and disconnecting clear launch controls even if the old stream sends a late message', () => {
+	const changed = vi.fn();
+	const leave = followDesktop('usr_me', changed);
+	const old = handles.get('usr_me')!;
+	old(pc, 'live');
+	expect(agentCan('launch')).toBe(true);
+	leave();
+	const stop = followDesktop('usr_next', changed);
+	old(pc, 'live');
 	expect(desktop.connected).toBe(false);
-	expect(desktop.folders).toBeNull();
+	expect(desktop.lastLaunchArguments).toBe('');
+	const next = handles.get('usr_next')!;
+	next({ ...pc, clientName: 'New' }, 'live');
+	old(undefined, 'closed');
+	expect(desktop.clientName).toBe('New');
+	next(pc, 'connecting');
+	expect(agentCan('launch')).toBe(false);
+	next(pc, 'closed');
+	expect(desktopStream.status).toBe('closed');
+	expect(desktop.clientName).toBe('');
+	stop();
+	expect(handles.size).toBe(0);
+});
+
+test('only a change to PC, game or connection state triggers the sidebar profile refresh', () => {
+	const changed = vi.fn();
+	const stop = followDesktop('usr_me', changed);
+	const send = handles.get('usr_me')!;
+	send(pc, 'live');
+	send({ ...pc, hmdAfk: true }, 'live');
+	expect(changed).not.toHaveBeenCalled();
+	send({ ...pc, clientId: 'new' }, 'live');
+	expect(desktop.clientId).toBe('new');
+	send({ ...pc, clientId: 'new', gameRunning: false }, 'live');
+	send(desktopFrom({ connected: false, gameRunning: false }), 'live');
+	expect(changed).toHaveBeenCalledTimes(3);
+	stop();
+});
+
+test('desktop snapshots and deltas replace launch arguments, folders and game times', () => {
+	const value = create(DesktopStateSchema, {
+		connected: true, gameRunning: true, folders: { photos: 'p' }, gameStartedAt: 'start',
+		lastLaunchArguments: '--fps=90 --profile=2 --no-vr', capabilities: ['launch', 'ipc_listening']
+	});
+	const snapshot = desktopCodec.snapshot({ case: 'desktop', value })!;
+	expect(snapshot.lastLaunchArguments).toBe('--fps=90 --profile=2 --no-vr');
+	expect(snapshot.folders?.photos).toBe('p');
+	const stopped = desktopCodec.delta(snapshot, { case: 'desktop', value: create(DesktopStateSchema, { lastGameStoppedAt: 'end' }) });
+	expect(stopped).toMatchObject({ connected: false, gameStartedAt: null, lastGameStoppedAt: 'end', lastLaunchArguments: '', folders: null, capabilities: [] });
+	expect(desktopCodec.delta(snapshot, { case: undefined })).toBeUndefined();
 });

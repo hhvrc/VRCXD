@@ -3,6 +3,8 @@ import { expect, friends, test } from './fixtures';
 // The friend list's search box is the shared ClearableInput: typing narrows the list once the
 // search applies, and its x empties the box and brings every friend back.
 test("the friend list's search narrows the list and its x brings everyone back", async ({ page }) => {
+	// Keep the first-visit welcome from opening over the Clear button.
+	await page.addInitScript(() => localStorage.setItem('VRCX_onboarding_welcome_seen', 'true'));
 	await page.goto('/friend-list');
 	const list = page.locator('main');
 	for (const friend of Object.values(friends)) {

@@ -13,7 +13,7 @@
 	import { api, ApiError } from '#lib/api/client.js';
 	import { copyOrSayFailed } from '#lib/helpers/feedback.js';
 	import { canInvite, canOpenInGame, checkClosed, gameLaunchLink, getShortNames, instanceDialogs, launchGame, launchUrl, loadLaunchAsDesktop, openInGame, saveLaunchAsDesktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
-	import { desktop, refreshDesktop } from '#lib/agent/desktop.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -43,7 +43,6 @@
 		notice = '';
 		error = '';
 		if (!opened) return;
-		refreshDesktop();
 		const L = parseLocation(opened.location);
 		const given = opened.shortName ?? '';
 		shortName = given;

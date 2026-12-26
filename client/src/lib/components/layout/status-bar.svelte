@@ -8,7 +8,7 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { formatSeconds, padZero, timeToText } from '#lib/helpers/format.js';
-	import { desktop } from '#lib/agent/desktop.svelte.js';
+	import { desktop, desktopStream } from '#lib/agent/desktop.svelte.js';
 	import { live, liveMessageCount } from '#lib/api/live.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
@@ -211,7 +211,7 @@
 							{#snippet child({ props })}
 								<div {...props} class={SEGMENT}>
 									<span class="inline-block size-2 shrink-0 rounded-full {desktop.gameRunning ? 'bg-status-online' : 'bg-status-offline'}"></span>
-									<span class="text-2xs text-foreground">{m.status_bar_game()}</span>
+									<span class="text-2xs text-foreground">{desktopStream.status === 'closed' ? m.status_bar_pc_unavailable() : desktopStream.status === 'connecting' ? m.status_bar_pc_waiting() : m.status_bar_game()}</span>
 									{#if desktop.gameRunning}<span class="text-3xs text-foreground">{sessionText}</span>{/if}
 								</div>
 							{/snippet}

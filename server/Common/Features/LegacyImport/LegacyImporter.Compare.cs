@@ -58,14 +58,14 @@ public sealed partial class LegacyImporter
     }.Concat(OtherSpecs()).ToDictionary(s => s.Target, s => s, StringComparer.Ordinal));
 
     private static readonly StageColumn[] VisitColumns =
-        [Text("user_id"), Text("instance_location"), Time("joined_at"), Time("left_at"), Text("world_name"), Text("group_name"), Text("display_name")];
+        [Text("user_id"), Text("instance_location"), Time("joined_at"), Time("left_at"), Text("world_name"), Text("group_name"), Text("display_name"), Bool("own_stay")];
 
     private static readonly StageColumn[] UnidentifiedColumns = [Text("display_name"), Text("instance_location"), Time("joined_at"), Time("left_at")];
 
     /// <summary>
     /// The game log: the visits the import would write (the PC's own stays, and other players paired from
     /// their join and leave lines), against the rows this server stored from the same log. A visit is the
-    /// same one when its user, instance and join time agree within the two seconds the import itself allows.
+    /// same one by the import rules, including the delayed account stays in AlignAccountStaysAsync.
     /// </summary>
     private static readonly CompareSpec VisitSpec = new("gamelog_location + gamelog_join_leave", "stored_instance_visits (source game_log)",
         """
@@ -407,7 +407,10 @@ public sealed partial class LegacyImporter
         try
         {
             var staged = await pg.StageAsync(spec.Stage!, columns, rows, _ct);
+            var aligned = spec == VisitSpec ? await AlignAccountStaysAsync(pg, spec.Stage!) : 0;
             var result = await TableComparer.CompareAsync(pg, spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct, uptime: _uptime);
+            if (aligned > 0)
+                result.Notes.Add($"{aligned} completed account stays matched by instance and both endpoints despite a delayed server join. The stored join times are preserved.");
             if (spec == NotificationSpec)
             {
                 result.Notes.Add("V1 friend requests, dotted types and self-sent notifications are omitted as in VRCX. The live comparison also omits identical server renames. Group changes use the group, message and match window because each app assigns its own ID.");

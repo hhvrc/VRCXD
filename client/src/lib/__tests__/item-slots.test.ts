@@ -9,6 +9,7 @@ import {
 	ringSlots,
 	segmentPath,
 	serializeGroup,
+	writeGroups,
 	type SlotGroup
 } from '#lib/content/item-slots.js';
 
@@ -17,6 +18,13 @@ const nine = Array.from({ length: 9 }, (_, i) => `inv_${i}`);
 
 // Upstream 71e5dce7's ItemSlotsDialog: VRChat's custom emoji and sticker groups in its registry.
 describe('the emoji and sticker slot groups', () => {
+	it('stops writing groups when the PC changes during a save', async () => {
+		const writes: string[] = [];
+		const saved = await writeGroups('usr_me', 'emoji', createDefaultGroups(), () => !writes.length, async (key) => { writes.push(key); });
+		expect(saved).toBe(false);
+		expect(writes).toEqual([groupKey('usr_me', 'emoji', 0)]);
+	});
+
 	it("names VRChat's PlayerPrefs keys per kind and group", () => {
 		expect(groupKey('usr_me', 'emoji', 0)).toBe('usr_me_UI.Emojis.CustomGroup0');
 		expect(groupKey('usr_me', 'sticker', 2)).toBe('usr_me_UI.Stickers.CustomGroup2');

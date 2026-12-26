@@ -19,6 +19,59 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class AgentStatusTests
 {
     [Test]
+    public async Task The_desktop_topic_tracks_the_selected_pc_and_drops_its_controls_after_disconnect()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var live = await app.ConnectLiveAsync();
+        var start = await live.SubscribeSnapshotAsync(1, "desktop", app.AccountId);
+        await Assert.That(start.Desktop.Connected).IsFalse();
+        await using (var pc = await app.ConnectDesktopAsync("pc-topic", capabilities: [Capability.Ipc, Capability.Launch]))
+        {
+            var attached = await live.DeltaAsync(1, d => d.Desktop.Connected);
+            var rest = await app.GetJsonAsync(app.AccountPath("desktop"));
+            await Assert.That(attached.Desktop.ClientId).IsEqualTo(rest.GetProperty("clientId").GetString());
+            await Assert.That(attached.Desktop.Folders.Photos).IsEqualTo(rest.GetProperty("folders").GetProperty("photos").GetString());
+            await pc.SendAsync(new ClientMessage { IpcListening = true });
+            await pc.GameStateAsync(true, steamVrRunning: true, launchArguments: "--no-vr");
+            var running = await live.DeltaAsync(1, d => d.Desktop.GameRunning);
+            await Assert.That(running.Desktop.Capabilities).Contains("ipc_listening");
+            await Assert.That(running.Desktop.LastLaunchArguments).IsEqualTo("--no-vr");
+            await Assert.That(running.Desktop.GameNoVr && running.Desktop.SteamVrRunning).IsTrue();
+            await Assert.That(running.Desktop.HasGameStartedAt).IsTrue();
+            await pc.GameStateAsync(false);
+            var stopped = await live.DeltaAsync(1, d => d.Rev > running.Rev && !d.Desktop.GameRunning);
+            await Assert.That(stopped.Desktop.HasLastGameStoppedAt).IsTrue();
+            await Assert.That(stopped.Desktop.HasGameStartedAt).IsFalse();
+        }
+        var gone = await live.DeltaAsync(1, d => !d.Desktop.Connected);
+        await Assert.That(gone.Desktop.Capabilities).IsEmpty();
+        await Assert.That(gone.Desktop.Folders).IsNull();
+        await Assert.That(gone.Desktop.HasLastGameStoppedAt).IsTrue();
+    }
+
+    [Test]
+    public async Task The_desktop_topic_follows_account_reassignment_and_ignores_another_accounts_game()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-owner");
+        await using var live = await app.ConnectLiveAsync();
+        var initial = await live.SubscribeSnapshotAsync(1, "desktop", app.AccountId);
+        await Assert.That(initial.Desktop.ClientId).IsEqualTo("pc-owner");
+        await pc.SendLogAsync(GameLog.UserAuthenticated("usr_other", "Other"));
+        var changed = await live.DeltaAsync(1, d => !d.Desktop.Connected);
+        await Assert.That(changed.Desktop.HasClientId).IsFalse();
+        await pc.GameStateAsync(true, launchArguments: "--profile=3");
+        await live.AssertNoDeltaAsync(1, TimeSpan.FromMilliseconds(600));
+        await live.UnsubscribeAsync(1);
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+        await using var again = await app.ConnectLiveAsync();
+        var restored = await again.SubscribeSnapshotAsync(2, "desktop", app.AccountId);
+        await Assert.That(restored.Desktop.LastLaunchArguments).IsEqualTo("--profile=3");
+    }
+
+    [Test]
     public async Task The_status_carries_the_agents_capabilities_folders_and_SteamVR()
     {
         await using var app = await VrcxScenario.StartAsync();

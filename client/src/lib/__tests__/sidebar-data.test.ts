@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { NO_INSTANCE } from '../live/topics/current-instance.js';
-import { FriendshipChangedSchema, InstanceVisitChangedSchema, PresenceChangedSchema, ServerEventSchema, UserChangedSchema, type ServerEvent } from '../gen/vrcx_live_pb.js';
+import { DesktopChangedSchema, FriendshipChangedSchema, InstanceVisitChangedSchema, PresenceChangedSchema, ServerEventSchema, UserChangedSchema, type ServerEvent } from '../gen/vrcx_live_pb.js';
 
 const get = vi.hoisted(() => vi.fn());
+const put = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn(async () => ({})));
-vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post } }));
+vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post, put } }));
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('#lib/helpers/feedback.js', () => ({ toastError }));
 const auth = vi.hoisted(() => ({ ownerUserId: 'usr_me' }));
@@ -288,4 +289,65 @@ describe('shared sidebar state without a topic yet (continued)', () => {
 		await fresh;
 		expect(asked('/me')).toBe(2);
 	});
+});
+
+test('repeated reconnects during a slow read share one trailing read per resource', async () => {
+	const slow = Promise.withResolvers<unknown>();
+	get.mockImplementation(async (path: string) => {
+		await slow.promise;
+		return path.endsWith('/me') ? { currentLocation: 'wrld_new:1' } : path.endsWith('/favorites') ? { groups: [], favorites: [] } : [];
+	});
+	sidebarData.resync();
+	await settle();
+	for (let i = 0; i < 10; i++) sidebarData.resync();
+	slow.resolve({});
+	await Promise.all([sidebarData.loadMe(), sidebarData.loadFavorites(), sidebarData.loadGroupInstances()]);
+	for (const path of ['/favorites', '/favorites/local', '/me', '/group-instances']) expect(asked(path)).toBe(2);
+	expect(sidebarData.currentLocation).toBe('wrld_new:1');
+});
+
+test('logout cancels queued reads and a return to the same account rejects late writes and reads', async () => {
+	const original = me();
+	const slow = Promise.withResolvers<unknown>();
+	get.mockReturnValueOnce(slow.promise);
+	put.mockReturnValueOnce(slow.promise);
+	const load = sidebarData.loadMe();
+	const save = sidebarData.saveOptions({ allowAvatarCopying: true });
+	await settle();
+	sidebarData.loadMe(true);
+	auth.ownerUserId = '';
+	sidebarData.start();
+	expect(sidebarData.me).toBeNull();
+	expect(await sidebarData.ensureFriends()).toEqual([]);
+	expect(sidebarData.groups).toEqual([]);
+	expect(topic.released).toContain(original);
+	auth.ownerUserId = original;
+	sidebarData.start();
+	await settle();
+	slow.resolve({ displayName: 'stale' });
+	await Promise.all([load, save]);
+	expect(sidebarData.me?.displayName).toBe('Me');
+	expect(asked('/me')).toBe(2);
+});
+
+test('a read started before a saved edit cannot undo it', async () => {
+	const slow = Promise.withResolvers<unknown>();
+	get.mockReturnValueOnce(slow.promise);
+	const load = sidebarData.loadMe();
+	await settle();
+	put.mockResolvedValueOnce({ displayName: 'updated' });
+	await sidebarData.saveMe({ status: 'busy' });
+	slow.resolve({ displayName: 'old' });
+	await load;
+	expect(sidebarData.me?.displayName).toBe('updated');
+});
+
+test('only the selected desktop can trigger an own location refresh', async () => {
+	sidebarData.apply(ev({ case: 'desktop', value: create(DesktopChangedSchema, { clientId: 'pc-unrelated' }) }));
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(asked('/me')).toBe(0);
+	sidebarData.gameChanged();
+	sidebarData.gameChanged();
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(asked('/me')).toBe(1);
 });

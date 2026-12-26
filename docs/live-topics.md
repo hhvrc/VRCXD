@@ -202,7 +202,7 @@ before it (kept as the record of what was decided). What changed:
 - The sidebar's game instance and player set, the nav dots and Now Playing read those topics
   and no longer call `GET /game/instance`, `GET game-log` or patch from `visit` events.
 - Still open: step 5 (Friend List page), step 7 (filtering cases out of the socket), step 8
-  (`me`, `desktop`). `GET /me` answers from `CurrentUserCache` (60 s) and falls back to one
+  (`me`). `GET /me` answers from `CurrentUserCache` (60 s) and falls back to one
   `GET auth/user`, so a `me` topic is allowed only if built from the cache or stored data and
   never from a VRChat call.
 
@@ -245,7 +245,7 @@ That server-internal use is why the cases must keep being published even after n
 | `notification` | `PipelineIngestor.cs` | `app-sidebar.svelte` | Lights the Notifications nav entry when `notificationLightsNav` says so, from the account's filters | Part of the `notifications` topic: light the dot from a delta's new rows. The bus keeps it for the router |
 | `visit` | `PipelineIngestor.cs`, `Services/Live/GameLogIngestor.cs` | `live.svelte.ts`; `sidebar-events.ts`; `now-playing.svelte.ts`; `gameLogEventMatters` | Fills `live.present` (unread); own visit reloads `GET /me` and `GET /game/instance`; a game log visit in the game's instance patches the player id set; own visit reloads Now Playing; game log visit refreshes sessions if the topic was refused | Part of `current_instance` for the sidebar's player set and game instance. The sessions view shares the game log stream. Delete `live.present` |
 | `account` | `Services/Sessions/AccountSessionManager.cs` | `vrchat-login-gate.svelte`; `sidebar-events.ts` | Shows auto-login countdown and toasts, sets `needsLogin`, reloads `GET /1/accounts`; own change reloads `GET /me` | Stays an event: it is a moment (attempting, success, failed, invalid) with a delay |
-| `desktop` | `Services/Live/DesktopClients.cs`, `GameLogIngestor.cs` | `routes/+layout.svelte`; `sidebar-events.ts` | Reloads `GET /desktop`; reloads `GET /me` and `GET /game/instance` | Candidate: a small whole-state `desktop` topic like `legacy_import` (needs owner approval). Until then it stays an event. The bus keeps it for the router |
+| `desktop` | `Services/Live/DesktopClients.cs`, `GameLogIngestor.cs` | The router and older clients | The current layout subscribes to the account's `desktop` topic | Snapshot and replacement deltas share `AccountDesktop.StatusAsync` with REST |
 | `content` | `LiveChangeInterceptor.cs` | `onItemChanged` for world, group, avatar; `quick-search-dialog.svelte`; `sidebar-events.ts` | Dialog reloads one item (at most every 30 s); quick search reloads; a group change reloads group instances | Stays an event (entity design). Group instances: no topic proposed |
 | `gameLog` | `Services/Live/GameLogIngestor.cs`, `IpcIngestor.cs`, `CrashRelaunch.cs`, `Photon/PhotonService.cs` | `now-playing.svelte.ts`; `game-log-sessions.svelte` (through `gameLogEventMatters`) | Reload Now Playing and the sessions view | Part of `game_log`: Now Playing can read the topic's newest VideoPlay row. Sessions use topic deltas while subscribed. The bus keeps it for the router |
 | `instanceQueue` | `PipelineIngestor.cs` | `instance-queue-toasts.svelte` | Shows or dismisses a toast | Stays an event: a moment |
@@ -265,8 +265,7 @@ That server-internal use is why the cases must keep being published even after n
 | --- | --- | --- | --- |
 | `feed` | The feed page and widget still refetch `GET /feed` on `presence` and `user` events, and hold `live.presence` by hand. It is an append-only stream like `game_log`, so `AccountRowsTopic` fits | the two refetches, `live.presence`, `feedEventMatters` | The feed rows come from presence events and several `user_*` change tables, so the writer has more sources than `game_log` had. Bulk writes need care |
 | `friend_log` | The Friend Log page refetches on `friendship` and `user` | `watchLive(['friendship','user'])` | Small, but low value on its own; it can wait for `feed` |
-| `me` (the account's own profile and location) | Own `presence`, `user`, `visit`, `desktop` and `account` events all trigger `GET /me`, which the client comment says asks VRChat | five event reloads | Needs care: the topic must not call VRChat from the push path (the request budget rule). Check first what `GET /me` really does |
-| `desktop` | One small whole state; `desktop` event plus `GET /desktop` | the layout's reload | Low value; the event already works |
+| `me` (the account's own profile and location) | Own presence, user, visit and account changes and selected PC transitions refresh `GET /me` | coalesced sidebar refreshes | Needs care: the topic must not call VRChat from the push path (the request budget rule). Check first what `GET /me` really does |
 
 No other new topics are proposed. Entity dialogs (user, world, group, avatar) stay on
 event-then-read by design; a topic per open entity would make the server hold per-entity
@@ -294,7 +293,7 @@ four needs the server to change.
    of the socket in `LiveSocketHandler` and keep it on the bus for the router. Never delete a proto
    case; reserve it. Each migrated consumer needs a test for every write source, because
    `ExecuteUpdate` paths publish nothing.
-8. Optional: a `me` or `desktop` topic, only if the owner wants them.
+8. Consider a `me` topic with owner approval.
 
 ### Open questions for the owner
 
@@ -306,9 +305,20 @@ four needs the server to change.
 4. Events that carry their value (`credits`, `customTag`, `nowPlayingSpec`) are lost across a
    reconnect, and only the sidebar and `watchLive` pages read again on `onReconnect`. Fix by a
    read on reconnect, or by topics?
-5. Should `desktop` become a topic, or stay an event with one GET?
-6. `TOPIC_CLOSE_REASON_UNKNOWN_TOPIC` in the proto still says the client "falls back to what it did
+5. `TOPIC_CLOSE_REASON_UNKNOWN_TOPIC` in the proto still says the client "falls back to what it did
    before topics". The rest of this document says there is no fallback. Change the comment?
+
+## Desktop status
+
+The `desktop` topic uses the account's PC assignment and previous session times from
+`AccountDesktop.StatusAsync`, shared with the REST endpoint. Each delta replaces the
+whole state so a missing capability, path or session time clears its old value.
+Changing PC assignment can affect any account using the unassigned PC fallback.
+Changes to an assigned PC's game state only invalidate that account's feed.
+
+The layout releases its subscription on disconnect or account change. A new connection
+starts with a snapshot. Deploy the server with this topic before updating the client.
+Older clients can still read the REST endpoint.
 
 ## Photon lobby
 

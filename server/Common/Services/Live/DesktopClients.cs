@@ -87,6 +87,7 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
         if (!_connections.TryGetValue(clientId, out var current) || !ReferenceEquals(current, connection) || current.AccountId == accountId) return;
         current.OwnerChanged = current.AccountId is not null;
         current.AccountId = accountId;
+        StatusChanged?.Invoke(null);
         await RefreshTrayAsync(ct);
     }
 
@@ -200,6 +201,7 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
         var clientId = hello.ClientId;
         var connection = new Connection(hello, send);
         _connections[clientId] = connection;
+        StatusChanged?.Invoke(null);
         bus.Publish(LiveEvents.Desktop(clientId, connected: true, gameRunning: false));
         return connection;
     }
@@ -209,7 +211,18 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
         if (!_connections.TryRemove(new KeyValuePair<string, Connection>(clientId, (Connection)connection))) return;
         foreach (var (id, pending) in _pending)
             if (pending.ClientId == clientId && _pending.TryRemove(id, out _)) pending.Answer.TrySetResult(null);
+        StatusChanged?.Invoke(null);
         bus.Publish(LiveEvents.Desktop(clientId, connected: false, gameRunning: false));
+    }
+
+    // An unassigned PC can be selected by any account. Connecting, disconnecting
+    // or changing owners can also change which PC answers another account.
+    internal event Action<string?>? StatusChanged;
+
+    internal void PublishStatus(string clientId, bool running, bool noVr = false)
+    {
+        StatusChanged?.Invoke(_connections.GetValueOrDefault(clientId)?.AccountId);
+        bus.Publish(LiveEvents.Desktop(clientId, connected: true, running, noVr));
     }
 
     public void SetIpcListening(string clientId, object connection, bool listening)
@@ -217,7 +230,7 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
         if (!_connections.TryGetValue(clientId, out var current) || !ReferenceEquals(current, connection)
             || !current.Capabilities.Contains("ipc") || current.IpcListening == listening) return;
         current.IpcListening = listening;
-        bus.Publish(LiveEvents.Desktop(clientId, connected: true, current.EffectiveGameRunning));
+        PublishStatus(clientId, current.EffectiveGameRunning);
     }
 
     public void SetGameState(string clientId, object connection, GameState state)
@@ -227,7 +240,7 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
         current.SteamVrRunning = state.SteamvrRunning;
         current.HmdAfk = state.HmdAfk;
         current.LaunchArguments = state.LaunchArguments;
-        bus.Publish(LiveEvents.Desktop(clientId, connected: true, current.EffectiveGameRunning));
+        PublishStatus(clientId, current.EffectiveGameRunning);
     }
 
     /// <summary>
@@ -238,7 +251,7 @@ public sealed class DesktopClients(ILiveEventBus bus, IConnectionMultiplexer? re
     {
         if (!_connections.TryGetValue(clientId, out var current) || current.GameLogDisabled == disabled) return;
         current.GameLogDisabled = disabled;
-        bus.Publish(LiveEvents.Desktop(clientId, connected: true, current.EffectiveGameRunning));
+        PublishStatus(clientId, current.EffectiveGameRunning);
     }
 
     public DesktopClient? Get(string clientId) =>

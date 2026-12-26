@@ -16,6 +16,19 @@ namespace VRCX.API.IntegrationTests.Tests;
 public sealed class QueryCountTests
 {
     [Test]
+    public async Task Desktop_status_reads_the_assignment_and_session_once_for_all_tabs()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-status");
+        await using var live = await app.ConnectLiveAsync();
+        var trips = await app.Sql.CountAsync(() => live.SubscribeSnapshotAsync(1, "desktop", app.AccountId));
+        await Assert.That(trips).IsLessThanOrEqualTo(3).Because(app.Sql.Describe());
+        var second = await app.Sql.CountAsync(() => live.SubscribeSnapshotAsync(2, "desktop", app.AccountId));
+        await Assert.That(second).IsEqualTo(1).Because(app.Sql.Describe());
+    }
+
+    [Test]
     public async Task The_in_memory_photon_snapshot_only_checks_account_access()
     {
         await using var app = await VrcxScenario.StartAsync();

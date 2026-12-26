@@ -35,11 +35,12 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { loadInstanceCategoriesAndVibes } from '#lib/instances/instance-launch.svelte.js';
-	import { clearDesktop, refreshDesktop } from '#lib/agent/desktop.svelte.js';
-	import { connectLive, live, onLiveEvent } from '#lib/api/live.svelte.js';
+	import { followDesktop } from '#lib/agent/desktop.svelte.js';
+	import { connectLive, live } from '#lib/api/live.svelte.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 	import { navNotify } from '#lib/nav/nav-notify.svelte.js';
 	import { startNoty } from '#lib/notifications/noty.svelte.js';
+	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { startSidebarLive } from '#lib/people/sidebar-live.js';
 	import { page } from '$app/state';
 	import { getServerToken } from '#lib/api/client.js';
@@ -59,7 +60,10 @@
 		accountSettings.reset(vrchatAuth.ownerUserId ?? '');
 		if (!vrchatAuth.ownerUserId) {
 			// Release the previous account even when nobody signs in next.
-			untrack(() => notificationCenter.start());
+			untrack(() => {
+				sidebarData.start();
+				notificationCenter.start();
+			});
 			return;
 		}
 		if (!getServerToken()) return;
@@ -69,13 +73,7 @@
 		startNoty();
 		// The original's login flow loads the instance categories and vibes the instance tooltip names.
 		void loadInstanceCategoriesAndVibes();
-		const unsubscribe = onLiveEvent((event) => {
-			if (event.event.case === 'desktop') refreshDesktop();
-		});
-		return () => {
-			unsubscribe();
-			disconnect();
-		};
+		return disconnect;
 	});
 
 	// The original's tray icon notification dot (Tray Notification Dot), on the browser tab's icon:
@@ -163,9 +161,8 @@
 	}
 
 	$effect(() => {
-		// Events missed while the socket was down are not replayed.
-		if (live.connected && vrchatAuth.ownerUserId) refreshDesktop();
-		else clearDesktop();
+		const owner = vrchatAuth.ownerUserId;
+		if (live.connected && owner) return untrack(() => followDesktop(owner, () => sidebarData.gameChanged()));
 	});
 </script>
 

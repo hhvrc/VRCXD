@@ -3,7 +3,7 @@
 	import { Latest } from '#lib/helpers/latest.js';
 	import { goto } from '$app/navigation';
 	import { AgentPhotos } from '#lib/agent/photos.js';
-	import { agentCan } from '#lib/agent/desktop.svelte.js';
+	import { agentCan, desktop } from '#lib/agent/desktop.svelte.js';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { downloadBlob } from '#lib/helpers/download.js';
@@ -132,7 +132,14 @@
 		if (owner) return leaveLibrary;
 	});
 
+	let libraryPc: string | null = null;
+	$effect(() => {
+		if (remote && (!agentCan('photo_library') || libraryPc !== desktop.clientId)) leaveLibrary();
+	});
+
 	async function useAgent() {
+		if (!agentCan('photo_library')) return;
+		libraryPc = desktop.clientId;
 		leaveLibrary();
 		const current = libraryRun.start();
 		const library = new AgentPhotos();

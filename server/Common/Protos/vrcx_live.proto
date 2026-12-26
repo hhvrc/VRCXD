@@ -352,6 +352,7 @@ message TopicSnapshot {
         FeedSnapshot feed = 15;
         FriendLogSnapshot friend_log = 16;
         PhotonLobbySnapshot photon = 17;
+        DesktopState desktop = 18;
     }
 }
 
@@ -368,7 +369,27 @@ message TopicDelta {
         FeedDelta feed = 15;
         FriendLogDelta friend_log = 16;
         PhotonLobbyDelta photon = 17;
+        DesktopState desktop = 18;
     }
+}
+
+// The PC selected for this account, as in GET desktop. Deltas replace
+// the entire row so fields omitted after a disconnect are cleared.
+message DesktopState {
+    bool connected = 1;
+    optional string client_id = 2;
+    optional string client_name = 3;
+    bool game_running = 4;
+    optional string game_started_at = 5;
+    optional string last_game_started_at = 6;
+    optional string last_game_stopped_at = 7;
+    bool game_no_vr = 8;
+    bool steam_vr_running = 9;
+    bool hmd_afk = 10;
+    string last_launch_arguments = 11;
+    repeated string capabilities = 12;
+    optional string os = 13;
+    AgentFolders folders = 14;
 }
 
 // The Photon logger's lobby on the account's PC. Each event list is newest first.

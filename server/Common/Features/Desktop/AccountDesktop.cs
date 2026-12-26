@@ -12,6 +12,39 @@ namespace VRCX.Common.Features.Desktop;
 /// <summary>A tag another program on the account's PC gave a user over the VRCX named pipe.</summary>
 public sealed record CustomTagResponse(string UserId, string Tag, string? Colour);
 
+public sealed class DesktopStatusResponse
+{
+    public required bool Connected { get; init; }
+    public string? ClientId { get; init; }
+    public string? ClientName { get; init; }
+    public required bool GameRunning { get; init; }
+    /// <summary>When VRChat started on the account's PC, while it runs.</summary>
+    public DateTimeOffset? GameStartedAt { get; init; }
+    /// <summary>The account's last finished game session.</summary>
+    public DateTimeOffset? LastGameStartedAt { get; init; }
+    public DateTimeOffset? LastGameStoppedAt { get; init; }
+    /// <summary>VRChat last started in desktop mode on that PC (the original's isGameNoVR).</summary>
+    public bool GameNoVr { get; init; }
+    /// <summary>Whether SteamVR runs on the connected PC (the original's isSteamVRRunning).</summary>
+    public bool SteamVrRunning { get; init; }
+    /// <summary>Nobody wears the headset (its proximity sensor), while the agent's OpenVR is active.</summary>
+    public bool HmdAfk { get; init; }
+    /// <summary>
+    /// What the running VRChat on the connected PC, or else the one that ran there last, was started with,
+    /// as its agent read it from the game's process (the original's GetVRChatLaunchArguments). Empty when
+    /// not known. Shown in the launch options; never sent back to a PC.
+    /// </summary>
+    public string LastLaunchArguments { get; init; } = "";
+    /// <summary>What the connected PC's agent does: launch, open_instance, folders, cache and so on.</summary>
+    public IReadOnlyList<string> Capabilities { get; init; } = [];
+    /// <summary>windows or linux.</summary>
+    public string? Os { get; init; }
+    /// <summary>Where VRChat keeps its files on the connected PC.</summary>
+    public DesktopFolders? Folders { get; init; }
+}
+
+public sealed record DesktopFolders(string AppData, string Photos, string Screenshots, string Cache, string UgcPhotos, string CrashDumps);
+
 /// <summary>The game session times of the PC an account played on last.</summary>
 public sealed record DesktopSessionTimes(DateTimeOffset? GameStartedAt, DateTimeOffset? LastGameStartedAt, DateTimeOffset? LastGameStoppedAt, bool GameNoVr);
 
@@ -95,6 +128,27 @@ public sealed class AccountDesktop(VrcxContext db, DesktopClients desktops, Regi
         if (await FindAsync(accountId, ct) is not { } desktop || !desktop.Can(capability)) return false;
         await desktops.PostAsync(desktop.ClientId, action, ct);
         return true;
+    }
+
+    public async Task<DesktopStatusResponse> StatusAsync(string accountId, CancellationToken cancellationToken)
+    {
+        var pc = await FindAsync(accountId, cancellationToken);
+        // The session times of the PC this account played on last (connected or not).
+        var times = await SessionTimesAsync(accountId, pc?.ClientId, cancellationToken);
+        var running = pc?.GameRunning ?? false;
+        return new DesktopStatusResponse
+        {
+            Connected = pc is not null, ClientId = pc?.ClientId, ClientName = pc?.ClientName, GameRunning = running,
+            GameStartedAt = running ? times?.GameStartedAt : null,
+            LastGameStartedAt = times?.LastGameStartedAt, LastGameStoppedAt = times?.LastGameStoppedAt,
+            GameNoVr = times?.GameNoVr ?? false,
+            SteamVrRunning = pc?.SteamVrRunning ?? false,
+            HmdAfk = pc?.HmdAfk ?? false,
+            LastLaunchArguments = pc?.LaunchArguments ?? "",
+            Capabilities = pc?.Capabilities ?? [],
+            Os = pc?.Os,
+            Folders = pc?.Folders is { } f ? new DesktopFolders(f.AppData, f.Photos, f.Screenshots, f.Cache, f.UgcPhotos, f.CrashDumps) : null,
+        };
     }
 
     /// <summary>The session times of the PC this account played on last, connected or not; <paramref name="connectedClientId"/> wins when given.</summary>

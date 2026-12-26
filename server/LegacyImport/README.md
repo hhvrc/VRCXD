@@ -85,7 +85,7 @@ How the tool treats the source file and the database:
 
 The original and this server may both have watched the same things.
 
-- **Game log visits.** A stay (or a player's visit) with the same user, instance, `game_log` source and a join time within 2 seconds is the same row. If this server's copy was left open, it takes the original's leave time.
+- **Game log visits.** A stay (or a player's visit) with the same user, instance, `game_log` source and a join time within 2 seconds is the same row. If this server's copy was left open, it takes the original's leave time. For the account's own completed stays only, a later server join also matches if it is at most 30 seconds late, the server leave is at most 10 seconds earlier, and each side has just one candidate. The server keeps its recorded times.
 - **Feed rows.** A presence event, status, bio or avatar change for the same user and the same value within the match window is the same event.
 - **Friendships.** Friend sync records a friendship as starting at this server's first sync. If the original knew of it earlier, it now starts then, and it takes the original's friend number.
 - **Everything else** has a real key: notification ids, avatar and world ids, (owner, target) pairs, and (at, url) for video plays and resource loads.

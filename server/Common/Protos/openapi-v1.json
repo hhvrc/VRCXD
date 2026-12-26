@@ -23879,6 +23879,7 @@
               "null",
               "string"
             ],
+            "description": "When VRChat started on the account\u0027s PC, while it runs.",
             "format": "date-time"
           },
           "lastGameStartedAt": {
@@ -23886,6 +23887,7 @@
               "null",
               "string"
             ],
+            "description": "The account\u0027s last finished game session.",
             "format": "date-time"
           },
           "lastGameStoppedAt": {
@@ -23896,28 +23898,34 @@
             "format": "date-time"
           },
           "gameNoVr": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "VRChat last started in desktop mode on that PC (the original\u0027s isGameNoVR)."
           },
           "steamVrRunning": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether SteamVR runs on the connected PC (the original\u0027s isSteamVRRunning)."
           },
           "hmdAfk": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Nobody wears the headset (its proximity sensor), while the agent\u0027s OpenVR is active."
           },
           "lastLaunchArguments": {
-            "type": "string"
+            "type": "string",
+            "description": "What the running VRChat on the connected PC, or else the one that ran there last, was started with,\nas its agent read it from the game\u0027s process (the original\u0027s GetVRChatLaunchArguments). Empty when\nnot known. Shown in the launch options; never sent back to a PC."
           },
           "capabilities": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "What the connected PC\u0027s agent does: launch, open_instance, folders, cache and so on."
           },
           "os": {
             "type": [
               "null",
               "string"
-            ]
+            ],
+            "description": "windows or linux."
           },
           "folders": {
             "oneOf": [
@@ -23927,7 +23935,8 @@
               {
                 "$ref": "#/components/schemas/DesktopFolders"
               }
-            ]
+            ],
+            "description": "Where VRChat keeps its files on the connected PC."
           }
         }
       },

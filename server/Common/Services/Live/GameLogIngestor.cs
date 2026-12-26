@@ -788,7 +788,7 @@ public sealed partial class GameLogIngestor(
         foreach (var e in published) bus.Publish(e);
         if (storedKinds.Count > 0) bus.Publish(LiveEvents.GameLog(session.AccountId, session.CurrentInstanceLocation, storedKinds));
         if (noVrChanged && desktops.Get(session.ClientId) is { } desktop)
-            bus.Publish(LiveEvents.Desktop(session.ClientId, connected: true, desktop.GameRunning, client.GameNoVr));
+            desktops.PublishStatus(session.ClientId, desktop.GameRunning, client.GameNoVr);
         foreach (var (path, s) in pendingScreenshots) actions.Add(await ScreenshotActionAsync(db, session, path, s, ct));
         if (pie is not null && desktops.Get(session.ClientId) is { } pc && pc.Can(Capability.Openvr))
         {

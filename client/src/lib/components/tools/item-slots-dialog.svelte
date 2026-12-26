@@ -12,13 +12,12 @@
 	import { imageSrc } from '#lib/api/links.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { readRegistryKey, setRegistryKey } from '#lib/agent/agent.js';
-	import { agentCan, desktop, refreshDesktop } from '#lib/agent/desktop.svelte.js';
+	import { agentCan, desktop } from '#lib/agent/desktop.svelte.js';
 	import type { InventoryImage } from '#lib/content/inventory.js';
 	import {
 		GROUP_COUNT,
 		INNER_RADIUS,
 		MAX_SLOTS_PER_GROUP,
-		REGISTRY_BINARY,
 		RING_SIZE,
 		SLOT_SIZE,
 		applyDrop,
@@ -29,7 +28,7 @@
 		renameGroup,
 		ringSlots,
 		segmentPath,
-		serializeGroup,
+		writeGroups,
 		type DragSource,
 		type DropTarget,
 		type SlotGroup,
@@ -89,10 +88,16 @@
 	const canSave = $derived(hasAgent && canSaveGroups(groups, dirty, desktop.gameRunning));
 
 	let openedFor = '';
+	let generation = 0;
 	$effect(() => {
-		const key = open ? `${kind}:${vrchatAuth.ownerUserId}` : '';
+		const key = open && hasAgent ? `${kind}:${vrchatAuth.ownerUserId}:${desktop.clientId}` : '';
 		if (key === openedFor) return;
 		openedFor = key;
+		generation++;
+		loading = false;
+		groups = createDefaultGroups();
+		dirty = false;
+		dragging = null;
 		if (key) void reload(false);
 	});
 
@@ -108,20 +113,24 @@
 	async function loadGroups() {
 		const owner = vrchatAuth.ownerUserId;
 		if (!owner || !agentCan('registry')) return;
+		const selected = kind;
+		const started = generation;
+		const pc = desktop.clientId;
 		const values = await Promise.all(Array.from({ length: GROUP_COUNT }, (_, i) => readRegistryKey(groupKey(owner, kind, i))));
+		if (started !== generation || pc !== desktop.clientId || !open || owner !== vrchatAuth.ownerUserId || selected !== kind || !agentCan('registry')) return;
 		groups = values.map(parseGroup);
 		dirty = false;
 	}
 
 	async function reload(refreshItems: boolean) {
+		const started = generation;
 		loading = true;
 		try {
-			await refreshDesktop();
 			await Promise.all([loadGroups(), refreshItems || !items.length ? onrefresh() : null]);
 		} catch (err) {
 			toast.error(ApiError.from(err).message);
 		} finally {
-			loading = false;
+			if (started === generation) loading = false;
 		}
 	}
 
@@ -169,13 +178,19 @@
 	async function save() {
 		const owner = vrchatAuth.ownerUserId;
 		if (!owner) return;
-		await refreshDesktop();
-		if (desktop.gameRunning) {
+		if (locked) {
 			toast.error(text.locked);
 			return;
 		}
 		try {
-			for (const [index, group] of groups.entries()) await setRegistryKey(groupKey(owner, kind, index), serializeGroup(group, index), REGISTRY_BINARY);
+			const started = generation;
+			const pc = desktop.clientId;
+			const selected = kind;
+			const current = () => open && started === generation && pc === desktop.clientId && owner === vrchatAuth.ownerUserId && selected === kind && !locked;
+			if (!(await writeGroups(owner, kind, groups, current, setRegistryKey))) {
+				toast.error(text.failed);
+				return;
+			}
 			dirty = false;
 			open = false;
 			toast.success(text.saved);

@@ -174,7 +174,7 @@ public sealed partial class LegacyImporter
                 report.Skip("no account to own it");
                 continue;
             }
-            rows.Add([stay.Account, stay.Instance, stay.At, stay.End ?? stay.At, stay.WorldName, stay.GroupName, null]);
+            rows.Add([stay.Account, stay.Instance, stay.At, stay.End ?? stay.At, stay.WorldName, stay.GroupName, null, true]);
         }
         return rows;
     }
@@ -196,7 +196,7 @@ public sealed partial class LegacyImporter
         void Emit(JoinLeave first, DateTimeOffset joined, DateTimeOffset left)
         {
             if (left < joined) left = joined;
-            if (first.UserId is not null) visits.Add([first.UserId, first.Instance, joined, left, null, null, first.DisplayName]);
+            if (first.UserId is not null) visits.Add([first.UserId, first.Instance, joined, left, null, null, first.DisplayName, false]);
             else unidentified.Add([first.DisplayName ?? "", first.Instance, joined, left]);
         }
 
@@ -285,14 +285,14 @@ public sealed partial class LegacyImporter
     private async Task VisitsAsync(TableReport report, string stage, IEnumerable<object?[]> rows, bool own)
     {
         if (Skipped(VisitSpec)) return;
-        StageColumn[] columns = [Text("user_id"), Text("instance_location"), Time("joined_at"), Time("left_at"), Text("world_name"), Text("group_name"), Text("display_name")];
-        await BulkAsync(report, stage, columns, Rows(rows, r =>
+        await BulkAsync(report, stage, VisitColumns, Rows(rows, r =>
         {
             var at = (DateTimeOffset)r[2]!;
             _refs.User((string)r[0]!, r[6] as string, at);
             _refs.Instance((string)r[1]!, at, r[4] as string, r[5] as string);
         }), async pg =>
         {
+            if (own) await AlignAccountStaysAsync(pg, stage);
             await OverwriteAsync(pg, VisitSpec.Target, report, stage);
             report.Updated += await pg.ExecuteAsync($"""
                 UPDATE stored_instance_visits t SET left_at = s.left_at
@@ -313,8 +313,31 @@ public sealed partial class LegacyImporter
                 """, _ct);
         });
         if (own && _pg is not null)
-            _report.Notes.Add("an account's stays were matched to ones this server recorded by account, instance and join time within 2 seconds");
+            _report.Notes.Add("an account's stays match within 2 seconds, or by an unambiguous completed stay inside the file's interval (join up to 30 seconds later, leave up to 10 seconds earlier)");
     }
+
+    // A pipeline location can stand in for a missing Joining line. As in
+    // GameLogIngestor, allow up to 30 seconds of startup delay, but only for
+    // a closed stay whose end independently corroborates the match. Include
+    // ordinary matches in both counts so a quick return cannot steal one.
+    // Only the temporary copy changes. Keep the server's actual join time.
+    private Task<int> AlignAccountStaysAsync(PgTarget pg, string stage) =>
+        pg.ExecuteAsync($"""
+            WITH candidates AS (
+                SELECT s.ctid AS source_row, t.joined_at,
+                       t.joined_at > s.joined_at + interval '2 seconds' AS delayed,
+                       count(*) OVER (PARTITION BY s.ctid) AS targets,
+                       count(*) OVER (PARTITION BY t.id) AS sources
+                FROM {stage} s JOIN stored_instance_visits t
+                  ON t.user_id = s.user_id AND t.instance_location = s.instance_location
+                  AND t.source = 'game_log'
+                  AND t.joined_at BETWEEN s.joined_at - interval '2 seconds' AND s.joined_at + interval '30 seconds'
+                WHERE s.own_stay AND (t.joined_at <= s.joined_at + interval '2 seconds'
+                    OR (t.left_at > t.joined_at AND t.left_at BETWEEN s.left_at - interval '10 seconds' AND s.left_at))
+            )
+            UPDATE {stage} s SET joined_at = c.joined_at FROM candidates c
+            WHERE s.ctid = c.source_row AND c.delayed AND c.targets = 1 AND c.sources = 1
+            """, _ct);
 
     private static readonly StageColumn[] VideoColumns = [Time("at"), Text("location"), Text("video_url"), Text("video_name"), Text("video_id"), Text("display_name"), Text("user_id")];
     private static readonly StageColumn[] PortalColumns = [Time("at"), Text("location"), Text("user_id"), Text("display_name"), Text("target"), Text("target_world_name")];

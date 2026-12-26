@@ -9,24 +9,11 @@ The profile cache and location rules remain unchanged.
 
 ## 1. Prevent another account's desktop state from appearing
 
-`routes/+layout.svelte` calls `refreshDesktop` on every desktop event and
-when the socket connects with an owner. Launch, launch options and item
-slots also call it. In `lib/agent/desktop.svelte.ts` a late success assigns
-the entire result to shared state. A late failure clears the running flags
-and capabilities. Neither checks which account or request is current.
-On failure some previous fields, including PC names and paths, survive.
-
-Clear owner-specific state when the account changes. Ignore old successes
-and failures, and combine events during a read into one trailing read.
-Test two accounts with delayed responses in both orders, a disconnect and
-a new connection. Check that launch arguments, paths, capabilities and
-session times all belong to the new account.
-
-`Desktop/Game.cs` reads the associated PC and previous session times.
-The existing `DesktopChanged` message has a client ID and three flags.
-It carries neither the owner nor the complete response. Comparing just the
-previous client ID can miss a newly connected PC. If this becomes a topic,
-resolve ownership on the server and use the same mapping as the endpoint.
+The layout subscribes to the account's `desktop` topic. The snapshot and
+each replacement use the same account assignment and session times as
+`GET /desktop`. Releasing the subscription or losing the connection clears
+PC capabilities, launch arguments and paths. Only a change of PC, game or
+connection state triggers a profile refresh from this topic.
 
 ## 2. Refresh Quick Search only when the index could change
 
@@ -55,10 +42,10 @@ GETs and verify the final results. Keep the index lazy when closed.
 
 `lib/people/sidebar-events.ts` selects the owner's presence, visits,
 account events and changes to display name, status, trust or avatar.
-Every desktop event also qualifies. `sidebar-data.svelte.ts` waits
+Changes to the selected PC or its game state also qualify. `sidebar-data.svelte.ts` waits
 1.5 seconds with a ten-second maximum. It reads on start and resync too.
-Its `#once` shares ordinary reads and queues fresh reads behind the
-current one. Several forced reads can therefore accumulate. A client
+Its `#once` shares ordinary reads and combines refreshes received during
+a read into one trailing read. Account changes cancel the queued work. A client
 `loadMe(true)` still sends a plain GET without `refresh=true`.
 
 `Profile/Me.cs` uses the live session's cached profile for 60 seconds.

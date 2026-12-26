@@ -73,7 +73,10 @@ class SidebarData {
 
 	/** The account the data above belongs to. */
 	#owner = '';
-	#running = new Map<string, Promise<void>>();
+	#running = new Map<string, { done: Promise<void>; again: boolean }>();
+	#session = 0;
+	#profileVersion = 0;
+	#edit = 0;
 	#ids: { of: Friend[]; ids: Set<string> } = { of: [], ids: new Set() };
 	/** The friends topic for #owner, while held. */
 	#topic: TopicHandle<Friend[]> | undefined;
@@ -123,8 +126,9 @@ class SidebarData {
 	 */
 	start(): void {
 		const owner = vrchatAuth.ownerUserId;
-		if (!owner || owner === this.#owner) return;
-		this.#reset(owner);
+		if ((owner ?? '') === this.#owner) return;
+		this.#reset(owner ?? '');
+		if (!owner) return;
 		this.#followFriends(owner);
 		this.#followInstance(owner);
 		void this.loadFavorites();
@@ -135,7 +139,7 @@ class SidebarData {
 	/** The friend list once it has come: what a page that only looks friends up waits for. */
 	async ensureFriends(): Promise<Friend[]> {
 		this.start();
-		if (!this.friendsLoaded) await this.#friendsReady.promise;
+		if (this.#owner && !this.friendsLoaded) await this.#friendsReady.promise;
 		return this.friends;
 	}
 
@@ -160,6 +164,11 @@ class SidebarData {
 		void this.loadGroupInstances(true);
 	}
 
+	/** Only the selected PC starting or stopping can change the profile's location. */
+	gameChanged() {
+		if (this.#owner && this.#owner === vrchatAuth.ownerUserId) this.#reloadMe();
+	}
+
 	/** Friend favorites were changed from this app (the favorites pages, a user's favorite button). */
 	favoritesChanged(): void {
 		this.#reloadFavorites();
@@ -167,6 +176,8 @@ class SidebarData {
 
 	#reset(owner: string) {
 		this.#owner = owner;
+		this.#session++;
+		this.refreshing = false;
 		clearTimeout(this.#topicWait);
 		this.#topic?.release();
 		this.#topic = undefined;
@@ -197,14 +208,25 @@ class SidebarData {
 		// A read asked for before anything started (a dialog opened first) starts it all.
 		this.start();
 		const running = this.#running.get(key);
-		if (running && !fresh) return running;
-		const promise = (running ? running.then(() => undefined) : Promise.resolve())
-			.then(() => work(owner, () => vrchatAuth.ownerUserId === owner && this.#owner === owner))
-			.finally(() => {
-				if (this.#running.get(key) === promise) this.#running.delete(key);
-			});
-		this.#running.set(key, promise);
-		return promise;
+		if (running) {
+			if (fresh) running.again = true;
+			return running.done;
+		}
+		const request = { done: Promise.resolve(), again: false };
+		const current = () => this.#running.get(key) === request && vrchatAuth.ownerUserId === owner;
+		this.#running.set(key, request);
+		request.done = Promise.resolve().then(async () => {
+			try {
+				while (current()) {
+					request.again = false;
+					await work(owner, () => current() && !request.again);
+					if (!request.again) break;
+				}
+			} finally {
+				if (this.#running.get(key) === request) this.#running.delete(key);
+			}
+		});
+		return request.done;
 	}
 
 	/** Follows the account's friends topic: its snapshot and deltas are the list from then on. */
@@ -240,8 +262,9 @@ class SidebarData {
 
 	loadMe(fresh = false): Promise<void> {
 		return this.#once('me', fresh, async (owner, current) => {
+			const version = this.#profileVersion;
 			const me = await api.get<Me>(accountPath(owner, '/me')).catch(() => null);
-			if (!me || !current()) return;
+			if (!me || !current() || version !== this.#profileVersion) return;
 			this.me = me;
 			this.currentLocation = me.currentLocation ?? null;
 		});
@@ -278,28 +301,41 @@ class SidebarData {
 	async refresh() {
 		const account = vrchatAuth.ownerUserId;
 		if (!account || this.refreshing) return;
+		this.start();
+		const session = this.#session;
+		const current = () => session === this.#session && account === vrchatAuth.ownerUserId;
 		this.refreshing = true;
 		try {
 			// A refresh VRChat refused is said, and what the server holds is still reloaded.
-			await api.post(accountPath(account, '/friends/refresh'), {}).catch(toastError);
+			await api.post(accountPath(account, '/friends/refresh'), {}).catch((err) => {
+				if (current()) toastError(err);
+			});
+			if (!current()) return;
 			// What the refresh changed about the friends comes as the topic's deltas.
 			await Promise.all([this.loadFavorites(true), this.loadMe(true)]);
 		} finally {
-			this.refreshing = false;
+			if (session === this.#session) this.refreshing = false;
 		}
 	}
 
 	async saveMe(changes: { status?: string; statusDescription?: string }) {
-		const account = vrchatAuth.ownerUserId;
-		if (!account) return;
-		this.me = await api.put<Me>(accountPath(account, '/me'), changes);
+		await this.#editProfile('/me', changes);
 	}
 
 	/** The original's own-profile toggles: Avatar Cloning, Booping, Show Mutual Friends, Show Discord Connections, Display Age Verification. */
 	async saveOptions(changes: { allowAvatarCopying?: boolean; isBoopingEnabled?: boolean; hasSharedConnectionsOptOut?: boolean; hasDiscordFriendsOptOut?: boolean; ageVerificationStatus?: '18+' | 'hidden' }) {
+		await this.#editProfile('/me/options', changes);
+	}
+
+	async #editProfile(path: string, changes: object) {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
-		const me = await api.put<Me>(accountPath(account, '/me/options'), changes);
+		this.start();
+		const session = this.#session;
+		const edit = ++this.#edit;
+		const me = await api.put<Me>(accountPath(account, path), changes);
+		if (session !== this.#session || account !== vrchatAuth.ownerUserId || edit < this.#profileVersion) return;
+		this.#profileVersion = edit;
 		this.me = { ...me, currentLocation: me.currentLocation ?? this.me?.currentLocation };
 	}
 }

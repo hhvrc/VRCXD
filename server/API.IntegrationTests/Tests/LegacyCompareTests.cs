@@ -800,6 +800,46 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
+    public async Task Delayed_account_stays_pair_by_both_endpoints_without_combining_returns_or_other_players()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe(Me, "Me");
+        await app.LoginAsync();
+        await KnowAsync(app);
+        var start = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(start, Me);
+        foreach (var minute in new[] { 0, 10, 20, 30, 40, 50, 100 })
+        {
+            var at = Iso(start.AddMinutes(minute));
+            fixture.Run($"INSERT INTO gamelog_location (created_at, location, world_id, world_name, time, group_name) VALUES ('{at}', '{Here}', 'wrld_club', 'Club', 120000, '')");
+            fixture.Run($"INSERT INTO gamelog_join_leave (created_at, type, display_name, location, user_id, time) VALUES ('{at}', 'OnPlayerJoined', 'Me', '{Here}', '{Me}', NULL)");
+        }
+        fixture.Run($"INSERT INTO gamelog_join_leave (created_at, type, display_name, location, user_id, time) VALUES ('{Iso(start.AddMinutes(1))}', 'OnPlayerJoined', 'Bob', '{Here}', '{Bob}', NULL), ('{Iso(start.AddMinutes(2))}', 'OnPlayerLeft', 'Bob', '{Here}', '{Bob}', NULL)");
+        await LegacyImporter.RunAsync(Import(app, fixture.Path));
+        // Use the imported fixture as the server's starting point, then shift
+        // the joins, leaving one stay with a very different end and one open.
+        await Server(app, $"""
+            UPDATE stored_instance_visits SET joined_at = joined_at + interval '8 seconds',
+                left_at = CASE WHEN joined_at = '{Iso(start.AddMinutes(20))}' THEN left_at - interval '40 seconds'
+                               WHEN joined_at = '{Iso(start.AddMinutes(30))}' THEN NULL
+                               ELSE left_at - interval '1 second' END
+            WHERE joined_at > '{Iso(start)}' AND joined_at < '{Iso(start.AddMinutes(100))}';
+            UPDATE stored_instance_visits SET joined_at = joined_at + interval '30 seconds'
+                WHERE joined_at = '{Iso(start.AddMinutes(40).AddSeconds(8))}';
+            INSERT INTO stored_instance_visits (user_id, instance_location, joined_at, left_at, source)
+                SELECT user_id, instance_location, joined_at + interval '5 seconds', left_at, source
+                FROM stored_instance_visits WHERE joined_at = '{Iso(start.AddMinutes(50).AddSeconds(8))}';
+            """);
+        var table = (await CompareAsync(app, fixture.Path)).Comparisons.Single(c => c.Target.StartsWith("stored_instance_visits", StringComparison.Ordinal));
+        await Assert.That(table.OnlyInFile).IsEqualTo(5);
+        await Assert.That(table.Notes.Any(n => n.StartsWith("1 completed", StringComparison.Ordinal))).IsTrue();
+        await LegacyImporter.RunAsync(Import(app, fixture.Path));
+        await LegacyImporter.RunAsync(Import(app, fixture.Path));
+        await Assert.That(await TextAsync(app, "SELECT count(*)::text FROM stored_instance_visits")).IsEqualTo("14");
+        await Assert.That(await TextAsync(app, $"SELECT count(*)::text FROM stored_instance_visits WHERE joined_at = '{Iso(start.AddMinutes(10).AddSeconds(8))}'")).IsEqualTo("1");
+    }
+
+    [Test]
     public async Task The_game_log_is_compared_by_user_instance_and_join_time_and_the_leave_time_may_differ()
     {
         await using var app = await VrcxScenario.StartAsync();

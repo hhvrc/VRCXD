@@ -292,6 +292,7 @@ public static class VrcxServiceHelper
         services.AddSingleton<CurrentInstanceTopic>();
         services.AddSingleton<ILiveTopic>(sp => sp.GetRequiredService<CurrentInstanceTopic>());
         services.AddSingleton<CurrentInstanceWriter>();
+        services.AddSingleton<ILiveTopic, VRCX.Common.Features.Desktop.DesktopTopic>();
         services.AddSingleton<ILiveTopic, VRCX.Common.Features.Desktop.PhotonTopic>();
         services.AddSingleton<GameLogTopic>();
         services.AddSingleton<ILiveTopic>(sp => sp.GetRequiredService<GameLogTopic>());

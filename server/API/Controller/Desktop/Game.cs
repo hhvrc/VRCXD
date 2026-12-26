@@ -46,23 +46,7 @@ public sealed partial class AccountDesktopController
     [MapToApiVersion("1")]
     public async Task<IActionResult> GetDesktopStatus([FromRoute] string accountId, CancellationToken cancellationToken)
     {
-        var pc = await desktop.FindAsync(accountId, cancellationToken);
-        // The session times of the PC this account played on last (connected or not).
-        var times = await desktop.SessionTimesAsync(accountId, pc?.ClientId, cancellationToken);
-        var running = pc?.GameRunning ?? false;
-        return Ok(new DesktopStatusResponse
-        {
-            Connected = pc is not null, ClientId = pc?.ClientId, ClientName = pc?.ClientName, GameRunning = running,
-            GameStartedAt = running ? times?.GameStartedAt : null,
-            LastGameStartedAt = times?.LastGameStartedAt, LastGameStoppedAt = times?.LastGameStoppedAt,
-            GameNoVr = times?.GameNoVr ?? false,
-            SteamVrRunning = pc?.SteamVrRunning ?? false,
-            HmdAfk = pc?.HmdAfk ?? false,
-            LastLaunchArguments = pc?.LaunchArguments ?? "",
-            Capabilities = pc?.Capabilities ?? [],
-            Os = pc?.Os,
-            Folders = pc?.Folders is { } f ? new DesktopFolders(f.AppData, f.Photos, f.Screenshots, f.Cache, f.UgcPhotos, f.CrashDumps) : null,
-        });
+        return Ok(await desktop.StatusAsync(accountId, cancellationToken));
     }
 
     /// <summary>Starts VRChat on this account's PC.</summary>

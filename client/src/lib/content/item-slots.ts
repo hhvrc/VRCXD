@@ -159,3 +159,15 @@ export function ringSlots(group: SlotGroup): { id: string; index: number; x: num
 		return { id, index, x, y, path: segmentPath(index + 1, count) };
 	});
 }
+
+/** Each group is a separate request. Stop if the selected PC or account changes between writes. */
+export async function writeGroups(
+	owner: string, kind: SlotKind, groups: SlotGroup[], current: () => boolean,
+	write: (key: string, value: string, type: number) => Promise<void>
+): Promise<boolean> {
+	for (const [index, group] of groups.entries()) {
+		if (!current()) return false;
+		await write(groupKey(owner, kind, index), serializeGroup(group, index), REGISTRY_BINARY);
+	}
+	return current();
+}
