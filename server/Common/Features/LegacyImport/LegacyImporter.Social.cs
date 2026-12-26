@@ -1,6 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
-using NpgsqlTypes;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.LegacyImport;
@@ -230,11 +228,7 @@ public sealed partial class LegacyImporter
         var requestReport = _report.Table(account.Table("friend_log_history") + " (FriendRequest / CancelFriendRequest)", "friend_request_events");
         if (!Skipped("friend_request_events")) await BulkAsync(requestReport, "stage_requests", [Text("target"), Text("display_name"), Text("type"), Time("at")], requests, async pg =>
         {
-            requestReport.Inserted += await pg.ExecuteAsync("""
-                INSERT INTO friend_request_events (owner_user_id, target_user_id, display_name, type, created_at)
-                SELECT DISTINCT ON (s.target, s.type, s.at) @owner, s.target, s.display_name, s.type, s.at FROM stage_requests s
-                WHERE NOT EXISTS (SELECT 1 FROM friend_request_events t WHERE t.owner_user_id = @owner AND t.target_user_id = s.target AND t.type = s.type AND t.created_at = s.at)
-                """, _ct, Owner(account));
+            requestReport.Inserted += await pg.InsertFriendRequestsAsync(account.UserId, _ct);
         });
     }
 
@@ -257,8 +251,6 @@ public sealed partial class LegacyImporter
         });
     }
 
-    private static NpgsqlParameter Owner(LegacyAccount account) => new("owner", NpgsqlDbType.Text) { Value = account.UserId };
-
     /// <summary>
     /// Display name and trust changes are facts about the user, so the copies every account's
     /// friend log made of the same change are stored once: a change repeating the transition just
@@ -272,15 +264,17 @@ public sealed partial class LegacyImporter
             c => new UserTrustChange { UserId = c.UserId, ChangedAt = c.At, PreviousTrustLevel = c.Previous, TrustLevel = c.Next, DisplayName = c.DisplayName });
     }
 
+    private static Task<List<Change>> ExistingChangesAsync(PgTarget pg, string table, string previousColumn, string nextColumn, string[] userIds, CancellationToken ct) =>
+        pg.QueryAsync($"SELECT user_id, changed_at, {previousColumn}, {nextColumn} FROM {table} WHERE user_id {pg.IdFilter}",
+            r => new Change(r.GetString(0), PgTarget.Timestamp(r, 1), r.GetString(2), r.GetString(3), null, ""), ct, userIds);
+
     private async Task ChangesAsync(TableReport report, List<Change> changes, string table, string previousColumn, string nextColumn, Func<Change, object> create)
     {
         report.Read = changes.Count;
         var userIds = changes.Select(c => c.UserId).Distinct().ToArray();
         List<Change> existing = [];
         if (_pg is not null && userIds.Length > 0)
-            existing = await _pg.QueryAsync($"SELECT user_id, changed_at, {previousColumn}, {nextColumn} FROM {table} WHERE user_id = ANY(@ids)",
-                r => new Change(r.GetString(0), PgTarget.Timestamp(r, 1), r.GetString(2), r.GetString(3), null, ""), _ct,
-                new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = userIds });
+            existing = await ExistingChangesAsync(_pg, table, previousColumn, nextColumn, userIds, _ct);
 
         var keep = new List<Change>();
         foreach (var user in changes.Concat(existing).GroupBy(c => c.UserId))
@@ -363,28 +357,19 @@ public sealed partial class LegacyImporter
 
     private async Task NotificationsAsync(LegacyAccount account)
     {
-        const string insert = """
-            INSERT INTO notifications (id, owner_user_id, version, type, sender_user_id, sender_username, receiver_user_id, title, message, image_url, link, link_text,
-                                       details, responses, v2_details, seen, hidden, log_hidden, created_at, updated_at, expires_at, fetched_at)
-            SELECT DISTINCT ON (s.id) s.id, s.owner_user_id, s.version, s.type, s.sender_user_id, s.sender_username, s.receiver_user_id, s.title, coalesce(s.message, ''), s.image_url,
-                   s.link, s.link_text, s.details, s.responses, s.v2_details, s.seen, s.hidden, false, s.created_at, s.updated_at, s.expires_at, s.created_at
-            FROM stage_notifications s
-            ON CONFLICT (owner_user_id, id) DO NOTHING
-            """;
-
         var v1 = _report.Table(account.Table("notifications"), "notifications (version 1)");
         var v2 = _report.Table(account.Table("notifications_v2"), "notifications (version 2)");
         if (Skipped(NotificationSpec)) return;
         await BulkAsync(v1, "stage_notifications", NotificationColumns, Rows(NotificationV1Rows(account, v1), NoteSender), async pg =>
         {
             await OverwriteAsync(pg, NotificationSpec.Target, v1);
-            v1.Inserted += await pg.ExecuteAsync(insert, _ct);
+            v1.Inserted += await pg.InsertNotificationsAsync(_ct);
         });
 
         await BulkAsync(v2, "stage_notifications", NotificationColumns, Rows(NotificationV2Rows(account, v2), NoteSender), async pg =>
         {
             await OverwriteAsync(pg, NotificationSpec.Target, v2);
-            v2.Inserted += await pg.ExecuteAsync(insert, _ct);
+            v2.Inserted += await pg.InsertNotificationsAsync(_ct);
         });
     }
 
@@ -437,11 +422,7 @@ public sealed partial class LegacyImporter
             await BulkAsync(moderation, "stage_moderation", ModerationColumns, Rows(ModerationRows(account, moderation), PrepareModeration), async pg =>
             {
                 await OverwriteAsync(pg, ModerationSpec.Target, moderation);
-                moderation.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO moderations_against (owner_user_id, user_id, display_name, block, mute, updated_at)
-                    SELECT DISTINCT ON (s.user_id) s.owner_user_id, s.user_id, s.display_name, s.block, s.mute, s.at FROM stage_moderation s
-                    ON CONFLICT (owner_user_id, user_id) DO NOTHING
-                    """, _ct);
+                moderation.Inserted += await pg.InsertModerationsAsync(_ct);
             });
 
         // notes: the original's copy of VRChat's user notes (no note id). The next notes sync replaces them with VRChat's own rows.
@@ -450,12 +431,7 @@ public sealed partial class LegacyImporter
             await BulkAsync(notes, "stage_notes", NoteColumns, Rows(NoteRows(account, notes), PrepareNote), async pg =>
             {
                 await OverwriteAsync(pg, NoteSpec.Target, notes);
-                notes.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO user_notes (id, owner_user_id, target_user_id, note, created_at, fetched_at)
-                    SELECT DISTINCT ON (s.target) s.id, s.owner_user_id, s.target, s.note, s.created_at, coalesce(s.created_at, now()) FROM stage_notes s
-                    WHERE NOT EXISTS (SELECT 1 FROM user_notes t WHERE t.owner_user_id = s.owner_user_id AND t.target_user_id = s.target)
-                    ON CONFLICT (id) DO NOTHING
-                    """, _ct);
+                notes.Inserted += await pg.InsertUserNotesAsync(_ct);
             });
 
         // avatar_history: avatars the account wore, when last and for how long -> avatar_usages.
@@ -463,17 +439,9 @@ public sealed partial class LegacyImporter
         await BulkAsync(history, "stage_avatar_history", [Text("avatar_id"), Time("at"), Interval("time")],
             Rows(WearRows(history, account), r => _refs.Avatar((string)r[0]!, (DateTimeOffset)r[1]!)), async pg =>
             {
-                history.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO avatar_usages (owner_user_id, avatar_id, last_used_at, time_spent)
-                    SELECT DISTINCT ON (s.avatar_id) @owner, s.avatar_id, s.at, s.time FROM stage_avatar_history s
-                    ON CONFLICT (owner_user_id, avatar_id) DO NOTHING
-                    """, _ct, Owner(account));
+                history.Inserted += await pg.InsertAvatarUsagesAsync(account.UserId, _ct);
                 // Worn under both apps: the later use, and the longer of the two times (adding them would count a re-import twice).
-                history.Updated += await pg.ExecuteAsync("""
-                    UPDATE avatar_usages t SET last_used_at = GREATEST(t.last_used_at, s.at), time_spent = GREATEST(t.time_spent, s.time)
-                    FROM stage_avatar_history s
-                    WHERE t.owner_user_id = @owner AND t.avatar_id = s.avatar_id AND (t.last_used_at < s.at OR t.time_spent < s.time)
-                    """, _ct, Owner(account));
+                history.Updated += await pg.UpdateAvatarUsagesAsync(account.UserId, _ct);
             });
 
         await MutualGraphAsync(account);
@@ -510,21 +478,13 @@ public sealed partial class LegacyImporter
                 _refs.User((string)r[1]!, null, (DateTimeOffset)r[2]!);
             }), async pg =>
             {
-                linkReport.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO mutual_friend_links (owner_user_id, friend_user_id, mutual_user_id, fetched_at)
-                    SELECT DISTINCT ON (s.friend_id, s.mutual_id) @owner, s.friend_id, s.mutual_id, s.at FROM stage_links s
-                    ON CONFLICT (owner_user_id, friend_user_id, mutual_user_id) DO NOTHING
-                    """, _ct, Owner(account));
+                linkReport.Inserted += await pg.InsertMutualLinksAsync(account.UserId, _ct);
             });
 
         await BulkAsync(metaReport, "stage_meta", [Text("friend_id"), Time("at"), Bool("opted_out")],
             Rows(meta.Select(kv => new object?[] { kv.Key, kv.Value.At, kv.Value.OptedOut }).ToList(), r => _refs.User((string)r[0]!, null, (DateTimeOffset)r[1]!)), async pg =>
             {
-                metaReport.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO mutual_graph_meta (owner_user_id, friend_user_id, last_fetched_at, opted_out)
-                    SELECT @owner, s.friend_id, s.at, s.opted_out FROM stage_meta s
-                    ON CONFLICT (owner_user_id, friend_user_id) DO NOTHING
-                    """, _ct, Owner(account));
+                metaReport.Inserted += await pg.InsertMutualMetadataAsync(account.UserId, _ct);
             });
 
         var friendsReport = _report.Table(account.Table("mutual_graph_friends"), "(represented by mutual_friend_links / mutual_graph_meta)");
@@ -545,11 +505,7 @@ public sealed partial class LegacyImporter
         await BulkAsync(report, "stage_profile", [Text("user_id"), Text("bio"), TextArray("bio_links"), Time("at")],
             Rows(ProfileRows(report, account), r => _refs.User((string)r[0]!, null, (DateTimeOffset)r[3]!)), async pg =>
             {
-                report.Updated += await pg.ExecuteAsync("""
-                    UPDATE users u SET bio = s.bio, bio_links = s.bio_links, profile_fetched_at = s.at
-                    FROM stage_profile s
-                    WHERE u.id = s.user_id AND (u.profile_fetched_at IS NULL OR u.profile_fetched_at < s.at)
-                    """, _ct);
+                report.Updated += await pg.UpdateBiosAsync(_ct);
             });
     }
 

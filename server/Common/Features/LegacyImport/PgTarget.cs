@@ -31,7 +31,7 @@ public sealed record StageColumn(string Name, NpgsqlDbType Type)
 /// prepared inserts into a connection-local staging table. Each table's changes to
 /// stored data commit together, so an interrupted import can be safely repeated.
 /// </summary>
-public sealed class PgTarget : IAsyncDisposable
+public sealed partial class PgTarget : IAsyncDisposable
 {
     private IDbContextTransaction? _transaction;
     private SqliteTransaction? _comparison;
@@ -125,25 +125,37 @@ public sealed class PgTarget : IAsyncDisposable
         return count;
     }
 
-    internal DbCommand Command(string sql, params NpgsqlParameter[] parameters)
+    internal DbCommand Command(string sql) => Command(sql, []);
+
+    private DbCommand Command(string sql, DbParameter[] parameters)
     {
-        if (Local) return SqliteImport.Command(this, sql, parameters);
         var command = Connection.CreateCommand();
-        command.CommandText = sql;
-        command.CommandTimeout = 1800;
+        command.CommandText = Local ? SqliteImport.LocalSql(sql) : sql;
+        if (!Local) command.CommandTimeout = 1800;
         command.Transaction = CurrentTransaction;
         command.Parameters.AddRange(parameters);
         return command;
     }
 
-    public async Task<int> ExecuteAsync(string sql, CancellationToken ct, params NpgsqlParameter[] parameters)
+    public Task<int> ExecuteAsync(string sql, CancellationToken ct) => ExecuteBoundAsync(sql, ct);
+
+    private DbParameter Owner(string ownerId) => Local
+        ? new SqliteParameter("@owner", Clean(ownerId))
+        : new NpgsqlParameter("owner", NpgsqlDbType.Text) { Value = ownerId };
+
+    private DbParameter Window(TimeSpan window) => Local
+        ? new SqliteParameter("@w", window.Ticks)
+        : new NpgsqlParameter("w", NpgsqlDbType.Interval) { Value = window };
+
+    private async Task<int> ExecuteBoundAsync(string sql, CancellationToken ct, params DbParameter[] parameters)
     {
         await using var command = Command(sql, parameters);
         return await command.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<List<T>> QueryAsync<T>(string sql, Func<DbDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
+    public async Task<List<T>> QueryAsync<T>(string sql, Func<DbDataReader, T> map, CancellationToken ct, string[]? ids = null)
     {
+        DbParameter[] parameters = ids is null ? [] : [TextArray("ids", ids)];
         await using var command = Command(sql, parameters);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var list = new List<T>();

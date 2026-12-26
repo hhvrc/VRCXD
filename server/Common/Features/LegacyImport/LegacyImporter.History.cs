@@ -1,6 +1,3 @@
-using Npgsql;
-using NpgsqlTypes;
-
 namespace VRCX.Common.Features.LegacyImport;
 
 // Replacing this server's history with the file's (LegacyImportOptions.ReplaceHistory). What the
@@ -12,7 +9,7 @@ namespace VRCX.Common.Features.LegacyImport;
 // was taken stays, and so does everything with a real key (notifications, memos, favorites).
 public sealed partial class LegacyImporter
 {
-    private sealed record HistoryKind(string Name, string Table, string Column, string? Where, HistorySpan Span, NpgsqlParameter? Owner = null);
+    private sealed record HistoryKind(string Name, string Table, string Column, string? Where, HistorySpan Span, string? Owner = null);
 
     private sealed record HistorySpan(DateTimeOffset? First, DateTimeOffset? Last, string[]? Users);
 
@@ -60,7 +57,7 @@ public sealed partial class LegacyImporter
         ];
         foreach (var account in _accounts)
             kinds.Add(new($"friend requests of {account.UserId}", "friend_request_events", "created_at", "owner_user_id = @owner",
-                Range(false, [account.Table("friend_log_history")], "FriendRequest", "CancelFriendRequest", "CancelFriendRequst"), Owner(account)));
+                Range(false, [account.Table("friend_log_history")], "FriendRequest", "CancelFriendRequest", "CancelFriendRequst"), account.UserId));
 
         // The visit table is shared with other sources. Its choice names the game-log subset.
         kinds.RemoveAll(k => Skipped(k.Table == "stored_instance_visits" ? VisitSpec.Target : k.Table));
@@ -77,17 +74,8 @@ public sealed partial class LegacyImporter
         {
             foreach (var kind in kinds.Where(k => k.Span.Last is not null))
             {
-                var until = new NpgsqlParameter("until", NpgsqlDbType.TimestampTz) { Value = kind.Span.Last!.Value.UtcDateTime };
-                var where = kind.Where is null ? "" : $" AND {kind.Where}";
-                var since = new NpgsqlParameter("since", NpgsqlDbType.TimestampTz) { Value = kind.Span.First!.Value.UtcDateTime };
-                List<NpgsqlParameter> parameters = [since, until];
-                if (kind.Owner is not null) parameters.Add(kind.Owner);
-                if (kind.Span.Users is { } users)
-                {
-                    where += " AND user_id = ANY(@users)";
-                    parameters.Add(new NpgsqlParameter("users", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = users });
-                }
-                var deleted = await _pg.ExecuteAsync($"DELETE FROM {kind.Table} WHERE {kind.Column} BETWEEN @since AND @until{where}", _ct, parameters.ToArray());
+                var deleted = await _pg.DeleteHistoryAsync(kind.Table, kind.Column, kind.Where,
+                    kind.Span.First!.Value, kind.Span.Last!.Value, kind.Owner, kind.Span.Users, _ct);
                 _report.Notes.Add($"replace history: deleted {deleted} of this server's {kind.Name} from {kind.Span.First:u} through {kind.Span.Last:u}");
             }
             await _pg.CommitAsync(_ct);

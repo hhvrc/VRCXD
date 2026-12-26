@@ -70,6 +70,12 @@ public sealed class SingleInstanceGuard(
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
+    private static async Task CheckConnectionAsync(NpgsqlConnection connection, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("SELECT 1", connection) { CommandTimeout = 10 };
+        await command.ExecuteScalarAsync(ct);
+    }
+
     private async Task WatchAsync(NpgsqlConnection connection)
     {
         try
@@ -77,8 +83,7 @@ public sealed class SingleInstanceGuard(
             using var timer = new PeriodicTimer(options.Check, time);
             while (await timer.WaitForNextTickAsync(_stop.Token))
             {
-                await using var command = new NpgsqlCommand("SELECT 1", connection) { CommandTimeout = 10 };
-                await command.ExecuteScalarAsync(_stop.Token);
+                await CheckConnectionAsync(connection, _stop.Token);
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)

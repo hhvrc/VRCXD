@@ -1,6 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
-using NpgsqlTypes;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
 
@@ -101,8 +99,7 @@ public sealed class References
         if (_instances.Count > 0)
         {
             var keys = _instances.Keys.ToArray();
-            var existing = (await pg.QueryAsync("SELECT location FROM instances WHERE location = ANY(@ids)", r => r.GetString(0), ct,
-                new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = keys })).ToHashSet(StringComparer.Ordinal);
+            var existing = await pg.ExistingIdsAsync("instances", "location", keys, ct);
             foreach (var (key, (location, at)) in _instances)
             {
                 if (existing.Contains(key)) continue;
@@ -124,13 +121,7 @@ public sealed class References
             }
             await db.SaveChangesAsync(ct);
             db.ChangeTracker.Clear();
-            await pg.ExecuteAsync("""
-                UPDATE instances i SET first_seen_at = s.at
-                FROM unnest(@ids, @ats) AS s(id, at)
-                WHERE i.location = s.id AND i.first_seen_at > s.at
-                """, ct,
-                new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = keys },
-                new NpgsqlParameter("ats", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = _instances.Values.Select(v => v.At).ToArray() });
+            await pg.UpdateInstanceTimesAsync(keys, _instances.Values.Select(v => v.At).ToArray(), ct);
             foreach (var key in keys) _done.Add("i:" + key);
             _instances.Clear();
         }
@@ -141,22 +132,13 @@ public sealed class References
         if (map.Count == 0) return;
         var prefix = table switch { "users" => "u:", "worlds" => "w:", "groups" => "g:", _ => "a:" };
         var ids = map.Keys.ToArray();
-        var existing = (await pg.QueryAsync($"SELECT id FROM {table} WHERE id = ANY(@ids)", r => r.GetString(0), ct,
-            new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = ids })).ToHashSet(StringComparer.Ordinal);
+        var existing = await pg.ExistingIdsAsync(table, "id", ids, ct);
         add(map.Where(kv => !existing.Contains(kv.Key)).Select(kv => (kv.Key, kv.Value.Name, kv.Value.At)));
         await pg.Db.SaveChangesAsync(ct);
         pg.Db.ChangeTracker.Clear();
 
-        await pg.ExecuteAsync($"""
-            UPDATE {table} t SET
-                {nameColumn} = CASE WHEN t.is_stub AND t.{nameColumn} = t.id AND s.name IS NOT NULL THEN s.name ELSE t.{nameColumn} END,
-                first_seen_at = LEAST(t.first_seen_at, s.at)
-            FROM unnest(@ids, @names, @ats) AS s(id, name, at)
-            WHERE t.id = s.id AND (t.first_seen_at > s.at OR (t.is_stub AND t.{nameColumn} = t.id AND s.name IS NOT NULL))
-            """, ct,
-            new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = ids },
-            new NpgsqlParameter("names", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = map.Values.Select(v => v.Name).ToArray() },
-            new NpgsqlParameter("ats", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = map.Values.Select(v => v.At).ToArray() });
+        await pg.UpdateReferencesAsync(table, nameColumn, ids, map.Values.Select(v => v.Name).ToArray(),
+            map.Values.Select(v => v.At).ToArray(), ct);
         foreach (var id in ids) _done.Add(prefix + id);
         map.Clear();
     }

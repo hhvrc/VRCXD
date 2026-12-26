@@ -54,10 +54,8 @@ internal sealed class LocalProfile : IDisposable
         }
     }
 
-    public async Task StartAsync(WebApplication app)
+    private static async Task EnsureSchemaAsync(VrcxContext db)
     {
-        var factory = app.Services.GetRequiredService<IDbContextFactory<VrcxContext>>();
-        await using var db = await factory.CreateDbContextAsync();
         await db.Database.OpenConnectionAsync();
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.CommandText = "PRAGMA user_version";
@@ -104,6 +102,13 @@ internal sealed class LocalProfile : IDisposable
                 """);
             await transaction.CommitAsync();
         }
+    }
+
+    public async Task StartAsync(WebApplication app)
+    {
+        var factory = app.Services.GetRequiredService<IDbContextFactory<VrcxContext>>();
+        await using var db = await factory.CreateDbContextAsync();
+        await EnsureSchemaAsync(db);
 
         var restored = await app.Services.GetRequiredService<PresenceEventReader>().ReadAsync(null, default);
         await app.Services.GetRequiredService<IPresenceCache>().SetManyAsync(

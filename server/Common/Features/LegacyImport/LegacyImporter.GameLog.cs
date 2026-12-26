@@ -265,15 +265,7 @@ public sealed partial class LegacyImporter
             Rows(unidentified, r => _refs.Instance(r[1] as string, (DateTimeOffset)r[2]!)), async pg =>
             {
                 await OverwriteAsync(pg, UnidentifiedSpec.Target, unidentifiedReport, "stage_unidentified");
-                unidentifiedReport.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO unidentified_visits (display_name, instance_location, joined_at, left_at)
-                    SELECT DISTINCT ON (s.display_name, s.instance_location, s.joined_at) s.display_name, s.instance_location, s.joined_at, s.left_at
-                    FROM stage_unidentified s
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM unidentified_visits t
-                        WHERE t.display_name = s.display_name AND t.instance_location = s.instance_location
-                          AND t.joined_at BETWEEN s.joined_at - interval '2 seconds' AND s.joined_at + interval '2 seconds')
-                    """, _ct);
+                unidentifiedReport.Inserted += await pg.InsertUnidentifiedVisitsAsync(_ct);
             });
     }
 
@@ -292,52 +284,14 @@ public sealed partial class LegacyImporter
             _refs.Instance((string)r[1]!, at, r[4] as string, r[5] as string);
         }), async pg =>
         {
-            if (own) await AlignAccountStaysAsync(pg, stage);
+            if (own) await pg.AlignAccountStaysAsync(stage, _ct);
             await OverwriteAsync(pg, VisitSpec.Target, report, stage);
-            report.Updated += await pg.ExecuteAsync($"""
-                UPDATE stored_instance_visits t SET left_at = s.left_at
-                FROM {stage} s
-                WHERE t.user_id = s.user_id AND t.source = 'game_log' AND t.instance_location = s.instance_location
-                  AND t.joined_at BETWEEN s.joined_at - interval '2 seconds' AND s.joined_at + interval '2 seconds'
-                  AND t.left_at IS NULL AND s.left_at IS NOT NULL
-                """, _ct);
-            report.Inserted += await pg.ExecuteAsync($"""
-                INSERT INTO stored_instance_visits (user_id, instance_location, joined_at, left_at, source, display_name, world_name, group_name)
-                SELECT DISTINCT ON (s.user_id, s.instance_location, s.joined_at)
-                       s.user_id, s.instance_location, s.joined_at, s.left_at, 'game_log'::visit_source, s.display_name, s.world_name, s.group_name
-                FROM {stage} s
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM stored_instance_visits t
-                    WHERE t.user_id = s.user_id AND t.source = 'game_log' AND t.instance_location = s.instance_location
-                      AND t.joined_at BETWEEN s.joined_at - interval '2 seconds' AND s.joined_at + interval '2 seconds')
-                """, _ct);
+            report.Updated += await pg.CloseVisitsAsync(stage, _ct);
+            report.Inserted += await pg.InsertVisitsAsync(stage, _ct);
         });
         if (own && _pg is not null)
             _report.Notes.Add("an account's stays match within 2 seconds, or by an unambiguous completed stay inside the file's interval (join up to 30 seconds later, leave up to 10 seconds earlier)");
     }
-
-    // A pipeline location can stand in for a missing Joining line. As in
-    // GameLogIngestor, allow up to 30 seconds of startup delay, but only for
-    // a closed stay whose end independently corroborates the match. Include
-    // ordinary matches in both counts so a quick return cannot steal one.
-    // Only the temporary copy changes. Keep the server's actual join time.
-    private Task<int> AlignAccountStaysAsync(PgTarget pg, string stage) =>
-        pg.ExecuteAsync($"""
-            WITH candidates AS (
-                SELECT s.ctid AS source_row, t.joined_at,
-                       t.joined_at > s.joined_at + interval '2 seconds' AS delayed,
-                       count(*) OVER (PARTITION BY s.ctid) AS targets,
-                       count(*) OVER (PARTITION BY t.id) AS sources
-                FROM {stage} s JOIN stored_instance_visits t
-                  ON t.user_id = s.user_id AND t.instance_location = s.instance_location
-                  AND t.source = 'game_log'
-                  AND t.joined_at BETWEEN s.joined_at - interval '2 seconds' AND s.joined_at + interval '30 seconds'
-                WHERE s.own_stay AND (t.joined_at <= s.joined_at + interval '2 seconds'
-                    OR (t.left_at > t.joined_at AND t.left_at BETWEEN s.left_at - interval '10 seconds' AND s.left_at))
-            )
-            UPDATE {stage} s SET joined_at = c.joined_at FROM candidates c
-            WHERE s.ctid = c.source_row AND c.delayed AND c.targets = 1 AND c.sources = 1
-            """, _ct);
 
     private static readonly StageColumn[] VideoColumns = [Time("at"), Text("location"), Text("video_url"), Text("video_name"), Text("video_id"), Text("display_name"), Text("user_id")];
     private static readonly StageColumn[] PortalColumns = [Time("at"), Text("location"), Text("user_id"), Text("display_name"), Text("target"), Text("target_world_name")];
@@ -456,39 +410,21 @@ public sealed partial class LegacyImporter
         if (!Skipped(VideoSpec)) await BulkAsync(video, "stage_video", VideoColumns, Rows(VideoRows(video), PrepareVideo), async pg =>
         {
             await OverwriteAsync(pg, VideoSpec.Target, video);
-            video.Inserted += await pg.ExecuteAsync("""
-                INSERT INTO video_plays (at, instance_location, user_id, display_name, video_url, video_name, video_id)
-                SELECT DISTINCT ON (s.at, s.video_url) s.at, s.location, s.user_id, s.display_name, s.video_url, s.video_name, s.video_id
-                FROM stage_video s
-                ON CONFLICT (at, video_url) DO NOTHING
-                """, _ct);
+            video.Inserted += await pg.InsertVideoPlaysAsync(_ct);
         });
 
         var portal = _report.Table("gamelog_portal_spawn", "portal_spawns");
         if (!Skipped(PortalSpec)) await BulkAsync(portal, "stage_portal", PortalColumns, Rows(PortalRows(portal), PreparePortal), async pg =>
         {
             await OverwriteAsync(pg, PortalSpec.Target, portal);
-            portal.Inserted += await pg.ExecuteAsync("""
-                INSERT INTO portal_spawns (at, instance_location, user_id, display_name, target_instance_location, target_world_name)
-                SELECT DISTINCT ON (s.at, s.display_name) s.at, s.location, s.user_id, s.display_name, s.target, s.target_world_name
-                FROM stage_portal s
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM portal_spawns t
-                    WHERE t.at BETWEEN s.at - interval '2 seconds' AND s.at + interval '2 seconds'
-                      AND t.instance_location IS NOT DISTINCT FROM s.location
-                      AND (t.display_name IS NULL OR t.display_name IS NOT DISTINCT FROM s.display_name))
-                """, _ct);
+            portal.Inserted += await pg.InsertPortalSpawnsAsync(_ct);
         });
 
         var resource = _report.Table("gamelog_resource_load", "resource_loads");
         if (!Skipped(ResourceSpec)) await BulkAsync(resource, "stage_resource", ResourceColumns, Rows(ResourceRows(resource), PrepareResource), async pg =>
         {
             await OverwriteAsync(pg, ResourceSpec.Target, resource);
-            resource.Inserted += await pg.ExecuteAsync("""
-                INSERT INTO resource_loads (at, instance_location, url, kind)
-                SELECT DISTINCT ON (s.at, s.url) s.at, s.location, s.url, s.kind FROM stage_resource s
-                ON CONFLICT (at, url) DO NOTHING
-                """, _ct);
+            resource.Inserted += await pg.InsertResourceLoadsAsync(_ct);
         });
 
         // gamelog_event and gamelog_external -> game_log_events (Kind Event / External)
@@ -502,11 +438,6 @@ public sealed partial class LegacyImporter
         BulkAsync(report, "stage_events", EventColumns, Rows(rows, PrepareEvent), async pg =>
         {
             await OverwriteAsync(pg, EventSpec.Target, report);
-            report.Inserted += await pg.ExecuteAsync("""
-                INSERT INTO game_log_events (at, instance_location, kind, data, user_id, display_name)
-                SELECT DISTINCT ON (s.at, s.kind, s.data) s.at, s.location, s.kind, s.data, s.user_id, s.display_name
-                FROM stage_events s
-                WHERE NOT EXISTS (SELECT 1 FROM game_log_events t WHERE t.at = s.at AND t.kind = s.kind AND t.data = s.data)
-                """, _ct);
+            report.Inserted += await pg.InsertGameLogEventsAsync(_ct);
         });
 }

@@ -223,9 +223,25 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
+        var accepted = await AcceptRefreshesAsync(db, accountId, answers, ct);
+        var replace = answers.Where(a => !a.OptedOut && accepted.Contains(a.FriendId)).ToList();
+        var ids = replace.Select(a => a.FriendId).ToArray();
+        if (ids.Length > 0)
+            await db.MutualFriendLinks.Where(l => l.OwnerUserId == accountId && ids.Contains(l.FriendUserId)).ExecuteDeleteAsync(ct);
+
+        // Send arrays so a dense graph costs the same number of commands as a sparse
+        // one. Another account may have discovered the same stub in the meantime.
+        var links = replace.SelectMany(a => a.Names!.Select(m => (a.FriendId, a.At, Id: m.Key, Name: m.Value))).ToArray();
+        if (links.Length > 0)
+            await InsertLinksAsync(db, accountId, links, ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    private static async Task<List<string>> AcceptRefreshesAsync(VrcxContext db, string accountId, List<Refresh> answers, CancellationToken ct)
+    {
         // A single-friend refresh may have overtaken an earlier answer waiting in the
         // batch. Lock the metadata in ID order and replace links only for accepted rows.
-        var accepted = db.Database.IsSqlite()
+        return db.Database.IsSqlite()
             ? await db.Database.SqlQuery<string>($"""
                 INSERT INTO mutual_graph_meta (owner_user_id, friend_user_id, last_fetched_at, opted_out)
                 SELECT {accountId}, value ->> '$.FriendId', value ->> '$.Ticks', value ->> '$.OptedOut'
@@ -247,51 +263,42 @@ public sealed class MutualGraphService(IDbContextFactory<VrcxContext> dbFactory,
             WHERE mutual_graph_meta.last_fetched_at <= excluded.last_fetched_at
             RETURNING friend_user_id AS "Value"
             """).ToListAsync(ct);
+    }
 
-        var replace = answers.Where(a => !a.OptedOut && accepted.Contains(a.FriendId)).ToList();
-        var ids = replace.Select(a => a.FriendId).ToArray();
-        if (ids.Length > 0)
-            await db.MutualFriendLinks.Where(l => l.OwnerUserId == accountId && ids.Contains(l.FriendUserId)).ExecuteDeleteAsync(ct);
-
-        // Send arrays so a dense graph costs the same number of commands as a sparse
-        // one. Another account may have discovered the same stub in the meantime.
-        var links = replace.SelectMany(a => a.Names!.Select(m => (a.FriendId, a.At, Id: m.Key, Name: m.Value))).ToArray();
-        if (links.Length > 0)
+    private static async Task InsertLinksAsync(VrcxContext db, string accountId,
+        (string FriendId, DateTimeOffset At, string Id, string Name)[] links, CancellationToken ct)
+    {
+        if (db.Database.IsSqlite())
         {
-            var users = links.DistinctBy(l => l.Id).ToArray();
-            if (db.Database.IsSqlite())
-            {
-                var json = System.Text.Json.JsonSerializer.Serialize(links.Select(l => new { l.Id, l.FriendId, l.Name, Ticks = l.At.UtcTicks }));
-                await db.Database.ExecuteSqlAsync($"""
-                    INSERT INTO users (id, display_name, first_seen_at, updated_at, is_stub,
-                        status, trust_level, developer_type, bio_links, tags, current_avatar_tags, badges, age_verified, allow_avatar_copying)
-                    SELECT value ->> '$.Id', value ->> '$.Name', value ->> '$.Ticks', value ->> '$.Ticks',
-                        true, 'offline', 'Visitor', 'none', '[]', '[]', '[]', '[]', false, false
-                    FROM json_each({json}) WHERE true ON CONFLICT (id) DO NOTHING
-                    """, ct);
-                await db.Database.ExecuteSqlAsync($"""
-                    INSERT INTO mutual_friend_links (owner_user_id, friend_user_id, mutual_user_id, fetched_at)
-                    SELECT {accountId}, value ->> '$.FriendId', value ->> '$.Id', value ->> '$.Ticks'
-                    FROM json_each({json})
-                    """, ct);
-                await transaction.CommitAsync(ct);
-                return;
-            }
+            var json = System.Text.Json.JsonSerializer.Serialize(links.Select(l => new { l.Id, l.FriendId, l.Name, Ticks = l.At.UtcTicks }));
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO users (id, display_name, first_seen_at, updated_at, is_stub,
                     status, trust_level, developer_type, bio_links, tags, current_avatar_tags, badges, age_verified, allow_avatar_copying)
-                SELECT id, name, at, at, true, 'offline', 'Visitor', 'none', ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], '[]', false, false
-                FROM unnest({users.Select(u => u.Id).ToArray()}, {users.Select(u => u.Name).ToArray()},
-                            {users.Select(u => u.At).ToArray()}) AS s(id, name, at)
-                ORDER BY id ON CONFLICT (id) DO NOTHING
+                SELECT value ->> '$.Id', value ->> '$.Name', value ->> '$.Ticks', value ->> '$.Ticks',
+                    true, 'offline', 'Visitor', 'none', '[]', '[]', '[]', '[]', false, false
+                FROM json_each({json}) WHERE true ON CONFLICT (id) DO NOTHING
                 """, ct);
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO mutual_friend_links (owner_user_id, friend_user_id, mutual_user_id, fetched_at)
-                SELECT {accountId}, friend, mutual, at
-                FROM unnest({links.Select(l => l.FriendId).ToArray()}, {links.Select(l => l.Id).ToArray()},
-                            {links.Select(l => l.At).ToArray()}) AS l(friend, mutual, at)
+                SELECT {accountId}, value ->> '$.FriendId', value ->> '$.Id', value ->> '$.Ticks'
+                FROM json_each({json})
                 """, ct);
+            return;
         }
-        await transaction.CommitAsync(ct);
+        var users = links.DistinctBy(l => l.Id).ToArray();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO users (id, display_name, first_seen_at, updated_at, is_stub,
+                status, trust_level, developer_type, bio_links, tags, current_avatar_tags, badges, age_verified, allow_avatar_copying)
+            SELECT id, name, at, at, true, 'offline', 'Visitor', 'none', ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], '[]', false, false
+            FROM unnest({users.Select(u => u.Id).ToArray()}, {users.Select(u => u.Name).ToArray()},
+                        {users.Select(u => u.At).ToArray()}) AS s(id, name, at)
+            ORDER BY id ON CONFLICT (id) DO NOTHING
+            """, ct);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO mutual_friend_links (owner_user_id, friend_user_id, mutual_user_id, fetched_at)
+            SELECT {accountId}, friend, mutual, at
+            FROM unnest({links.Select(l => l.FriendId).ToArray()}, {links.Select(l => l.Id).ToArray()},
+                        {links.Select(l => l.At).ToArray()}) AS l(friend, mutual, at)
+            """, ct);
     }
 }

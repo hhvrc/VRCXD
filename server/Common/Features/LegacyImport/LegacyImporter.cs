@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using NpgsqlTypes;
 using VRCX.Common.VrcxDb;
 
@@ -303,8 +302,6 @@ public sealed partial class LegacyImporter
             yield return map(r, userId, at);
         }
     }
-
-    private NpgsqlParameter Window(string name = "w") => new(name, NpgsqlDbType.Interval) { Value = _options.MatchWindow };
 
     private static StageColumn Text(string name) => new(name, NpgsqlDbType.Text);
     private static StageColumn Time(string name) => new(name, NpgsqlDbType.TimestampTz);

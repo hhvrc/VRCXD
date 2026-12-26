@@ -78,67 +78,45 @@ public sealed partial class ActivityQueries
         FROM events WHERE kind = 0 AND coalesce(next_at, {3}) > {1}
         """;
 
-    private async Task<List<T>> LocalRowsAsync<T>(string sql, string accountId, TimeWindow window, CancellationToken ct, object[] more)
+    private static long OffsetTicks(TimeWindow window) => TimeSpan.FromMinutes(window.UtcOffsetMinutes).Ticks;
+
+    private async Task<CoverageRow> LocalCoverageAsync(string accountId, CancellationToken ct) => new()
     {
-        var offset = TimeSpan.FromMinutes(window.UtcOffsetMinutes).Ticks;
-        object[] args = [accountId, window.From.UtcTicks, window.To.UtcTicks, Now.UtcTicks, offset, .. more];
-        for (var i = 5; i < args.Length; i++)
+        GameLogSince = await db.InstanceVisits.Where(v => v.UserId == accountId && v.Source == VisitSource.GameLog)
+            .MinAsync(v => (DateTimeOffset?)v.JoinedAt, ct),
+        PresenceSince = await db.PresenceEvents.MinAsync(p => (DateTimeOffset?)p.At, ct),
+    };
+
+    private Task<List<SpanRow>> LocalSessionsAsync(string accountId, TimeWindow window, string[] users, bool friendsOnly, CancellationToken ct) =>
+        db.Database.SqlQueryRaw<SpanRow>(LocalSessions,
+            [.. WindowParameters(accountId, window), System.Text.Json.JsonSerializer.Serialize(users), friendsOnly ? 1 : 0]).ToListAsync(ct);
+
+    private Task<List<SpanRow>> LocalStaysAsync(string accountId, TimeWindow window, CancellationToken ct) =>
+        db.Database.SqlQueryRaw<SpanRow>(LocalOwn, accountId, window.From.UtcTicks, window.To.UtcTicks, Now.UtcTicks).ToListAsync(ct);
+
+    private static List<WorldSqlRow> LocalWorlds(List<SpanRow> stays, int limit)
+    {
+        return stays.GroupBy(s => s.World!).Select(g => new WorldSqlRow
         {
-            if (args[i] is DateTimeOffset at) args[i] = at.UtcTicks;
-            if (args[i] is string[] ids) args[i] = System.Text.Json.JsonSerializer.Serialize(ids);
+            WorldId = g.Key, WorldName = string.IsNullOrEmpty(g.First().Name) ? g.Key : g.First().Name!,
+            ThumbnailImageUrl = g.First().Thumbnail, Visits = g.Count(),
+            LastVisited = new DateTimeOffset(g.Max(s => s.End), TimeSpan.Zero),
+            Seconds = g.Sum(s => (s.End - s.Start) / (double)TimeSpan.TicksPerSecond),
+        }).OrderByDescending(w => w.Seconds).ThenByDescending(w => w.Visits).ThenBy(w => w.WorldId, StringComparer.Ordinal)
+            .Take(limit).ToList();
+    }
+
+    private static (List<SpanRow> Merged, int Sessions) MergeStays(List<SpanRow> stays)
+    {
+        var merged = new List<SpanRow>();
+        var sessions = 0;
+        foreach (var stay in stays)
+        {
+            if (merged.Count == 0 || stay.Start - merged[^1].End > TimeSpan.TicksPerMinute * 10) sessions++;
+            if (merged.Count == 0 || stay.Start > merged[^1].End) merged.Add(stay);
+            else merged[^1].End = Math.Max(stay.End, merged[^1].End);
         }
-        if (sql == CoverageSql)
-        {
-            var coverage = new CoverageRow
-            {
-                GameLogSince = await db.InstanceVisits.Where(v => v.UserId == accountId && v.Source == VisitSource.GameLog)
-                    .MinAsync(v => (DateTimeOffset?)v.JoinedAt, ct),
-                PresenceSince = await db.PresenceEvents.MinAsync(p => (DateTimeOffset?)p.At, ct),
-            };
-            return [(T)(object)coverage];
-        }
-        if (sql == BestTimeSql || sql == PatternSql)
-        {
-            var sessions = await db.Database.SqlQueryRaw<SpanRow>(LocalSessions, args[0], args[1], args[2], args[3], offset, args[5], sql == BestTimeSql ? 1 : 0).ToListAsync(ct);
-            if (sql == BestTimeSql) return LocalHeatmap(sessions, window, offset, (int)more[1]).Cast<T>().ToList();
-            var pattern = LocalBuckets(sessions, offset, ["hour", "weekday", "cell"]);
-            pattern.Add(new BucketSqlRow { Kind = "sessions", Seconds = sessions.Count(s => s.End > s.Start) });
-            return pattern.Cast<T>().ToList();
-        }
-        if (sql == TotalsSql || sql == TopWorldsSql || sql == BucketsSql)
-        {
-            var stays = await db.Database.SqlQueryRaw<SpanRow>(LocalOwn, args[..4]).ToListAsync(ct);
-            if (sql == TopWorldsSql)
-                return stays.GroupBy(s => s.World!).Select(g => new WorldSqlRow
-                {
-                    WorldId = g.Key, WorldName = string.IsNullOrEmpty(g.First().Name) ? g.Key : g.First().Name!,
-                    ThumbnailImageUrl = g.First().Thumbnail, Visits = g.Count(),
-                    LastVisited = new DateTimeOffset(g.Max(s => s.End), TimeSpan.Zero),
-                    Seconds = g.Sum(s => (s.End - s.Start) / (double)TimeSpan.TicksPerSecond),
-                }).OrderByDescending(w => w.Seconds).ThenByDescending(w => w.Visits).ThenBy(w => w.WorldId, StringComparer.Ordinal)
-                    .Take((int)more[0]).Cast<T>().ToList();
-            var merged = new List<SpanRow>();
-            var sessions = 0;
-            foreach (var stay in stays)
-            {
-                if (merged.Count == 0 || stay.Start - merged[^1].End > TimeSpan.TicksPerMinute * 10) sessions++;
-                if (merged.Count == 0 || stay.Start > merged[^1].End) merged.Add(stay);
-                else merged[^1].End = Math.Max(stay.End, merged[^1].End);
-            }
-            if (sql == BucketsSql) return LocalBuckets(merged, offset, (string[])more[0]).Cast<T>().ToList();
-            return [(T)(object)LocalTotals(stays, merged, offset, sessions)];
-        }
-        var query = sql switch
-        {
-            CoPresenceSql + ByTime => LocalCoPresence + ByTime,
-            CoPresenceSql + ByDays => LocalCoPresence + ByDays,
-            FadingSql => LocalFading,
-            CompanionsSql => LocalCompanions,
-            RecallSql => LocalRecall,
-            EncountersSql => LocalEncounters,
-            _ => throw new InvalidOperationException("Unknown activity query."),
-        };
-        return await db.Database.SqlQueryRaw<T>(query, args).ToListAsync(ct);
+        return (merged, sessions);
     }
 
     private static TotalsSqlRow LocalTotals(List<SpanRow> stays, List<SpanRow> merged, long offset, int sessions)

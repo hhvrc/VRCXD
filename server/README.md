@@ -99,8 +99,11 @@ What differs from the Postgres server:
 - `vrcxd.sqlite3` is created from the EF model and does not use the migrations. Its version is
   SQLite's `user_version`, and `LocalProfile.StartAsync` upgrades it. A model change needs an
   upgrade step there for existing profiles, besides the Postgres migration.
-- Instants are stored as UTC ticks, arrays and JSON as text and enums as integers. Raw SQL that
-  uses Postgres features needs a SQLite branch (`db.Database.IsSqlite()`).
+- Instants are stored as UTC ticks, arrays and JSON as text and enums as integers. Put raw SQL
+  behind a typed method in the owning feature. Keep binding and provider selection inside that
+  method. Share the statement when only the parameter representation differs. For example,
+  Activity passes a time window to each query, and the legacy import target binds bulk rows
+  as PostgreSQL arrays or as one SQLite JSON parameter. Test both paths with the same inputs.
 - `presence_events` is one table without partitions.
 - Presence and live game client state are kept in memory, and presence is restored from
   `presence_events` at start. Pending offline changes are in the database. Hangfire keeps its

@@ -148,6 +148,17 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
         return new ImageDownload(file, waited, fetched);
     }
 
+    private static Task SaveImageAsync(VrcxContext db, string url, string sha256, string contentType, long size, DateTimeOffset now)
+    {
+        object timestamp = db.Database.IsSqlite() ? now.UtcTicks : now;
+        return db.Database.ExecuteSqlAsync($"""
+            INSERT INTO cached_images (url, sha256, content_type, size_bytes, fetched_at)
+            VALUES ({url}, {sha256}, {contentType}, {size}, {timestamp})
+            ON CONFLICT (url) DO UPDATE SET sha256 = excluded.sha256, content_type = excluded.content_type,
+                size_bytes = excluded.size_bytes, fetched_at = excluded.fetched_at
+            """);
+    }
+
     private async Task<CachedImageFile?> DownloadAsync(string url, Uri uri)
     {
         var temp = Path.Combine(_dir, "tmp", Guid.NewGuid().ToString("N"));
@@ -206,13 +217,7 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
             }
 
             await using var db = await dbFactory.CreateDbContextAsync();
-            var now = _time.GetUtcNow();
-            await db.Database.ExecuteSqlAsync($"""
-                INSERT INTO cached_images (url, sha256, content_type, size_bytes, fetched_at)
-                VALUES ({url}, {sha256}, {contentType}, {size}, {(db.Database.IsSqlite() ? (object)now.UtcTicks : now)})
-                ON CONFLICT (url) DO UPDATE SET sha256 = excluded.sha256, content_type = excluded.content_type,
-                    size_bytes = excluded.size_bytes, fetched_at = excluded.fetched_at
-                """);
+            await SaveImageAsync(db, url, sha256, contentType, size, _time.GetUtcNow());
             return new CachedImageFile(path, contentType, sha256);
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or UnauthorizedAccessException)

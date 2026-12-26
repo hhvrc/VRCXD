@@ -26,6 +26,33 @@ namespace VRCX.API.IntegrationTests.Tests;
 /// </summary>
 public sealed class LegacyImportTests
 {
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Batched_reference_updates_bind_each_name_to_its_own_id_and_time(bool local)
+    {
+        await using var app = await LegacyScenario.StartAsync(local);
+        await using var target = await LegacyScenario.OpenTargetAsync(app);
+        await target.BeginAsync(default);
+        var start = DateTimeOffset.UnixEpoch.AddDays(1);
+        var initial = new References();
+        var earlier = new References();
+        initial.User("usr_first", null, start);
+        initial.User("usr_second", null, start);
+        earlier.User("usr_second", "O'Brien {1} @ids", start.AddMinutes(-2));
+        earlier.User("usr_first", "name, \"quoted\"", start.AddMinutes(-1));
+        await initial.FlushAsync(target, default);
+        await earlier.FlushAsync(target, default);
+        await target.CommitAsync(default);
+
+        var rows = await target.Db.Users.AsNoTracking().Where(u => u.Id == "usr_first" || u.Id == "usr_second")
+            .ToDictionaryAsync(u => u.Id);
+        await Assert.That(rows["usr_first"].DisplayName).IsEqualTo("name, \"quoted\"");
+        await Assert.That(rows["usr_first"].FirstSeenAt).IsEqualTo(start.AddMinutes(-1));
+        await Assert.That(rows["usr_second"].DisplayName).IsEqualTo("O'Brien {1} @ids");
+        await Assert.That(rows["usr_second"].FirstSeenAt).IsEqualTo(start.AddMinutes(-2));
+    }
+
     private const string Me = "usr_aaaaaaaa-0000-4000-8000-000000000001";
     private const string Other = "usr_bbbbbbbb-0000-4000-8000-000000000002";
     private const string Alice = "usr_alice";

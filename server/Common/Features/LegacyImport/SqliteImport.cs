@@ -1,9 +1,7 @@
-using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
-using Npgsql;
 
 namespace VRCX.Common.Features.LegacyImport;
 
@@ -59,46 +57,10 @@ internal static class SqliteImport
         return count;
     }
 
-    public static DbCommand Command(PgTarget target, string sql, NpgsqlParameter[] parameters)
-    {
-        var command = target.Connection.CreateCommand();
-        command.Transaction = target.CurrentTransaction;
-        // Zip the parallel arrays once. Joining two json_each virtual tables by
-        // index would scan the entire second array for every id on a large import.
-        if (sql.Contains("FROM unnest(", StringComparison.Ordinal))
-        {
-            var arrays = parameters.ToDictionary(p => p.ParameterName, p => (Array)p.Value!);
-            var ids = arrays["ids"];
-            var updates = arrays.TryGetValue("vals", out var values);
-            arrays.TryGetValue("names", out var names);
-            var rows = Enumerable.Range(0, ids.Length).Select(i => new
-            {
-                id = ids.GetValue(i),
-                name = names?.GetValue(i),
-                value = Value((values ?? arrays["ats"]).GetValue(i)),
-            });
-            command.Parameters.Add(new SqliteParameter("@rows", JsonSerializer.Serialize(rows)));
-            var source = updates
-                ? "(SELECT value ->> 'id' AS id, value ->> 'value' AS v FROM json_each(@rows)) AS u"
-                : "(SELECT value ->> 'id' AS id, value ->> 'name' AS name, value ->> 'value' AS at FROM json_each(@rows)) AS s";
-            sql = Regex.Replace(sql, @"unnest\([@\w, ]+\) AS [us]\([\w, ]+\)", source);
-            parameters = [];
-        }
-        command.CommandText = LocalSql(sql);
-        foreach (var p in parameters)
-        {
-            var parameter = command.CreateParameter();
-            parameter.ParameterName = "@" + p.ParameterName;
-            parameter.Value = p.Value is TimeSpan window ? window.Ticks : Value(p.Value);
-            command.Parameters.Add(parameter);
-        }
-        return command;
-    }
-
     // These are the importer's own fixed SQL templates. Neither file contents nor
     // user-supplied values enter this translation. Keep both providers on the same
     // matching predicates, selection of writable fields and conflict rules.
-    private static string LocalSql(string sql)
+    internal static string LocalSql(string sql)
     {
         sql = DistinctRows(sql);
         sql = Regex.Replace(sql, @"UPDATE (\w+) (\w+) SET\b", "UPDATE $1 AS $2 SET");
@@ -111,8 +73,6 @@ internal static class SqliteImport
         if (sql.Contains("FROM local_favorite", StringComparison.Ordinal))
             sql = sql.Replace("type::text", "CASE type WHEN 0 THEN 'friend' WHEN 1 THEN 'world' WHEN 2 THEN 'avatar' END");
         return sql
-            .Replace(" = ANY(@ids)", " IN (SELECT value FROM json_each(@ids))")
-            .Replace(" = ANY(@users)", " IN (SELECT value FROM json_each(@users))")
             .Replace("s.ctid", "s.rowid")
             .Replace("s.kind::presence_kind", "CASE s.kind WHEN 'online' THEN 0 WHEN 'active' THEN 1 WHEN 'offline' THEN 2 WHEN 'location' THEN 3 END")
             .Replace("s.previous_state::user_state", "CASE s.previous_state WHEN 'offline' THEN 0 WHEN 'active' THEN 1 WHEN 'online' THEN 2 END")

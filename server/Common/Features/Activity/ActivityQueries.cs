@@ -36,13 +36,12 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
 
     private static long Ms(double seconds) => (long)Math.Round(seconds * 1000);
 
-    /// <summary>Runs one of the statements with the parameters every one of them shares, then its own.</summary>
-    private Task<List<T>> RowsAsync<T>(string sql, string accountId, TimeWindow window, CancellationToken ct, params object[] more)
-    {
-        if (db.Database.IsSqlite()) return LocalRowsAsync<T>(sql, accountId, window, ct, more);
-        object[] parameters = [accountId, window.From, window.To, time.GetUtcNow(), window.UtcOffsetMinutes, .. more];
-        return db.Database.SqlQueryRaw<T>(sql, parameters).ToListAsync(ct);
-    }
+    // GameLogScope reserves positions 0–4. Only the query that owns the remaining
+    // placeholders supplies their values, in the database's storage format.
+    private object[] WindowParameters(string accountId, TimeWindow window) =>
+        db.Database.IsSqlite()
+            ? [accountId, window.From.UtcTicks, window.To.UtcTicks, Now.UtcTicks, OffsetTicks(window)]
+            : [accountId, window.From, window.To, Now, window.UtcOffsetMinutes];
 
     /// <summary>The window a caller asked for, read against the server's clock. See <see cref="TimeWindow.Parse"/>.</summary>
     public Result<TimeWindow> Window(string? text, DateTimeOffset? from, DateTimeOffset? to, int? days, int utcOffsetMinutes, string fallback = "30d") =>
@@ -91,7 +90,9 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
 
     /// <summary>Since when the account has a game log, and since when the server has presence events: what the caveats quote.</summary>
     private async Task<CoverageRow> CoverageAsync(string accountId, TimeWindow window, CancellationToken ct) =>
-        (await RowsAsync<CoverageRow>(CoverageSql, accountId, window, ct)).Single();
+        db.Database.IsSqlite()
+            ? await LocalCoverageAsync(accountId, ct)
+            : (await db.Database.SqlQueryRaw<CoverageRow>(CoverageSql, WindowParameters(accountId, window)).ToListAsync(ct)).Single();
 
     private static List<string> GameLogCaveats(CoverageRow coverage, TimeWindow window)
     {
@@ -163,7 +164,11 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
     }
 
     private Task<List<CoPresenceSqlRow>> CoPresenceRowsAsync(string accountId, TimeWindow window, Audience audience, string? worldId, bool byDays, int limit, CancellationToken ct) =>
-        RowsAsync<CoPresenceSqlRow>(CoPresenceSql + (byDays ? ByDays : ByTime), accountId, window, ct, worldId?.Trim() ?? "", (int)audience, Limit(limit));
+        db.Database.SqlQueryRaw<CoPresenceSqlRow>(
+            db.Database.IsSqlite()
+                ? (byDays ? LocalCoPresence + ByDays : LocalCoPresence + ByTime)
+                : (byDays ? CoPresenceSql + ByDays : CoPresenceSql + ByTime),
+            [.. WindowParameters(accountId, window), worldId?.Trim() ?? "", (int)audience, Limit(limit)]).ToListAsync(ct);
 
     private static CoPresenceResult CoPresence(TimeWindow window, Audience audience, string? worldId, bool byDays, List<CoPresenceSqlRow> rows, List<string> caveats)
     {
@@ -225,7 +230,10 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
     private Task<List<FadingSqlRow>> FadingRowsAsync(string accountId, TimeWindow window, int minimumPreviousMinutes, int limit, CancellationToken ct)
     {
         var both = window with { From = window.Previous().From };
-        return RowsAsync<FadingSqlRow>(FadingSql, accountId, both, ct, window.From, Math.Max(1, minimumPreviousMinutes) * 60.0, Limit(limit));
+        var local = db.Database.IsSqlite();
+        return db.Database.SqlQueryRaw<FadingSqlRow>(local ? LocalFading : FadingSql,
+            [.. WindowParameters(accountId, both), local ? (object)window.From.UtcTicks : window.From,
+                Math.Max(1, minimumPreviousMinutes) * 60.0, Limit(limit)]).ToListAsync(ct);
     }
 
     private static FadingFriendsResult Fading(TimeWindow window, int minimumPreviousMinutes, List<FadingSqlRow> rows, CoverageRow coverage)
@@ -302,6 +310,15 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
         ORDER BY p.last_seen DESC, p.user_id, l.place
         """;
 
+    private Task<List<RecallSqlRow>> RecallRowsAsync(string accountId, TimeWindow window, string name, string world, string? withUserId, int limit, CancellationToken ct)
+    {
+        var worldIsId = world.StartsWith("wrld_", StringComparison.Ordinal);
+        return db.Database.SqlQueryRaw<RecallSqlRow>(db.Database.IsSqlite() ? LocalRecall : RecallSql,
+            [.. WindowParameters(accountId, window), name.Length == 0 ? "" : LikePattern.Containing(name),
+                worldIsId ? world : "", worldIsId || world.Length == 0 ? "" : LikePattern.Containing(world),
+                withUserId?.Trim() ?? "", Limit(limit)]).ToListAsync(ct);
+    }
+
     /// <summary>
     /// Finds people the account was in an instance with, by any mix of a part of their name (a
     /// name they had before counts), a world (its wrld_ id or part of its name), the window, and
@@ -312,9 +329,7 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
     {
         name = name?.Trim() ?? "";
         world = world?.Trim() ?? "";
-        var worldIsId = world.StartsWith("wrld_", StringComparison.Ordinal);
-        var rows = await RowsAsync<RecallSqlRow>(RecallSql, accountId, window, ct,
-            name.Length == 0 ? "" : LikePattern.Containing(name), worldIsId ? world : "", worldIsId || world.Length == 0 ? "" : LikePattern.Containing(world), withUserId?.Trim() ?? "", Limit(limit));
+        var rows = await RecallRowsAsync(accountId, window, name, world, withUserId, limit, ct);
         var coverage = await CoverageAsync(accountId, window, ct);
 
         var people = rows.GroupBy(r => r.UserId).Select(g =>
@@ -362,6 +377,10 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
         LIMIT {6}
         """;
 
+    private Task<List<CompanionSqlRow>> CompanionRowsAsync(string accountId, TimeWindow window, string userId, int limit, CancellationToken ct) =>
+        db.Database.SqlQueryRaw<CompanionSqlRow>(db.Database.IsSqlite() ? LocalCompanions : CompanionsSql,
+            [.. WindowParameters(accountId, window), userId, Limit(limit)]).ToListAsync(ct);
+
     /// <summary>
     /// Who a user is most often seen with, in the instances the account was in with them: the
     /// time all three were there, on how many of the caller's days. It says nothing about where
@@ -369,7 +388,7 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
     /// </summary>
     public async Task<CompanionsResult> CompanionsAsync(string accountId, TimeWindow window, string userId, int limit, CancellationToken ct)
     {
-        var rows = await RowsAsync<CompanionSqlRow>(CompanionsSql, accountId, window, ct, userId, Limit(limit));
+        var rows = await CompanionRowsAsync(accountId, window, userId, limit, ct);
         var coverage = await CoverageAsync(accountId, window, ct);
         var name = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.DisplayName).FirstOrDefaultAsync(ct) ?? userId;
         var caveats = GameLogCaveats(coverage, window);
@@ -398,13 +417,20 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
         GROUP BY t.user_id
         """;
 
+    private Task<List<EncounterSqlRow>> EncounterRowsAsync(string accountId, TimeWindow window, string[] userIds, CancellationToken ct)
+    {
+        var local = db.Database.IsSqlite();
+        return db.Database.SqlQueryRaw<EncounterSqlRow>(local ? LocalEncounters : EncountersSql,
+            [.. WindowParameters(accountId, window), local ? System.Text.Json.JsonSerializer.Serialize(userIds) : (object)userIds]).ToListAsync(ct);
+    }
+
     /// <summary>How often the account's game log saw each of these users, ever, and when last: what tells two people with one name apart.</summary>
     public async Task<IReadOnlyDictionary<string, EncounterCount>> EncountersAsync(string accountId, IReadOnlyCollection<string> userIds, CancellationToken ct)
     {
         if (userIds.Count == 0) return new Dictionary<string, EncounterCount>();
         var now = time.GetUtcNow();
         var ever = new TimeWindow(DateTimeOffset.UnixEpoch, now, 0, "all time");
-        var rows = await RowsAsync<EncounterSqlRow>(EncountersSql, accountId, ever, ct, (object)userIds.ToArray());
+        var rows = await EncounterRowsAsync(accountId, ever, userIds.ToArray(), ct);
         return rows.ToDictionary(r => r.UserId, r => new EncounterCount(r.UserId, r.Encounters, r.LastSeen));
     }
 

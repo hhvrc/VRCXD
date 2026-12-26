@@ -147,9 +147,9 @@ public sealed partial class ActivityQueries
 
     private async Task<OwnActivityResult> OwnActivityAsync(string accountId, TimeWindow window, int topWorlds, CoverageRow coverage, CancellationToken ct)
     {
-        var totals = (await RowsAsync<TotalsSqlRow>(TotalsSql, accountId, window, ct)).Single();
-        var buckets = await RowsAsync<BucketSqlRow>(BucketsSql, accountId, window, ct, (object)OwnBuckets);
-        var worlds = await RowsAsync<WorldSqlRow>(TopWorldsSql, accountId, window, ct, Limit(topWorlds <= 0 ? 10 : topWorlds));
+        var totals = await TotalsAsync(accountId, window, ct);
+        var buckets = await BucketRowsAsync(accountId, window, OwnBuckets, ct);
+        var worlds = await WorldRowsAsync(accountId, window, Limit(topWorlds <= 0 ? 10 : topWorlds), ct);
 
         var streaks = Streaks(totals, window);
         List<ActivityBucket> Of(string kind) => buckets.Where(b => b.Kind == kind).Select(b => new ActivityBucket(Unpadded(kind, b.Key), Ms(b.Seconds))).ToList();
@@ -185,7 +185,7 @@ public sealed partial class ActivityQueries
     /// <summary>The streaks alone: one statement instead of the three of <see cref="OwnActivityAsync(string, TimeWindow, int, CancellationToken)"/>.</summary>
     public async Task<ActivityStreaksResult> StreaksAsync(string accountId, TimeWindow window, CancellationToken ct)
     {
-        var totals = (await RowsAsync<TotalsSqlRow>(TotalsSql, accountId, window, ct)).Single();
+        var totals = await TotalsAsync(accountId, window, ct);
         var coverage = await CoverageAsync(accountId, window, ct);
         var streaks = Streaks(totals, window);
         var summary = streaks.ActiveDays == 0
@@ -208,7 +208,7 @@ public sealed partial class ActivityQueries
         var truncated = kind == "day" && window.Length > TimeSpan.FromDays(MaxTimelineDays);
         var read = truncated ? window with { From = window.To.AddDays(-MaxTimelineDays) } : window;
 
-        var buckets = await RowsAsync<BucketSqlRow>(BucketsSql, accountId, read, ct, (object)new[] { kind });
+        var buckets = await BucketRowsAsync(accountId, read, [kind], ct);
         var coverage = await CoverageAsync(accountId, window, ct);
         var rows = buckets.Select(b => new ActivityBucket(b.Key, Ms(b.Seconds))).ToList();
         var caveats = OwnCaveats(coverage, window);
@@ -305,7 +305,7 @@ public sealed partial class ActivityQueries
         var read = from < window.To ? window with { From = from } : window;
         var chosen = userIds.Distinct().ToArray();
 
-        var found = await RowsAsync<HourOfWeekSqlRow>(BestTimeSql, accountId, read, ct, (object)chosen, chosen.Length == 0 ? int.MaxValue : chosen.Length);
+        var found = await BestTimeRowsAsync(accountId, read, chosen, ct);
         var byCell = found.ToDictionary(r => (r.Weekday, r.Hour));
         var rows = new List<HourOfWeekRow>(7 * 24);
         for (var weekday = 1; weekday <= 7; weekday++)
@@ -344,7 +344,7 @@ public sealed partial class ActivityQueries
     /// <summary>One friend's time online by hour, by weekday and by hour of the week of the caller's clock.</summary>
     public async Task<FriendPatternResult> FriendPatternAsync(string accountId, TimeWindow window, string userId, CancellationToken ct)
     {
-        var buckets = await RowsAsync<BucketSqlRow>(PatternSql, accountId, window, ct, (object)new[] { userId });
+        var buckets = await PatternRowsAsync(accountId, window, userId, ct);
         var coverage = await CoverageAsync(accountId, window, ct);
         var name = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => u.DisplayName).FirstOrDefaultAsync(ct) ?? userId;
 
@@ -491,5 +491,51 @@ public sealed partial class ActivityQueries
             : $"{groups.Count} circles among {names.Count} friends; the largest has {circles[0].Size} members around {circles[0].Members[0].DisplayName}.";
         return new FriendCirclesResult(names.Count, fetched, meta?.OptedOut ?? 0, names.Count - inCircles, fetched > 0 ? meta!.Oldest : null, fetched > 0 ? meta!.Newest : null,
             circles, summary, caveats);
+    }
+
+    private async Task<TotalsSqlRow> TotalsAsync(string accountId, TimeWindow window, CancellationToken ct)
+    {
+        if (!db.Database.IsSqlite())
+            return (await db.Database.SqlQueryRaw<TotalsSqlRow>(TotalsSql, WindowParameters(accountId, window)).ToListAsync(ct)).Single();
+
+        var stays = await LocalStaysAsync(accountId, window, ct);
+        var (merged, sessions) = MergeStays(stays);
+        return LocalTotals(stays, merged, OffsetTicks(window), sessions);
+    }
+
+    private async Task<List<BucketSqlRow>> BucketRowsAsync(string accountId, TimeWindow window, string[] kinds, CancellationToken ct)
+    {
+        if (!db.Database.IsSqlite())
+            return await db.Database.SqlQueryRaw<BucketSqlRow>(BucketsSql, [.. WindowParameters(accountId, window), kinds]).ToListAsync(ct);
+
+        var stays = await LocalStaysAsync(accountId, window, ct);
+        return LocalBuckets(MergeStays(stays).Merged, OffsetTicks(window), kinds);
+    }
+
+    private async Task<List<WorldSqlRow>> WorldRowsAsync(string accountId, TimeWindow window, int limit, CancellationToken ct) =>
+        db.Database.IsSqlite()
+            ? LocalWorlds(await LocalStaysAsync(accountId, window, ct), limit)
+            : await db.Database.SqlQueryRaw<WorldSqlRow>(TopWorldsSql, [.. WindowParameters(accountId, window), limit]).ToListAsync(ct);
+
+    private async Task<List<HourOfWeekSqlRow>> BestTimeRowsAsync(string accountId, TimeWindow window, string[] chosen, CancellationToken ct)
+    {
+        var count = chosen.Length == 0 ? int.MaxValue : chosen.Length;
+        if (!db.Database.IsSqlite())
+            return await db.Database.SqlQueryRaw<HourOfWeekSqlRow>(BestTimeSql, [.. WindowParameters(accountId, window), chosen, count]).ToListAsync(ct);
+
+        var sessions = await LocalSessionsAsync(accountId, window, chosen, friendsOnly: true, ct);
+        return LocalHeatmap(sessions, window, OffsetTicks(window), count);
+    }
+
+    private async Task<List<BucketSqlRow>> PatternRowsAsync(string accountId, TimeWindow window, string userId, CancellationToken ct)
+    {
+        string[] users = [userId];
+        if (!db.Database.IsSqlite())
+            return await db.Database.SqlQueryRaw<BucketSqlRow>(PatternSql, [.. WindowParameters(accountId, window), users]).ToListAsync(ct);
+
+        var sessions = await LocalSessionsAsync(accountId, window, users, friendsOnly: false, ct);
+        var pattern = LocalBuckets(sessions, OffsetTicks(window), ["hour", "weekday", "cell"]);
+        pattern.Add(new BucketSqlRow { Kind = "sessions", Seconds = sessions.Count(s => s.End > s.Start) });
+        return pattern;
     }
 }

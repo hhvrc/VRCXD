@@ -175,21 +175,8 @@ public sealed partial class LegacyImporter
             if (Skipped(target)) continue;
             await BulkAsync(report, "stage_cache", CacheColumns, Rows(CacheRows(table, report), PrepareCache), async pg =>
                 {
-                    report.Updated += await pg.ExecuteAsync($"""
-                        UPDATE {target} t SET name = s.name, description = s.description, author_id = s.author_id, author_name = s.author_name,
-                            image_url = s.image_url, thumbnail_image_url = s.thumbnail_image_url, release_status = s.release_status, version = s.version,
-                            created_at = s.created_at, updated_at = s.updated_at, is_stub = false, fetched_at = s.added_at,
-                            first_seen_at = LEAST(t.first_seen_at, s.added_at)
-                        FROM stage_cache s WHERE t.id = s.id AND t.is_stub
-                        """, _ct);
-                    report.Inserted += await pg.ExecuteAsync($"""
-                        INSERT INTO {target} (id, name, description, author_id, author_name, image_url, thumbnail_image_url, release_status, tags, version,
-                                              featured, platforms, created_at, updated_at, is_stub, first_seen_at, fetched_at)
-                        SELECT DISTINCT ON (s.id) s.id, s.name, s.description, s.author_id, s.author_name, s.image_url, s.thumbnail_image_url, s.release_status, ARRAY[]::text[], s.version,
-                               false, ARRAY[]::text[], s.created_at, s.updated_at, false, s.added_at, s.added_at
-                        FROM stage_cache s
-                        ON CONFLICT (id) DO NOTHING
-                        """, _ct);
+                    report.Updated += await pg.UpdateCachedStubsAsync(target, _ct);
+                    report.Inserted += await pg.InsertCachedItemsAsync(target, _ct);
                 });
         }
     }
@@ -286,15 +273,8 @@ public sealed partial class LegacyImporter
             await BulkAsync(report, "stage_memos", MemoColumns, Rows(MemoRows(table, key, report), r => PrepareMemo(kind, r)), async pg =>
             {
                 await OverwriteAsync(pg, target, report);
-                report.Inserted += await pg.ExecuteAsync($"""
-                    INSERT INTO {target} ({key}, memo, updated_at)
-                    SELECT DISTINCT ON (s.id) s.id, s.memo, s.at FROM stage_memos s
-                    ON CONFLICT ({key}) DO NOTHING
-                    """, _ct);
-                report.Updated += await pg.ExecuteAsync($"""
-                    UPDATE {target} t SET memo = s.memo, updated_at = s.at FROM stage_memos s
-                    WHERE t.{key} = s.id AND t.updated_at < s.at
-                    """, _ct);
+                report.Inserted += await pg.InsertMemosAsync(target, key, _ct);
+                report.Updated += await pg.UpdateMemosAsync(target, key, _ct);
             });
         }
 
@@ -302,10 +282,7 @@ public sealed partial class LegacyImporter
         var tagRows = TagRows(tags);
         await BulkAsync(tags, "stage_tags", [Text("avatar_id"), Text("tag"), Text("color")], Rows(tagRows, r => _refs.Avatar((string)r[0]!, _now)), async pg =>
         {
-            tags.Inserted += await pg.ExecuteAsync("""
-                INSERT INTO avatar_tags (avatar_id, tag, color) SELECT DISTINCT ON (s.avatar_id, s.tag) s.avatar_id, s.tag, s.color FROM stage_tags s
-                ON CONFLICT (avatar_id, tag) DO NOTHING
-                """, _ct);
+            tags.Inserted += await pg.InsertAvatarTagsAsync(_ct);
         });
 
         // Local favorites belonged to the PC: every account there saw them, so every account gets them.
@@ -317,11 +294,7 @@ public sealed partial class LegacyImporter
             if (Skipped(FavoriteSpec)) continue;
             await BulkAsync(report, "stage_favorites", FavoriteColumns, rows, async pg =>
             {
-                report.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO local_favorites (owner_user_id, type, group_name, target_id, created_at)
-                    SELECT DISTINCT ON (s.owner, s.type, s.group_name, s.target) s.owner, s.type::favorite_type, s.group_name, s.target, s.at FROM stage_favorites s
-                    ON CONFLICT (owner_user_id, type, group_name, target_id) DO NOTHING
-                    """, _ct);
+                report.Inserted += await pg.InsertLocalFavoritesAsync(_ct);
             });
         }
         var groupsReport = _report.Table("favorite_* group names + config VRCX_localFavoriteFriendsGroups", "local_favorite_groups (once per account)");
@@ -329,11 +302,7 @@ public sealed partial class LegacyImporter
         if (!Skipped(FavoriteGroupSpec))
             await BulkAsync(groupsReport, "stage_favorite_groups", FavoriteGroupColumns, FavoriteGroupRows(groupNames), async pg =>
             {
-                groupsReport.Inserted += await pg.ExecuteAsync("""
-                    INSERT INTO local_favorite_groups (owner_user_id, type, name, created_at)
-                    SELECT s.owner, s.type::favorite_type, s.name, min(s.at) FROM stage_favorite_groups s GROUP BY s.owner, s.type, s.name
-                    ON CONFLICT (owner_user_id, type, name) DO NOTHING
-                    """, _ct);
+                groupsReport.Inserted += await pg.InsertFavoriteGroupsAsync(_ct);
             });
 
         var prints = _report.Table("favorite_print", "print_favorites (once per account)");
@@ -341,11 +310,7 @@ public sealed partial class LegacyImporter
         if (Skipped(PrintFavoriteSpec)) return;
         await BulkAsync(prints, "stage_prints", PrintColumns, printRows, async pg =>
         {
-            prints.Inserted += await pg.ExecuteAsync("""
-                INSERT INTO print_favorites (owner_user_id, print_id, created_at)
-                SELECT DISTINCT ON (s.owner, s.print_id) s.owner, s.print_id, s.at FROM stage_prints s
-                ON CONFLICT (owner_user_id, print_id) DO NOTHING
-                """, _ct);
+            prints.Inserted += await pg.InsertPrintFavoritesAsync(_ct);
         });
     }
 
@@ -363,13 +328,8 @@ public sealed partial class LegacyImporter
         var rows = ConfigRows(report);
         await BulkAsync(report, "stage_configs", [Text("key"), Text("value")], rows, async pg =>
         {
-            report.Inserted += await pg.ExecuteAsync("""
-                INSERT INTO legacy_settings (key, value, imported_at) SELECT s.key, s.value, now() FROM stage_configs s
-                ON CONFLICT (key) DO NOTHING
-                """, _ct);
-            report.Updated += await pg.ExecuteAsync("""
-                UPDATE legacy_settings t SET value = s.value, imported_at = now() FROM stage_configs s WHERE t.key = s.key AND t.value <> s.value
-                """, _ct);
+            report.Inserted += await pg.InsertLegacySettingsAsync(_ct);
+            report.Updated += await pg.UpdateLegacySettingsAsync(_ct);
             if (Config("VRCX_id") is { Length: > 0 } vrcxId && !await pg.Db.ServerSettings.AnyAsync(s => s.Key == "VRCX_id", _ct))
             {
                 pg.Db.ServerSettings.Add(new ServerSetting { Key = "VRCX_id", Value = vrcxId });

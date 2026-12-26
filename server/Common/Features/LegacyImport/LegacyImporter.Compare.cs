@@ -1,6 +1,3 @@
-using Npgsql;
-using NpgsqlTypes;
-
 namespace VRCX.Common.Features.LegacyImport;
 
 // The check: the same feed rows the import would stage, read against what this server holds, with
@@ -409,7 +406,7 @@ public sealed partial class LegacyImporter
         try
         {
             var staged = await pg.StageAsync(spec.Stage!, columns, rows, _ct);
-            var aligned = spec == VisitSpec ? await AlignAccountStaysAsync(pg, spec.Stage!) : 0;
+            var aligned = spec == VisitSpec ? await pg.AlignAccountStaysAsync(spec.Stage!, _ct) : 0;
             var result = await TableComparer.CompareAsync(pg, spec, _options.MatchWindow, _options.CompareFrom, _options.CompareTo, _options.CompareSamples, _ct, uptime: _uptime);
             if (aligned > 0)
                 result.Notes.Add($"{aligned} completed account stays matched by instance and both endpoints despite a delayed server join. The stored join times are preserved.");
@@ -417,8 +414,7 @@ public sealed partial class LegacyImporter
             {
                 result.Notes.Add("V1 friend requests, dotted types and self-sent notifications are omitted as in VRCX. The live comparison also omits identical server renames. Group changes use the group, message and match window because each app assigns its own ID.");
                 // Excluded rows are not duplicate copies.
-                var distinct = await pg.QueryAsync("SELECT count(*) FROM (SELECT DISTINCT owner_user_id, id FROM stage_notifications) AS pairs", r => r.GetInt64(0), _ct);
-                result.Folded = staged - distinct.Single();
+                result.Folded = staged - await pg.CountNotificationsAsync(_ct);
             }
             else result.Folded = Math.Max(0, staged - result.FileRows);
             if (spec.Target == "friendships (started_at)")
@@ -451,6 +447,7 @@ public sealed partial class LegacyImporter
         var spec = Specs[target];
         // The import may stage the same table under another name (the stays and the players are two stages of one table).
         if (stage is not null && stage != spec.Stage) spec = spec with { FileSelect = spec.FileSelect.Replace(spec.Stage!, stage, StringComparison.Ordinal) };
+        var table = spec.Table ?? throw new InvalidOperationException("An overwrite requires a destination table.");
         var chosen = choice.Columns.ToHashSet(StringComparer.Ordinal);
         var changes = new List<(string Key, string Column, string? Old, string New)>();
         void Collect(TableComparer.DifferingPair pair)
@@ -471,13 +468,8 @@ public sealed partial class LegacyImporter
             // Every name below comes from the spec's own columns and table (validated before the run), never from the request.
             var compared = spec.Columns.Single(c => c.Name == column);
             var set = $"{compared.Db ?? compared.Name} = {compared.Cast ?? "u.v"}";
-            var values = new NpgsqlParameter("vals", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = wanted.Select(c => c.New).ToArray() };
-            if (spec.KeyExpr is { } key)
-                await pg.ExecuteAsync($"UPDATE {spec.Table} t SET {set} FROM unnest(@ids, @vals) AS u(id, v) WHERE {key} = u.id", _ct,
-                    new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = wanted.Select(c => c.Key).ToArray() }, values);
-            else
-                await pg.ExecuteAsync($"UPDATE {spec.Table} t SET {set} FROM unnest(@ids, @vals) AS u(id, v) WHERE t.id = u.id", _ct,
-                    new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = wanted.Select(c => long.Parse(c.Key, System.Globalization.CultureInfo.InvariantCulture)).ToArray() }, values);
+            await pg.OverwriteColumnAsync(table, set, spec.KeyExpr, wanted.Select(c => c.Key).ToArray(),
+                wanted.Select(c => c.New).ToArray(), _ct);
         }
         report.Updated += changes.Select(c => c.Key).Distinct().Count();
     }

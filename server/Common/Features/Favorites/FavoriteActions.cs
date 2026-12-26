@@ -89,6 +89,11 @@ public sealed class FavoriteActions(VrcxContext db, AccountSessionRunner runner,
 
         // Editing two favorites in separate browsers must never replace the whole collection.
         var labels = tags.Select(t => t.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        await UpsertTagsAsync(accountId, type, targetId, labels, ct);
+    }
+
+    private async Task UpsertTagsAsync(string accountId, FavoriteType type, string targetId, string[] labels, CancellationToken ct)
+    {
         if (db.Database.IsSqlite())
         {
             var json = System.Text.Json.JsonSerializer.Serialize(labels);

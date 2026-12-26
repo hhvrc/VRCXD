@@ -39,9 +39,7 @@ public sealed class AccountSettingsStore(
     {
         // Two browsers may edit different presets at once. Read the latest list under the account lock.
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var account = db.Database.IsSqlite()
-            ? await db.Accounts.SingleOrDefaultAsync(a => a.UserId == accountId, ct)
-            : await db.Accounts.FromSql($"SELECT * FROM accounts WHERE user_id = {accountId} FOR UPDATE").SingleOrDefaultAsync(ct);
+        var account = await db.AccountForUpdate(accountId).SingleOrDefaultAsync(ct);
         if (account is null) return AccountError.AccountNotFound;
         var presets = account.StatusPresets ?? [];
         if (remove) presets = presets.Where(p => p != preset).ToArray();
@@ -122,6 +120,12 @@ public sealed class AccountSettingsStore(
 
 public static class AccountSettingsReads
 {
+    // Call inside a write transaction. SQLite already holds the writer lock.
+    internal static IQueryable<Account> AccountForUpdate(this VrcxContext db, string accountId) =>
+        db.Database.IsSqlite()
+            ? db.Accounts.Where(a => a.UserId == accountId)
+            : db.Accounts.FromSql($"SELECT * FROM accounts WHERE user_id = {accountId} FOR UPDATE");
+
     /// <summary>An account's app settings, read alone; null when there is no such account.</summary>
     public static Task<AccountSettings?> SettingsOfAsync(this VrcxContext db, string accountId, CancellationToken ct) =>
         db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => (AccountSettings?)a.Settings).FirstOrDefaultAsync(ct);
