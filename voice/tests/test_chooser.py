@@ -16,6 +16,19 @@ def completion(content: object, finish: str = "stop") -> httpx.Response:
 
 
 class ChooserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fiction_and_account_prompts_stay_separate(self):
+        prompts = []
+        def respond(request):
+            prompts.append(json.loads(request.content)["messages"][0]["content"])
+            return completion("Welcome aboard.")
+        chooser = LlmChooser(Endpoint("http://llm:8080/v1", "qwen", None), httpx.MockTransport(respond))
+        self.addAsyncCleanup(chooser.close)
+        await chooser.answer("Pretend you are a pilot")
+        await chooser.answer("Where are we?", grounded=True)
+        self.assertIn("in character", prompts[0])
+        self.assertNotIn("in character", prompts[1])
+        self.assertIn("only the supplied facts", prompts[1])
+
     async def test_research_never_passes_model_arguments_to_the_coordinator(self):
         def respond(request):
             schema = json.loads(request.content)["response_format"]["json_schema"]["schema"]

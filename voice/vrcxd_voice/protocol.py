@@ -42,15 +42,17 @@ class Rehearsal:
     language: str
 
 
-def parse_answer(body: bytes) -> str:
+def parse_answer(body: bytes) -> tuple[str, bool]:
     data = _object(body)
     if "facts" not in data:
-        return parse_question(body)
+        return parse_question(body), False
     facts = data.pop("facts")
     if not isinstance(facts, list) or len(facts) > 2 or len(json.dumps(facts, ensure_ascii=False)) > 6000:
         raise BadRequest("invalid facts")
     question = parse_question(json.dumps(data).encode())
-    return json.dumps({"question": question, "facts": facts}, ensure_ascii=False, separators=(",", ":"))
+    if not facts:
+        return question, False
+    return json.dumps({"question": question, "facts": facts}, ensure_ascii=False, separators=(",", ":")), True
 
 
 def parse_question(body: bytes) -> str:

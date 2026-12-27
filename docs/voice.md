@@ -141,7 +141,8 @@ Calibration measures room noise and silence. Adjust the Windows recognition thre
 
 **Launch and close VRChat by voice** (`gameControl`) keeps activation available while the agent
 is connected and the game is closed. Say “launch the game” to start VRChat with the PC's launch
-settings. In a room say “close VRChat”, then say “confirm close”. A different process
+settings. Say “launch VRChat in desktop mode” to add `--no-vr` for this launch only.
+In a room say “close VRChat”, then say “confirm close”. A different process
 or room invalidates the request. On Windows the agent asks the game window to close normally.
 
 **Quick in-game controls** (`quickControls`, off by default) adds a few fixed sentences that need
@@ -210,6 +211,12 @@ The response is raw mono 24 kHz signed 16-bit little-endian PCM, up to 35 second
 The standard transcription worker does not include this route. A separate CPU
 service running Kokoro ONNX can serve it behind the same HTTPS proxy. If speech
 fails the tray still shows the response. Loading and session errors stay silent.
+
+On a paired coordinator, say “roleplay as a pilot” or “let's RP” to start a fictional
+scene. The coordinator keeps a short setup and the latest exchange in memory. During
+the scene it sends dialogue to the conversation model without account lookups, research
+or game commands. Say “end roleplay” or “back to VRChat” before giving a real command.
+The scene also expires after a minute of inactivity. Normal wake and microphone rules apply.
 
 **Suggest actions and listen for a reply** enables spoken feedback. With a wake word, you
 have four seconds after a question to start one reply without another trigger. Otherwise
@@ -352,7 +359,7 @@ lookup from a fixed list, such as who is online or your play time in a period. I
 name only a person you mentioned. The assistant runs those lookups and hands the model
 a trimmed result: display names, world names, counts and how long ago things happened.
 IDs, links and tokens are removed first, and each list is cut to six rows. The model
-also gets your previous question and answer for one minute. So friend names and
+can also receive the previous exchange for follow-ups within one minute. So friend names and
 activity do reach the model the operator configured. The operator has to switch this
 sharing on for the assistant (`ASSISTANT_SHARE_CONTEXT=1`), and you switch contextual
 replies on for the PC. Use it only with a worker and model you trust with that data.

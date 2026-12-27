@@ -351,7 +351,9 @@ an account among them. The answer is one of:
 - The worker and its language model get the transcript and the facts looked up for it: names, worlds,
   avatars, times. With a hosted language model they leave your network.
 - For 60 seconds after an answer the coordinator keeps the question and the answer, shortened and in memory,
-  and sends them to the model with the next question. So an answer's names can reach the model again.
+  and uses them for likely follow-ups. So an answer's names can reach the model again.
+- Explicit roleplay keeps a short scene description and the latest dialogue for up to a minute
+  between turns. It bypasses account lookups, research and command handling until the scene ends.
 - “Ask Hermes” sends the question to Hermes and its model provider. With automatic routing enabled,
   complex questions and the previous brief exchange can reach that provider too. A follow-up like
   “continue” within a minute of a research answer can resume it.

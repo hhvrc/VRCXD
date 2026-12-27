@@ -51,10 +51,12 @@ class Worker:
     async def answer(self, request: Request) -> Response:
         return await self._serve(request, "answer", parse_answer, self._answer)
 
-    async def _answer(self, question: str) -> tuple[dict[str, object], str]:
+    async def _answer(self, parsed: tuple[str, bool]) -> tuple[dict[str, object], str]:
         if self._chooser is None:
             raise ServiceUnavailable("No language model configured")
-        return {"text": await self._chooser.answer(question)}, "conversation"
+        question, grounded = parsed
+        text = await self._chooser.answer(question, grounded=grounded)
+        return {"text": text}, "lookup" if grounded else "conversation"
 
     async def route(self, request: Request) -> Response:
         async def plan(question: str) -> tuple[dict[str, object], str]:

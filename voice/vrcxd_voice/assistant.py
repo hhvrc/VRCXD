@@ -118,24 +118,47 @@ WATCH = re.compile(r"\b(?:(?:tell|ping|notify|remind|alert|let) me(?: know)? (?:
                    r"(?:set|create) (?:a |an )?(?:watch|alert|reminder)|si fra (?:når|hvis)|varsle meg)\b")
 FAILURES = (OSError, ValueError, LookupError, TypeError, http.client.HTTPException, Unavailable)
 
+# A previous answer can otherwise become the planner's source for a completely new question.
+PREFACE = re.compile(r"^(?:(?:hey|hi|hello|please|ok|okay|hei|claude) )+")
+FOLLOW_UP = re.compile(
+    r"^(?:and|but|why$|how so|what about|how about|what else|who else|continue|go on|tell me more|"
+    r"keep going|say more|elaborate|explain further|yesterday|last week|last month)\b|"
+    r"\b(?:he|she|him|her|his|hers|they|them|their|those|that one|the other one|the first one|the second one)\b|"
+    r"\b(?:about|explain|does|did|is|was|mean|meant|repeat) (?:that|it|this)\b"
+)
+SCENE = re.compile(
+    r"^(?:(?:can|could|would|will) (?:we|you) |lets |i want (?:you )?to |do you want to |wanna )?"
+    r"(?:please )?(?:(?:start|begin|do) )?(?:(?:a|some|a bit of) )?"
+    r"(?:(?:romantic|fantasy|adult|sexual|erotic) )?"
+    r"(?:role ?play|rp|r p|pretend (?:to be|you|we)|act as|play the role of|imagine (?:we|you))\b"
+)
+END_SCENE = re.compile(r"^(?:(?:end|exit|stop|leave|quit) (?:the )?(?:role ?play|rp|r p|scene)|back to (?:normal|vr ?chat)|out of character)$")
+
 
 class Assistant:
     def __init__(self, services):
         self.services = services
         self.previous = None
+        self.scene = None
 
     async def question(self, transcript, deadline, automatic=False):
         now = time.monotonic()
         question = clean(transcript)[:600]
         previous = None
-        if self.previous and now - self.previous[0] < 60:
+        words = PREFACE.sub("", normalize(question))
+        if self.previous and now - self.previous[0] < 60 and FOLLOW_UP.search(words):
             previous = self.previous[1]
             question = f"Previous exchange: {previous}\nCurrent question: {question}"
         self.previous = None
         infer = self.services.infer
         pending = self.services.research
         offer = automatic and self.services.auto_research is True and pending and pending.available()
-        plan = await infer("route_research" if offer else "route", {"text": question, "allowAi": True}, deadline)
+        if self.scene:
+            setup, last, _ = self.scene
+            question = f"Fictional scene: {setup}\nLast exchange: {last}\nCurrent line: {question[:480]}"
+            plan = {"reads": []}
+        else:
+            plan = await infer("route_research" if offer else "route", {"text": question, "allowAi": True}, deadline)
         if offer and plan == {"research": True} and plan["research"] is True:
             text = pending.handle(clean(transcript)[:600], True, previous)
             log.info("route=research")
@@ -156,7 +179,11 @@ class Assistant:
         text = clean(answer["text"])
         if not text or len(text) > 360:
             raise ValueError("invalid answer")
-        self.previous = time.monotonic(), clean(transcript)[:100] + " / " + text[:250], False
+        exchange = clean(transcript)[:100] + " / " + text[:250]
+        if self.scene:
+            self.scene = self.scene[0], exchange, time.monotonic()
+        else:
+            self.previous = time.monotonic(), exchange, False
         log.info("route=quick reads=%d", len(reads))
         return text, None
 
@@ -166,7 +193,7 @@ class Assistant:
             return {"state": "gone"}
         delivered = pending.delivered
         result = pending.poll(ticket)
-        if result["state"] == "ready" and not delivered:
+        if result["state"] == "ready" and not delivered and not self.scene:
             self.previous = time.monotonic(), pending.subject[:100] + " / " + result["text"][:250], True
         return result
 
@@ -177,14 +204,26 @@ class Assistant:
         transcript = (await infer("rehearse", clip, deadline))["transcript"]
         if not transcript:
             return {"transcript": None}
-        words = re.sub(r"^(?:(?:hey|hi|hello|please|ok|okay|hei|claude) )+", "", normalize(transcript))
+        words = PREFACE.sub("", normalize(transcript))
         recognized = time.monotonic()
         ticket = None
+        if self.scene and recognized - self.scene[2] >= 60:
+            self.scene = None
+        if not self.scene and SCENE.match(words):
+            self.previous = None
+            self.scene = clean(transcript)[:130], "", recognized
         previous = None
         if self.previous and recognized - self.previous[0] < 60:
             previous = self.previous[1]
         resume = previous and self.previous[2] and words in ("continue", "go on", "tell me more", "keep going")
-        if resume or words.startswith("ask hermes ") or words in ("hermes status", "hermes cancel", "cancel hermes"):
+        # Scene dialogue is never a shortcut, even if it sounds exactly like one.
+        if self.scene:
+            include_heard = False
+        if self.scene and END_SCENE.fullmatch(words):
+            self.scene = None
+            text = "Roleplay ended."
+        elif not self.scene and (resume or words.startswith("ask hermes ") or words in (
+                "hermes status", "hermes cancel", "cancel hermes")):
             self.previous = None
             pending = self.services.research
             if resume:
@@ -204,10 +243,10 @@ class Assistant:
                     ticket = pending.ticket
             else:
                 text = "Hermes is not connected."
-        elif WATCH.search(words):
+        elif not self.scene and WATCH.search(words):
             self.previous = None
             text = "I can't register alerts yet. No alert was set."
-        elif ACTION.match(words):
+        elif not self.scene and ACTION.match(words):
             self.previous = None
             return {"transcript": transcript}
         else:
@@ -217,7 +256,7 @@ class Assistant:
             except FAILURES as error:
                 self.previous = None
                 log.warning("Question failed (%s)", type(error).__name__)
-                text = "I couldn't verify that in VRCXD."
+                text = "I couldn't get a reply." if self.scene else "I couldn't verify that in VRCXD."
         answered = time.monotonic()
         audio = None
         if speak:

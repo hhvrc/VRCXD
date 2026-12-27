@@ -88,8 +88,18 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post("/v1/answer", json=data | change, headers=AUTH)).status_code, 400)
         result = await client.post("/v1/answer", json=data, headers=AUTH)
         self.assertEqual(result.json(), {"text": "Try a puzzle."})
-        chooser.answer.assert_awaited_once_with("Any ideas?")
+        chooser.answer.assert_awaited_once_with("Any ideas?", grounded=False)
         self.assertEqual(chooser.calls, [])
+
+    async def test_only_supplied_facts_select_the_account_prompt(self):
+        chooser = FakeChooser()
+        chooser.answer = mock.AsyncMock(return_value="Hello.")
+        client = self.client(FakeSpeech(), chooser)
+        for facts in ([], [{"worldName": "Amber Bay"}]):
+            data = {"text": "Where are we?", "allowAi": True, "facts": facts}
+            result = await client.post("/v1/answer", json=data, headers=AUTH)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(chooser.answer.await_args.kwargs["grounded"], bool(facts))
 
     async def test_a_spoken_command_answers_with_its_id_only(self):
         speech = FakeSpeech("Mute.")

@@ -7,6 +7,48 @@ from vrcxd_voice.protocol import BadRequest
 
 
 class AssistantTests(unittest.IsolatedAsyncioTestCase):
+    async def test_new_question_cannot_reuse_the_previous_lobby_answer(self):
+        service = Mock(infer=AsyncMock(side_effect=[
+            {"transcript": "Who is here?"}, {"reads": [read("people")]}, {"text": "Kai is here."},
+            {"transcript": "Which friends are online?"}, {"reads": [read("online")]}, {"text": "Jamie."}]))
+        service.mcp.call = AsyncMock(side_effect=[
+            {"topic": topic, "observedAt": "2026-01-01T14:30:00+01:00"} for topic in ["people", "online"]])
+        assistant = Assistant(service)
+        await assistant.turn({}, False)
+        self.assertEqual((await assistant.turn({}, False))["text"], "Jamie.")
+        for call in service.infer.await_args_list[-2:]:
+            self.assertEqual(call.args[1]["text"], "Which friends are online?")
+        self.assertEqual(service.mcp.call.await_args.kwargs["topic"], "online")
+
+    async def test_scene_turns_have_no_account_reads_commands_or_shortcut_transcripts(self):
+        service = Mock(infer=AsyncMock(side_effect=[
+            {"transcript": "Start role play as a pilot"}, {"text": "Welcome aboard."},
+            {"transcript": "Who is here?"}, {"text": "The captain."},
+            {"transcript": "Close VRChat"}, {"text": "We are landing."},
+            {"transcript": "End roleplay"}, {"transcript": "Launch VRChat in desktop mode."}]))
+        service.mcp.call = AsyncMock()
+        assistant = Assistant(service)
+        for _ in range(4):
+            result = await assistant.turn({}, False, True, True)
+            self.assertEqual(set(result), {"text", "pcm"})
+        calls = [call.args[1] for call in service.infer.await_args_list if call.args[0] == "answer"]
+        self.assertEqual(len(calls), 3)
+        self.assertIn("Welcome aboard.", calls[1]["text"])
+        self.assertIn("pilot", calls[2]["text"])
+        service.mcp.call.assert_not_awaited()
+        self.assertEqual(await assistant.turn({}, False), {"transcript": "Launch VRChat in desktop mode."})
+
+    async def test_fiction_expires_and_never_supplies_account_context(self):
+        service = Mock(infer=AsyncMock(side_effect=[
+            {"transcript": "Can we RP?"}, {"text": "Hello captain."},
+            {"transcript": "What about yesterday?"}, {"reads": []}, {"text": "Unknown."}]))
+        assistant = Assistant(service)
+        await assistant.turn({}, False)
+        assistant.scene = (*assistant.scene[:2], assistant.scene[2] - 61)
+        await assistant.turn({}, False)
+        self.assertEqual(service.infer.await_args_list[-2].args[0], "route")
+        self.assertEqual(service.infer.await_args.args[1]["text"], "What about yesterday?")
+
     async def test_help_uses_the_generated_reply_without_accessing_account_data(self):
         service = Mock(infer=AsyncMock(side_effect=[
             {"transcript": "What can you help me with?"}, {"reads": []},

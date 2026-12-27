@@ -122,11 +122,27 @@ pub(super) fn plain(text: &str) -> String {
 }
 
 fn launch_request(words: &str) -> bool {
-    let words = words.strip_prefix("can you ").or_else(|| words.strip_prefix("could you ")).unwrap_or(words);
+    launch_mode(words).is_some()
+}
+
+#[derive(Debug, PartialEq)]
+enum LaunchMode {
+    Configured,
+    Desktop,
+}
+
+fn launch_mode(words: &str) -> Option<LaunchMode> {
+    let words = words.strip_prefix("claude ").unwrap_or(words);
+    let words = ["can you ", "could you ", "would you "].iter().find_map(|p| words.strip_prefix(p)).unwrap_or(words);
+    let words = words.strip_prefix("please ").unwrap_or(words);
+    let desktop = [" in desktop mode", " in desktop", " on desktop", " in non vr mode", " without vr", " desktop mode"]
+        .iter()
+        .find_map(|suffix| words.strip_suffix(suffix));
     matches!(
-        words,
+        desktop.unwrap_or(words),
         "launch vrchat" | "start vrchat" | "open vrchat" | "launch the game" | "start the game" | "open the game"
     )
+    .then_some(if desktop.is_some() { LaunchMode::Desktop } else { LaunchMode::Configured })
 }
 
 fn close_request(words: &str) -> bool {
@@ -327,17 +343,18 @@ impl Session {
         if check_in(&words) {
             return Ok("Yes, I can hear you. VRChat is closed.".into());
         }
-        if !launch_request(&words) {
+        let Some(mode) = launch_mode(&words) else {
             let command = close_request(&words) || guard::phrase(&original, &phrases) != Phrase::Unknown;
             if conversational(o) && !command && (query(&words).is_none() || direct_question(&words)) {
                 return answer(o, &original).await;
             }
             return Err("VRChat is closed. Say launch VRChat to start the game.");
-        }
+        };
         if game::running_game_processes() != 0 {
             return Err("VRChat is already running.");
         }
-        match game::start("", c, false, None, None) {
+        match game::start("", c, mode == LaunchMode::Desktop, None, None) {
+            game::StartResult::Started if mode == LaunchMode::Desktop => Ok("Launching VRChat in desktop mode.".into()),
             game::StartResult::Started => Ok("Launching VRChat.".into()),
             _ => Err("Could not start VRChat. Check the launch settings."),
         }
@@ -1333,6 +1350,32 @@ mod tests {
         assert!(!direct_question("where ember"));
         assert!(!direct_question("where is everyone"));
         assert!(!direct_question("what did we do yesterday"));
+    }
+
+    #[test]
+    fn desktop_mode_is_a_single_launch_override() {
+        for phrase in [
+            "Hey Claude, launch VRChat in desktop mode.",
+            "Could you please start VR Chat in desktop mode?",
+            "Open the game without VR",
+            "Start VRChat on desktop",
+        ] {
+            let mode = launch_mode(&plain(phrase)).unwrap();
+            assert_eq!(mode, LaunchMode::Desktop);
+            assert_eq!(
+                game::game_arguments("", "--fps=90", mode == LaunchMode::Desktop, None),
+                ["--fps=90", "--no-vr"]
+            );
+        }
+        assert_eq!(launch_mode(&plain("Launch VRChat")), Some(LaunchMode::Configured));
+        for phrase in [
+            "don't launch VRChat in desktop mode",
+            "start VRChat in desktop mode then join",
+            "how do I launch VRChat in desktop mode",
+            "launch VRChat --profile=4 in desktop mode",
+        ] {
+            assert_eq!(launch_mode(&plain(phrase)), None);
+        }
     }
 
     #[test]
