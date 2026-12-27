@@ -212,11 +212,12 @@ The standard transcription worker does not include this route. A separate CPU
 service running Kokoro ONNX can serve it behind the same HTTPS proxy. If speech
 fails the tray still shows the response. Loading and session errors stay silent.
 
-On a paired coordinator, say “roleplay as a pilot” or “let's RP” to start a fictional
-scene. The coordinator keeps a short setup and the latest exchange in memory. During
-the scene it sends dialogue to the conversation model without account lookups, research
-or game commands. Say “end roleplay” or “back to VRChat” before giving a real command.
-The scene also expires after a minute of inactivity. Normal wake and microphone rules apply.
+On a paired coordinator, the model can recognize an invitation to act out a scene from
+the conversation. For example, try “You're the captain and I'm your engineer. The engines
+are failing!” The coordinator remembers a short setup and the latest exchange. During
+the scene it skips account lookups, research and game commands. Tell it naturally when
+you want to drop the act, then give any real command in a separate turn. The scene also
+expires after a minute of inactivity. Normal wake and microphone rules apply.
 
 **Suggest actions and listen for a reply** enables spoken feedback. With a wake word, you
 have four seconds after a question to start one reply without another trigger. Otherwise

@@ -101,6 +101,19 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.status_code, 200)
             self.assertEqual(chooser.answer.await_args.kwargs["grounded"], bool(facts))
 
+    async def test_dialogue_uses_the_authenticated_router_and_a_known_state(self):
+        chooser = FakeChooser()
+        chooser.dialogue = mock.AsyncMock(return_value={"intent": "fiction"})
+        client = self.client(FakeSpeech(), chooser)
+        data = {"allowAi": True, "text": "The storm is coming, captain!"}
+        header = {"VRCXD-Dialogue": "scene"}
+        self.assertEqual((await client.post("/v1/route", json=data, headers=header)).status_code, 401)
+        bad = {**AUTH, "VRCXD-Dialogue": "command"}
+        self.assertEqual((await client.post("/v1/route", json=data, headers=bad)).status_code, 400)
+        reply = await client.post("/v1/route", json=data, headers={**AUTH, **header})
+        self.assertEqual(reply.json(), {"intent": "fiction"})
+        chooser.dialogue.assert_awaited_once_with(data["text"], "scene")
+
     async def test_a_spoken_command_answers_with_its_id_only(self):
         speech = FakeSpeech("Mute.")
         response = await self.send(self.client(speech), language="nb")

@@ -16,7 +16,7 @@ from .chooser import Chooser
 from .config import Config
 from .matcher import Matched, Unmatched, match
 from .openai_api import ServiceUnavailable
-from .protocol import MAX_BODY_BYTES, BadRequest, Command, Rehearsal, parse_answer, parse_command, parse_question, parse_rehearsal
+from .protocol import DIALOGUE, MAX_BODY_BYTES, BadRequest, Command, Rehearsal, parse_answer, parse_command, parse_question, parse_rehearsal
 from .speech import Speech
 
 # How long a client may take to send its body, so that a stalled one does not keep its place.
@@ -62,6 +62,11 @@ class Worker:
         async def plan(question: str) -> tuple[dict[str, object], str]:
             if self._chooser is None:
                 raise ServiceUnavailable("No language model configured")
+            state = request.headers.get("VRCXD-Dialogue")
+            if state is not None:
+                if state not in DIALOGUE:
+                    raise BadRequest("invalid dialogue state")
+                return await self._chooser.dialogue(question, state), "dialogue"
             research = request.headers.get("VRCXD-Research") == "available"
             return await self._chooser.route(question, research), "route"
         return await self._serve(request, "route", parse_question, plan)

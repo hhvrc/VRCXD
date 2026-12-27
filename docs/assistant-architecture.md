@@ -28,7 +28,11 @@ A gaming PC can handle wake detection and playback while another machine runs al
    as “wear”, “toggle” and “shortcut” return the transcript to the PC immediately.
    The PC matches commands against the active account. Uncertain names can require
    clarification. A model response cannot authorize a game action.
-3. For ordinary questions, the coordinator uses the worker to select a read and
+3. For conversational turns, the worker classifies the utterance with brief context.
+   The coordinator limits the model to valid dialogue choices for the current state.
+   None of those choices can authorize game commands. A fictional scene and the turn
+   that ends it skip account reads and shortcut handling.
+   For ordinary questions, the coordinator uses the worker to select a read and
    phrase an answer. It reads VRCXD through `/1/mcp` using its own scoped credential.
    The three permitted tools are `get_voice_context`, `get_social_context` and
    `get_my_avatars`. They read stored facts without polling VRChat. The model sees

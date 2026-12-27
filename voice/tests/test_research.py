@@ -20,7 +20,7 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
         first, second = Future(), Future()
         pending.pool = Mock()
         pending.pool.submit.side_effect = [first, second]
-        service = Mock(research=pending, infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(side_effect=['extend_research', 'contextual_lookup']), research=pending, auto_research=True, infer=AsyncMock(side_effect=[
             {"transcript": "Ask Hermes about the lobby"}, {"transcript": "Claude, continue"},
             {"transcript": "Who else was there?"}, {"reads": []}, {"text": "Not sure."}]))
         assistant = Assistant(service)
@@ -45,7 +45,7 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
         pending = Pending("https://local", "x" * 48, None)
         pending.pool = Mock()
         pending.pool.submit.return_value = Future()
-        service = Mock(research=pending, auto_research=True, infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(side_effect=['independent', 'contextual_lookup', 'independent']), research=pending, auto_research=True, infer=AsyncMock(side_effect=[
             {"transcript": "Who is here?"}, {"reads": []}, {"text": "Amber is here."},
             {"transcript": "Compare their visits with mine."}, {"research": True},
             {"transcript": "What is gravity?"}, {"reads": []}, {"text": "Attraction."}]))
@@ -63,7 +63,7 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_automatic_research_requires_opt_in_and_delivery_support(self):
         for enabled, delivery in [(False, True), (True, False)]:
-            service = Mock(auto_research=enabled, infer=AsyncMock(side_effect=[
+            service = Mock(dialogue=AsyncMock(return_value="independent"), auto_research=enabled, infer=AsyncMock(side_effect=[
                 {"transcript": "Compare my visits."}, {"research": True}]))
             await Assistant(service).turn({}, False, automatic=delivery)
             self.assertEqual(service.infer.await_args.args[0], "route")
@@ -84,7 +84,7 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
         job = Future()
         pending.pool = Mock()
         pending.pool.submit.return_value = job
-        service = Mock(research=pending, infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(return_value="independent"), research=pending, infer=AsyncMock(side_effect=[
             {"transcript": "Hey Claude, ask Hermes about the lobby."},
             {"transcript": "Hermes status"}, {"transcript": "Hermes status"}]))
         assistant = Assistant(service)

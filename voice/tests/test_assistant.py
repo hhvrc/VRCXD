@@ -7,8 +7,29 @@ from vrcxd_voice.protocol import BadRequest
 
 
 class AssistantTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dialogue_rejects_unknown_worker_decisions(self):
+        service = Mock(infer=AsyncMock(return_value={"reads": []}))
+        with self.assertRaises(ValueError):
+            await Services.dialogue(service, "scene", "Who is here?", 5)
+        service.infer.assert_awaited_once_with("dialogue/scene", {"text": "Who is here?", "allowAi": True}, 5)
+
+    async def test_model_can_infer_a_scene_without_a_trigger_and_exit_without_replaying_a_command(self):
+        service = Mock(dialogue=AsyncMock(side_effect=["fiction", "unrelated_question", "independent"]),
+                       infer=AsyncMock(side_effect=[
+                           {"transcript": "The ship is sinking, captain. I am your navigator."},
+                           {"text": "To the lifeboats."},
+                           {"transcript": "Launch VRChat"}, {"text": "Back to normal."},
+                           {"transcript": "What is roleplay?"}, {"reads": []}, {"text": "Acting a part."}]))
+        assistant = Assistant(service)
+        for _ in range(2):
+            self.assertEqual(set(await assistant.turn({}, False, True)), {"text", "pcm"})
+        self.assertIsNone(assistant.scene)
+        await assistant.turn({}, False, True)
+        self.assertNotIn("ship", service.infer.await_args.args[1]["text"])
+        self.assertEqual([c.args[0] for c in service.infer.await_args_list].count("route"), 1)
+
     async def test_short_chat_followup_does_not_become_a_friend_lookup(self):
-        service = Mock(infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(side_effect=['independent', 'chat_followup', 'independent']), infer=AsyncMock(side_effect=[
             {"transcript": "What is the capital of France?"}, {"reads": []}, {"text": "Paris."},
             {"transcript": "And Germany?"}, {"text": "Berlin."},
             {"transcript": "And which friends are online?"}, {"reads": [read("online")]}, {"text": "Jamie."}]))
@@ -23,7 +44,7 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.mcp.call.await_args.kwargs["topic"], "online")
 
     async def test_new_question_cannot_reuse_the_previous_lobby_answer(self):
-        service = Mock(infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(side_effect=[
             {"transcript": "Who is here?"}, {"reads": [read("people")]}, {"text": "Kai is here."},
             {"transcript": "Which friends are online?"}, {"reads": [read("online")]}, {"text": "Jamie."}]))
         service.mcp.call = AsyncMock(side_effect=[
@@ -36,25 +57,26 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.mcp.call.await_args.kwargs["topic"], "online")
 
     async def test_scene_turns_have_no_account_reads_commands_or_shortcut_transcripts(self):
-        service = Mock(infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(side_effect=['fiction', 'fiction', 'fiction', 'leave_scene']), infer=AsyncMock(side_effect=[
             {"transcript": "Start role play as a pilot"}, {"text": "Welcome aboard."},
             {"transcript": "Who is here?"}, {"text": "The captain."},
             {"transcript": "Close VRChat"}, {"text": "We are landing."},
-            {"transcript": "End roleplay"}, {"transcript": "Launch VRChat in desktop mode."}]))
+            {"transcript": "Drop the act."}, {"text": "Back to normal."},
+            {"transcript": "Launch VRChat in desktop mode."}]))
         service.mcp.call = AsyncMock()
         assistant = Assistant(service)
         for _ in range(4):
             result = await assistant.turn({}, False, True, True)
             self.assertEqual(set(result), {"text", "pcm"})
         calls = [call.args[1] for call in service.infer.await_args_list if call.args[0] == "answer"]
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 4)
         self.assertIn("Welcome aboard.", calls[1]["text"])
         self.assertIn("pilot", calls[2]["text"])
         service.mcp.call.assert_not_awaited()
         self.assertEqual(await assistant.turn({}, False), {"transcript": "Launch VRChat in desktop mode."})
 
     async def test_fiction_expires_and_never_supplies_account_context(self):
-        service = Mock(infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(side_effect=['fiction', 'independent']), infer=AsyncMock(side_effect=[
             {"transcript": "Can we RP?"}, {"text": "Hello captain."},
             {"transcript": "What about yesterday?"}, {"reads": []}, {"text": "Unknown."}]))
         assistant = Assistant(service)
@@ -65,7 +87,7 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.infer.await_args.args[1]["text"], "What about yesterday?")
 
     async def test_help_uses_the_generated_reply_without_accessing_account_data(self):
-        service = Mock(infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(side_effect=[
             {"transcript": "What can you help me with?"}, {"reads": []},
             {"text": "I can explain VRChat."}]))
         service.mcp.call = AsyncMock()
@@ -89,7 +111,7 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
                     Services()
 
     async def test_planner_cannot_introduce_an_unmentioned_friend(self):
-        service = Mock(infer=AsyncMock(side_effect=[{"transcript": "Who is online?"},
+        service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(side_effect=[{"transcript": "Who is online?"},
                                                    {"reads": [read("locate", "Imaginary")]}]))
         service.mcp.call = AsyncMock()
         await Assistant(service).turn({}, False)
@@ -103,25 +125,26 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
                 parse_turn(json.dumps(body | extra).encode())
 
     async def test_command_has_only_the_actual_transcript(self):
-        service = Mock(infer=AsyncMock(return_value={"transcript": "Wear Amber."}))
+        service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(return_value={"transcript": "Wear Amber."}))
         self.assertEqual(await Assistant(service).turn({}, True), {"transcript": "Wear Amber."})
         self.assertEqual(service.infer.await_args.args[:2], ("rehearse", {}))
 
     async def test_controls_never_wait_for_the_model(self):
-        for phrase in ("Toggle my shirt", "Draft chatbox hello", "Set eye height to 150 centimeters",
+        for phrase in ("Start VRChat in desktop mode", "Toggle my shirt", "Draft chatbox hello", "Set eye height to 150 centimeters",
                        "Take a photo", "Shortcut red", "Open an invite plus to my home world"):
-            service = Mock(infer=AsyncMock(return_value={"transcript": phrase}))
+            service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(return_value={"transcript": phrase}))
             self.assertEqual(await Assistant(service).turn({}, True), {"transcript": phrase})
             service.infer.assert_awaited_once()
+            service.dialogue.assert_not_awaited()
 
     async def test_no_promise_to_schedule_a_future_alert(self):
-        service = Mock(infer=AsyncMock(return_value={"transcript": "Tell me when Sam comes online"}))
+        service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(return_value={"transcript": "Tell me when Sam comes online"}))
         result = await Assistant(service).turn({}, False)
         self.assertIn("No alert was set", result["text"])
         service.infer.assert_awaited_once()
 
     async def test_model_selects_reads_and_writes_the_answer_from_minimal_facts(self):
-        service = Mock(infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(side_effect=['independent', 'contextual_lookup']), infer=AsyncMock(side_effect=[
             {"transcript": "Compare my visit with my game."},
             {"reads": [read("current"), read("current")]},
             {"text": "The game started earlier."}, b"abc0",
@@ -148,7 +171,7 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.mcp.call.await_args.kwargs["timeWindow"], "yesterday")
 
     async def test_ambiguous_names_only_pass_choices_and_never_locations(self):
-        service = Mock(infer=AsyncMock(side_effect=[
+        service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(side_effect=[
             {"transcript": "Where is Pax?"}, {"reads": [read("locate", "Pax")]}, {"text": "Which Pax?"}]))
         service.mcp.call = AsyncMock(return_value={"topic": "locate", "observedAt": "2026-02-02T10:30:00Z",
             "friends": {"total": 2, "items": [{"displayName": "Pax1", "worldName": "secret"},
@@ -160,14 +183,14 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
     async def test_bad_plans_cannot_call_arbitrary_tools_or_override_the_account(self):
         for reads in [[read("set_memo")], [read("online") | {"account": "usr_other"}],
                       [read("current")] * 3, [read("locate", "usr_hidden")]]:
-            service = Mock(infer=AsyncMock(side_effect=[{"transcript": "Hello"}, {"reads": reads}]))
+            service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(side_effect=[{"transcript": "Hello"}, {"reads": reads}]))
             service.mcp.call = AsyncMock()
             result = await Assistant(service).turn({}, False)
             self.assertIn("couldn't verify", result["text"])
             service.mcp.call.assert_not_awaited()
 
     async def test_lookup_failure_never_falls_back_to_guessing(self):
-        service = Mock(infer=AsyncMock(side_effect=[{"transcript": "Where am I?"}, {"reads": [read("current")]}]))
+        service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(side_effect=[{"transcript": "Where am I?"}, {"reads": [read("current")]}]))
         service.mcp.call = AsyncMock(side_effect=OSError())
         result = await Assistant(service).turn({}, False)
         self.assertIn("couldn't verify", result["text"])

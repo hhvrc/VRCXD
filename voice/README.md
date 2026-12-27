@@ -332,6 +332,11 @@ Leave both unset for the single-token setup.
 
 ### `POST /v1/turn`
 
+Upgrade the worker before the coordinator. The coordinator uses the authenticated
+`/v1/route` endpoint with a `VRCXD-Dialogue` header for a constrained model decision
+before planning lookups. A worker or proxy that ignores this header returns a lookup
+plan instead. The coordinator rejects it to avoid treating fictional dialogue as live data.
+
 With `Authorization: Bearer <VOICE_TOKEN>` and a body of at most 350000 bytes:
 
 ```json
@@ -352,11 +357,13 @@ an account among them. The answer is one of:
   avatars, times. With a hosted language model they leave your network.
 - For 60 seconds after an answer the coordinator keeps the question and the answer, shortened and in memory,
   and uses them for likely follow-ups. So an answer's names can reach the model again.
-- Explicit roleplay keeps a short scene description and the latest dialogue for up to a minute
-  between turns. It bypasses account lookups, research and command handling until the scene ends.
+- The model decides whether the current turn starts a scene, continues the conversation or
+  changes topic. This classification can see the shortened previous exchange even when the
+  answer itself starts fresh. Fiction keeps a short setup and the latest dialogue for up to
+  a minute between turns. It bypasses account lookups, research and commands, including during exit.
 - “Ask Hermes” sends the question to Hermes and its model provider. With automatic routing enabled,
-  complex questions and the previous brief exchange can reach that provider too. A follow-up like
-  “continue” within a minute of a research answer can resume it.
+  complex questions and the previous brief exchange can reach that provider too. Within a
+  minute of the answer, a request for more detail can resume the research.
 - The coordinator logs times and types of errors, never what was said or answered.
 
 ### When something fails

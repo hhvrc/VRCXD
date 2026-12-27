@@ -16,6 +16,25 @@ def completion(content: object, finish: str = "stop") -> httpx.Response:
 
 
 class ChooserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scene_decision_cannot_authorize_a_lookup_or_action(self):
+        choices = iter([{"intent": "fiction"}, {"intent": "contextual_lookup"},
+                        {"intent": "fiction", "action": "join"}, {"intent": "leave_scene"}])
+
+        def respond(request):
+            data = json.loads(request.content)
+            self.assertNotIn("tools", data)
+            schema = data["response_format"]["json_schema"]["schema"]
+            self.assertNotIn("contextual_lookup", schema["properties"]["intent"]["enum"])
+            return completion(json.dumps(next(choices)))
+
+        chooser = LlmChooser(Endpoint("http://llm:8080/v1", "qwen", None), httpx.MockTransport(respond))
+        self.addAsyncCleanup(chooser.close)
+        self.assertEqual(await chooser.dialogue("Open the gate", "scene"), {"intent": "fiction"})
+        for _ in range(2):
+            with self.assertRaises(ServiceUnavailable):
+                await chooser.dialogue("Open the gate", "scene")
+        self.assertEqual(await chooser.dialogue("Enough acting", "scene"), {"intent": "leave_scene"})
+
     async def test_fiction_and_account_prompts_stay_separate(self):
         prompts = []
         def respond(request):

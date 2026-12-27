@@ -17,7 +17,7 @@ from .research import Pending
 from .context import clean, collect, pack, validate
 from .mcp import Client, Unavailable
 from .matcher import normalize
-from .protocol import BadRequest, _object, parse_rehearsal
+from .protocol import DIALOGUE, BadRequest, _object, parse_rehearsal
 
 log = logging.getLogger("assistant")
 LIMIT = 1680000
@@ -85,6 +85,9 @@ class Services:
             # The independent speech service uses the desktop playback credential.
             token = self.token if endpoint == "speak" else self.worker_token
             headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+            if endpoint.startswith("dialogue/"):
+                headers["VRCXD-Dialogue"] = endpoint.split("/")[1]
+                endpoint = "route"
             if endpoint == "route_research":
                 headers["VRCXD-Research"] = "available"
                 endpoint = "route"
@@ -105,12 +108,18 @@ class Services:
             self.connection.close()
             self.connection = None
 
+    async def dialogue(self, state, text, deadline):
+        decision = await self.infer("dialogue/" + state, {"text": text, "allowAi": True}, deadline)
+        if decision not in [{"intent": value} for value in DIALOGUE[state]]:
+            raise ValueError("invalid dialogue decision")
+        return decision["intent"]
+
     async def infer(self, endpoint, body, deadline):
         raw = await asyncio.to_thread(self._request, endpoint, body, deadline)
         return raw if endpoint == "speak" else json.loads(raw)
 
 
-ACTION = re.compile(r"^(?:(?:can|could|would) you )?(?:please )?(?:toggle|draft chatbox|set eye height|take a photo|take a picture|shortcut|join|wear|change|switch|launch|start|close|quit|"
+ACTION = re.compile(r"^(?:(?:can|could|would) you )?(?:please )?(?:toggle|draft chatbox|set eye height|take a photo|take a picture|shortcut|join|wear|change|switch|(?:launch|start) (?:vr ?chat|the game)|close|quit|"
                     r"save|load|put on|put me|mute|unmute|cancel|confirm|undo|forget|remember|open|take me|"
                     r"swap|use my avatar|exit vrchat|do not disturb|turn on|turn off|ta på|bytt|"
                     r"i feel|im feeling|i am feeling|im bored|can you hear me|test)\b")
@@ -118,27 +127,7 @@ WATCH = re.compile(r"\b(?:(?:tell|ping|notify|remind|alert|let) me(?: know)? (?:
                    r"(?:set|create) (?:a |an )?(?:watch|alert|reminder)|si fra (?:når|hvis)|varsle meg)\b")
 FAILURES = (OSError, ValueError, LookupError, TypeError, http.client.HTTPException, Unavailable)
 
-# A previous answer can otherwise become the planner's source for a completely new question.
 PREFACE = re.compile(r"^(?:(?:hey|hi|hello|please|ok|okay|hei|claude) )+")
-FOLLOW_UP = re.compile(
-    r"^(?:and|but|why$|how so|what about|how about|what else|who else|continue|go on|tell me more|"
-    r"keep going|say more|elaborate|explain further|yesterday|last week|last month)\b|"
-    r"\b(?:he|she|him|her|his|hers|they|them|their|those|that one|the other one|the first one|the second one)\b|"
-    r"\b(?:about|explain|does|did|is|was|mean|meant|repeat) (?:that|it|this)\b"
-)
-# A fragment like "and Germany?" inherits a conversational topic. An explicit
-# switch to game data or a full new question still goes through the planner.
-NEW_TOPIC = re.compile(
-    r"^(?:and|but) (?:who|where|what|how|when|which|can|could|is|are|did|do)\b|"
-    r"\b(?:vr ?chat|vrcxd|online|joinable|friends?|lobby|avatars?|playtime|instance|visits?|my|our)\b"
-)
-SCENE = re.compile(
-    r"^(?:(?:can|could|would|will) (?:we|you) |lets |i want (?:you )?to |do you want to |wanna )?"
-    r"(?:please )?(?:(?:start|begin|do) )?(?:(?:a|some|a bit of) )?"
-    r"(?:(?:romantic|fantasy|adult|sexual|erotic) )?"
-    r"(?:role ?play|rp|r p|pretend (?:to be|you|we)|act as|play the role of|imagine (?:we|you))\b"
-)
-END_SCENE = re.compile(r"^(?:(?:end|exit|stop|leave|quit) (?:the )?(?:role ?play|rp|r p|scene)|back to (?:normal|vr ?chat)|out of character)$")
 
 
 class Assistant:
@@ -151,32 +140,42 @@ class Assistant:
         now = time.monotonic()
         question = clean(transcript)[:600]
         previous = None
-        words = PREFACE.sub("", normalize(question))
+        state = "fresh"
+        history = ""
+        if self.scene:
+            state = "scene"
+            history = self.scene[0] + " / " + self.scene[1]
+        elif self.previous and now - self.previous[0] < 60:
+            _, history, state = self.previous
+        prompt = f"Previous exchange: {history[:380]}\nCurrent utterance: {question}" if history else question
+        intent = await self.services.dialogue(state, prompt, deadline)
         subject = question[:100]
-        chat_followup = False
-        new_topic = NEW_TOPIC.search(words)
-        if self.previous and now - self.previous[0] < 60 and FOLLOW_UP.search(words):
-            previous = self.previous[1]
-            chat_followup = self.previous[2] == "chat" and not new_topic
-            if chat_followup:
-                last_question, _, last_answer = previous.partition(" / ")
-                if words.startswith(("and ", "what about ", "how about ")):
-                    subject = last_question
-                question = (f"Answer the follow-up, continuing the topic.\nUser: {last_question}\n"
-                            f"Assistant: {last_answer}\nUser: {question}\nAssistant:")
-            elif new_topic and words.startswith(("and ", "but ")):
-                previous = None
-            else:
-                question = f"Previous exchange: {previous}\nCurrent question: {question}"
+        if intent == "fiction":
+            self.scene = self.scene or (question[:130], "", now)
+        elif self.scene:
+            # Leaving fiction cannot turn the same line into a command or disclose account data.
+            self.scene = None
+            if intent == "leave_scene":
+                question = "Briefly acknowledge returning to normal conversation."
+        elif intent == "chat_followup":
+            last_question, _, last_answer = history.partition(" / ")
+            question = (f"Answer the follow-up, continuing the topic.\nUser: {last_question}\n"
+                        f"Assistant: {last_answer}\nUser: {question}\nAssistant:")
+        elif intent in ("contextual_lookup", "extend_research"):
+            previous = history
+            question = f"Previous exchange: {history}\nCurrent question: {question}"
         self.previous = None
         infer = self.services.infer
         pending = self.services.research
         offer = automatic and self.services.auto_research is True and pending and pending.available()
-        if self.scene:
+        if intent == "extend_research" and offer:
+            plan = {"research": True}
+        elif self.scene:
             setup, last, _ = self.scene
-            question = f"Fictional scene: {setup}\nLast exchange: {last}\nCurrent line: {question[:480]}"
+            question = (f"Reply in character to the latest line. Fictional scene: {setup}\n"
+                        f"Earlier dialogue: {last}\nUser: {question[:420]}\nAssistant:")
             plan = {"reads": []}
-        elif chat_followup:
+        elif intent in ("chat_followup", "leave_scene", "unrelated_question"):
             plan = {"reads": []}
         else:
             plan = await infer("route_research" if offer else "route", {"text": question, "allowAi": True}, deadline)
@@ -230,26 +229,15 @@ class Assistant:
         ticket = None
         if self.scene and recognized - self.scene[2] >= 60:
             self.scene = None
-        if not self.scene and SCENE.match(words):
-            self.previous = None
-            self.scene = clean(transcript)[:130], "", recognized
         previous = None
         if self.previous and recognized - self.previous[0] < 60:
             previous = self.previous[1]
-        resume = previous and self.previous[2] == "research" and words in ("continue", "go on", "tell me more", "keep going")
-        # Scene dialogue is never a shortcut, even if it sounds exactly like one.
-        if self.scene:
-            include_heard = False
-        if self.scene and END_SCENE.fullmatch(words):
-            self.scene = None
-            text = "Roleplay ended."
-        elif not self.scene and (resume or words.startswith("ask hermes ") or words in (
+        in_scene = self.scene is not None
+        if not in_scene and (words.startswith("ask hermes ") or words in (
                 "hermes status", "hermes cancel", "cancel hermes")):
             self.previous = None
             pending = self.services.research
-            if resume:
-                question = words
-            elif words.startswith("ask hermes "):
+            if words.startswith("ask hermes "):
                 question = words.removeprefix("ask hermes ")
             else:
                 question = "status" if words == "hermes status" else "cancel"
@@ -259,7 +247,7 @@ class Assistant:
                     result = self.poll(old)
                     text = result.get("text") or pending.handle(question)
                 else:
-                    text = pending.handle(question, automatic, previous if resume or self.services.auto_research is True else None)
+                    text = pending.handle(question, automatic, previous if self.services.auto_research is True else None)
                 if automatic and pending.ticket != old:
                     ticket = pending.ticket
             else:
@@ -292,7 +280,7 @@ class Assistant:
         reply = {"text": text, "pcm": audio}
         if ticket:
             reply["ticket"] = ticket
-        if include_heard:
+        if include_heard and not in_scene and not self.scene:
             reply["heard"] = transcript
         return reply
 

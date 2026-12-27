@@ -17,6 +17,16 @@ MAX_PHRASE_LENGTH = 160
 MAX_BODY_BYTES = 1_000_000
 
 
+# The coordinator supplies the prior state. No model decision can authorize a command.
+DIALOGUE = {
+    "fresh": ("independent", "fiction"),
+    "chat": ("independent", "fiction", "chat_followup", "contextual_lookup"),
+    "lookup": ("independent", "fiction", "contextual_lookup"),
+    "research": ("independent", "fiction", "contextual_lookup", "extend_research"),
+    "scene": ("fiction", "leave_scene", "unrelated_question"),
+}
+
+
 class BadRequest(Exception):
     """The request breaks the contract. The message never quotes what was sent."""
 
