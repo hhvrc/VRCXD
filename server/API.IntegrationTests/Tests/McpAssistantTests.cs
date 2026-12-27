@@ -85,6 +85,10 @@ public sealed class McpAssistantTests
         await using var mcp = await app.ConnectMcpAsync();
         app.Vrchat.ClearRequests();
 
+        var session = await CallAsync(mcp, Voice, Ask("session"));
+        await Assert.That(session.GetProperty("gameStartedAt").GetDateTimeOffset() <= session.GetProperty("observedAt").GetDateTimeOffset()).IsTrue();
+        await Assert.That(Has(session, "room")).IsFalse();
+        await AssertNothingPrivateAsync(session);
         var world = await CallAsync(mcp, Voice, Ask("world"));
         var people = await CallAsync(mcp, Voice, Ask("people"));
         var met = await CallAsync(mcp, Voice, Ask("people", ("metBeforeOnly", true)));
@@ -263,7 +267,9 @@ public sealed class McpAssistantTests
         await app.LoginAsync();
         await using var mcp = await app.ConnectMcpAsync();
 
-        await Assert.That(await CallFailingAsync(mcp, Voice, Ask("weather"))).Contains("world, people, online, joinable or locate");
+        var session = await CallAsync(mcp, Voice, Ask("session"));
+        await Assert.That(Has(session, "gameStartedAt")).IsFalse();
+        await Assert.That(await CallFailingAsync(mcp, Voice, Ask("weather"))).Contains("world, people, online, joinable, locate or session");
         await Assert.That(await CallFailingAsync(mcp, Voice, Ask("locate"))).Contains("`name` is required");
         await Assert.That(await CallFailingAsync(mcp, Voice, Ask("online", ("name", "Ann")))).Contains("only for the topic locate");
         await Assert.That(await CallFailingAsync(mcp, Voice, Ask("online", ("metBeforeOnly", true)))).Contains("only for the topic people");

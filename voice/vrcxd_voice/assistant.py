@@ -159,11 +159,13 @@ class Assistant:
         elif intent == "clarify":
             text = "Who do you mean?"
         elif intent in ("chat", "unavailable"):
+            previous = self.dialogue.context()
             self.dialogue.clear()
             text = "I couldn't get a reply from the language model."
             if intent == "chat":
                 try:
-                    text = (await infer("answer", {"text": transcript[:1024], "allowAi": True}, deadline))["text"]
+                    prompt = f"Previous VRChat topic: {previous}\nCurrent: {transcript}" if previous else transcript
+                    text = (await infer("answer", {"text": prompt[:1024], "allowAi": True}, deadline))["text"]
                 except FAILURES:
                     pass
         else:

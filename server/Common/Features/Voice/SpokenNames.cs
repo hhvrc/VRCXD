@@ -29,6 +29,13 @@ public static class SpokenNames
 
         if (heard.Length >= ShortestPart)
         {
+            // A numeric discriminator is often left out when saying a display name aloud.
+            if (char.IsLetter(heard[^1]))
+            {
+                var numbered = named.Where(r => r.Name.StartsWith(heard, StringComparison.Ordinal)
+                    && r.Name.Skip(heard.Length).All(char.IsDigit)).Select(r => r.Row).ToList();
+                if (numbered.Count > 0) return new SpokenMatch<T>(numbered, "part");
+            }
             var part = named.Where(r => r.Name.Contains(heard, StringComparison.Ordinal)).Select(r => r.Row).ToList();
             if (part.Count > 0) return new SpokenMatch<T>(part, "part");
         }

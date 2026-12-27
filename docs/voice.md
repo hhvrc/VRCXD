@@ -249,3 +249,17 @@ Choosing a safe avatar cannot certify that an avatar or one of its outfits is ap
 The optional [paired assistant](../voice/README.md) uses three account-scoped MCP reads on the API host.
 Hermes can use its own credential independently. The inference worker needs neither credential nor database access. For custom hosting implement the [worker contract](../voice/vrcxd_voice/protocol.py) and keep model credentials
 on the worker. To avoid all model use, leave voice disabled and use direct shortcuts.
+
+### Asking about the current game
+
+In contextual mode the assistant interprets “here” as your current VRChat instance.
+“How long have I been here?” uses the current lobby join time. “How long have I been
+online?” uses the current game start reported by the connected desktop agent. This
+measures the game session across world changes, not website login time. Without a
+reliable timestamp it says it cannot verify the start. Ask “And overall?” or “What
+about this lobby?” to switch between them.
+
+Ask “What's Pax up to?” to check a friend's visible presence. Decorative symbols
+and trailing digits can be omitted. When several friends fit, choose a name or
+say “the second one”. A private location stays private. The language model gets the
+previous topic for follow-ups, without the retrieved friend list or account secret.

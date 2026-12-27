@@ -4,9 +4,11 @@ namespace VRCX.Common.Tests;
 
 public sealed class SpokenNamesTests
 {
-    private static readonly string[] Names = ["Alex", "Alexandra", "Zoë_Bear", "𝓕𝓪𝓷𝓬𝔂", "さくら", "Sam", "Sam!", "~~"];
+    private static readonly string[] Names = ["Alex", "Alexandra", "Zoë_Bear", "𝓕𝓪𝓷𝓬𝔂", "さくら", "Sam", "Sam!", "~~", "Pax❤", "Rin54321", "Rin22", "Spring"];
 
     [Test]
+    [Arguments("pax", "name", "Pax❤")]
+    [Arguments("rin", "part", "Rin54321|Rin22")]
     [Arguments("alex", "name", "Alex")]
     [Arguments("zoe bear", "name", "Zoë_Bear")]
     [Arguments("fancy", "name", "𝓕𝓪𝓷𝓬𝔂")]

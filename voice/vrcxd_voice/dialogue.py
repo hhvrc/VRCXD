@@ -36,6 +36,16 @@ _QUESTIONS: tuple[tuple[str, re.Pattern[str]], ...] = tuple((intent, re.compile(
     (FAMILIAR, rf"har jeg {_MOTT} noen (?:{_STED}|av dem) før"),
     (FAMILIAR, rf"kjenner jeg noen {_STED}"),
     ("people", rf"(?:whos|who is|who else is) {_PLACE}|hvem (?:andre )?er {_STED}"),
+    ("population", rf"how many (?:other )?(?:people|players)(?: are (?:there )?)? ?{_PLACE}|how full is this (?:room|lobby)"),
+    ("friends_here", rf"(?:which of my friends are|which friends are|are any of my friends|how many friends are) {_PLACE}"),
+    ("author", r"who (?:made|created|built) (?:this|the current) world|who made this"),
+    ("access", r"what (?:type|kind) of (?:instance|lobby) is this|is this (?:instance |lobby )?(?:private|public)"),
+    ("room_duration", r"(?:how long (?:have (?:i|we) been|has it been since (?:i|we) joined)|how much time have i spent) "
+                      r"(?:here|(?:in |inside )?(?:(?:this|the|my) )?(?:current )?(?:room|world|lobby|instance))(?: so far)?|"
+                      r"hvor lenge har (?:jeg|vi) vært (?:her|i (?:denne )?(?:lobbyen|verdenen))"),
+    ("session_duration", r"how long (?:have i been (?:online|on|playing|in game|logged in|on line)(?: (?:in |on )?vr ?chat)?|"
+                         r"have i been in vr ?chat|has (?:my |this )?(?:current )?(?:game|session) (?:been running|lasted))"
+                         r"(?: so far| this session)?|hvor lenge har jeg vært (?:pålogget|online|i vr ?chat)"),
     ("world", r"where am i|(?:what|which) world (?:am i|is this|are we)(?: in)?|hvor er (?:jeg|vi)|"
               r"hvilken verden er (?:jeg|vi|dette)(?: i)?"),
     ("online", r"(?:whos|who is|which (?:of my )?friends are|are any(?: of my)? friends) online|"
@@ -55,6 +65,7 @@ _QUESTIONS: tuple[tuple[str, re.Pattern[str]], ...] = tuple((intent, re.compile(
 
 # "Can I join Sam?" asks where Sam is. It must never join anyone.
 _ABOUT_SOMEONE: tuple[tuple[str, re.Pattern[str]], ...] = tuple((intent, re.compile(pattern)) for intent, pattern in (
+    ("locate", r"(?:what is|whats|what are) (?P<who>.+?) (?:up to|doing)|hva gjør (?P<norwegian>.+)"),
     ("locate", r"(?:where is|where are|wheres|hvor er) (?P<who>.+)"),
     ("locate", r"(?:is|are|er) (?P<who>.+) (?:online|pålogget|på nett)"),
     ("locate", r"can i join (?P<who>.+?)(?: later| today| tonight)?"),
@@ -189,6 +200,11 @@ class Dialogue:
         if not plain:
             return None
 
+        if self._intent in ("room_duration", "session_duration"):
+            if re.fullmatch(r"(?:what about |how about |just )?(?:in )?(?:this |the )?(?:lobby|room|world|instance|here)", plain):
+                return "room_duration", ""
+            if re.fullmatch(r"(?:what about |how about )?(?:overall|online|in total|this session|the whole session)", plain):
+                return "session_duration", ""
         for intent, question in _QUESTIONS:
             if question.fullmatch(plain):
                 return intent, ""

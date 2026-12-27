@@ -19,6 +19,9 @@ class ChooserTests(unittest.IsolatedAsyncioTestCase):
     async def test_route_rejects_unoffered_tools(self):
         for intent in ("online", "set_user_memo"):
             def respond(request):
+                prompt = json.loads(request.content)["messages"][0]["content"]
+                self.assertIn("VRCXD", prompt)
+                self.assertIn("VRChat", prompt)
                 return completion(json.dumps({"intent": intent, "name": ""}))
             chooser = LlmChooser(Endpoint("http://llm:8080/v1", "qwen", None), httpx.MockTransport(respond))
             self.addAsyncCleanup(chooser.close)
@@ -32,6 +35,8 @@ class ChooserTests(unittest.IsolatedAsyncioTestCase):
         def handler(request):
             data = json.loads(request.content)
             self.assertNotIn("tools", data)
+            self.assertIn("VRChat", data["messages"][0]["content"])
+            self.assertIn("VRCXD", data["messages"][0]["content"])
             self.assertEqual(data["messages"][-1], {"role": "user", "content": "Hello"})
             return completion("Hello there!")
         chooser = LlmChooser(Endpoint("http://llm:8080/v1", "qwen", None), httpx.MockTransport(handler))

@@ -14,6 +14,42 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(BadRequest):
                 parse_turn(json.dumps(body | extra).encode())
 
+    async def test_room_session_and_follow_up_use_distinct_clocks_without_a_model(self):
+        service = Mock(infer=AsyncMock(side_effect=[{"transcript": t} for t in (
+            "How long have I been in the current lobby?", "And overall?", "How long have I been online?",
+            "What about this room?", "How long have I been here?", "How long have I been playing?")]))
+        now = "2026-01-01T14:30:00+01:00"
+        room = {"topic": "world", "observedAt": now, "room": {"source": "game_log", "joinedAt": "2026-01-01T13:22:00Z"}}
+        game = {"topic": "session", "observedAt": now, "gameStartedAt": "2026-01-01T11:30:00Z"}
+        service.mcp.call = AsyncMock(side_effect=[room, game, game, room, {"topic": "world"},
+                                                 dict(game, gameStartedAt="2026-01-01T16:00:00Z")])
+        assistant = Assistant(service)
+        for expected in ("8 minutes", "2 hours", "2 hours", "8 minutes", "can't verify", "can't verify"):
+            self.assertIn(expected, (await assistant.turn({}, False))["text"])
+        self.assertEqual([c.kwargs["topic"] for c in service.mcp.call.await_args_list],
+                         ["world", "session", "session", "world", "world", "session"])
+
+    async def test_what_is_a_friend_up_to_passes_just_the_spoken_name(self):
+        for clip, name in [("What's Pax up to?", "pax"), ("What is Rin doing right now?", "rin")]:
+            service = Mock(infer=AsyncMock(return_value={"transcript": clip}))
+            service.mcp.call = AsyncMock(return_value={"topic": "locate", "friends": {
+                "total": 1, "items": [{"displayName": "Rin22", "whereabouts": "private"}]}})
+            self.assertIn("private", (await Assistant(service).turn({}, False))["text"])
+            service.mcp.call.assert_awaited_once_with("get_voice_context", topic="locate", limit=5, name=name)
+            service.infer.assert_awaited_once()
+
+    async def test_here_means_the_current_vrchat_instance(self):
+        service = Mock(infer=AsyncMock(side_effect=[{"transcript": q} for q in (
+            "Who made this world?", "Is this public?", "How many people are here?", "Which friends are here?")]))
+        async def query(tool, topic, limit):
+            return {"topic": topic, "room": {"source": "game_log", "worldAuthor": "Creator", "instanceType": "Public"},
+                    "counts": {"friends": 2}, "people": {"total": 20, "items": [
+                        {"isFriend": True, "displayName": "Pax"}, {"isFriend": True, "displayName": "Rin"}]}}
+        service.mcp.call = query
+        assistant = Assistant(service)
+        for expected in ("Creator", "Public", "21 players", "Pax"):
+            self.assertIn(expected, (await assistant.turn({}, False))["text"])
+
     async def test_command_has_only_the_actual_transcript(self):
         service = Mock(infer=AsyncMock(return_value={"transcript": "Wear Amber."}))
         self.assertEqual(await Assistant(service).turn({}, True), {"transcript": "Wear Amber."})
@@ -70,3 +106,7 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
         prompt = service.infer.await_args_list[-2].args[1]["text"]
         self.assertIn("locate", prompt)
         self.assertNotIn("Alex", prompt)
+        reply_prompt = service.infer.await_args_list[-1].args[1]["text"]
+        self.assertIn("Previous VRChat topic: locate", reply_prompt)
+        self.assertNotIn("Alex", reply_prompt)
+        self.assertNotIn("private", reply_prompt)
