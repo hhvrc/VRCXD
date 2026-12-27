@@ -1,5 +1,6 @@
 //! Resolve names against the active account. Only candidate phrases go to the worker.
 //! A location is read again just before joining and never comes from inference.
+mod learned;
 pub(super) mod suggestions;
 
 use super::{
@@ -28,11 +29,11 @@ struct Entry {
 }
 
 enum Question {
-    Toggle(String, String, Option<bool>),
+    Toggle(String, String, String, Option<bool>),
     Close(u32),
     Forget,
     Suggestions(suggestions::Intent, Vec<Entry>),
-    Names(Kind, Vec<Entry>),
+    Names(Kind, String, Vec<Entry>),
     /// A command the model picked. Only a yes runs it.
     Guess(Action),
 }
@@ -53,8 +54,13 @@ struct Utterance<'a> {
     talk: bool,
 }
 
+fn assurance(words: &str) -> bool {
+    let reply = words.strip_prefix("yeah ").or_else(|| words.strip_prefix("yes ")).unwrap_or(words);
+    matches!(reply, "thats the one" | "that is the one" | "remember that" | "always use that one" | "thats right")
+}
+
 fn agreed(words: &str) -> bool {
-    matches!(words, "yes" | "yeah" | "yep" | "yes do it" | "do it" | "confirm" | "ja")
+    assurance(words) || matches!(words, "yes" | "yeah" | "yep" | "yes do it" | "do it" | "confirm" | "ja")
 }
 
 /// Ends a question of the agent's own. Without one only the first few mean anything.
@@ -81,7 +87,7 @@ impl Question {
             Self::Forget => words == "confirm forget",
             Self::Guess(_) => agreed(words),
             Self::Suggestions(_, items) => choice(items, words).is_some(),
-            Self::Names(_, items) => {
+            Self::Names(_, _, items) => {
                 number(words).is_some_and(|i| i < items.len())
                     || (query(words).is_none()
                         && !words.starts_with("remember ")
@@ -102,6 +108,8 @@ pub(super) struct Dialogue {
     answered: bool,
     ticket: Option<String>,
     learning: Option<suggestions::Intent>,
+    correction: Option<remote::Match>,
+    last_match: Option<remote::Match>,
     /// The speech that came with the answer being returned.
     audio: Option<Vec<u8>>,
     avatars: Option<(Instant, Vec<Entry>)>,
@@ -499,7 +507,7 @@ fn sound_key(word: &str) -> String {
 }
 
 // Keep explicit version numbers distinct even when speech splits "V" from the number.
-// Approximate matches still have to pass the numbered choice prompt.
+// Approximate matches still have to pass a confirmation prompt.
 fn avatar_words(name: &str) -> (String, Option<String>) {
     let mut words: Vec<_> = name.split_whitespace().collect();
     let Some(&last) = words.last() else { return (String::new(), None) };
@@ -657,6 +665,8 @@ fn matches(entries: &[Entry], name: &str) -> Vec<Entry> {
 impl Dialogue {
     pub(super) fn clear(&mut self) {
         self.question = None;
+        self.correction = None;
+        self.last_match = None;
         self.retries = 0;
         self.followup = false;
         self.answered = false;
@@ -806,6 +816,7 @@ impl Dialogue {
         all: &[(String, Action)],
         choices: &[(String, Action)],
     ) -> Result<Reply> {
+        self.correction = None;
         let (words, original) = match self.hear(o, pcm, !self.waiting(), all, Some(ctx)).await? {
             Heard::Answer(text) => {
                 self.question = None;
@@ -840,13 +851,14 @@ impl Dialogue {
             if available(ctx, choices, action) { Ok(Reply::Run(action.clone())) } else { Err(UNAVAILABLE) }
         };
         match &pending {
-            Some(Question::Toggle(avatar, key, desired)) => {
+            Some(Question::Toggle(avatar, phrase, key, desired)) => {
                 if !o.quick_controls || ctx.restricted || ctx.avatar_id.as_ref() != Some(avatar) {
                     return Err(UNAVAILABLE);
                 }
                 if !agreed(&words) {
                     return Err("Cancelled.");
                 }
+                self.confirmed(phrase, avatar, Some(key.clone()), &words);
                 return Ok(Reply::Run(Action::Toggle(key.clone(), *desired)));
             }
             Some(Question::Guess(action)) if agreed(&words) => return run(action),
@@ -859,6 +871,10 @@ impl Dialogue {
             Some(Question::Forget) if words == "confirm forget" => {
                 if let Some(r) = &mut self.remote {
                     r.preferences.clear();
+                    if let Some(rows) = &mut r.matches {
+                        rows.clear();
+                    }
+                    self.last_match = None;
                     r.save(c, &ctx.account_id).await?;
                 } else {
                     suggestions::forget(ctx)?;
@@ -870,9 +886,18 @@ impl Dialogue {
                 self.learning = Some(*intent);
                 return run(&entry.action);
             }
-            Some(Question::Names(_, list)) => {
+            Some(Question::Names(_, phrase, list)) => {
                 if !list.is_empty() {
-                    if let Some(entry) = choice(list, &words) {
+                    let preferred = list.first().filter(|e| {
+                        agreed(&words)
+                            && self
+                                .remembered(phrase, None)
+                                .is_some_and(|m| e.action == Action::Wear(m.avatar_id.clone()))
+                    });
+                    if let Some(entry) = preferred.or_else(|| choice(list, &words)) {
+                        if let Action::Wear(id) = &entry.action {
+                            self.confirmed(phrase, id, None, &words);
+                        }
                         return run(&entry.action);
                     }
                     return Ok(Reply::Message("I couldn't tell which you meant. Cancelled.".into()));
@@ -890,6 +915,12 @@ impl Dialogue {
             Phrase::Unknown => {}
         }
         if pending.is_none()
+            && o.assistant
+            && (words == "forget that" || words.starts_with("forget avatar ") || words.starts_with("forget toggle "))
+        {
+            return self.forget_match(c, ctx, &words).await;
+        }
+        if pending.is_none()
             && o.quick_controls
             && let Some(action) = quick::parse(&words, &original)
         {
@@ -899,8 +930,27 @@ impl Dialogue {
                 }
                 let avatar = ctx.avatar_id.as_deref().ok_or("No avatar loaded.")?;
                 let options = osc::toggle_choices(avatar, &name).await?;
+                if let Some(saved) = self.remembered(&name, Some(avatar)).cloned()
+                    && saved.confirmations == 2
+                    && let Some(key) = saved.parameter.clone()
+                    && options.iter().any(|(candidate, _)| *candidate == key)
+                {
+                    self.last_match = Some(saved);
+                    return Ok(Reply::Run(Action::Toggle(key, desired)));
+                }
                 match options.as_slice() {
                     [] => return Err("No matching writable toggle on this avatar."),
+                    [(key, _)]
+                        if self.remembered(&name, Some(avatar)).is_some_and(|m| m.parameter.as_ref() != Some(key)) =>
+                    {
+                        return self
+                            .ask(
+                                o,
+                                Question::Toggle(avatar.into(), name.clone(), key.clone(), desired),
+                                format!("The {name} switch changed. Try the new one?"),
+                            )
+                            .await;
+                    }
                     [(key, _)] => return Ok(Reply::Run(Action::Toggle(key.clone(), desired))),
                     _ if options.len() > 3 => return Err("Too many matching switches. Say a more specific name."),
                     _ => {}
@@ -913,7 +963,7 @@ impl Dialogue {
                 return self
                     .ask(
                         o,
-                        Question::Toggle(avatar.into(), key, desired),
+                        Question::Toggle(avatar.into(), name.clone(), key, desired),
                         format!("There are duplicate {name} switches. Try the shorter one?"),
                     )
                     .await;
@@ -942,7 +992,7 @@ impl Dialogue {
         let target = match (query(&words), &pending) {
             _ if !o.discover_names => None,
             (Some(target), _) => Some(target),
-            (None, Some(Question::Names(kind, _))) => Some((*kind, words.as_str())),
+            (None, Some(Question::Names(kind, _, _))) => Some((*kind, words.as_str())),
             (None, _) => None,
         };
         // A name can hold “not” or “and”. With a target it is looked up before it is refused.
@@ -956,7 +1006,7 @@ impl Dialogue {
         if o.discover_names && o.assistant && !matches!(pending, Some(Question::Names(..))) {
             if words == "forget voice preferences" {
                 return self
-                    .ask(o, Question::Forget, "Clear your avatar and outfit preferences? Say confirm forget.".into())
+                    .ask(o, Question::Forget, "Clear your learned matches and preferences? Say confirm forget.".into())
                     .await;
             }
             if let Some(intent) = suggestions::classify(&words)
@@ -975,7 +1025,7 @@ impl Dialogue {
                 Kind::Avatar => "Which avatar? Say its name.",
                 Kind::Friend => "Which friend? Say their name.",
             };
-            return self.ask_name(o, Question::Names(kind, vec![]), msg.into(), pending.is_some()).await;
+            return self.ask_name(o, Question::Names(kind, String::new(), vec![]), msg.into(), pending.is_some()).await;
         }
         let mut entries = self.catalogue(c, ctx, kind).await?;
         entries.retain(|e| available(ctx, choices, &e.action));
@@ -985,6 +1035,24 @@ impl Dialogue {
             && !exact
         {
             return Ok(Reply::Message(refusal.message().into()));
+        }
+        if kind == Kind::Avatar
+            && !misheard
+            && refusal.is_none()
+            && let Some(saved) = self.remembered(name, None).cloned()
+            && let Some(entry) =
+                entries.iter().find(|e| matches!(&e.action, Action::Wear(id) if id == &saved.avatar_id))
+            && (candidates.iter().any(|e| e.action == entry.action)
+                || candidates.is_empty() && avatar_words(name).1.is_none())
+        {
+            if saved.confirmations == 2 {
+                self.last_match = Some(saved);
+                return run(&entry.action);
+            }
+            candidates.retain(|e| e.action != entry.action);
+            candidates.insert(0, entry.clone());
+            let msg = format!("Did you mean {}?", candidates[0].name);
+            return self.ask_name(o, Question::Names(kind, name.into(), candidates), msg, false).await;
         }
         let inferred = candidates.is_empty();
         if inferred
@@ -1006,20 +1074,27 @@ impl Dialogue {
             && candidates.len() == 1
             && (exact || kind == Kind::Avatar && complete_avatar(&plain(&candidates[0].name), name) && !inferred)
         {
-            return Ok(Reply::Run(candidates.remove(0).action));
+            let action = candidates.remove(0).action;
+            if let Some(Question::Names(Kind::Avatar, phrase, _)) = &pending
+                && let Action::Wear(id) = &action
+                && avatar_words(phrase).1.is_none()
+            {
+                self.confirmed(phrase, id, None, &words);
+            }
+            return Ok(Reply::Run(action));
         }
         if candidates.is_empty() {
             return self
                 .ask_name(
                     o,
-                    Question::Names(kind, vec![]),
+                    Question::Names(kind, name.into(), vec![]),
                     "I couldn't find that name. Which one did you mean?".into(),
                     pending.is_some(),
                 )
                 .await;
         }
         let msg = clarify(&candidates);
-        let question = Question::Names(kind, candidates);
+        let question = Question::Names(kind, name.into(), candidates);
         self.ask_name(o, question, msg, false).await
     }
 }
@@ -1437,6 +1512,53 @@ mod tests {
         assert!(!complete_avatar("nsfw ember", "safe ember"));
         assert!(!complete_avatar("ember v2", "ember"));
         assert!(!complete_avatar("ember red", "ember"));
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_pronunciation_survives_restart_and_can_be_forgotten() {
+        const GET: &str = "GET /1/accounts/usr_00000000-0000-0000-0000-000000000000/voice-profile?includeMatches=true";
+        const POST: &str = "POST /1/accounts/usr_00000000-0000-0000-0000-000000000000/voice-profile";
+        let mut profile = json!({"revision":0,"avatars":{},"presets":{},"phrases":{},"preferences":{},"matches":[]});
+        let mut session = Session { key: "room".into(), ..Default::default() };
+        for (turn, words) in
+            ["switch to mistar", "yeah that's the one", "wear mistar", "forget that"].into_iter().enumerate()
+        {
+            if turn == 2 {
+                session = Session { key: "room".into(), ..Default::default() };
+            }
+            catalogue(&[(EMBER, "Misstar")])(&mut session);
+            let mut steps = vec![
+                (CONTEXT, 200, room()),
+                (GET, 200, profile.clone()),
+                (CONTEXT, 200, room()),
+                (REHEARSE, 200, json!({"transcript":words})),
+            ];
+            if turn == 0 {
+                steps.push(silent());
+            }
+            if turn == 1 || turn == 2 {
+                steps.extend(wears());
+            }
+            if turn == 1 || turn == 3 {
+                profile["revision"] = json!(if turn == 1 { 1 } else { 2 });
+                profile["matches"] = if turn == 1 {
+                    json!([{"phrase":"mistar","avatarId":EMBER,"parameter":null,"confirmations":2}])
+                } else {
+                    json!([])
+                };
+                steps.push((POST, 200, profile.clone()));
+            }
+            let mut peer = Peer::start(steps).await;
+            let o = &mut peer.options;
+            o.heart_voice = true;
+            (o.contextual, o.discover_names, o.allow_ai, o.server_profiles) = (false, true, false, true);
+            let result = session.utterance(&peer.options, &peer.config, &mut clip()).await.unwrap();
+            assert_eq!(result, ["Did you mean Misstar?", "Changed", "Changed", "Forgot that match."][turn]);
+            let bodies = peer.done().await;
+            if turn == 1 || turn == 3 {
+                assert_eq!(bodies.last().unwrap()["matches"], profile["matches"]);
+            }
+        }
     }
 
     #[tokio::test]

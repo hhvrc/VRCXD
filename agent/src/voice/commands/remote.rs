@@ -5,8 +5,18 @@ use discovery::suggestions::Memory;
 #[derive(Clone, Default, PartialEq, Debug)]
 pub(in crate::voice) struct Remote {
     revision: u32,
+    pub(super) matches: Option<Vec<Match>>,
     pub(in crate::voice) profile: Profile,
     pub(super) preferences: Memory,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Match {
+    pub(super) phrase: String,
+    pub(super) avatar_id: String,
+    pub(super) parameter: Option<String>,
+    pub(super) confirmations: u8,
 }
 
 impl Remote {
@@ -16,21 +26,28 @@ impl Remote {
         let fields = v.as_object_mut().ok_or(invalid)?;
         let revision = serde_json::from_value(fields.remove("revision").ok_or(invalid)?).map_err(|_| invalid)?;
         let preferences = serde_json::from_value(fields.remove("preferences").ok_or(invalid)?).map_err(|_| invalid)?;
+        let matches = fields.remove("matches").map(serde_json::from_value).transpose().map_err(|_| invalid)?;
         let profile: Profile = serde_json::from_value(v).map_err(|_| invalid)?;
         profile.validate()?;
-        Ok(Self { revision, preferences, profile })
+        Ok(Self { revision, preferences, profile, matches })
     }
     fn encode(&self) -> String {
         let mut v = json!(self.profile);
         v["revision"] = json!(self.revision);
         v["preferences"] = json!(self.preferences);
+        if let Some(matches) = &self.matches {
+            v["matches"] = json!(matches);
+        }
         v.to_string()
     }
     async fn exchange(c: &Config, id: &str, body: Option<&str>) -> Result<Self> {
         if !valid_id(id, "usr_") {
             return Err("Invalid voice account.");
         }
-        let path = format!("1/accounts/{id}/voice-profile");
+        let mut path = format!("1/accounts/{id}/voice-profile");
+        if body.is_none() {
+            path.push_str("?includeMatches=true");
+        }
         let bytes = request(&c.server_address, &path, Auth::Server(&c.bearer_token), body, 524288)
             .await
             .map_err(|_| "Voice profile unavailable or changed. Reopen settings and try again.")?;
@@ -42,7 +59,10 @@ impl Remote {
     pub(in crate::voice) async fn save(&mut self, c: &Config, id: &str) -> Result<()> {
         self.profile.validate()?;
         let saved = Self::exchange(c, id, Some(&self.encode())).await?;
-        if saved.revision != self.revision + 1 || self.profile != saved.profile || self.preferences != saved.preferences
+        if saved.revision != self.revision + 1
+            || self.profile != saved.profile
+            || self.preferences != saved.preferences
+            || self.matches != saved.matches
         {
             return Err("Check the saved voice profile in VRCXD.");
         }

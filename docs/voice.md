@@ -73,7 +73,7 @@ By default the avatar names, outfit presets and alternate phrases live in `voice
 on your VRCXD server instead, so a second PC or a reinstall gets the same commands.
 
 - **What moves.** Avatar names and IDs, outfit presets with their saved values, alternate phrases,
-  and the preference counts behind suggestions. The worker address, its token, the microphone
+  confirmed matches and the preference counts behind suggestions. The worker address, its token, the microphone
   settings, calibration and every on/off switch stay on the PC. The server refuses a profile that
   tries to carry any of them.
 - **First save.** When the server has no profile for the account yet, the editor uploads what this
@@ -97,6 +97,25 @@ under 256 KiB. With this option on, every voice command and `vrcxd-agent shortcu
 from the server first and fails when the server cannot be reached. Voice still needs the account
 listed in `voice.json` on each PC that should listen for it. Anyone who can use your VRCXD server's
 API token can read and change the profile.
+
+### Remember a spoken name
+
+With account shortcuts enabled, a successful clarification teaches VRCXD the phrase you used.
+For example, if “switch to Ember” needs a version, say “version two”. Next time the agent
+can ask “Did you mean Ember V2?” A second consistent choice makes it the default. When asked
+about a single suggestion, “yes, that's the one” or “yes, remember that” sets it immediately.
+A plain “yes” counts once. Saying a different version in the original request still works.
+
+The account stores up to 256 matches, each with the recognized phrase, avatar ID, optional
+switch path and confirmation count. No recording goes into the profile. The agent checks
+avatar availability and room restrictions again. A remembered switch works only for that
+avatar and only while the same writable control still matches. A failed command does not
+teach a new match. Choosing a different answer during clarification starts its count over.
+
+Say “forget that” for the most recent match in this session, “forget avatar Ember” for
+a specific phrase, or “forget toggle sleeves” on the avatar that owns it. “Forget voice
+preferences” followed by “confirm forget” clears all learned matches and suggestion counts.
+Your manually configured commands stay in place.
 
 For a worker with a private CA, an administrator can place `voice-trust.json` beside `voice.json`.
 Set `origin` to the exact HTTPS origin (for example `https://voice.example.lan:8443`, without a

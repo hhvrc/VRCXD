@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using VRCX.Common.Services.Presence;
 using VRCX.Testing;
 using VRCX.Testing.Desktop;
 
@@ -27,7 +29,19 @@ public sealed class VoiceTests
         var saved = await app.GetJsonAsync(url);
         await Assert.That(saved.GetProperty("revision").GetInt32()).IsEqualTo(1);
         await Assert.That(saved.GetProperty("phrases").GetProperty("comfy").GetString()).IsEqualTo("wear ember");
-        var bad = new { revision = 1, avatars = new { }, presets = new { }, phrases = new { }, enabled = true };
+        var modern = url + "?includeMatches=true";
+        var learned = await app.GetJsonAsync(modern);
+        await Assert.That(learned.GetProperty("matches").GetArrayLength()).IsEqualTo(0);
+        var item = new { phrase = "sleeves", avatarId = profile.avatars.ember, parameter = "Jacket/Sleeves", confirmations = 2 };
+        var update = new { revision = 1, profile.avatars, profile.presets, profile.phrases, matches = new[] { item } };
+        await Assert.That((await app.Api.PostAsJsonAsync(url, update with { matches = new[] { item, item } })).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await app.Api.PostAsJsonAsync(url, update)).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await app.GetJsonAsync(url)).TryGetProperty("matches", out _)).IsFalse();
+        await Assert.That((await app.Api.PostAsJsonAsync(url, profile with { revision = 2 })).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await app.GetJsonAsync(modern)).GetProperty("matches")[0].GetProperty("parameter").GetString()).IsEqualTo(item.parameter);
+        await Assert.That((await app.Api.PostAsJsonAsync(url, update with { revision = 3, matches = [] })).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await app.GetJsonAsync(modern)).GetProperty("matches").GetArrayLength()).IsEqualTo(0);
+        var bad = new { revision = 4, avatars = new { }, presets = new { }, phrases = new { }, enabled = true };
         await Assert.That((await app.Api.PostAsJsonAsync(url, bad)).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
     }
 
@@ -215,6 +229,31 @@ public sealed class VoiceTests
         using var response = await SendAsync(app, await SessionAsync(app), "dndOn", accountId: "usr_voice_second");
 
         await AssertProblemAsync(response, HttpStatusCode.Conflict, "Voice.StaleSession");
+    }
+
+    [Test]
+    public async Task A_wear_waits_for_the_pipeline_writer_without_holding_the_lock_during_the_put()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await PlayAsync(app);
+        var session = await SessionAsync(app);
+        var locks = app.Services.GetRequiredService<PresenceLocks>();
+        Task<HttpResponseMessage> request;
+        using (await locks.AcquireAsync([app.AccountId!], CancellationToken.None))
+        {
+            request = SendAsync(app, session, "wear", "avtr_race");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (app.Vrchat.CountOf("PUT", "avatars/avtr_race/select") == 0)
+                await Task.Delay(10, timeout.Token);
+            await Task.WhenAny(request, Task.Delay(150));
+            await Assert.That(request.IsCompleted).IsFalse();
+        }
+        using var result = await request;
+        await Assert.That(result.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.AvatarUsages.CountAsync(u => u.OwnerUserId == app.AccountId && u.AvatarId == "avtr_race")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("PUT", "avatars/avtr_race/select")).IsEqualTo(1);
     }
 
     [Test]

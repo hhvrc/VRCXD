@@ -40,7 +40,8 @@ public sealed class AvatarLookupResponse
 /// original offered. What only forwards to VRChat is in API/Controller/Avatars.
 /// </summary>
 public sealed class OwnAvatars(
-    VrcxContext db, AccountSessionRunner runner, VrchatStore store, OwnAvatarsFetchLog fetchLog, IAvatarImageResolver resolver, ILogger<OwnAvatars> logger, TimeProvider time, IAccountSyncService sync)
+    VrcxContext db, AccountSessionRunner runner, VrchatStore store, OwnAvatarsFetchLog fetchLog, IAvatarImageResolver resolver, ILogger<OwnAvatars> logger, TimeProvider time, IAccountSyncService sync,
+    VRCX.Common.Services.Presence.PresenceLocks presenceLocks)
 {
     private static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(10);
 
@@ -124,13 +125,17 @@ public sealed class OwnAvatars(
     /// <summary>Wears the avatar (PUT avatars/{id}/select on VRChat) and records the wear.</summary>
     public async Task<VrcxProblem?> SelectAsync(string accountId, string avatarId, CancellationToken cancellationToken)
     {
-        var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, cancellationToken);
-        if (account is null) return AccountError.AccountNotFound;
+        if (!await db.Accounts.AnyAsync(a => a.UserId == accountId, cancellationToken)) return AccountError.AccountNotFound;
         return await runner.RunAsync(accountId, async client =>
         {
             var me = await client.SelectAvatarAsync(avatarId, cancellationToken);
             // Once VRChat accepted the change, leaving the room cannot undo it. Finish the
             // local transaction even if the caller stopped waiting for the response.
+            // The pipeline can report this same wear before the PUT returns. Read the
+            // account under its writer lock so only one path opens the new usage row.
+            using var held = await presenceLocks.AcquireAsync([accountId], CancellationToken.None);
+            var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, CancellationToken.None);
+            if (account is null) return;
             var now = time.GetUtcNow();
             await store.UpsertCurrentUserAsync(db, me, now, CancellationToken.None);
             await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar ?? avatarId, now, CancellationToken.None);

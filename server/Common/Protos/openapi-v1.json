@@ -1098,6 +1098,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "includeMatches",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -36071,6 +36079,38 @@
         },
         "description": "What a command spoken at a PC would act on."
       },
+      "VoiceMatch": {
+        "required": [
+          "phrase",
+          "avatarId",
+          "parameter",
+          "confirmations"
+        ],
+        "type": "object",
+        "properties": {
+          "phrase": {
+            "type": "string"
+          },
+          "avatarId": {
+            "type": "string"
+          },
+          "parameter": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "confirmations": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
       "VoiceOutfit": {
         "required": [
           "avatarId",
@@ -36096,6 +36136,15 @@
         ],
         "type": "object",
         "properties": {
+          "matches": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/VoiceMatch"
+            }
+          },
           "revision": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [

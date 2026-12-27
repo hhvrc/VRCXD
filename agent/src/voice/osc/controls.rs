@@ -128,6 +128,12 @@ fn candidates(tree: &Value, avatar: &str, spoken: &str) -> Vec<(String, bool)> {
     all.into_iter().filter(|(key, _)| label(key) == spoken).collect()
 }
 
+fn spoken_label(v: &str) -> bool {
+    (3..=32).contains(&v.len())
+        && v.chars().any(char::is_alphabetic)
+        && v.chars().all(|c| c.is_alphanumeric() || c == ' ')
+}
+
 pub(in crate::voice) async fn live_avatar() -> Option<(String, Value)> {
     tokio::time::timeout(Duration::from_millis(450), async {
         let client = discover().await.ok()?;
@@ -136,11 +142,8 @@ pub(in crate::voice) async fn live_avatar() -> Option<(String, Value)> {
         if !crate::voice::commands::valid_id(id, "avtr_") {
             return None;
         }
-        let mut names: Vec<_> = writable(&tree, id)
-            .iter()
-            .map(|(key, _)| label(key))
-            .filter(|v| (3..=32).contains(&v.len()) && v.chars().all(|c| c.is_alphanumeric() || c == ' '))
-            .collect();
+        let mut names: Vec<_> =
+            writable(&tree, id).iter().map(|(key, _)| label(key)).filter(|v| spoken_label(v)).collect();
         names.sort();
         names.dedup();
         names.truncate(48);
@@ -174,6 +177,12 @@ pub(in crate::voice) async fn toggle_value(avatar: &str, spoken: &str) -> Result
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn numeric_parameters_are_not_spoken_controls() {
+        assert!(!super::spoken_label("123456"));
+        assert!(super::spoken_label("jacket 2"));
+    }
+
     use super::*;
     use serde_json::json;
     #[test]

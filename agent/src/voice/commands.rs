@@ -522,6 +522,7 @@ impl Session {
                 discovery::Reply::Message(text) => Ok(text),
                 discovery::Reply::Run(action) => {
                     let result = self.act(c, &ctx, p, action.clone()).await?;
+                    self.dialogue.save_correction(c, &ctx).await;
                     self.dialogue.learn(c, &ctx, &action).await;
                     Ok(result)
                 }

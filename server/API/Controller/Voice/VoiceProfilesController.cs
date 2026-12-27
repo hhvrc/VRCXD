@@ -19,8 +19,8 @@ public sealed class VoiceProfilesController(VoiceProfiles profiles) : AccountCon
     [ProducesResponseType<VoiceProfile>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
     [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
     [MapToApiVersion("1")]
-    public async Task<IActionResult> GetVoiceProfile([FromRoute] string accountId, CancellationToken ct) =>
-        Answer(await profiles.ReadAsync(accountId, ct));
+    public async Task<IActionResult> GetVoiceProfile([FromRoute] string accountId, [FromQuery] bool includeMatches, CancellationToken ct) =>
+        Answer(await profiles.ReadAsync(accountId, includeMatches, ct));
 
     /// <summary>Save commands against the last revision read. Reopen after a conflict.</summary>
     [HttpPost("{accountId}/voice-profile")]

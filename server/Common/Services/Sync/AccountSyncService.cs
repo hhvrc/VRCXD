@@ -123,12 +123,12 @@ public sealed class AccountSyncService(
         var published = new List<ServerEvent>();
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
+            var friendIds = await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).ToListAsync(ct);
+            using var presenceHeld = await _presenceLocks.AcquireAsync(friendIds.Append(accountId), ct);
             await store.UpsertCurrentUserAsync(db, me, now, ct);
             var account = await db.Accounts.FindAsync([accountId], ct);
             if (account is not null) ApplyCurrentUser(account, me);
             if (account is not null) await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar, now, ct);
-            var friendIds = await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).ToListAsync(ct);
-            using var presenceHeld = await _presenceLocks.AcquireAsync(friendIds, ct);
             cameOnline = await ReconcileFriendStatesAsync(db, friendIds, me, fetchStarted, now, published, ct);
             await db.SaveChangesAsync(ct);
         }
@@ -313,7 +313,7 @@ public sealed class AccountSyncService(
         // The first read of an account's friend list finds every friend "added".
         bool firstSync;
         // Taken after the requests to VRChat above, which may be slow, and held until the save.
-        using (await _presenceLocks.AcquireAsync(friends.Select(f => f.Id), ct))
+        using (await _presenceLocks.AcquireAsync(friends.Select(f => f.Id).Append(accountId), ct))
         {
             var account = await db.Accounts.FindAsync([accountId], ct);
             firstSync = account is { LastFriendSyncAt: null };
