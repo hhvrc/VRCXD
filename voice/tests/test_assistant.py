@@ -7,6 +7,21 @@ from vrcxd_voice.protocol import BadRequest
 
 
 class AssistantTests(unittest.IsolatedAsyncioTestCase):
+    async def test_short_chat_followup_does_not_become_a_friend_lookup(self):
+        service = Mock(infer=AsyncMock(side_effect=[
+            {"transcript": "What is the capital of France?"}, {"reads": []}, {"text": "Paris."},
+            {"transcript": "And Germany?"}, {"text": "Berlin."},
+            {"transcript": "And which friends are online?"}, {"reads": [read("online")]}, {"text": "Jamie."}]))
+        service.mcp.call = AsyncMock(return_value={"topic": "online", "observedAt": "2026-01-01T14:30:00Z"})
+        assistant = Assistant(service)
+        await assistant.turn({}, False)
+        await assistant.turn({}, False)
+        self.assertIn("France", service.infer.await_args.args[1]["text"])
+        service.mcp.call.assert_not_awaited()
+        await assistant.turn({}, False)
+        self.assertEqual(service.infer.await_args_list[-2].args[1]["text"], "And which friends are online?")
+        self.assertEqual(service.mcp.call.await_args.kwargs["topic"], "online")
+
     async def test_new_question_cannot_reuse_the_previous_lobby_answer(self):
         service = Mock(infer=AsyncMock(side_effect=[
             {"transcript": "Who is here?"}, {"reads": [read("people")]}, {"text": "Kai is here."},

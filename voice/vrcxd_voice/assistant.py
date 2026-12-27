@@ -126,6 +126,12 @@ FOLLOW_UP = re.compile(
     r"\b(?:he|she|him|her|his|hers|they|them|their|those|that one|the other one|the first one|the second one)\b|"
     r"\b(?:about|explain|does|did|is|was|mean|meant|repeat) (?:that|it|this)\b"
 )
+# A fragment like "and Germany?" inherits a conversational topic. An explicit
+# switch to game data or a full new question still goes through the planner.
+NEW_TOPIC = re.compile(
+    r"^(?:and|but) (?:who|where|what|how|when|which|can|could|is|are|did|do)\b|"
+    r"\b(?:vr ?chat|vrcxd|online|joinable|friends?|lobby|avatars?|playtime|instance|visits?|my|our)\b"
+)
 SCENE = re.compile(
     r"^(?:(?:can|could|would|will) (?:we|you) |lets |i want (?:you )?to |do you want to |wanna )?"
     r"(?:please )?(?:(?:start|begin|do) )?(?:(?:a|some|a bit of) )?"
@@ -146,9 +152,22 @@ class Assistant:
         question = clean(transcript)[:600]
         previous = None
         words = PREFACE.sub("", normalize(question))
+        subject = question[:100]
+        chat_followup = False
+        new_topic = NEW_TOPIC.search(words)
         if self.previous and now - self.previous[0] < 60 and FOLLOW_UP.search(words):
             previous = self.previous[1]
-            question = f"Previous exchange: {previous}\nCurrent question: {question}"
+            chat_followup = self.previous[2] == "chat" and not new_topic
+            if chat_followup:
+                last_question, _, last_answer = previous.partition(" / ")
+                if words.startswith(("and ", "what about ", "how about ")):
+                    subject = last_question
+                question = (f"Answer the follow-up, continuing the topic.\nUser: {last_question}\n"
+                            f"Assistant: {last_answer}\nUser: {question}\nAssistant:")
+            elif new_topic and words.startswith(("and ", "but ")):
+                previous = None
+            else:
+                question = f"Previous exchange: {previous}\nCurrent question: {question}"
         self.previous = None
         infer = self.services.infer
         pending = self.services.research
@@ -156,6 +175,8 @@ class Assistant:
         if self.scene:
             setup, last, _ = self.scene
             question = f"Fictional scene: {setup}\nLast exchange: {last}\nCurrent line: {question[:480]}"
+            plan = {"reads": []}
+        elif chat_followup:
             plan = {"reads": []}
         else:
             plan = await infer("route_research" if offer else "route", {"text": question, "allowAi": True}, deadline)
@@ -179,11 +200,11 @@ class Assistant:
         text = clean(answer["text"])
         if not text or len(text) > 360:
             raise ValueError("invalid answer")
-        exchange = clean(transcript)[:100] + " / " + text[:250]
+        exchange = subject + " / " + text[:250]
         if self.scene:
             self.scene = self.scene[0], exchange, time.monotonic()
         else:
-            self.previous = time.monotonic(), exchange, False
+            self.previous = time.monotonic(), exchange, "lookup" if reads else "chat"
         log.info("route=quick reads=%d", len(reads))
         return text, None
 
@@ -194,7 +215,7 @@ class Assistant:
         delivered = pending.delivered
         result = pending.poll(ticket)
         if result["state"] == "ready" and not delivered and not self.scene:
-            self.previous = time.monotonic(), pending.subject[:100] + " / " + result["text"][:250], True
+            self.previous = time.monotonic(), pending.subject[:100] + " / " + result["text"][:250], "research"
         return result
 
     async def turn(self, clip, speak, include_heard=False, automatic=False):
@@ -215,7 +236,7 @@ class Assistant:
         previous = None
         if self.previous and recognized - self.previous[0] < 60:
             previous = self.previous[1]
-        resume = previous and self.previous[2] and words in ("continue", "go on", "tell me more", "keep going")
+        resume = previous and self.previous[2] == "research" and words in ("continue", "go on", "tell me more", "keep going")
         # Scene dialogue is never a shortcut, even if it sounds exactly like one.
         if self.scene:
             include_heard = False
