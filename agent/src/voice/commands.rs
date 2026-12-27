@@ -169,6 +169,7 @@ enum Action {
     PrivateWorld(String),
     Home(Option<String>),
     Toggle(String, Option<bool>),
+    Level(String, u8),
     Control(osc::Control),
     Load(String),
     Save(String),
@@ -559,6 +560,19 @@ impl Session {
             }
             Action::Control(control) => {
                 osc::send_control(ctx.avatar_id.as_deref().ok_or("No avatar loaded.")?, control).await
+            }
+            Action::Level(name, level) => {
+                if ctx.restricted || level > 100 {
+                    return Err("Direct sliders are disabled in safe avatar mode.");
+                }
+                let avatar = ctx.avatar_id.clone().ok_or("No avatar loaded.")?;
+                let (key, before) = osc::slider_value(&avatar, &name).await?;
+                let mut preset = Preset { avatar_id: avatar, values: Values::from([(key.clone(), before)]) };
+                still_worn(c, ctx, &preset).await?;
+                self.undo = Some(Undo::Outfit(preset.clone()));
+                preset.values.insert(key, json!(f64::from(level) / 100.0));
+                apply(&preset).await?;
+                Ok(format!("{name} set to {level} percent."))
             }
             Action::Toggle(name, desired) => {
                 if ctx.restricted {

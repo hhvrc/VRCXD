@@ -170,10 +170,11 @@ rather than guess. Enable OSC in VRChat and run one game client.
 
 | Say | What happens | Limits |
 | --- | --- | --- |
-| “toggle shirt”, “turn off shirt” or “turn on shirt” | Flip or set one writable OSC switch. “undo that” restores the previous value. The avatar author decides what on and off mean visually. | The agent checks the avatar loaded in VRChat. It prefers the exact parameter name, then tries the label without generated prefixes. For a duplicated switch the agent can offer the shorter path for confirmation. It leaves unrelated ambiguous controls alone. Safe avatar restrictions still apply. |
+| “toggle shirt”, “turn my shirt off” or “turn on shirt” | Flip or set one writable OSC switch. “undo that” restores the previous value. The avatar author decides what on and off mean visually. | The agent checks the avatar loaded in VRChat. It prefers the exact parameter name, then tries the label without generated prefixes. For a control named `Whiteboard/Toggle`, say “toggle whiteboard”. For a duplicated switch the agent can offer the shorter path for confirmation. It leaves unrelated ambiguous controls alone. Safe avatar restrictions still apply. |
 | “take a photo”, “close camera” | Presses the button of VRChat's own camera. | Open the camera in VRChat first. |
 | “set eye height to 150 centimeters” | Sets your eye height. | Whole centimetres from 20 to 500, inside the range the world allows. A number with a decimal point is refused. |
-| “draft chatbox see you tomorrow” | Opens VRChat's chatbox keyboard with the text filled in. | Up to 144 characters. Nothing is posted until you send it yourself. |
+| “set glow to 50 percent” | Set a unique writable float parameter and check its value in VRChat. Say “undo that” to restore the previous value. | Whole percentages from 0 to 100 map to values from 0 to 1. Integer menus and switches are excluded. Safe avatar restrictions still apply. |
+| “draft chatbox see you tomorrow” or “type see you tomorrow in my text box” | Requests that VRChat open its keyboard with the text filled in. OSC provides no receipt for drafts. | Up to 144 characters. Nothing is posted until you send it yourself. |
 | “open invite plus at home” | Creates an Invite+ instance of your home world and opens its page in the game. | You choose whether to join. The region is always Europe. |
 | “open group plus at home for Night Owls” | The same for a Group+ instance of that group. | The group name must match exactly and your role must be allowed to create Group+ instances. |
 

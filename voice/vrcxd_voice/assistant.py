@@ -134,10 +134,36 @@ class Services:
         return raw if endpoint == "speak" else json.loads(raw)
 
 
-ACTION = re.compile(r"^(?:(?:can|could|would) you )?(?:please )?(?:toggle|draft chatbox|set eye height|take a photo|take a picture|shortcut|join|wear|change|switch|(?:launch|start) (?:vr ?chat|the game)|close|quit|"
+ACTION = re.compile(r"^(?:(?:can|could|would) you )?(?:please )?(?:toggle|toggled|tuggled|draft chatbox|set eye height|take a photo|take a picture|shortcut|join|wear|change|switch|(?:launch|start) (?:vr ?chat|the game)|close|quit|"
                     r"save|load|put on|put me|mute|unmute|cancel|confirm|undo|forget|remember|open|take me|"
                     r"swap|use my avatar|exit vrchat|do not disturb|turn on|turn off|ta på|bytt|"
                     r"i feel|im feeling|i am feeling|im bored|can you hear me|test)\b")
+# Only a transcript can reach the desktop. The model never receives a game execution receipt.
+_CONTROL = re.compile(
+    r"^(?:(?:can|could|would) you )?(?:please )?(?:"
+    r"(?:type|write|put|draft|use)\b.*\b(?:text ?box|chat ?box)\b|"
+    r"turn .+ (?:on|off)(?: please)?$)"
+)
+_LEVEL = re.compile(r"^(?!(?:how|what|why|when|who|is|does|did|if)\b).{1,80} to [+-]?[\d.,]+\s*(?:%|percent)(?: please)?[.?!]*$", re.I)
+_CLAIM = re.compile(
+    r"\b(?:i(?:ll|ve| will| have| am|m| can)?|we(?:ll|ve)?|you(?:ve| have)?(?= (?:just |already )?(?:toggled|switched|changed|typed|sent|posted)\b)) "
+    r"(?:(?:just|already|successfully|now|going to) )*"
+    r"(?:(?:typ(?:e|ed|ing)|writ(?:e|ing)|wrote|send|sent|post(?:ed)?|draft(?:ed)?)\b.{0,100}\b(?:chat ?box|text ?box)\b|"
+    r"(?:toggl(?:e|ed|ing)|switch(?:ed|ing)?|chang(?:e|ed|ing)|turn(?:ed|ing)? (?:on|off)|launch(?:ed|ing)?|clos(?:e|ed|ing)) "
+    r"(?:your |the |my |to )?(?:avatar|vr ?chat|game|outfit|switch)\b|toggled\b)"
+)
+
+
+def desktop_request(words, transcript):
+    return bool(ACTION.match(words) or _CONTROL.match(words) or _LEVEL.fullmatch(transcript.strip()))
+
+
+def grounded(text):
+    if _CLAIM.search(normalize(text)):
+        return "I didn't run a game command. Nothing was sent to VRChat."
+    return text
+
+
 WATCH = re.compile(r"\b(?:(?:tell|ping|notify|remind|alert|let) me(?: know)? (?:when|if|whenever)|"
                    r"(?:set|create) (?:a |an )?(?:watch|alert|reminder)|si fra (?:når|hvis)|varsle meg)\b")
 FAILURES = (OSError, ValueError, LookupError, TypeError, http.client.HTTPException, Unavailable)
@@ -227,6 +253,8 @@ class Assistant:
         text = clean(answer["text"])
         if not text or len(text) > 360:
             raise ValueError("invalid answer")
+        if not self.scene:
+            text = grounded(text)
         exchange = subject + " / " + text[:250]
         if self.scene:
             self.scene = self.scene[0], exchange, time.monotonic()
@@ -241,6 +269,8 @@ class Assistant:
             return {"state": "gone"}
         delivered = pending.delivered
         result = pending.poll(ticket)
+        if result["state"] == "ready":
+            result = {**result, "text": grounded(result["text"])}
         if result["state"] == "ready" and not delivered and not self.scene:
             self.previous = time.monotonic(), pending.subject[:100] + " / " + result["text"][:250], "research"
         return result
@@ -289,7 +319,7 @@ class Assistant:
         elif not self.scene and WATCH.search(words):
             self.previous = None
             text = "I can't register alerts yet. No alert was set."
-        elif not self.scene and ACTION.match(words):
+        elif not self.scene and desktop_request(words, transcript):
             self.previous = None
             return {"transcript": transcript}
         else:

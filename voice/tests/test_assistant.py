@@ -158,11 +158,20 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_controls_never_wait_for_the_model(self):
         for phrase in ("Start VRChat in desktop mode", "Toggle my shirt", "Draft chatbox hello", "Set eye height to 150 centimeters",
-                       "Take a photo", "Shortcut red", "Open an invite plus to my home world"):
+                       "Take a photo", "Shortcut red", "Open an invite plus to my home world",
+                       "Type Hello in my text box please.", "Write hello into the chatbox",
+                       "Turn the jacket off", "Toggled jacket", "Glow to 50%", "Set glow to 35 percent"):
             service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(return_value={"transcript": phrase}))
             self.assertEqual(await Assistant(service).turn({}, True), {"transcript": phrase})
             service.infer.assert_awaited_once()
             service.dialogue.assert_not_awaited()
+
+    async def test_chat_cannot_report_an_unexecuted_game_action(self):
+        for answer in ("Sure, I'll type hello in your text box.", "You toggled the jacket.", "I changed your avatar."):
+            service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(side_effect=[
+                {"transcript":"Did that work?"}, {"reads":[]}, {"text":answer}]))
+            result = await Assistant(service).turn({}, False)
+            self.assertIn("didn't run", result["text"])
 
     async def test_no_promise_to_schedule_a_future_alert(self):
         service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(return_value={"transcript": "Tell me when Sam comes online"}))

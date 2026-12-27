@@ -13,7 +13,7 @@
 
 mod controls;
 mod listeners;
-pub(super) use controls::{Control, label, live_avatar, send_control, toggle_choices, toggle_value};
+pub(super) use controls::{Control, label, live_avatar, send_control, slider_value, toggle_choices, toggle_value};
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};

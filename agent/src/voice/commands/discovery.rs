@@ -920,9 +920,15 @@ impl Dialogue {
         {
             return self.forget_match(c, ctx, &words).await;
         }
+        let control = quick::without_request(&words);
+        let control = control.strip_prefix("please ").unwrap_or(control);
+        let uncertain = control.strip_prefix("toggled ").or_else(|| control.strip_prefix("tuggled "));
         if pending.is_none()
             && o.quick_controls
-            && let Some(action) = quick::parse(&words, &original)
+            && let Some(action) = quick::parse(&words, &original).or_else(|| {
+                let name = uncertain?;
+                quick::parse(&format!("toggle {name}"), &original)
+            })
         {
             if let Action::Toggle(name, desired) = action {
                 if ctx.restricted {
@@ -930,7 +936,8 @@ impl Dialogue {
                 }
                 let avatar = ctx.avatar_id.as_deref().ok_or("No avatar loaded.")?;
                 let options = osc::toggle_choices(avatar, &name).await?;
-                if let Some(saved) = self.remembered(&name, Some(avatar)).cloned()
+                if uncertain.is_none()
+                    && let Some(saved) = self.remembered(&name, Some(avatar)).cloned()
                     && saved.confirmations == 2
                     && let Some(key) = saved.parameter.clone()
                     && options.iter().any(|(candidate, _)| *candidate == key)
@@ -948,6 +955,15 @@ impl Dialogue {
                                 o,
                                 Question::Toggle(avatar.into(), name.clone(), key.clone(), desired),
                                 format!("The {name} switch changed. Try the new one?"),
+                            )
+                            .await;
+                    }
+                    [(key, _)] if uncertain.is_some() => {
+                        return self
+                            .ask(
+                                o,
+                                Question::Toggle(avatar.into(), name.clone(), key.clone(), desired),
+                                format!("Did you want me to change {name}?"),
                             )
                             .await;
                     }
@@ -969,6 +985,26 @@ impl Dialogue {
                     .await;
             }
             return Ok(Reply::Run(action));
+        }
+        if pending.is_none()
+            && (["toggle ", "toggled ", "tuggled ", "turn on ", "turn off ", "draft chatbox ", "type ", "write "]
+                .iter()
+                .any(|p| control.starts_with(p))
+                || control.starts_with("turn ") && (control.ends_with(" off") || control.ends_with(" on"))
+                || ["put ", "draft ", "use "].iter().any(|p| control.starts_with(p))
+                    && ["chatbox", "chat box", "text box", "textbox"].iter().any(|s| control.contains(s))
+                || control.contains(" to ") && (original.contains('%') || control.ends_with(" percent")))
+        {
+            if !o.quick_controls {
+                return Ok(Reply::Message("Quick controls are off. Nothing changed.".into()));
+            }
+            if let Some(reason) = guard::refusal(&original) {
+                return Ok(Reply::Message(reason.message().into()));
+            }
+            if ["chatbox", "chat box", "text box", "textbox"].iter().any(|s| control.contains(s)) {
+                return Ok(Reply::Message("Nothing was sent. Say draft chatbox followed by the exact text.".into()));
+            }
+            return Ok(Reply::Message("I couldn't match that control. Nothing changed.".into()));
         }
         if o.game_control {
             if words == "confirm close" {

@@ -75,10 +75,15 @@ pub(in crate::voice) async fn send_control(avatar: &str, control: Control) -> Re
     }
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(|_| "OSC unavailable.")?;
     socket.send_to(&packet, client.osc).await.map_err(|_| "Could not send OSC.")?;
-    Ok("Sent to VRChat.".into())
+    Ok(if matches!(control, Control::Draft(_)) {
+        "Sent a draft request to VRChat. You still need to press send."
+    } else {
+        "Sent to VRChat."
+    }
+    .into())
 }
 
-fn writable(tree: &Value, avatar: &str) -> Vec<(String, bool)> {
+fn parameters(tree: &Value, avatar: &str, kind: Kind) -> Vec<(String, Value)> {
     let mut found = Vec::new();
     let mut stack = vec![&tree["CONTENTS"]["parameters"]];
     while let Some(node) = stack.pop() {
@@ -92,16 +97,28 @@ fn writable(tree: &Value, avatar: &str) -> Vec<(String, bool)> {
             continue;
         }
         let Ok(parameter) = Parameter::find(tree, name) else { continue };
-        let Some(value) = parameter.value(name).ok().and_then(|v| v.as_bool()) else { continue };
+        if parameter.kind != kind {
+            continue;
+        }
+        let Ok(value) = parameter.value(name) else { continue };
         found.push((name.to_owned(), value));
     }
-    found.sort();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
     found
+}
+
+fn writable(tree: &Value, avatar: &str) -> Vec<(String, bool)> {
+    parameters(tree, avatar, Kind::Bool).into_iter().filter_map(|(key, value)| Some((key, value.as_bool()?))).collect()
 }
 
 // VRCFury can prefix a parameter several times. Keep the original path for the actual write.
 pub(in crate::voice) fn label(name: &str) -> String {
-    let leaf = name.rsplit('/').next().unwrap_or(name);
+    let mut segments = name.rsplit('/');
+    let mut leaf = segments.next().unwrap_or(name);
+    // Many menus expose the main switch as Item/Toggle.
+    if leaf.eq_ignore_ascii_case("toggle") {
+        leaf = segments.next().unwrap_or(leaf);
+    }
     let mut parts = leaf.split(['_', '-', ' ']).filter(|s| !s.is_empty()).peekable();
     while parts.peek().is_some_and(|part| {
         part.strip_prefix("VF").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -112,7 +129,42 @@ pub(in crate::voice) fn label(name: &str) -> String {
     if words.len() > 1 && words[0] == "B" {
         words.remove(0);
     }
-    words.join(" ").to_lowercase()
+    let mut text = String::new();
+    let mut lower = false;
+    for ch in words.join(" ").chars() {
+        if lower && ch.is_uppercase() {
+            text.push(' ');
+        }
+        text.extend(ch.to_lowercase());
+        lower = ch.is_lowercase();
+    }
+    text
+}
+
+fn named(key: &str, spoken: &str) -> bool {
+    let title = label(key);
+    if title.replace(' ', "") == spoken.replace(' ', "") {
+        return true;
+    }
+    // A short creator prefix on a folder is optional, but never match a partial leaf.
+    key.to_ascii_lowercase().ends_with("/toggle")
+        && title.split_once(' ').is_some_and(|(prefix, item)| prefix.len() <= 3 && item == spoken)
+}
+
+fn slider(tree: &Value, avatar: &str, spoken: &str) -> Result<(String, Value), &'static str> {
+    let mut options = parameters(tree, avatar, Kind::Float).into_iter().filter(|(key, _)| named(key, spoken));
+    let first = options.next().ok_or("No matching writable slider on this avatar.")?;
+    if options.next().is_some() {
+        return Err("More than one slider matches. Nothing changed.");
+    }
+    Ok(first)
+}
+
+pub(in crate::voice) async fn slider_value(avatar: &str, spoken: &str) -> Result<(String, Value), &'static str> {
+    let tree = wearing(discover().await.map_err(|_| "Enable OSC in one running game.")?, avatar)
+        .await
+        .map_err(|_| "Avatar changed.")?;
+    slider(&tree, avatar, spoken)
 }
 
 fn candidates(tree: &Value, avatar: &str, spoken: &str) -> Vec<(String, bool)> {
@@ -125,7 +177,7 @@ fn candidates(tree: &Value, avatar: &str, spoken: &str) -> Vec<(String, bool)> {
     if !exact.is_empty() {
         return exact;
     }
-    all.into_iter().filter(|(key, _)| label(key) == spoken).collect()
+    all.into_iter().filter(|(key, _)| named(key, spoken)).collect()
 }
 
 fn spoken_label(v: &str) -> bool {
@@ -200,6 +252,20 @@ mod tests {
                 .packet(&json!({"CONTENTS":{"Capture":{"FULL_PATH":"/usercamera/Capture","TYPE":"T","ACCESS":3}}}))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn menus_use_the_item_label_and_percentages_need_a_real_slider() {
+        let tree = json!({"CONTENTS":{"parameters":{"CONTENTS":{"VF3_AB_Lantern":{"CONTENTS":{
+            "Toggle":{"FULL_PATH":"/avatar/parameters/VF3_AB_Lantern/Toggle","ACCESS":3,"TYPE":"T","VALUE":[false]},
+            "GlowAmount":{"FULL_PATH":"/avatar/parameters/VF3_AB_Lantern/GlowAmount","ACCESS":3,"TYPE":"f","VALUE":[0.25]}
+        }}}}}});
+        assert_eq!(candidates(&tree, "a", "lantern"), [("VF3_AB_Lantern/Toggle".into(), false)]);
+        assert!(candidates(&tree, "a", "glow amount").is_empty());
+        assert_eq!(slider(&tree, "a", "glow amount").unwrap().1, json!(0.25));
+        assert!(slider(&tree, "a", "lantern").is_err());
+        assert_eq!(label("VF3_Board/Toggle"), "board");
+        assert!(named("VF2_TPose", "t pose"));
     }
 
     #[test]
