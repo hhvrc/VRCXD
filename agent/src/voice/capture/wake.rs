@@ -50,13 +50,14 @@ impl WakeWord for Model {
     }
 
     fn score(&mut self, audio: &[i16]) -> Result<f32, CaptureError> {
-        let model = match &mut self.model {
-            Engine::LiveKit(m) => m,
+        match &mut self.model {
+            Engine::LiveKit(model) => {
+                let scores = model.predict(audio).map_err(|_| CaptureError::WakeModel)?;
+                Ok(peak_score(scores.values().copied()))
+            }
             #[cfg(windows)]
-            Engine::Speech(m) => return m.score(audio),
-        };
-        let scores = model.predict(audio).map_err(|_| CaptureError::WakeModel)?;
-        Ok(scores.values().copied().fold(0.0, f32::max))
+            Engine::Speech(model) => model.score(audio),
+        }
     }
 
     fn reset(&mut self) -> Result<(), CaptureError> {
@@ -69,6 +70,10 @@ impl WakeWord for Model {
             }
         }
     }
+}
+
+fn peak_score(scores: impl Iterator<Item = f32>) -> f32 {
+    scores.fold(0.0, f32::max)
 }
 
 /// An absolute path that is not a Windows network share, which opening would sign in to.
@@ -88,6 +93,12 @@ fn usable(threshold: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn livekit_uses_the_highest_score_or_zero_for_silence() {
+        assert_eq!(peak_score(std::iter::empty()), 0.0);
+        assert_eq!(peak_score([0.1, 0.9, 0.2].into_iter()), 0.9);
+    }
 
     #[test]
     fn a_missing_or_broken_model_is_an_error() {
