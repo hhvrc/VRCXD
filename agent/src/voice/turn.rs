@@ -44,13 +44,20 @@ pub(super) fn valid_answer(text: &str) -> bool {
 }
 
 /// None is a worker from before contextual turns, which can still transcribe.
-pub(super) async fn ask(o: &Options, pcm: &[u8]) -> Result<Option<Turn>> {
+pub(super) async fn ask(o: &Options, pcm: &[u8], avatar: Option<Value>, continuation: bool) -> Result<Option<Turn>> {
     let mut body = json!({
         "audio": STANDARD.encode(pcm),
         "language": if o.language.is_empty() { "auto" } else { &o.language },
         "allowAi": true,
         "speak": o.heart_voice,
     });
+    let legacy = body.to_string();
+    if let Some(avatar) = avatar {
+        body["liveAvatar"] = avatar;
+    }
+    if continuation {
+        body["continuation"] = true.into();
+    }
     let old = |last: &Option<(String, Instant)>| {
         last.as_ref().is_some_and(|(worker, at)| *worker == o.worker && at.elapsed() < ASK_AGAIN)
     };
@@ -59,9 +66,9 @@ pub(super) async fn ask(o: &Options, pcm: &[u8]) -> Result<Option<Turn>> {
         |body: String| async move { request(&o.worker, "v1/turn", Auth::Voice(&o.token), Some(&body), MAX).await };
     let reply = tokio::time::timeout(Duration::from_secs(42), async {
         if !include {
-            return send(body.to_string()).await;
+            return send(legacy).await;
         }
-        let plain = body.to_string();
+        let plain = legacy;
         body["includeHeard"] = true.into();
         let reply = send(body.to_string()).await;
         // An older worker refuses the unknown field before it listens to the clip, so nothing is

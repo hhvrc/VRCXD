@@ -115,7 +115,7 @@ mod tests {
     use super::*;
     #[test]
     fn profile_cannot_set_device_permissions() {
-        for key in ["enabled", "token", "gameControl", "capture", "quickControls"] {
+        for key in ["enabled", "token", "gameControl", "capture", "quickControls", "continueListening", "shareAvatar"] {
             let mut v: Value = serde_json::from_str(&Remote::default().encode()).unwrap();
             v[key] = json!(true);
             assert!(Remote::decode(v.to_string().as_bytes()).is_err());

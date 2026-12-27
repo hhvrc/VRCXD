@@ -85,6 +85,7 @@ pub(super) struct Segmenter {
     /// The command, or the lead before it.
     audio: Vec<i16>,
     age: usize,
+    start_limit: usize,
     started: bool,
     loud_run: usize,
     loud: usize,
@@ -102,11 +103,18 @@ impl Segmenter {
             pending: Vec::new(),
             audio: Vec::new(),
             age: 0,
+            start_limit: START_FRAMES,
             started: false,
             loud_run: 0,
             loud: 0,
             quiet_run: 0,
         }
+    }
+
+    pub(super) fn continuation(noise: NoiseFloor, silence: u32, ignored: Duration) -> Self {
+        let mut segment = Self::new(noise, silence, ignored);
+        segment.start_limit = 5000 / FRAME_MS + segment.ignored_frames;
+        segment
     }
 
     pub(super) fn noise(&self) -> NoiseFloor {
@@ -165,12 +173,18 @@ impl Segmenter {
 
     fn wait(&mut self) -> Step {
         self.audio.drain(..self.audio.len().saturating_sub(LEAD_SAMPLES));
-        if self.age >= START_FRAMES { Step::Nothing } else { Step::Recording }
+        if self.age >= self.start_limit { Step::Nothing } else { Step::Recording }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn continuation_closes_after_five_seconds_plus_the_cue() {
+        let segment = Segmenter::continuation(NoiseFloor::default(), 700, Duration::from_millis(200));
+        assert_eq!(segment.start_limit, 260);
+        assert_eq!(segment.ignored_frames, 10);
+    }
     use super::*;
 
     fn tone(ms: usize, level: i16) -> Vec<i16> {

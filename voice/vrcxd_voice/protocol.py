@@ -57,12 +57,13 @@ def parse_answer(body: bytes) -> tuple[str, bool]:
     if "facts" not in data:
         return parse_question(body), False
     facts = data.pop("facts")
-    if not isinstance(facts, list) or len(facts) > 2 or len(json.dumps(facts, ensure_ascii=False)) > 6000:
+    snapshot = isinstance(facts, list) and facts and isinstance(facts[-1], dict) and set(facts[-1]) == {"liveAvatar"}
+    if not isinstance(facts, list) or len(facts) > (3 if snapshot else 2) or len(json.dumps(facts, ensure_ascii=False)) > 6000:
         raise BadRequest("invalid facts")
     question = parse_question(json.dumps(data).encode())
     if not facts:
         return question, False
-    return json.dumps({"question": question, "facts": facts}, ensure_ascii=False, separators=(",", ":")), True
+    return json.dumps({"question": question, "facts": facts}, ensure_ascii=False, separators=(",", ":")), not (snapshot and len(facts) == 1)
 
 
 def parse_question(body: bytes) -> str:

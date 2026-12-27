@@ -176,6 +176,8 @@ function options(save = false) {
 		discoverNames: $('discoverNames').checked,
 		assistant: $('assistant').checked,
 		conversation: $('conversation').checked,
+		shareAvatar: $('shareAvatar').checked,
+		continueListening: $('continueListening').checked,
 		contextual: $('contextual').checked,
 		heartVoice: $('heartVoice').checked,
 		language: $('language').value.trim() || 'auto',
@@ -334,6 +336,8 @@ $('save').onclick = () =>
 				o.discoverNames !== !!original.discoverNames ||
 				o.assistant !== !!original.assistant ||
 				o.conversation !== !!original.conversation ||
+				o.shareAvatar !== !!original.shareAvatar ||
+				o.continueListening !== !!original.continueListening ||
 				o.contextual !== !!original.contextual ||
 				o.heartVoice !== !!original.heartVoice ||
 				o.capture.inputMode !== (original.capture?.inputMode || 'manual') ||
@@ -347,6 +351,8 @@ $('save').onclick = () =>
 							? 'Wake listening stays on while connected, including outside VRChat. '
 							: 'The wake word listens locally while connected to a running game. '
 						: '') +
+					(o.continueListening ? 'Up to three follow-up clips may be sent without a new wake word. ' : '') +
+					(o.shareAvatar ? 'Contextual turns may share the current avatar name and toggle labels. ' : '') +
 					'A trigger sends audio and phrases to ' +
 					o.worker +
 					'.',
@@ -386,6 +392,8 @@ perform(async () => {
 	$('discoverNames').checked = !!o.discoverNames;
 	$('assistant').checked = !!o.assistant;
 	$('conversation').checked = !!o.conversation;
+	$('shareAvatar').checked = !!o.shareAvatar;
+	$('continueListening').checked = !!o.continueListening;
 	$('contextual').checked = !!o.contextual;
 	$('heartVoice').checked = !!o.heartVoice;
 	$('inputMode').value = c.inputMode || 'manual';

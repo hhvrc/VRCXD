@@ -95,6 +95,7 @@ pub(super) enum Control {
     /// Drop any command being spoken and take one now, without a wake word. Then wait for the wake
     /// word again if that was going on before.
     Push,
+    Followup,
     /// Drop any command being spoken and return.
     Stop,
 }
@@ -251,6 +252,7 @@ fn drive<H: Host>(
     let mut wake: Option<H::Wake> = None;
     let mut wake_usable = !config.wake_model.is_empty();
     let mut listening = false;
+    let mut followup = false;
     let mut utterance: Option<Segmenter> = None;
     let mut noise = NoiseFloor::new(config.noise_floor);
     // The first value counts too, and so does one that waiting has already marked as seen.
@@ -269,6 +271,7 @@ fn drive<H: Host>(
         if changed || unseen {
             unseen = false;
             let asked = *control.borrow_and_update();
+            followup = asked == Control::Followup;
             match asked {
                 Control::Stop => return,
                 Control::Disabled | Control::Listen => {
@@ -279,6 +282,16 @@ fn drive<H: Host>(
                     }
                     utterance = None;
                     wake_stale = true;
+                }
+                // A follow-up never emits the empty start marker used to arm game commands.
+                Control::Followup => {
+                    listening = false;
+                    let mut ignore = Duration::from_millis(160);
+                    if config.chime {
+                        host.chime();
+                        ignore += CHIME_LENGTH;
+                    }
+                    utterance = Some(Segmenter::continuation(noise, config.silence_ms, ignore));
                 }
                 Control::Push => match begin(clips) {
                     Begin::Started => utterance = Some(Segmenter::new(noise, config.silence_ms, Duration::ZERO)),
@@ -367,6 +380,10 @@ fn drive<H: Host>(
             if !waking {
                 mic = None;
                 debug!("microphone closed");
+            }
+            // A single byte cannot be signed 16-bit audio or the empty command start marker.
+            if followup && matches!(step, Step::Nothing) {
+                let _ = clips.try_send(vec![0]);
             }
             if let Step::Command(samples) = step {
                 let clip = samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
@@ -742,6 +759,14 @@ mod tests {
         let controls = &[Control::Listen, Control::Disabled, Control::Stop];
         let run = drive_with(Control::Disabled, "", 8, world(silence(5)), controls);
         assert!(run.world.log.is_empty());
+    }
+
+    #[test]
+    fn a_followup_has_no_command_start_marker() {
+        let run = drive_with(Control::Followup, "model", 8, world(silence(290)), &[Control::Stop]);
+        assert_eq!(run.count("chime"), 1);
+        assert_eq!(run.clips, [vec![0]]);
+        assert_eq!(run.count("close"), 1);
     }
 
     #[test]

@@ -35,7 +35,22 @@ def parse_turn(body):
     heard = data.pop("includeHeard", False)
     if type(heard) is not bool:
         raise BadRequest("invalid transcript flag")
+    avatar = data.pop("liveAvatar", None)
+    continuation = data.pop("continuation", False)
+    if type(continuation) is not bool:
+        raise BadRequest("invalid continuation")
     parse_rehearsal(json.dumps(data).encode())
+    if continuation:
+        data["continuation"] = True
+    if avatar is not None:
+        if (not isinstance(avatar, dict) or set(avatar) != {"name", "toggleLabels", "switchEnabled"}
+                or type(avatar["switchEnabled"]) is not bool
+                or not isinstance(avatar["name"], str) or len(avatar["name"]) > 96
+                or not isinstance(avatar["toggleLabels"], list) or len(avatar["toggleLabels"]) > 48
+                or any(not isinstance(label, str) or len(label) > 32 for label in avatar["toggleLabels"])):
+            raise BadRequest("invalid avatar snapshot")
+        data["liveAvatar"] = {"name": clean(avatar["name"]), "switchEnabled": avatar["switchEnabled"],
+                              "toggleLabels": [clean(label) for label in avatar["toggleLabels"] if clean(label)]}
     return data, speak, heard
 
 
@@ -136,7 +151,7 @@ class Assistant:
         self.previous = None
         self.scene = None
 
-    async def question(self, transcript, deadline, automatic=False):
+    async def question(self, transcript, deadline, automatic=False, avatar=None):
         now = time.monotonic()
         question = clean(transcript)[:600]
         previous = None
@@ -194,9 +209,20 @@ class Assistant:
                 raise ValueError("unmentioned subject")
         for read in reads:
             data = await collect(read, self.services.mcp.call)
+            if avatar and read["source"] == "avatars":
+                # A profile or recent list can lag a change already visible in the game.
+                data["data"].pop("current", None)
+                for item in (data["data"].get("avatars") or {}).get("items", []):
+                    item.pop("isCurrent", None)
             if len(pack(data)) > 2850:
                 raise ValueError("projection too large")
             facts.append(data)
+        if avatar and not self.scene and (not facts or any(r["source"] == "avatars" for r in reads)):
+            snapshot = {"liveAvatar": avatar.copy()}
+            while snapshot["liveAvatar"]["toggleLabels"] and len(json.dumps([*facts, snapshot], ensure_ascii=False)) > 5990:
+                snapshot["liveAvatar"]["toggleLabels"] = snapshot["liveAvatar"]["toggleLabels"][:-1]
+            if len(json.dumps([*facts, snapshot], ensure_ascii=False)) <= 6000:
+                facts.append(snapshot)
         answer = await infer("answer", {"text": question, "facts": facts, "allowAi": True}, deadline)
         text = clean(answer["text"])
         if not text or len(text) > 360:
@@ -223,10 +249,16 @@ class Assistant:
         start = time.monotonic()
         deadline = start + 4.2
         infer = self.services.infer
+        clip = dict(clip)
+        avatar = clip.pop("liveAvatar", None)
+        continuation = clip.pop("continuation", False)
         transcript = (await infer("rehearse", clip, deadline))["transcript"]
         if not transcript:
             return {"transcript": None}
         words = PREFACE.sub("", normalize(transcript))
+        if continuation and words in ("stop", "cancel", "never mind", "nevermind", "thats all", "stop listening"):
+            self.previous = self.scene = None
+            return {"transcript": None}
         recognized = time.monotonic()
         ticket = None
         if self.scene and recognized - self.scene[2] >= 60:
@@ -263,7 +295,7 @@ class Assistant:
         else:
             try:
                 async with asyncio.timeout(max(0, deadline - time.monotonic())):
-                    text, ticket = await self.question(transcript, deadline, automatic)
+                    text, ticket = await self.question(transcript, deadline, automatic, avatar)
             except FAILURES as error:
                 self.previous = None
                 log.warning("Question failed (%s)", type(error).__name__)

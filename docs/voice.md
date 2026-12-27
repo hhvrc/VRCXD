@@ -151,7 +151,7 @@ rather than guess. Enable OSC in VRChat and run one game client.
 
 | Say | What happens | Limits |
 | --- | --- | --- |
-| “toggle shirt” or “toggle my shirt” | Flips one on/off control of the avatar you wear. “undo that” flips it back. | The name must equal the last part of exactly one writable on/off parameter. Refused while a safe avatar restricts the room. |
+| “toggle shirt”, “turn off shirt” or “turn on shirt” | Flip or set one writable OSC switch. “undo that” restores the previous value. The avatar author decides what on and off mean visually. | The agent checks the avatar loaded in VRChat. It prefers the exact parameter name, then tries the label without generated prefixes. For a duplicated switch the agent can offer the shorter path for confirmation. It leaves unrelated ambiguous controls alone. Safe avatar restrictions still apply. |
 | “take a photo”, “close camera” | Presses the button of VRChat's own camera. | Open the camera in VRChat first. |
 | “set eye height to 150 centimeters” | Sets your eye height. | Whole centimetres from 20 to 500, inside the range the world allows. A number with a decimal point is refused. |
 | “draft chatbox see you tomorrow” | Opens VRChat's chatbox keyboard with the text filled in. | Up to 144 characters. Nothing is posted until you send it yourself. |
@@ -169,10 +169,15 @@ run a configured command by its exact phrase and nothing else, as in “shortcut
 **Recognize avatar and friend names automatically** (`discoverNames`) lets you say “switch my avatar
 to Ember” or “join my friend Alex”. The agent searches uploads, favorites, local favorites and recent
 avatars, or friends with a visible location. It rechecks the friend's location before sending a join
-link to the running game. VRChat still decides whether you can enter. The agent reads out ambiguous
-matches. Say “option two” or a more specific name. A model suggestion needs your
+link to the running game. VRChat still decides whether you can enter. When several names match, answer with
+a distinguishing word or version, such as “red” or “version eight”. A model suggestion needs your
 confirmation. If free wording is enabled, candidate names may be sent to the configured worker
 and its model. These two switches default to off.
+
+For an unambiguous avatar, “switch to Solar Ember version two” can select
+“[SAFE] Solar Ember V2” directly. The initial safety label is optional when speaking.
+An explicit version excludes other versions. Partial names and phonetic guesses need
+confirmation. Omitting a label cannot change which avatars are allowed in this room.
 
 Names are matched the way they are usually heard. Symbols, missing spaces and trailing digits are
 ignored, a name spelled out letter by letter still fits, and common respellings count as the same
@@ -203,6 +208,19 @@ keeps the last question and answer in memory for one minute to resolve a follow-
 returns its transcript to the PC for validation. No generated reply can authorize an action.
 [Asking about the current game](#asking-about-the-current-game) says what the model sees.
 
+**Listen for follow-up questions** (`continueListening`) is off by default. With a wake word
+and contextual spoken answers enabled, the agent shows “Listening for a follow-up” and
+plays the wake chime if enabled. You have five seconds to start speaking. You can ask up to
+three more questions. Nearby speech may be sent to your worker without another wake word.
+Say “stop listening”, cancel, or let the window expire. Game commands require a fresh trigger.
+For a clarification, speak the name or version. Say “yes” to a single suggestion or “cancel” to decline.
+
+**Share current avatar controls with the assistant** (`shareAvatar`) is off by default.
+During contextual turns in a verified session, the PC can send the current OSC avatar
+name, whether name switching is enabled and up to 48 switch labels to the paired worker.
+The worker may include these details in model requests. No OSC paths, switch values or
+account identifiers are needed. Turning this off does not disable local OSC controls.
+
 **Use Heart on the speech worker** is optional. Only enable it with a worker that
 supports speech synthesis. Replies can include avatar, world and friend names.
 The agent sends up to 360 characters of reply text with the voice token to
@@ -228,8 +246,8 @@ Enable automatic names too for suggestions in a connected room. Try “I'm feeli
 “I'm bored”, “Where's everyone?” or “What did we do yesterday?”. Topics use local phrase
 matching and, if allowed, the worker's choice among known topics. Ranking uses names,
 recent activity and previous choices, without image analysis. The recap covers recent
-log entries and the last wear time of each avatar. Choose an option number to apply a
-suggestion. A world option creates an invite-only instance in Europe and opens its page in
+log entries and the last wear time of each avatar. Say the name to apply a suggestion,
+or say “yes” when the agent offers a single choice. A world option creates an invite-only instance in Europe and opens its page in
 the game. You choose whether to join, and the game still enforces access. No option is
 applied just because a mood was recognized.
 

@@ -343,8 +343,12 @@ With `Authorization: Bearer <VOICE_TOKEN>` and a body of at most 350000 bytes:
 { "audio": "<as for /v1/command>", "language": "auto", "allowAi": true, "speak": false, "includeHeard": true }
 ```
 
-`allowAi` must be `true`, `speak` is required and `includeHeard` may be left out. Any other field is refused,
-an account among them. The answer is one of:
+`allowAi` must be `true` and `speak` is required. Optional fields include `includeHeard`,
+`continuation` (a hands-free question whose transcript can never run an action on the PC)
+and `liveAvatar` (name up to 96 characters, `switchEnabled` boolean and `toggleLabels`
+with up to 48 strings of 32 characters each). The coordinator strips these fields before
+transcription. The snapshot can reach the answer model and supersedes cached avatar
+selection for this turn. Other fields, including the account, are rejected. Possible responses include
 
 - `{"transcript": "wear Ember"}` for the PC to handle as a command, or `null` when nothing was understood;
 - `{"text": "...", "pcm": null, "heard": "..."}`, an answer. `pcm` is base64 of raw mono 24 kHz signed 16 bit

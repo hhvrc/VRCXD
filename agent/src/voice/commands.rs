@@ -168,7 +168,7 @@ enum Action {
     Join(String),
     PrivateWorld(String),
     Home(Option<String>),
-    Toggle(String),
+    Toggle(String, Option<bool>),
     Control(osc::Control),
     Load(String),
     Save(String),
@@ -297,6 +297,22 @@ fn route(c: &Config, endpoint: &str) -> Result<String> {
     Ok(format!("1/voice/{}/{endpoint}", encoded.replace('+', "%20")))
 }
 const WAITING_FOR_WORLD: &str = "Waiting for VRCXD to verify the current world.";
+async fn avatar_info(o: &Options, ctx: Option<&Context>) -> Option<Value> {
+    let ctx = ctx?;
+    if !o.share_avatar {
+        return None;
+    }
+    let (id, mut data) = osc::live_avatar().await?;
+    if ctx.avatar_id.as_ref() != Some(&id) {
+        return None;
+    }
+    if ctx.restricted || !o.quick_controls {
+        data["toggleLabels"] = json!([]);
+    }
+    data["switchEnabled"] = json!(o.discover_names && !ctx.restricted);
+    Some(data)
+}
+
 async fn context(c: &Config) -> Result<Context> {
     let bytes = request(&c.server_address, &route(c, "context")?, Auth::Server(&c.bearer_token), None, 8192)
         .await
@@ -305,9 +321,16 @@ async fn context(c: &Config) -> Result<Context> {
             Some(401 | 403) => "Check the PC's VRCXD connection credentials.",
             _ => "Could not reach the VRCXD voice service.",
         })?;
-    let ctx: Context = serde_json::from_slice(&bytes).map_err(|_| "Invalid voice context.")?;
+    let mut ctx: Context = serde_json::from_slice(&bytes).map_err(|_| "Invalid voice context.")?;
     if ctx.session.is_empty() || !valid_id(&ctx.account_id, "usr_") {
         return Err("Unknown voice account.");
+    }
+    // A profile update can lag the avatar already loaded by the only running game.
+    // The account, session and safety policy always come from the server.
+    if !cfg!(test)
+        && let Some((id, _)) = osc::live_avatar().await
+    {
+        ctx.avatar_id = Some(id);
     }
     Ok(ctx)
 }
@@ -412,6 +435,14 @@ pub(super) struct Session {
     last_instance: Option<Instant>,
 }
 impl Session {
+    pub(super) async fn continuation(&self, o: &Options, c: &Config, pcm: &[u8]) -> Result<Option<super::turn::Turn>> {
+        let ctx = match context(c).await {
+            Ok(ctx) if ctx.session == self.key && o.accounts.contains_key(&ctx.account_id) => Some(ctx),
+            Err(WAITING_FOR_WORLD) if self.key.is_empty() => None,
+            _ => return Err("Game changed. Follow-up closed."),
+        };
+        super::turn::ask(o, pcm, avatar_info(o, ctx.as_ref()).await, true).await
+    }
     pub(super) fn cancel_pending(&mut self) {
         self.dialogue.clear();
         self.pending = None;
@@ -528,7 +559,7 @@ impl Session {
             Action::Control(control) => {
                 osc::send_control(ctx.avatar_id.as_deref().ok_or("No avatar loaded.")?, control).await
             }
-            Action::Toggle(name) => {
+            Action::Toggle(name, desired) => {
                 if ctx.restricted {
                     return Err("Direct toggles are disabled in safe avatar mode.");
                 }
@@ -536,10 +567,14 @@ impl Session {
                 let (key, before) = osc::toggle_value(&avatar, &name).await?;
                 let mut preset = Preset { avatar_id: avatar, values: Values::from([(key.clone(), json!(before))]) };
                 still_worn(c, ctx, &preset).await?;
+                let after = desired.unwrap_or(!before);
+                if after == before {
+                    return Ok("That switch is already in the requested state.".into());
+                }
                 self.undo = Some(Undo::Outfit(preset.clone()));
-                preset.values.insert(key, json!(!before));
+                preset.values.insert(key, json!(after));
                 apply(&preset).await?;
-                Ok(format!("Toggled {name}."))
+                Ok(format!("{} switch {}.", osc::label(&name), if after { "on" } else { "off" }))
             }
             Action::Join(id) => discovery::join(c, ctx, &id).await,
             Action::Confirm => {

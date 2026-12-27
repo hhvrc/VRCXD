@@ -299,13 +299,12 @@ impl Dialogue {
         if options.is_empty() {
             return Err("No suitable options available.");
         }
-        let prompt = options
-            .iter()
-            .enumerate()
-            .map(|(i, e)| format!("Option {}: {}", i + 1, e.name))
-            .collect::<Vec<_>>()
-            .join(". ");
-        self.ask(o, Question::Suggestions(intent, options), format!("{prompt}. Say the option number or cancel.")).await
+        let prompt = if let [item] = options.as_slice() {
+            format!("Would you like to {}?", item.name)
+        } else {
+            format!("Would you like to {}?", options.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(" or "))
+        };
+        self.ask(o, Question::Suggestions(intent, options), prompt).await
     }
 }
 
@@ -339,7 +338,9 @@ mod tests {
             vec![Entry { name: "sleep".into(), detail: String::new(), action: Action::Load("night".into()) }],
         );
         assert!(options.accepts("option one"));
-        for words in ["yes", "two", "close vrchat", "turn off do not disturb", "confirm close"] {
+        assert!(options.accepts("yes"));
+        assert!(options.accepts("sleep"));
+        for words in ["two", "close vrchat", "turn off do not disturb", "confirm close"] {
             assert!(!options.accepts(words));
         }
         assert!(Question::Close(123).accepts("confirm close"));

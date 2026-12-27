@@ -49,6 +49,8 @@ class ChooserTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("only the supplied facts", prompts[1])
         for prompt in prompts:
             self.assertIn("outside the game", prompt)
+            self.assertIn("cannot edit textures", prompt)
+            self.assertIn("liveAvatar", prompt)
             self.assertNotIn("voice companion", prompt)
         self.assertIn("first few names in supplied order", prompts[1])
 

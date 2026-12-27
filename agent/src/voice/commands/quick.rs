@@ -49,9 +49,17 @@ pub(super) fn parse(words: &str, original: &str) -> Option<Action> {
         let height = cm.parse::<u16>().ok()?;
         return (20..=500).contains(&height).then_some(Action::Control(osc::Control::Height(height)));
     }
-    let name = words.strip_prefix("toggle ")?;
-    let name = name.strip_prefix("my ").unwrap_or(name);
-    (valid_name(name) && !name.starts_with("off ") && !name.starts_with("on ")).then(|| Action::Toggle(name.into()))
+    let (name, desired) =
+        if let Some(name) = words.strip_prefix("turn on ").or_else(|| words.strip_prefix("toggle on ")) {
+            (name, Some(true))
+        } else if let Some(name) = words.strip_prefix("turn off ").or_else(|| words.strip_prefix("toggle off ")) {
+            (name, Some(false))
+        } else {
+            (words.strip_prefix("toggle ")?, None)
+        };
+    let name = name.strip_prefix("my ").or_else(|| name.strip_prefix("the ")).unwrap_or(name);
+    (valid_name(name) && !name.starts_with("off ") && !name.starts_with("on "))
+        .then(|| Action::Toggle(name.into(), desired))
 }
 
 fn group_id(options: &Value, group: &str) -> Result<String> {
@@ -185,12 +193,14 @@ mod tests {
             "do not take a photo",
             "take a photo and close the game",
             "set eye height to 501 cm",
-            "toggle off shirt",
+            "toggle off on shirt",
             "open group plus at home",
         ] {
             assert_eq!(parse(s, s), None);
         }
-        assert_eq!(parse("toggle my shirt", "Toggle my shirt."), Some(Action::Toggle("shirt".into())));
+        assert_eq!(parse("toggle my shirt", "Toggle my shirt."), Some(Action::Toggle("shirt".into(), None)));
+        assert_eq!(parse("toggle off shirt", "toggle off shirt"), Some(Action::Toggle("shirt".into(), Some(false))));
+        assert_eq!(parse("turn on my jacket", "turn on my jacket"), Some(Action::Toggle("jacket".into(), Some(true))));
         assert_eq!(
             parse("draft chatbox hi", "Draft chatbox Hi!"),
             Some(Action::Control(osc::Control::Draft("Hi!".into())))

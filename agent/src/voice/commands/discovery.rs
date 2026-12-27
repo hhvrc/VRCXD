@@ -28,6 +28,7 @@ struct Entry {
 }
 
 enum Question {
+    Toggle(String, String, Option<bool>),
     Close(u32),
     Forget,
     Suggestions(suggestions::Intent, Vec<Entry>),
@@ -75,10 +76,11 @@ fn available(ctx: &Context, choices: &[(String, Action)], action: &Action) -> bo
 impl Question {
     fn accepts(&self, words: &str) -> bool {
         match self {
+            Self::Toggle(..) => agreed(words),
             Self::Close(_) => words == "confirm close",
             Self::Forget => words == "confirm forget",
             Self::Guess(_) => agreed(words),
-            Self::Suggestions(_, items) => number(words).is_some_and(|i| i < items.len()),
+            Self::Suggestions(_, items) => choice(items, words).is_some(),
             Self::Names(_, items) => {
                 number(words).is_some_and(|i| i < items.len())
                     || (query(words).is_none()
@@ -97,6 +99,7 @@ pub(super) struct Dialogue {
     /// How often this request has asked for its name again. See `ask_name`.
     retries: u8,
     followup: bool,
+    answered: bool,
     ticket: Option<String>,
     learning: Option<suggestions::Intent>,
     /// The speech that came with the answer being returned.
@@ -280,7 +283,7 @@ impl Session {
             .filter(|s| !s.is_empty())
             .ok_or("No speech detected.")?;
         let phrases = phrases(o);
-        let (words, original) = match self.dialogue.hear(o, &pcm, !waiting, &phrases).await? {
+        let (words, original) = match self.dialogue.hear(o, &pcm, !waiting, &phrases, None).await? {
             Heard::Answer(text) => return Ok(text),
             Heard::Command(words, original) => (words, original),
         };
@@ -305,6 +308,10 @@ impl Session {
 
     pub(in crate::voice) fn answer_audio(&mut self) -> Option<Vec<u8>> {
         self.dialogue.audio.take()
+    }
+
+    pub(in crate::voice) fn answered(&mut self) -> bool {
+        std::mem::take(&mut self.dialogue.answered)
     }
 
     pub(in crate::voice) fn followup(&mut self) -> bool {
@@ -336,7 +343,7 @@ impl Session {
         };
         feedback("Recognizing…");
         let phrases = phrases(o);
-        let (words, original) = match self.dialogue.hear(o, &pcm, !waiting, &phrases).await? {
+        let (words, original) = match self.dialogue.hear(o, &pcm, !waiting, &phrases, None).await? {
             Heard::Answer(text) => return Ok(text),
             Heard::Command(words, original) => (words, original),
         };
@@ -491,11 +498,119 @@ fn sound_key(word: &str) -> String {
     key
 }
 
+// Keep explicit version numbers distinct even when speech splits "V" from the number.
+// Approximate matches still have to pass the numbered choice prompt.
+fn avatar_words(name: &str) -> (String, Option<String>) {
+    let mut words: Vec<_> = name.split_whitespace().collect();
+    let Some(&last) = words.last() else { return (String::new(), None) };
+    let suffix = last.strip_prefix('v').unwrap_or(last);
+    let num = match suffix {
+        "one" => "1",
+        "two" => "2",
+        "three" => "3",
+        "four" => "4",
+        "five" => "5",
+        "six" => "6",
+        "seven" => "7",
+        "eight" => "8",
+        "nine" => "9",
+        "ten" => "10",
+        s if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s,
+        _ => return (name.into(), None),
+    };
+    words.pop();
+    if matches!(words.last(), Some(&"version" | &"v" | &"vee")) {
+        words.pop();
+    } else if suffix == last {
+        return (name.into(), None);
+    }
+    (words.join(" "), Some(num.into()))
+}
+
+fn complete_avatar(title: &str, spoken: &str) -> bool {
+    let (base, version) = avatar_words(title);
+    let (asked, wanted) = avatar_words(spoken);
+    if version != wanted || asked.is_empty() {
+        return false;
+    }
+    let bare = base.strip_prefix("nsfw ").or_else(|| base.strip_prefix("safe ")).unwrap_or(&base);
+    base == asked || bare == asked
+}
+
+fn clarify(items: &[Entry]) -> String {
+    if let [item] = items {
+        return format!("Did you mean {}?", item.name);
+    }
+    if items.iter().all(|e| matches!(e.action, Action::Wear(_)) && avatar_words(&plain(&e.name)).1.is_some()) {
+        return "Which version?".into();
+    }
+    if items.len() > 3 {
+        return "Which one? Say more of the name.".into();
+    }
+    let identical = items.iter().all(|e| e.name == items[0].name);
+    let labels = items.iter().map(|e| if identical { e.detail.as_str() } else { e.name.as_str() }).collect::<Vec<_>>();
+    if labels.iter().any(|s| s.is_empty()) {
+        return "Which name did you mean?".into();
+    }
+    format!("Which did you mean, {}?", labels.join(" or "))
+}
+
+fn choice<'a>(items: &'a [Entry], words: &str) -> Option<&'a Entry> {
+    if agreed(words) {
+        return (items.len() == 1).then(|| &items[0]);
+    }
+    if words.starts_with("option ") {
+        return items.get(number(words)?);
+    }
+    let query = words.strip_prefix("the ").unwrap_or(words);
+    let query = query.strip_suffix(" one").unwrap_or(query);
+    if query.is_empty()
+        || query.split_whitespace().any(|w| matches!(w, "not" | "dont" | "cancel" | "instead" | "never"))
+    {
+        return None;
+    }
+    let version = avatar_words(&format!("version {query}")).1;
+    let mut found = items.iter().filter(|e| {
+        let title = plain(&e.name);
+        let tag = avatar_words(&title).1;
+        let in_name = format!(" {title} ").contains(&format!(" {query} "));
+        in_name
+            || (!e.detail.is_empty() && plain(&e.detail) == query)
+            || matches!(e.action, Action::Wear(_))
+                && (complete_avatar(&title, query) || version.is_some() && tag == version)
+    });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+fn avatar_sound(name: &str) -> String {
+    name.trim_start_matches("nsfw ")
+        .trim_start_matches("safe ")
+        .replace("ph", "f")
+        .replace("ck", "k")
+        .chars()
+        .filter_map(|c| match c {
+            'a' | 'e' | 'i' | 'o' | 'u' | 'y' | ' ' => None,
+            'c' | 'q' => Some('k'),
+            'b' => Some('p'),
+            'z' => Some('s'),
+            c => Some(c),
+        })
+        .fold(String::new(), |mut key, c| {
+            if !key.ends_with(c) {
+                key.push(c);
+            }
+            key
+        })
+}
+
 fn matches(entries: &[Entry], name: &str) -> Vec<Entry> {
     let compact = name.replace(' ', "");
     if compact.is_empty() {
         return Vec::new();
     }
+    let (base, version) = avatar_words(name);
+    let spoken_key = avatar_sound(&base);
     let heard = sound_key(&compact);
     let words: Vec<_> = name.split_whitespace().map(sound_key).collect();
     let mut best = 0;
@@ -504,11 +619,20 @@ fn matches(entries: &[Entry], name: &str) -> Vec<Entry> {
         let title = plain(&entry.name);
         let joined = title.replace(' ', "");
         let parts: Vec<_> = title.split_whitespace().map(sound_key).collect();
-        let score = if title == name {
+        let avatar = matches!(entry.action, Action::Wear(_));
+        let (stem, tag) = avatar_words(&title);
+        if avatar && version.is_some() && version != tag {
+            continue;
+        }
+        let score = if title == name || avatar && complete_avatar(&title, name) {
             6
         } else if joined == compact {
             5
-        } else if sound_key(&joined) == heard {
+        } else if sound_key(&joined) == heard
+            || avatar
+                && ((version.is_some() && !base.is_empty() && stem.ends_with(&base))
+                    || (spoken_key.len() >= 3 && spoken_key == avatar_sound(&stem)))
+        {
             4
         } else if words.iter().all(|w| parts.contains(w)) {
             3
@@ -535,6 +659,7 @@ impl Dialogue {
         self.question = None;
         self.retries = 0;
         self.followup = false;
+        self.answered = false;
         self.ticket = None;
         self.learning = None;
         self.audio = None;
@@ -546,11 +671,19 @@ impl Dialogue {
 
     /// `may_answer` is off while a question of the agent's own waits: the clip is then its reply. An
     /// answer to one of the configured `phrases` is dropped, and the phrase taken as the command it is.
-    async fn hear(&mut self, o: &Options, pcm: &[u8], may_answer: bool, phrases: &[(String, Action)]) -> Result<Heard> {
+    async fn hear(
+        &mut self,
+        o: &Options,
+        pcm: &[u8],
+        may_answer: bool,
+        phrases: &[(String, Action)],
+        ctx: Option<&Context>,
+    ) -> Result<Heard> {
         if pcm.is_empty() || pcm.len() > 256000 || !pcm.len().is_multiple_of(2) {
             return Err("Invalid audio length.");
         }
-        let turn = if may_answer && contextual(o) { turn::ask(o, pcm).await? } else { None };
+        let turn =
+            if may_answer && contextual(o) { turn::ask(o, pcm, avatar_info(o, ctx).await, false).await? } else { None };
         let original = match turn {
             Some(Turn::Answer { text, audio, heard, ticket }) => {
                 // Silence is heard as words too, and those are no reason to drop an answer.
@@ -558,6 +691,7 @@ impl Dialogue {
                     !NOISE.contains(&plain(heard).as_str()) && guard::phrase(heard, phrases) != Phrase::Unknown
                 };
                 let Some(heard) = heard.filter(known) else {
+                    self.answered = ticket.is_none();
                     self.ticket = ticket;
                     self.audio = audio;
                     return Ok(Heard::Answer(text));
@@ -672,7 +806,7 @@ impl Dialogue {
         all: &[(String, Action)],
         choices: &[(String, Action)],
     ) -> Result<Reply> {
-        let (words, original) = match self.hear(o, pcm, !self.waiting(), all).await? {
+        let (words, original) = match self.hear(o, pcm, !self.waiting(), all, Some(ctx)).await? {
             Heard::Answer(text) => {
                 self.question = None;
                 self.learning = None;
@@ -706,6 +840,15 @@ impl Dialogue {
             if available(ctx, choices, action) { Ok(Reply::Run(action.clone())) } else { Err(UNAVAILABLE) }
         };
         match &pending {
+            Some(Question::Toggle(avatar, key, desired)) => {
+                if !o.quick_controls || ctx.restricted || ctx.avatar_id.as_ref() != Some(avatar) {
+                    return Err(UNAVAILABLE);
+                }
+                if !agreed(&words) {
+                    return Err("Cancelled.");
+                }
+                return Ok(Reply::Run(Action::Toggle(key.clone(), *desired)));
+            }
             Some(Question::Guess(action)) if agreed(&words) => return run(action),
             Some(Question::Close(pid)) if o.game_control && words == "confirm close" => {
                 if context(c).await? == *ctx && platform::processes_named(game::GAME_PROCESS) == [*pid] {
@@ -723,16 +866,19 @@ impl Dialogue {
                 return Ok(Reply::Message("Voice preferences cleared.".into()));
             }
             Some(Question::Suggestions(intent, list)) => {
-                let entry = number(&words).and_then(|i| list.get(i)).ok_or("No option selected.")?;
+                let entry = choice(list, &words).ok_or("No option selected.")?;
                 self.learning = Some(*intent);
                 return run(&entry.action);
             }
             Some(Question::Names(_, list)) => {
-                if let Some(index) = number(&words) {
-                    return run(&list.get(index).ok_or("That option is unavailable.")?.action);
+                if !list.is_empty() {
+                    if let Some(entry) = choice(list, &words) {
+                        return run(&entry.action);
+                    }
+                    return Ok(Reply::Message("I couldn't tell which you meant. Cancelled.".into()));
                 }
                 if o.assistant && said != Phrase::Unknown {
-                    return Err("Answer with a name or option number.");
+                    return Err("Say the name or cancel.");
                 }
             }
             _ => {}
@@ -747,6 +893,31 @@ impl Dialogue {
             && o.quick_controls
             && let Some(action) = quick::parse(&words, &original)
         {
+            if let Action::Toggle(name, desired) = action {
+                if ctx.restricted {
+                    return Err("Direct toggles are disabled in safe avatar mode.");
+                }
+                let avatar = ctx.avatar_id.as_deref().ok_or("No avatar loaded.")?;
+                let options = osc::toggle_choices(avatar, &name).await?;
+                match options.as_slice() {
+                    [] => return Err("No matching writable toggle on this avatar."),
+                    [(key, _)] => return Ok(Reply::Run(Action::Toggle(key.clone(), desired))),
+                    _ if options.len() > 3 => return Err("Too many matching switches. Say a more specific name."),
+                    _ => {}
+                }
+                // A prefixed copy may have the same label as the original. Never flip both.
+                let key = options.iter().min_by_key(|(k, _)| k.len()).unwrap().0.clone();
+                if !options.iter().all(|(k, _)| k == &key || k.ends_with(&format!("_{key}"))) {
+                    return Ok(Reply::Message(format!("This avatar has several {name} switches. I left them alone.")));
+                }
+                return self
+                    .ask(
+                        o,
+                        Question::Toggle(avatar.into(), key, desired),
+                        format!("There are duplicate {name} switches. Try the shorter one?"),
+                    )
+                    .await;
+            }
             return Ok(Reply::Run(action));
         }
         if o.game_control {
@@ -815,7 +986,14 @@ impl Dialogue {
         {
             return Ok(Reply::Message(refusal.message().into()));
         }
-        if candidates.is_empty() && !misheard && o.allow_ai && entries.len() <= 256 && !entries.is_empty() {
+        let inferred = candidates.is_empty();
+        if inferred
+            && (kind != Kind::Avatar || avatar_words(name).1.is_none())
+            && !misheard
+            && o.allow_ai
+            && entries.len() <= 256
+            && !entries.is_empty()
+        {
             // An inferred name without a literal match is only a suggestion.
             let verb = if kind == Kind::Friend { "join" } else { "wear" };
             let names: Vec<_> = entries.iter().map(|e| (format!("{verb} {}", e.name), e.action.clone())).collect();
@@ -823,27 +1001,26 @@ impl Dialogue {
                 candidates = entries.into_iter().filter(|e| e.action == action).collect();
             }
         }
-        if pending.is_none() && !misheard && exact && candidates.len() == 1 {
+        // Only catalogue matches qualify. A guess from the model always needs consent.
+        if !misheard
+            && candidates.len() == 1
+            && (exact || kind == Kind::Avatar && complete_avatar(&plain(&candidates[0].name), name) && !inferred)
+        {
             return Ok(Reply::Run(candidates.remove(0).action));
         }
-        if candidates.is_empty() || candidates.len() > 3 {
-            let msg = if candidates.is_empty() {
-                "No match available. Say the full name."
-            } else {
-                "Several matches. Say more of the name."
-            };
-            return self.ask_name(o, Question::Names(kind, vec![]), msg.into(), pending.is_some()).await;
+        if candidates.is_empty() {
+            return self
+                .ask_name(
+                    o,
+                    Question::Names(kind, vec![]),
+                    "I couldn't find that name. Which one did you mean?".into(),
+                    pending.is_some(),
+                )
+                .await;
         }
-        let options = candidates
-            .iter()
-            .enumerate()
-            .map(|(i, e)| format!("Option {}: {} {}", i + 1, e.name, e.detail))
-            .collect::<Vec<_>>()
-            .join(". ");
-        // Options after options are the same question again.
-        let again = matches!(&pending, Some(Question::Names(_, list)) if !list.is_empty());
-        let (question, msg) = (Question::Names(kind, candidates), format!("{options}. Say the option number."));
-        self.ask_name(o, question, msg, again).await
+        let msg = clarify(&candidates);
+        let question = Question::Names(kind, candidates);
+        self.ask_name(o, question, msg, false).await
     }
 }
 
@@ -1250,6 +1427,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unambiguous_tagged_avatar_needs_no_number() {
+        for heard in ["switch to solar ember version two", "wear solar ember v 2"] {
+            let mut session = Session { key: "room".into(), ..Default::default() };
+            catalogue(&[(EMBER, "［NSFW］ Solar Ember V2"), (A, "Solar Ember V3")])(&mut session);
+            assert_eq!(named(&mut session, heard, wears()).await.unwrap(), "Changed");
+            assert!(!session.waiting());
+        }
+        assert!(!complete_avatar("nsfw ember", "safe ember"));
+        assert!(!complete_avatar("ember v2", "ember"));
+        assert!(!complete_avatar("ember red", "ember"));
+    }
+
+    #[tokio::test]
+    async fn a_version_or_description_settles_the_question_without_a_menu() {
+        let mut session = Session { key: "room".into(), ..Default::default() };
+        catalogue(&[(EMBER, "Solar V8"), (A, "Solar V3")])(&mut session);
+        assert_eq!(named(&mut session, "wear solar", vec![silent()]).await.unwrap(), "Which version?");
+        assert_eq!(named(&mut session, "version eight", wears()).await.unwrap(), "Changed");
+    }
+
+    #[tokio::test]
     async fn a_name_is_asked_for_again_only_once() {
         let mut session = Session { key: "room".into(), ..Default::default() };
         catalogue(&[(EMBER, "Ruby red"), (A, "Ruby blue")])(&mut session);
@@ -1261,10 +1459,9 @@ mod tests {
         assert!(result.ends_with("Cancelled."), "{result}");
         assert!(!session.followup() && !session.waiting());
         // A request of its own starts over, and its options can be narrowed down and chosen.
-        named(&mut session, "wear", vec![silent()]).await.unwrap();
-        named(&mut session, "zebra", vec![silent()]).await.unwrap();
-        named(&mut session, "ruby red", vec![silent()]).await.unwrap();
-        assert_eq!(named(&mut session, "option one", wears()).await.unwrap(), "Changed");
+        let prompt = named(&mut session, "wear ruby", vec![silent()]).await.unwrap();
+        assert!(!prompt.to_lowercase().contains("option"));
+        assert_eq!(named(&mut session, "red", wears()).await.unwrap(), "Changed");
     }
 
     #[tokio::test]
@@ -1416,6 +1613,14 @@ mod tests {
         variants[2].name = "Star Light Deluxe v2".into();
         assert_eq!(matches(&variants, "nuck").len(), 2);
         assert_eq!(matches(&variants, "n u k e").len(), 2);
+        let mut ranked = entries.clone();
+        for (entry, name) in ranked.iter_mut().zip(["[Safe] Ember V2", "Ember V3", "Ember V4"]) {
+            entry.name = name.into();
+        }
+        assert_eq!(matches(&ranked, "ember version two")[0].action, Action::Wear(first.into()));
+        assert_eq!(matches(&ranked, "ember v 3").len(), 1);
+        assert!(matches(&ranked, "ember version 9").is_empty());
+        assert_eq!(matches(&ranked, "ember").len(), 3);
         assert_eq!(matches(&variants, "starlight")[0].action, Action::Wear(third.into()));
         assert_eq!(matches(&variants, "light star").len(), 1);
         assert_eq!(matches(&entries, "ember red").len(), 2);

@@ -42,6 +42,10 @@ struct Options {
     assistant: bool,
     #[serde(default)]
     conversation: bool,
+    #[serde(default)]
+    continue_listening: bool,
+    #[serde(default)]
+    share_avatar: bool,
     /// Lets the worker answer from the data it holds for the account. See `discovery::contextual`.
     #[serde(default)]
     contextual: bool,
@@ -381,6 +385,54 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
     Some(Guard(control))
 }
 
+// Automatic clips only enter the question endpoint. Even a configured shortcut cannot run here.
+async fn followups(
+    o: &Options,
+    c: &Config,
+    audio: &mut mpsc::Receiver<Vec<u8>>,
+    session: &Session,
+    control: &watch::Sender<Control>,
+    pending: &mut Option<(String, std::time::Instant)>,
+) {
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(280)).await;
+        while audio.try_recv().is_ok() {}
+        control.send_replace(Control::Followup);
+        feedback("Listening for a follow-up…");
+        let result = tokio::time::timeout(Duration::from_secs(15), audio.recv()).await;
+        control.send_replace(Control::Disabled);
+        let Ok(Some(clip)) = result else { break };
+        if clip.len() < 2 || !clip.len().is_multiple_of(2) {
+            break;
+        }
+        feedback("Thinking…");
+        match session.continuation(o, c, &clip).await {
+            Ok(Some(turn::Turn::Answer { text, audio: reply, ticket, .. })) => {
+                feedback(&text);
+                if !speech::reply(o, &text, reply).await {
+                    break;
+                }
+                if let Some(id) = ticket {
+                    *pending = Some((id, std::time::Instant::now()));
+                    break;
+                }
+            }
+            Ok(Some(turn::Turn::Transcript(Some(_)))) => {
+                let hint = "Use the wake word or hotkey for game commands.";
+                feedback(hint);
+                speech::say(o, hint).await;
+                return;
+            }
+            Err(error) => {
+                feedback(error);
+                return;
+            }
+            _ => break,
+        }
+    }
+    feedback("Follow-up closed. Waiting for wake word.");
+}
+
 async fn listen(
     o: &Options,
     c: &Config,
@@ -431,6 +483,7 @@ async fn listen(
         feedback("Listening…");
         let result = tokio::time::timeout(Duration::from_secs(60), session.trigger(o, c, audio)).await;
         let prompt = session.followup();
+        let answered = session.answered();
         // Taken whatever the result is, so that an answer is never spoken for a later one.
         let answer = session.answer_audio();
         if let Some(ticket) = session.research_ticket()
@@ -443,7 +496,18 @@ async fn listen(
             Ok(Ok(msg)) => {
                 feedback(&msg);
                 if speak {
-                    speech::reply(o, &msg, answer).await;
+                    let follow =
+                        answered && o.continue_listening && !o.capture.wake_model.is_empty() && pending.is_none();
+                    if follow {
+                        control.send_replace(Control::Disabled);
+                    }
+                    let played = speech::reply(o, &msg, answer).await;
+                    if follow {
+                        if played {
+                            followups(o, c, audio, session, control, pending).await;
+                        }
+                        control.send_replace(Control::Listen);
+                    }
                 }
             }
             Ok(Err("No speech detected.")) if status() != "Listening…" => {}

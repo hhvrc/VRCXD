@@ -120,6 +120,30 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
         await Assistant(service).turn({}, False)
         service.mcp.call.assert_not_awaited()
 
+    async def test_live_avatar_replaces_stale_profile_and_stays_out_of_recognition(self):
+        avatar = {"name": "Cloud", "toggleLabels": ["jacket"], "switchEnabled": True}
+        body = {"allowAi": True, "audio": "AAA=", "language": "auto", "speak": False, "liveAvatar": avatar}
+        clip, _, _ = parse_turn(json.dumps(body).encode())
+        service = Mock(dialogue=AsyncMock(return_value="independent"), infer=AsyncMock(side_effect=[
+            {"transcript": "What am I wearing?"}, {"reads": [{"source": "avatars", "name": "", "window": "default"}]},
+            {"text": "Cloud"}]))
+        service.mcp.call = AsyncMock(return_value={"current": {"name": "Old"}, "avatars": {"items": [{"isCurrent": True}]}})
+        await Assistant(service).turn(clip, False)
+        calls = service.infer.await_args_list
+        self.assertNotIn("liveAvatar", calls[0].args[1])
+        facts = calls[-1].args[1]["facts"]
+        self.assertEqual(facts[-1], {"liveAvatar": avatar})
+        self.assertNotIn("Old", str(facts))
+        self.assertNotIn("isCurrent", str(facts))
+        for bad in [{"continuation": 1}, {"liveAvatar": avatar | {"token": "x"}}, {"liveAvatar": avatar | {"toggleLabels": ["x"] * 49}}]:
+            with self.assertRaises(BadRequest):
+                parse_turn(json.dumps(body | bad).encode())
+
+    async def test_stop_ends_followup_without_calling_model(self):
+        service = Mock(infer=AsyncMock(return_value={"transcript": "Stop listening."}))
+        self.assertEqual(await Assistant(service).turn({"continuation": True}, False), {"transcript": None})
+        service.dialogue.assert_not_called()
+
     def test_no_account_or_tool_overrides(self):
         body = {"allowAi": True, "audio": "AAA=", "language": "auto", "speak": True}
         self.assertTrue(parse_turn(json.dumps(body).encode())[1])

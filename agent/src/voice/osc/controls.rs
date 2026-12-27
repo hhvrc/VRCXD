@@ -78,8 +78,8 @@ pub(in crate::voice) async fn send_control(avatar: &str, control: Control) -> Re
     Ok("Sent to VRChat.".into())
 }
 
-fn boolean(tree: &Value, avatar: &str, spoken: &str) -> Result<(String, bool), &'static str> {
-    let mut found = None;
+fn writable(tree: &Value, avatar: &str) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
     let mut stack = vec![&tree["CONTENTS"]["parameters"]];
     while let Some(node) = stack.pop() {
         if let Some(children) = node["CONTENTS"].as_object() {
@@ -88,26 +88,88 @@ fn boolean(tree: &Value, avatar: &str, spoken: &str) -> Result<(String, bool), &
         let Some(name) = node["FULL_PATH"].as_str().and_then(|s| s.strip_prefix("/avatar/parameters/")) else {
             continue;
         };
-        if !name.rsplit('/').next().is_some_and(|leaf| leaf.eq_ignore_ascii_case(spoken))
-            || check_request(avatar, std::iter::once(name)).is_err()
-        {
+        if check_request(avatar, std::iter::once(name)).is_err() {
             continue;
         }
         let Ok(parameter) = Parameter::find(tree, name) else { continue };
         let Some(value) = parameter.value(name).ok().and_then(|v| v.as_bool()) else { continue };
-        if found.is_some() {
-            return Err("Multiple toggles have that name.");
-        }
-        found = Some((name.to_owned(), value));
+        found.push((name.to_owned(), value));
     }
-    found.ok_or("No matching writable toggle on this avatar.")
+    found.sort();
+    found
+}
+
+// VRCFury can prefix a parameter several times. Keep the original path for the actual write.
+pub(in crate::voice) fn label(name: &str) -> String {
+    let leaf = name.rsplit('/').next().unwrap_or(name);
+    let mut parts = leaf.split(['_', '-', ' ']).filter(|s| !s.is_empty()).peekable();
+    while parts.peek().is_some_and(|part| {
+        part.strip_prefix("VF").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    }) {
+        parts.next();
+    }
+    let mut words: Vec<_> = parts.collect();
+    if words.len() > 1 && words[0] == "B" {
+        words.remove(0);
+    }
+    words.join(" ").to_lowercase()
+}
+
+fn candidates(tree: &Value, avatar: &str, spoken: &str) -> Vec<(String, bool)> {
+    let all = writable(tree, avatar);
+    let exact: Vec<_> = all
+        .iter()
+        .filter(|(key, _)| key.rsplit('/').next().is_some_and(|leaf| leaf.eq_ignore_ascii_case(spoken)))
+        .cloned()
+        .collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    all.into_iter().filter(|(key, _)| label(key) == spoken).collect()
+}
+
+pub(in crate::voice) async fn live_avatar() -> Option<(String, Value)> {
+    tokio::time::timeout(Duration::from_millis(450), async {
+        let client = discover().await.ok()?;
+        let tree = get_json(client.query, "/avatar").await.ok()?;
+        let id = tree["CONTENTS"]["change"]["VALUE"][0].as_str()?;
+        if !crate::voice::commands::valid_id(id, "avtr_") {
+            return None;
+        }
+        let mut names: Vec<_> = writable(&tree, id)
+            .iter()
+            .map(|(key, _)| label(key))
+            .filter(|v| (3..=32).contains(&v.len()) && v.chars().all(|c| c.is_alphanumeric() || c == ' '))
+            .collect();
+        names.sort();
+        names.dedup();
+        names.truncate(48);
+        let name = tree["CONTENTS"]["name"]["VALUE"][0]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(96)
+            .collect::<String>();
+        Some((id.to_owned(), serde_json::json!({"name":name,"toggleLabels":names})))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub(in crate::voice) async fn toggle_choices(avatar: &str, spoken: &str) -> Result<Vec<(String, bool)>, &'static str> {
+    let tree = wearing(discover().await.map_err(|_| "Enable OSC in one running game.")?, avatar)
+        .await
+        .map_err(|_| "Avatar changed.")?;
+    Ok(candidates(&tree, avatar, spoken))
 }
 
 pub(in crate::voice) async fn toggle_value(avatar: &str, spoken: &str) -> Result<(String, bool), &'static str> {
     let tree = wearing(discover().await.map_err(|_| "Enable OSC in one running game.")?, avatar)
         .await
         .map_err(|_| "Avatar changed.")?;
-    boolean(&tree, avatar, spoken)
+    writable(&tree, avatar).into_iter().find(|(key, _)| key == spoken).ok_or("Toggle changed. Try again.")
 }
 
 #[cfg(test)]
@@ -137,10 +199,15 @@ mod tests {
             |name: &str| json!({"FULL_PATH":format!("/avatar/parameters/{name}"),"TYPE":"T","ACCESS":3,"VALUE":[true]});
         let mut tree =
             json!({"CONTENTS":{"parameters":{"CONTENTS":{"Shirt":node("Shirt"),"Grounded":node("Grounded")}}}});
-        assert_eq!(boolean(&tree, "a", "shirt"), Ok(("Shirt".into(), true)));
-        assert!(boolean(&tree, "a", "grounded").is_err());
-        assert!(boolean(&tree, "a", "shi").is_err());
+        assert_eq!(candidates(&tree, "a", "shirt"), [("Shirt".into(), true)]);
+        assert!(candidates(&tree, "a", "grounded").is_empty());
+        assert!(candidates(&tree, "a", "shi").is_empty());
         tree["CONTENTS"]["parameters"]["CONTENTS"]["other"] = json!({"CONTENTS":{"Shirt":node("other/Shirt")}});
-        assert!(boolean(&tree, "a", "shirt").is_err());
+        assert_eq!(candidates(&tree, "a", "shirt").len(), 2);
+        assert_eq!(label("VF12_VF121_B_Shirt"), "shirt");
+        assert_eq!(label("VF12_Jacket_C"), "jacket c");
+        assert_eq!(label("VF12_Shirt_Color"), "shirt color");
+        let nested = json!({"CONTENTS":{"parameters":{"CONTENTS":{"VF1_B_Sleeves":node("VF1_B_Sleeves"),"VF2_B_Sleeves":node("VF2_B_Sleeves")}}}});
+        assert_eq!(candidates(&nested, "a", "sleeves").len(), 2);
     }
 }
