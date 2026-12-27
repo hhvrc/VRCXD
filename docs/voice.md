@@ -360,7 +360,7 @@ applied outfit. A preset cannot change an avatar's own implementation or make un
 Saving captures only the controls named in the preset. A spoken save needs “confirm save” within 30 seconds.
 Saved values live beside the configuration in `outfits-<user ID>.json`, or in the account's profile
 when [account shortcuts](#keep-shortcuts-with-your-account) are on. If the configured parameter set
-changes, capture again. Undo remembers one change in the current voice session. A combined avatar and
+changes, capture again. Undo remembers up to 20 consecutive outfit or control changes on the same avatar in this session. A combined avatar and
 outfit change remembers the previous avatar. A same-avatar change remembers the prior parameter values.
 The shortcut CLI has no persistent undo history.
 
@@ -373,7 +373,7 @@ The agent checks the live account, game and room again before acting. The server
 rejects repeated command IDs. A configured safe avatar restricts voice avatar choices in ungated instances.
 Choosing a safe avatar cannot certify that an avatar or one of its outfits is appropriate. The owner selects it.
 
-The optional [paired assistant](../voice/README.md) uses three account-scoped MCP reads on the API host.
+The optional [paired assistant](../voice/README.md) uses account-scoped MCP reads on the API host.
 It cannot write to VRChat or change VRCXD. The inference worker needs neither that credential nor
 database access. For custom hosting implement the [worker contract](../voice/vrcxd_voice/protocol.py)
 and keep model credentials on the worker. To avoid all model use, leave voice disabled and use
@@ -433,6 +433,26 @@ within a minute and say “continue” or “tell me more” for another Hermes 
 follow-up uses the fast model with the recent exchange. Say “Hermes cancel” to discard
 a pending result. Older installations require “Hermes status” to collect it.
 One question runs at a time, a result is kept
-for three minutes, and an answer is at most 360 characters. Hermes may use the same three
+for three minutes, and an answer is at most 360 characters. Hermes may use the same four
 read-only lookups with a credential of its own, without memory, shell or file access.
 It cannot run a command. Its model sees the lookup results, so the same trust applies.
+
+## Local commands and the live avatar editor
+
+Both options start off. Enable Quick controls and OSC in VRChat first. On Windows,
+`localCommands` tries the installed CPU speech recognizer on triggered clips using a
+limited vocabulary of live switches, outfit loads and undo. When it cannot confidently
+recognize one, the configured worker receives the clip as usual. Questions and
+follow-ups still use that worker. Local recognition alone does not make voice offline.
+
+With server profiles and `liveEditor` enabled, open **My Avatars → Controls**.
+While voice is active in a verified, unrestricted game, the PC shares the worn avatar's
+OSC controls, values and recent status messages with VRCXD. Authenticated clients can
+request changes. A scoped assistant can read the catalogue through
+`get_avatar_controls`. It cannot write controls through MCP.
+
+The agent exchanges snapshots and queued edits about once per second while the page is open and every three seconds otherwise.
+A queued edit is not proof of a change. Check the next live value. A snapshot expires
+after ten seconds and an uncollected edit after five. The agent rechecks the game
+and avatar before writing. Aliases, inversion overrides, links and presets belong
+to the account profile. A linked switch copies the raw boolean one step only.

@@ -9,6 +9,7 @@
 	import TablePager from '#lib/components/common/table-pager.svelte';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { imageSrc } from '#lib/api/links.js';
+	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
@@ -19,6 +20,7 @@
 	import List from '@lucide/svelte/icons/list';
 	import ListFilter from '@lucide/svelte/icons/list-filter';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -179,6 +181,9 @@
 				break;
 			case 'wear':
 				handleWear(item);
+				break;
+			case 'controls':
+				void goto('/my-avatars/controls');
 				break;
 			case 'makePrivate':
 				confirmAndRun(m.dialog_avatar_actions_make_private(), () => call(() => api.patch(path(''), { releaseStatus: 'private' }), 'Avatar updated to private'));
@@ -344,6 +349,8 @@
 						</div>
 					</Popover.Content>
 				</Popover.Root>
+
+				<Button variant="outline" size="sm" class="h-8 gap-1.5" href="/my-avatars/controls" title={m.avatar_controls_open_hint()}><SlidersHorizontal class="size-4" />{m.avatar_controls_open()}</Button>
 
 				<div class="flex-1"></div>
 				{#if isLoading}<span class="text-sm text-muted-foreground">{m.view_friends_locations_loading_more()}</span>{/if}

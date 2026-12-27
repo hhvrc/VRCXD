@@ -2,6 +2,7 @@
 //! connection and room in which it began, even if the NAS answers after a reconnect.
 mod capture;
 mod commands;
+mod local;
 mod osc;
 pub(crate) mod settings;
 mod speech;
@@ -34,6 +35,10 @@ struct Options {
     game_control: bool,
     #[serde(default)]
     quick_controls: bool,
+    #[serde(default)]
+    local_commands: bool,
+    #[serde(default)]
+    live_editor: bool,
     #[serde(default)]
     server_profiles: bool,
     #[serde(default)]
@@ -369,7 +374,7 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
                             if !next.push { send.send_replace(Control::Disabled); }
                             continue
                         }
-                        _ = listen(&options, &config, &mut audio, &mut session, &send, &mut pending) => {
+                        _ = listen(&options, &config, &mut audio, &mut session, &send, &mut pending, current.running) => {
                             feedback("Voice capture stopped");
                             break;
                         }
@@ -440,26 +445,50 @@ async fn listen(
     session: &mut Session,
     control: &watch::Sender<Control>,
     pending: &mut Option<(String, std::time::Instant)>,
+    running: bool,
 ) {
+    let editor = running && o.live_editor && o.quick_controls && o.server_profiles;
+    if o.local_commands && o.quick_controls && running {
+        local::warm();
+    }
+    let mut next = tokio::time::Instant::now();
+    let mut poll_at = next;
     loop {
+        let waiting = session.waiting();
         let begin = tokio::select! {
             biased;
             clip = audio.recv() => match clip {
                 Some(clip) => clip,
                 None => break,
             },
+            report = async {
+                tokio::time::sleep_until(next).await;
+                tokio::time::timeout(Duration::from_secs(2), session.report(o,c)).await
+            }, if editor && (pending.is_none() || next < poll_at) => {
+                let mut delay = 5;
+                if let Ok(Ok((ctx, exchange))) = report {
+                    delay = if exchange.active { 1 } else { 3 };
+                    // Once collected, finish a write before handling the next voice command.
+                    if !matches!(tokio::time::timeout(Duration::from_secs(5), session.accept(c,ctx,exchange)).await, Ok(Ok(()))) {
+                        session.record("editor","Could not complete the request");
+                    }
+                }
+                next = tokio::time::Instant::now() + Duration::from_secs(delay);
+                continue;
+            }
             // A new command can interrupt any network wait. Polling a ticket again is safe.
             result = async {
                 let (ticket, started) = pending.as_ref()?;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep_until(poll_at).await;
                 if started.elapsed() >= Duration::from_secs(150) {
                     return None;
                 }
-                if session.waiting() {
+                if waiting {
                     return Some(Ok(turn::Research::Waiting));
                 }
                 Some(turn::poll(o, ticket).await)
             }, if pending.is_some() => {
+                poll_at = tokio::time::Instant::now() + Duration::from_secs(2);
                 match result {
                     None => {
                         *pending = None;
@@ -482,6 +511,7 @@ async fn listen(
         }
         feedback("Listening…");
         let result = tokio::time::timeout(Duration::from_secs(60), session.trigger(o, c, audio)).await;
+        session.record("voice", if matches!(result, Ok(Ok(_))) { "Turn complete" } else { "Turn failed" });
         let prompt = session.followup();
         let answered = session.answered();
         // Taken whatever the result is, so that an answer is never spoken for a later one.

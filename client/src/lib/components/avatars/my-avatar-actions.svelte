@@ -10,6 +10,7 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Tag from '@lucide/svelte/icons/tag';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import UserIcon from '@lucide/svelte/icons/user';
 
 	let { item, onaction, dropdown = false }: {
@@ -24,6 +25,7 @@
 
 <Item onSelect={() => onaction('details', item)}><Eye class="size-4" />{m.dialog_avatar_actions_view_details()}</Item>
 <Item disabled={item.isCurrent} onSelect={() => onaction('wear', item)}><Check class="size-4" />{m.dialog_avatar_actions_select()}</Item>
+{#if item.isCurrent}<Item onSelect={() => onaction('controls', item)}><SlidersHorizontal class="size-4" />{m.avatar_controls_open()}</Item>{/if}
 <Divider />
 <Item onSelect={() => onaction('manageTags', item)}><Tag class="size-4" />{m.dialog_avatar_actions_manage_tags()}</Item>
 <Divider />

@@ -83,7 +83,7 @@ pub(in crate::voice) async fn send_control(avatar: &str, control: Control) -> Re
     .into())
 }
 
-fn parameters(tree: &Value, avatar: &str, kind: Kind) -> Vec<(String, Value)> {
+pub(super) fn parameters(tree: &Value, avatar: &str, kind: Kind) -> Vec<(String, Value)> {
     let mut found = Vec::new();
     let mut stack = vec![&tree["CONTENTS"]["parameters"]];
     while let Some(node) = stack.pop() {
@@ -186,6 +186,20 @@ fn spoken_label(v: &str) -> bool {
         && v.chars().all(|c| c.is_alphanumeric() || c == ' ')
 }
 
+/// What the assistant is told it can switch. It takes 48 at most, so the catalogue's order decides
+/// which; the words are `label`'s, which `toggle_choices` matches.
+fn toggle_labels(tree: &Value, avatar: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for control in super::catalogue::build(tree, avatar, &Default::default()) {
+        let name = label(&control.key);
+        if control.kind == "bool" && spoken_label(&name) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.truncate(48);
+    names
+}
+
 pub(in crate::voice) async fn live_avatar() -> Option<(String, Value)> {
     tokio::time::timeout(Duration::from_millis(450), async {
         let client = discover().await.ok()?;
@@ -194,11 +208,7 @@ pub(in crate::voice) async fn live_avatar() -> Option<(String, Value)> {
         if !crate::voice::commands::valid_id(id, "avtr_") {
             return None;
         }
-        let mut names: Vec<_> =
-            writable(&tree, id).iter().map(|(key, _)| label(key)).filter(|v| spoken_label(v)).collect();
-        names.sort();
-        names.dedup();
-        names.truncate(48);
+        let names = toggle_labels(&tree, id);
         let name = tree["CONTENTS"]["name"]["VALUE"][0]
             .as_str()
             .unwrap_or("")
@@ -266,6 +276,25 @@ mod tests {
         assert!(slider(&tree, "a", "lantern").is_err());
         assert_eq!(label("VF3_Board/Toggle"), "board");
         assert!(named("VF2_TPose", "t pose"));
+    }
+
+    #[test]
+    fn the_assistant_hears_of_menu_toggles_before_an_avatars_internals() {
+        let mut parameters = serde_json::Map::new();
+        let node =
+            |name: &str| json!({"FULL_PATH":format!("/avatar/parameters/{name}"),"TYPE":"T","ACCESS":3,"VALUE":[true]});
+        for n in 0..60 {
+            let name = format!("Extra{n}");
+            parameters.insert(name.clone(), node(&name));
+        }
+        parameters.insert("Aaa_SyncData1".into(), node("Aaa_SyncData1"));
+        parameters.insert("Toggle".into(), json!({"CONTENTS":{"Zebra_Hat":node("Toggle/Zebra_Hat")}}));
+        let tree = json!({"CONTENTS":{"parameters":{"CONTENTS":parameters}}});
+        let names = toggle_labels(&tree, "a");
+        assert_eq!((names.len(), names[0].as_str()), (48, "zebra hat"));
+        assert!(!names.iter().any(|name| name.contains("sync")));
+        // Every word it is told is one the toggle command takes.
+        assert!(names.iter().all(|name| candidates(&tree, "a", name).len() == 1));
     }
 
     #[test]

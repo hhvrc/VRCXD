@@ -71,7 +71,7 @@ public sealed class McpTokenTests
 
         var tools = (await mcp.ListToolsAsync()).ToList();
 
-        await Assert.That(McpSetup.ScopedTools.Order(StringComparer.Ordinal)).IsEquivalentTo(["get_my_avatars", "get_social_context", "get_voice_context"]);
+        await Assert.That(McpSetup.ScopedTools.Order(StringComparer.Ordinal)).IsEquivalentTo(["get_avatar_controls", "get_my_avatars", "get_social_context", "get_voice_context"]);
         await Assert.That(tools.Select(t => t.Name).Order(StringComparer.Ordinal)).IsEquivalentTo(McpSetup.ScopedTools.Order(StringComparer.Ordinal));
         await Assert.That(tools.All(t => t.ProtocolTool.Annotations?.ReadOnlyHint == true)).IsTrue();
         await Assert.That(mcp.ServerInstructions ?? "").DoesNotContain("list_accounts");

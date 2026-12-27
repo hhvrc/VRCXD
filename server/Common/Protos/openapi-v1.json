@@ -1083,6 +1083,180 @@
         }
       }
     },
+    "/1/voice/{clientId}/controls": {
+      "post": {
+        "tags": [
+          "Voice"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "clientId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceControlsReport"
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceControlsReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceControlsPickup"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/1/accounts/{accountId}/voice-controls": {
+      "get": {
+        "tags": [
+          "Voice"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceControlsSnapshot"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Voice"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceControlsCommand"
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceControlsCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/accounts/{accountId}/voice-profile": {
       "get": {
         "tags": [
@@ -1101,6 +1275,14 @@
           },
           {
             "name": "includeMatches",
+            "in": "query",
+            "description": "",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "includeControls",
             "in": "query",
             "description": "",
             "schema": {
@@ -36079,6 +36261,212 @@
         },
         "description": "What a command spoken at a PC would act on."
       },
+      "VoiceControl": {
+        "required": [
+          "key",
+          "label",
+          "kind",
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "What follows /avatar/parameters/ in its OSC address."
+          },
+          "label": {
+            "type": "string"
+          },
+          "menu": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Where the avatar\u0027s menu has it; absent when it is in none or that is not known."
+          },
+          "kind": {
+            "type": "string",
+            "description": "bool, int or float."
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "value": {
+            "description": "The parameter\u0027s own value, also for an inverted control.",
+            "$ref": "#/components/schemas/JsonElement"
+          },
+          "inverted": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "Whether false is what a person calls on; absent when not known."
+          }
+        },
+        "description": "One parameter of the worn avatar, as the agent reads it over OSC."
+      },
+      "VoiceControlEdit": {
+        "required": [
+          "avatarId",
+          "key",
+          "aliases",
+          "inverted",
+          "links"
+        ],
+        "type": "object",
+        "properties": {
+          "avatarId": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "inverted": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "description": "What the account changed about one control of an avatar. Links are the bools that get the same\nvalue of the parameter itself, whichever way either of them is inverted."
+      },
+      "VoiceControlsCommand": {
+        "required": [
+          "avatarId",
+          "values"
+        ],
+        "type": "object",
+        "properties": {
+          "avatarId": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object"
+          }
+        },
+        "description": "Parameter values to set on an avatar while it is the one worn."
+      },
+      "VoiceControlsPickup": {
+        "required": [
+          "command",
+          "active"
+        ],
+        "type": "object",
+        "properties": {
+          "command": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VoiceControlsCommand"
+              }
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "description": "The command waiting for the agent, handed out once. Null is written out, as the reader is not a browser.\nActive says that a page has the controls open, so the agent reports less often while it is false."
+      },
+      "VoiceControlsReport": {
+        "required": [
+          "accountId",
+          "session",
+          "avatarId",
+          "controls"
+        ],
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string",
+            "description": "The session of the PC\u0027s voice context."
+          },
+          "avatarId": {
+            "type": "string"
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceControl"
+            }
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceDiagnostic"
+            }
+          }
+        },
+        "description": "What the agent sends about once a second while its controls may be seen and changed from VRCXD."
+      },
+      "VoiceControlsSnapshot": {
+        "required": [
+          "controls",
+          "diagnostics"
+        ],
+        "type": "object",
+        "properties": {
+          "avatarId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceControl"
+            }
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceDiagnostic"
+            }
+          }
+        },
+        "description": "The controls of the avatar worn in the running game. The avatar is absent when no PC reports any."
+      },
+      "VoiceDiagnostic": {
+        "required": [
+          "at",
+          "stage",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "description": "What the agent\u0027s voice commands did last, for the person setting them up."
+      },
       "VoiceMatch": {
         "required": [
           "phrase",
@@ -36136,6 +36524,15 @@
         ],
         "type": "object",
         "properties": {
+          "controls": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/VoiceControlEdit"
+            }
+          },
           "matches": {
             "type": [
               "null",

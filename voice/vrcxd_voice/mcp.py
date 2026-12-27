@@ -6,7 +6,8 @@ import itertools
 import json
 from collections.abc import Iterator
 
-TOOLS = frozenset({"get_voice_context", "get_my_avatars", "get_social_context"})
+CONTROLS_TOOL = "get_avatar_controls"
+TOOLS = frozenset({"get_voice_context", "get_my_avatars", "get_social_context", CONTROLS_TOOL})
 VERSION = "2025-06-18"
 MAX_BYTES = 2 * 1024 * 1024
 

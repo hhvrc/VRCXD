@@ -18,7 +18,7 @@ namespace VRCX.API.Controller.Voice;
 [ApiVersion("1")]
 [Route("/{version:apiVersion}/voice/{clientId}")]
 [Authorize(AuthenticationSchemes = VrcxAuthSchemes.ApiToken)]
-public sealed class VoiceController(VoiceCommands voice) : VrcxControllerBase
+public sealed class VoiceController(VoiceCommands voice, VoiceControls controls) : VrcxControllerBase
 {
     /// <summary>
     /// What a command spoken at this PC would act on. Read it when the command is spoken and send its
@@ -52,4 +52,22 @@ public sealed class VoiceController(VoiceCommands voice) : VrcxControllerBase
     [MapToApiVersion("1")]
     public async Task<IActionResult> RunCommand([FromRoute] string clientId, [FromBody] VoiceCommandRequest body, CancellationToken cancellationToken) =>
         Answer(await voice.RunAsync(clientId, body, cancellationToken));
+
+    /// <summary>
+    /// Reports the worn avatar's controls and takes the change a page asked for, if one waits. The agent
+    /// sends this while it lets VRCXD show and change them: about once a second while <c>active</c> says a
+    /// page asked for them in the last 15 seconds, else every four seconds. Nothing is stored.
+    /// </summary>
+    /// <response code="200">The change to make, given out only this once, or a null command</response>
+    /// <response code="400">The report is malformed or too long</response>
+    /// <response code="409">The session is no longer the PC's, or the PC has none</response>
+    [HttpPost("controls")]
+    [RequestSizeLimit(1048576)]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VoiceControlsPickup>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> ReportControls([FromRoute] string clientId, [FromBody] VoiceControlsReport body, CancellationToken cancellationToken) =>
+        Answer(await controls.ReportAsync(clientId, body, cancellationToken));
 }

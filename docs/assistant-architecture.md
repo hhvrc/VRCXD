@@ -34,8 +34,8 @@ A gaming PC can handle wake detection and playback while another machine runs al
    that ends it skip account reads and shortcut handling.
    For ordinary questions, the coordinator uses the worker to select a read and
    phrase an answer. It reads VRCXD through `/1/mcp` using its own scoped credential.
-   The three permitted tools are `get_voice_context`, `get_social_context` and
-   `get_my_avatars`. They read stored facts without polling VRChat. The model sees
+   The permitted reads are `get_voice_context`, `get_social_context`,
+   `get_my_avatars` and `get_avatar_controls`. They read stored facts without polling VRChat. The model sees
    selected facts and brief follow-up context, which can include names and locations.
    Only pair a worker you trust with this data.
 4. The PC receives text and optionally synthesized audio. Conversation mode allows a

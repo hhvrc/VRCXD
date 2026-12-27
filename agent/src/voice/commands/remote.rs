@@ -5,6 +5,7 @@ use discovery::suggestions::Memory;
 #[derive(Clone, Default, PartialEq, Debug)]
 pub(in crate::voice) struct Remote {
     revision: u32,
+    pub(super) controls: Option<Vec<ControlEdit>>,
     pub(super) matches: Option<Vec<Match>>,
     pub(in crate::voice) profile: Profile,
     pub(super) preferences: Memory,
@@ -19,6 +20,16 @@ pub(super) struct Match {
     pub(super) confirmations: u8,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ControlEdit {
+    pub(super) avatar_id: String,
+    pub(super) key: String,
+    pub(super) aliases: Vec<String>,
+    pub(super) inverted: Option<bool>,
+    pub(super) links: Vec<String>,
+}
+
 impl Remote {
     fn decode(bytes: &[u8]) -> Result<Self> {
         let invalid = "Invalid VRCXD voice profile.";
@@ -26,10 +37,11 @@ impl Remote {
         let fields = v.as_object_mut().ok_or(invalid)?;
         let revision = serde_json::from_value(fields.remove("revision").ok_or(invalid)?).map_err(|_| invalid)?;
         let preferences = serde_json::from_value(fields.remove("preferences").ok_or(invalid)?).map_err(|_| invalid)?;
+        let controls = fields.remove("controls").map(serde_json::from_value).transpose().map_err(|_| invalid)?;
         let matches = fields.remove("matches").map(serde_json::from_value).transpose().map_err(|_| invalid)?;
         let profile: Profile = serde_json::from_value(v).map_err(|_| invalid)?;
         profile.validate()?;
-        Ok(Self { revision, preferences, profile, matches })
+        Ok(Self { revision, preferences, profile, matches, controls })
     }
     fn encode(&self) -> String {
         let mut v = json!(self.profile);
@@ -37,6 +49,9 @@ impl Remote {
         v["preferences"] = json!(self.preferences);
         if let Some(matches) = &self.matches {
             v["matches"] = json!(matches);
+        }
+        if let Some(controls) = &self.controls {
+            v["controls"] = json!(controls);
         }
         v.to_string()
     }
@@ -46,7 +61,7 @@ impl Remote {
         }
         let mut path = format!("1/accounts/{id}/voice-profile");
         if body.is_none() {
-            path.push_str("?includeMatches=true");
+            path.push_str("?includeMatches=true&includeControls=true");
         }
         let bytes = request(&c.server_address, &path, Auth::Server(&c.bearer_token), body, 524288)
             .await
@@ -63,6 +78,7 @@ impl Remote {
             || self.profile != saved.profile
             || self.preferences != saved.preferences
             || self.matches != saved.matches
+            || self.controls != saved.controls
         {
             return Err("Check the saved voice profile in VRCXD.");
         }
@@ -135,7 +151,17 @@ mod tests {
     use super::*;
     #[test]
     fn profile_cannot_set_device_permissions() {
-        for key in ["enabled", "token", "gameControl", "capture", "quickControls", "continueListening", "shareAvatar"] {
+        for key in [
+            "enabled",
+            "token",
+            "gameControl",
+            "capture",
+            "quickControls",
+            "continueListening",
+            "shareAvatar",
+            "localCommands",
+            "liveEditor",
+        ] {
             let mut v: Value = serde_json::from_str(&Remote::default().encode()).unwrap();
             v[key] = json!(true);
             assert!(Remote::decode(v.to_string().as_bytes()).is_err());
@@ -144,6 +170,13 @@ mod tests {
     #[test]
     fn reinstall_keeps_existing_commands_until_explicitly_edited() {
         let mut r = Remote { revision: 3, ..Default::default() };
+        r.controls = Some(vec![ControlEdit {
+            avatar_id: "avtr_00000000-0000-0000-0000-000000000001".into(),
+            key: "Coat".into(),
+            aliases: vec!["jacket".into()],
+            inverted: Some(true),
+            links: vec!["Hood".into()],
+        }]);
         r.profile.avatars.insert("Red".into(), "avtr_00000000-0000-0000-0000-000000000001".into());
         assert_eq!(Remote::decode(r.encode().as_bytes()).unwrap(), r);
         assert!(!r.edit(&Profile::default(), false).unwrap());

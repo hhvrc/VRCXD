@@ -21,6 +21,7 @@
 	export type AvatarAction =
 		| 'details'
 		| 'wear'
+		| 'controls'
 		| 'manageTags'
 		| 'makePrivate'
 		| 'makePublic'

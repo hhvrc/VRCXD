@@ -31,7 +31,7 @@ public static class McpSetup
     /// review of all it can answer: nothing of another account, no location tags, notes, memos,
     /// nicknames, moderation or session details, in its results and its errors.
     /// </summary>
-    public static readonly string[] ScopedTools = ["get_voice_context", "get_my_avatars", "get_social_context"];
+    public static readonly string[] ScopedTools = ["get_voice_context", "get_my_avatars", "get_social_context", "get_avatar_controls"];
 
     /// <summary>The requests such a caller may make. Notifications ask for nothing and pass.</summary>
     private static readonly string[] ScopedMethods =
@@ -72,7 +72,8 @@ public static class McpSetup
           get_user_history (anyone the server saw).
         - What did I do / who was I with: get_game_sessions, get_game_log; who was in one instance:
           get_instance_players; past instances of a user, world or group: get_previous_instances.
-        - Right now in the game: get_current_instance.
+        - Right now in the game: get_current_instance; the worn avatar's switches and sliders:
+          get_avatar_controls.
         - Time spent with someone, friendship dates, notes, memos: get_user.
         - Friend list changes: get_friend_log. Shared friends: get_mutual_friends.
         - Popular with friends: get_hot_worlds. Lists VRChat keeps: get_notifications,

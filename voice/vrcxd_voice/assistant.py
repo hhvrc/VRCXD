@@ -15,7 +15,8 @@ from urllib.parse import urlsplit
 
 from .research import Pending
 from .context import clean, collect, pack, validate
-from .mcp import Client, Unavailable
+from .controls import PREFACE, catalogue_names, explicit, mentions, spelled
+from .mcp import CONTROLS_TOOL, Client, Unavailable
 from .matcher import normalize
 from .protocol import DIALOGUE, BadRequest, _object, parse_rehearsal
 
@@ -134,17 +135,6 @@ class Services:
         return raw if endpoint == "speak" else json.loads(raw)
 
 
-ACTION = re.compile(r"^(?:(?:can|could|would) you )?(?:please )?(?:toggle|toggled|tuggled|draft chatbox|set eye height|take a photo|take a picture|shortcut|join|wear|change|switch|(?:launch|start) (?:vr ?chat|the game)|close|quit|"
-                    r"save|load|put on|put me|mute|unmute|cancel|confirm|undo|forget|remember|open|take me|"
-                    r"swap|use my avatar|exit vrchat|do not disturb|turn on|turn off|ta på|bytt|"
-                    r"i feel|im feeling|i am feeling|im bored|can you hear me|test)\b")
-# Only a transcript can reach the desktop. The model never receives a game execution receipt.
-_CONTROL = re.compile(
-    r"^(?:(?:can|could|would) you )?(?:please )?(?:"
-    r"(?:type|write|put|draft|use)\b.*\b(?:text ?box|chat ?box)\b|"
-    r"turn .+ (?:on|off)(?: please)?$)"
-)
-_LEVEL = re.compile(r"^(?!(?:how|what|why|when|who|is|does|did|if)\b).{1,80} to [+-]?[\d.,]+\s*(?:%|percent)(?: please)?[.?!]*$", re.I)
 _CLAIM = re.compile(
     r"\b(?:i(?:ll|ve| will| have| am|m| can)?|we(?:ll|ve)?|you(?:ve| have)?(?= (?:just |already )?(?:toggled|switched|changed|typed|sent|posted)\b)) "
     r"(?:(?:just|already|successfully|now|going to) )*"
@@ -152,10 +142,6 @@ _CLAIM = re.compile(
     r"(?:toggl(?:e|ed|ing)|switch(?:ed|ing)?|chang(?:e|ed|ing)|turn(?:ed|ing)? (?:on|off)|launch(?:ed|ing)?|clos(?:e|ed|ing)) "
     r"(?:your |the |my |to )?(?:avatar|vr ?chat|game|outfit|switch)\b|toggled\b)"
 )
-
-
-def desktop_request(words, transcript):
-    return bool(ACTION.match(words) or _CONTROL.match(words) or _LEVEL.fullmatch(transcript.strip()))
 
 
 def grounded(text):
@@ -167,8 +153,6 @@ def grounded(text):
 WATCH = re.compile(r"\b(?:(?:tell|ping|notify|remind|alert|let) me(?: know)? (?:when|if|whenever)|"
                    r"(?:set|create) (?:a |an )?(?:watch|alert|reminder)|si fra (?:når|hvis)|varsle meg)\b")
 FAILURES = (OSError, ValueError, LookupError, TypeError, http.client.HTTPException, Unavailable)
-
-PREFACE = re.compile(r"^(?:(?:hey|hi|hello|please|ok|okay|hei|claude) )+")
 
 
 class Assistant:
@@ -263,6 +247,32 @@ class Assistant:
         log.info("route=quick reads=%d", len(reads))
         return text, None
 
+    async def names_a_control(self, words, transcript, avatar):
+        """“Jacket”, “hair 3” or “hide the wings”: a request only if the avatar has such a control.
+        The snapshot knows some switches, the catalogue also sliders, selectors and the user's own names."""
+        asked = mentions(words, transcript)
+        if not asked or not avatar:
+            return False
+        if asked & spelled(avatar["toggleLabels"]):
+            return True
+        try:
+            async with asyncio.timeout(0.6):
+                offset = 0
+                # Selectors and sliders come after the switches, so a large avatar's are on a later page.
+                for _ in range(3):
+                    page = await self.services.mcp.call(CONTROLS_TOOL, limit=200, offset=offset)
+                    if asked & catalogue_names(page):
+                        return True
+                    following = page["controls"].get("nextOffset")
+                    if type(following) is not int or following <= offset:
+                        break
+                    offset = following
+                return False
+        except FAILURES as error:
+            # An older server or a PC that does not share its controls. The line is still conversation.
+            log.info("No live controls (%s)", type(error).__name__)
+            return False
+
     def poll(self, ticket):
         pending = self.services.research
         if not pending:
@@ -319,7 +329,9 @@ class Assistant:
         elif not self.scene and WATCH.search(words):
             self.previous = None
             text = "I can't register alerts yet. No alert was set."
-        elif not self.scene and desktop_request(words, transcript):
+        elif not self.scene and (explicit(words, transcript) or not continuation
+                                 and await self.names_a_control(words, transcript, avatar)):
+            # A follow-up without the trigger is read-only on the PC, so a bare name stays conversation.
             self.previous = None
             return {"transcript": transcript}
         else:

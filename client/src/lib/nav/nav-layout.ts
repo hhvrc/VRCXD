@@ -74,11 +74,13 @@ export function sanitizeLayout(layout: unknown, hiddenKeys: readonly string[], d
 
 /**
  * The original's route navKeys: the entries a page counts as, most specific first. A tool page
- * (/tools/vrchat-store) counts as its pinned tool, then as Tools; any other page as the entries it is.
+ * (/tools/vrchat-store) counts as its pinned tool, then as Tools, and the avatar controls, which the
+ * original does not have, as My Avatars; any other page as the entries it is.
  */
 export function routeNavKeys(pathname: string, definitions: readonly NavDefinition[]): string[] {
 	const tool = /^\/tools\/([^/]+)\/?$/.exec(pathname);
 	if (tool) return [`${TOOL_NAV_KEY_PREFIX}${tool[1]}`, 'tools'];
+	if (/^\/my-avatars\/./.test(pathname)) return ['my-avatars'];
 	return definitions.filter((d) => !!d.href && !d.href.includes('?') && d.href === pathname).map((d) => d.key);
 }
 

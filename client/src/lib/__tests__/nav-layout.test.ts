@@ -79,6 +79,11 @@ describe('the active nav entry', () => {
 		expect(activeNavKey([{ type: 'item', key: 'tools' }], routeNavKeys('/tools/screenshot-metadata', defs))).toBe('tools');
 	});
 
+	it('the avatar controls are part of My Avatars', () => {
+		expect(routeNavKeys('/my-avatars/controls', defs)).toEqual(['my-avatars']);
+		expect(routeNavKeys('/my-avatars/', defs)).toEqual([]);
+	});
+
 	it('the first match in layout order wins, inside folders too', () => {
 		const layout: NavEntry[] = [
 			{ type: 'folder', id: 'f', name: 'F', icon: '', items: ['feed', 'tools'] },

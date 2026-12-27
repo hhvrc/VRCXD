@@ -220,7 +220,12 @@ It has to run on the machine that serves the VRCXD API, because it reaches the A
 worker can be there too or on another machine, such as the one with the GPU. A question goes:
 
 1. The PC sends the clip to `/v1/turn`. The worker transcribes it (`/v1/rehearse`).
-2. A command is returned to the PC as a transcript. Nothing is looked up.
+2. A command is returned to the PC as a transcript, without asking a language model. That includes
+   “jacket off”, “take off my jacket”, “set hair to three”, “glow to fifty percent” and “switch back”.
+   A bare name (“jacket”, “hair 3”, “hide the wings”) is one only if the worn avatar has that control.
+   The coordinator knows this from the shared avatar snapshot, else from the PC's live controls over
+   MCP. It compares those names itself and sends none of the MCP ones to the model. Without the
+   trigger, in a hands-free follow-up, a bare name stays conversation.
 3. For a question, the worker's language model picks at most two lookups (`/v1/route`). The coordinator
    checks them against its fixed list and refuses a name that is not in your question or the exchange before it.
 4. The coordinator reads them over MCP and strips ids, links and every field it does not know.
@@ -315,9 +320,9 @@ unless the worker's origin has a `/v1/speak`: without one, replies are only show
 | --- | --- | --- | --- |
 | `VOICE_TOKEN` | PC, worker, coordinator | Everything on the worker, and `/v1/turn` | VRCXD |
 | `VOICE_COORDINATOR_TOKEN`, on the coordinator `ASSISTANT_WORKER_TOKEN` | worker, coordinator | `/v1/rehearse`, `/v1/route`, `/v1/answer` | `/v1/command`, `/v1/turn`, VRCXD |
-| `ASSISTANT_MCP_TOKEN` | coordinator | `get_voice_context`, `get_my_avatars` and `get_social_context` for one account | Other tools and accounts, any write, the rest of the API |
+| `ASSISTANT_MCP_TOKEN` | coordinator | `get_voice_context`, `get_my_avatars`, `get_social_context` and `get_avatar_controls` for one account | Other tools and accounts, any write, the rest of the API |
 | `RESEARCH_TOKEN` | coordinator, research service | `/v1/research` | Everything else |
-| Hermes's MCP token | research service | The same three tools for its account | As above |
+| Hermes's MCP token | research service | The same four tools for its account | As above |
 
 - Make each its own. The programs refuse some mix-ups, not all of them. Never use the VRCXD API token for any.
 - Whoever has `VOICE_TOKEN` can ask about the paired account through `/v1/turn`. Do not share the token or
@@ -407,8 +412,11 @@ playback only. Muting cancels the wait. A brief disconnect pauses it. Older vers
 
 It runs where [Hermes](https://hermesagent.com/docs) is installed, best as a user of its own. Each question
 starts Hermes in a new temporary home that is deleted afterwards. That home gets your model, VRCXD's MCP
-server cut down to the three read-only tools, no memory, and nothing else from your profile. The restriction
+server cut down to the four read-only tools, no memory, and nothing else from your profile. The restriction
 that holds even if Hermes ignored this is the MCP token: use one, and never the VRCXD API token.
+
+With **Allow the VRCXD web avatar editor** on at the PC, Hermes can also read the worn avatar's controls:
+names, menus and current values. It cannot change them.
 
 1. In **Settings → Integrations** choose **Add for Hermes**, and copy the secret and the endpoint. The
    endpoint must be `https`.
@@ -466,7 +474,7 @@ The tests use fakes: no weights, GPU, network, Hermes or VRChat. They need the p
 python -m unittest discover -s tests -t .
 ```
 
-`test_assistant.py`, `test_mcp.py` and `test_research.py` cover the coordinator and the research service. They
+`test_controls.py` covers which lines go to the PC. `test_assistant.py`, `test_mcp.py` and `test_research.py` cover the coordinator and the research service. They
 do not start Hermes or either TLS listener, so try those by hand after changing them.
 
 To check the coordinator against a real VRCXD API with a fake VRChat account, run this from `server/`:
@@ -476,7 +484,7 @@ VRCXD_E2E_MCP=1 VRCXD_E2E_SQLITE=1 dotnet run --project Testing.E2EHost -- 5399 
 ```
 
 Without `VRCXD_E2E_SQLITE=1` it starts PostgreSQL and Redis through Docker. Once it prints `VRCX_E2E_READY`,
-run `python check_mcp.py` from `voice/` in another terminal. It makes an MCP token, calls the three tools,
+run `python check_mcp.py` from `voice/` in another terminal. It makes an MCP token, calls the four tools,
 answers a simulated question and checks that the revoked token stops working. The speech and the model's
 replies are simulated.
 

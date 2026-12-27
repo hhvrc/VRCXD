@@ -45,6 +45,46 @@ public sealed class VoiceTests
         await Assert.That((await app.Api.PostAsJsonAsync(url, bad)).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
     }
 
+    [Test]
+    public async Task Control_edits_are_kept_from_older_agents_and_survive_their_saves()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var url = app.AccountPath("voice-profile");
+        var modern = url + "?includeMatches=true&includeControls=true";
+        const string avatar = "avtr_00000000-0000-0000-0000-000000000001";
+        object Profile(int revision, params object[] controls) => new { revision, avatars = new { }, presets = new { }, phrases = new { }, controls };
+        object Edit(string key = "Jacket/Sleeves", string id = avatar, string[]? aliases = null, string[]? links = null) =>
+            new { avatarId = id, key, aliases = aliases ?? ["sleeves"], inverted = (bool?)null, links = links ?? ["Jacket/Cuffs"] };
+
+        await Assert.That((await app.GetJsonAsync(modern)).GetProperty("controls").GetArrayLength()).IsEqualTo(0);
+        foreach (var bad in new[]
+        {
+            Profile(0, Edit(), Edit()), Profile(0, Edit(key: "a//b")), Profile(0, Edit(key: "a*")), Profile(0, Edit(id: "avtr_x")),
+            Profile(0, Edit(aliases: ["On", "on"])), Profile(0, Edit(aliases: [" "])), Profile(0, Edit(links: ["Jacket/Sleeves"])), Profile(0, Edit(links: ["a?"])),
+        })
+        {
+            using var refused = await app.Api.PostAsJsonAsync(url, bad);
+            await AssertProblemAsync(refused, HttpStatusCode.BadRequest, "Voice.InvalidCommand");
+        }
+
+        await Assert.That((await app.Api.PostAsJsonAsync(url, Profile(0, Edit()))).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        // An agent from before the control edits asks for the matches alone.
+        foreach (var older in new[] { url, url + "?includeMatches=true" })
+            await Assert.That((await app.GetJsonAsync(older)).TryGetProperty("controls", out _)).IsFalse();
+        await Assert.That((await app.GetJsonAsync(url + "?includeControls=true")).TryGetProperty("matches", out _)).IsFalse();
+        using (var old = await app.Api.PostAsJsonAsync(url, new { revision = 1, avatars = new { }, presets = new { }, phrases = new { } }))
+        {
+            await Assert.That(old.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That((await old.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("controls", out _)).IsFalse();
+        }
+        var kept = (await app.GetJsonAsync(modern)).GetProperty("controls")[0];
+        await Assert.That(kept.GetRawText()).IsEqualTo($$"""{"avatarId":"{{avatar}}","key":"Jacket/Sleeves","aliases":["sleeves"],"inverted":null,"links":["Jacket/Cuffs"]}""");
+
+        await Assert.That((await app.Api.PostAsJsonAsync(url, Profile(2))).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await app.GetJsonAsync(modern)).GetProperty("controls").GetArrayLength()).IsEqualTo(0);
+    }
+
     private const string Pc = "pc-voice";
     private const string Room = "wrld_voice:1~region(eu)";
     private const string AdultRoom = "wrld_voice:2~group(grp_voice)~groupAccessType(plus)~ageGate~region(eu)";

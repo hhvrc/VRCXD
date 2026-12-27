@@ -172,6 +172,8 @@ function options(save = false) {
 		allowAi: $('ai').checked,
 		gameControl: $('gameControl').checked,
 		serverProfiles: $('serverProfiles').checked,
+		liveEditor: $('liveEditor').checked,
+		localCommands: $('localCommands').checked,
 		quickControls: $('quickControls').checked,
 		discoverNames: $('discoverNames').checked,
 		assistant: $('assistant').checked,
@@ -332,6 +334,8 @@ $('save').onclick = () =>
 			o.enabled &&
 			(!original.enabled ||
 				o.gameControl !== !!original.gameControl ||
+				o.liveEditor !== !!original.liveEditor ||
+				o.localCommands !== !!original.localCommands ||
 				o.quickControls !== !!original.quickControls ||
 				o.discoverNames !== !!original.discoverNames ||
 				o.assistant !== !!original.assistant ||
@@ -352,6 +356,7 @@ $('save').onclick = () =>
 							: 'The wake word listens locally while connected to a running game. '
 						: '') +
 					(o.continueListening ? 'Up to three follow-up clips may be sent without a new wake word. ' : '') +
+					(o.liveEditor ? 'Authenticated VRCXD clients can view and operate avatar controls. Connected assistants can read them. ' : '') +
 					(o.shareAvatar ? 'Contextual turns may share the current avatar name and toggle labels. ' : '') +
 					'A trigger sends audio and phrases to ' +
 					o.worker +
@@ -388,6 +393,8 @@ perform(async () => {
 	$('ai').checked = !!o.allowAi;
 	$('gameControl').checked = !!o.gameControl;
 	$('serverProfiles').checked = !!o.serverProfiles;
+	$('liveEditor').checked = !!o.liveEditor;
+	$('localCommands').checked = !!o.localCommands;
 	$('quickControls').checked = !!o.quickControls;
 	$('discoverNames').checked = !!o.discoverNames;
 	$('assistant').checked = !!o.assistant;

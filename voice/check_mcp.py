@@ -40,6 +40,8 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Alice Example", facts)
             self.assertNotIn("usr_", facts)
             await client.call("get_my_avatars", limit=5)
+            controls = await client.call("get_avatar_controls", limit=5)
+            self.assertIsInstance(controls["controls"]["items"], list)
             await client.call("get_social_context", kind="activity", timeWindow="7d", limit=1)
         finally:
             self.manage("DELETE", "/" + token["token"]["id"])

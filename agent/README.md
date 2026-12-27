@@ -126,11 +126,13 @@ Two newer switches in the settings window are off until you turn them on:
   The first save uploads what this PC has. The earlier local files stay on disk, unused. The worker
   token, the microphone settings and every on/off switch stay on this PC. Commands then need the
   server to be reachable. See [Keep shortcuts with your account](../docs/voice.md#keep-shortcuts-with-your-account).
-- **Quick in-game controls** (`quickControls`) accepts a few fixed English sentences: toggle one
-  avatar control, take a photo, set eye height, draft a chatbox message, and open an Invite+ or
+- **Quick in-game controls** (`quickControls`) understands switch names, sliders and numbered choices
+  on the worn avatar. You can also take a photo, set eye height, draft a message and open an Invite+ or
   Group+ instance of your home world. A draft is never posted and an instance is never joined for
   you. They need OSC enabled in a single running game. See
   [Wake words and game commands](../docs/voice.md#wake-words-and-game-commands).
+- **Local commands** (`localCommands`) and **live editor** (`liveEditor`) are separate opt-ins.
+  See [Local commands and the live avatar editor](../docs/voice.md#local-commands-and-the-live-avatar-editor).
 
 | Voice file, beside `voice.json` | Holds |
 |---|---|

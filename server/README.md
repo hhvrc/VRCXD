@@ -225,7 +225,9 @@ with stable `type` strings (`Login.InvalidCredentials`, `User.NotFound`, …). O
 | `GET`/`PUT /1/accounts/{id}/notification-settings`, `POST .../import`, `.../do-not-disturb`, `.../test` | What the account is notified about and where (Notifications, below) |
 | `GET`/`PUT /1/accounts/{id}/status-automation`, `POST /1/accounts/{id}/status-automation/preview` | The status rules (below), and what they would do right now and why |
 | `GET /1/voice/{clientId}/context`, `POST /1/voice/{clientId}/command` | What a command spoken at that PC would act on, and carrying one out ([voice](../docs/voice.md)) |
-| `GET`/`POST /1/accounts/{id}/voice-profile` | The account's voice vocabulary, shared by its PCs: avatar names, presets, phrases and preferences. A save names the revision it read and answers 409 `Voice.ProfileChanged` when another PC saved since. The microphone and which commands are allowed stay on each PC, and `/settings` never carries the profile |
+| `GET`/`POST /1/accounts/{id}/voice-profile` | The account's voice vocabulary, shared by its PCs: avatar names, presets, phrases and preferences. `?includeMatches=true` adds the learned `matches` and `?includeControls=true` the `controls` edits (other names, inversion and linked switches), as older agents refuse fields they do not know; a save without them keeps what is stored. A save names the revision it read and answers 409 `Voice.ProfileChanged` when another PC saved since. The microphone and which commands are allowed stay on each PC, and `/settings` never carries the profile |
+| `POST /1/voice/{clientId}/controls` | The agent's report of the worn avatar's OSC controls and recent voice diagnostics: about once a second while the answer says `active` (a page asked for the controls in the last 15 seconds), else every four. The answer hands out a waiting change once. Kept in memory for ten seconds, a change for five, and only for the same PC, game, instance and avatar |
+| `GET`/`POST /1/accounts/{id}/voice-controls` | Those live controls, empty when no PC reports any, and a change of their values for the PC to make |
 | `GET /1/agent/update`, `GET /1/agent/update/{platform}` | The agent build of the server's own version, per platform (`windows-x64`, `linux-x64`): its SHA-256 and signature, and the file (Deploy, Agent updates) |
 
 ### Notifications
@@ -450,7 +452,7 @@ credential store as an `Authorization: Bearer <secret>` header. Use HTTPS or a p
 Keep secrets out of URLs, shell history and logs. The server refuses a `?token=` query.
 
 Each token works only on `/1/mcp` for one account. It can read `get_voice_context`,
-`get_my_avatars` and `get_social_context`. It cannot write memos. Tokens are issued
+`get_my_avatars`, `get_social_context` and `get_avatar_controls`. It cannot write memos. Tokens are issued
 with an expiry, and rotated or revoked without touching the others. Such a caller sees and may
 call the tools in `McpSetup.ScopedTools` and no others, always gets its own account, and is never
 told of another. A tool is added to that list only after a review of all it can answer. Tokens are

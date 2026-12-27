@@ -1,5 +1,6 @@
 //! Resolve names against the active account. Only candidate phrases go to the worker.
 //! A location is read again just before joining and never comes from inference.
+mod controls;
 mod learned;
 pub(super) mod suggestions;
 
@@ -30,6 +31,12 @@ struct Entry {
 
 enum Question {
     Toggle(String, String, String, Option<bool>),
+    /// Menu controls that were not certain. A yes, or the name of one's menu, changes one of them.
+    Control {
+        avatar: String,
+        options: Vec<controls::Found>,
+        learn: bool,
+    },
     Close(u32),
     Forget,
     Suggestions(suggestions::Intent, Vec<Entry>),
@@ -83,6 +90,7 @@ impl Question {
     fn accepts(&self, words: &str) -> bool {
         match self {
             Self::Toggle(..) => agreed(words),
+            Self::Control { options, .. } => controls::pick(options, words).is_some(),
             Self::Close(_) => words == "confirm close",
             Self::Forget => words == "confirm forget",
             Self::Guess(_) => agreed(words),
@@ -113,6 +121,13 @@ pub(super) struct Dialogue {
     /// The speech that came with the answer being returned.
     audio: Option<Vec<u8>>,
     avatars: Option<(Instant, Vec<Entry>)>,
+    /// The control “it” means: when it was changed, on which avatar, and what was said.
+    last_control: Option<(Instant, String, controls::Found)>,
+    /// The avatar last seen worn, and the one before it.
+    worn: Option<String>,
+    previous: Option<String>,
+    #[cfg(test)]
+    fake_controls: Option<Vec<osc::ControlInfo>>,
 }
 
 enum Heard {
@@ -680,7 +695,8 @@ impl Dialogue {
     }
 
     /// `may_answer` is off while a question of the agent's own waits: the clip is then its reply. An
-    /// answer to one of the configured `phrases` is dropped, and the phrase taken as the command it is.
+    /// answer to one of the configured `phrases`, or to a certain request for a control of the avatar, is
+    /// dropped and what was said is taken as the command it is.
     async fn hear(
         &mut self,
         o: &Options,
@@ -692,6 +708,14 @@ impl Dialogue {
         if pcm.is_empty() || pcm.len() > 256000 || !pcm.len().is_multiple_of(2) {
             return Err("Invalid audio length.");
         }
+        if may_answer
+            && o.quick_controls
+            && o.local_commands
+            && let Some(ctx) = ctx.filter(|ctx| !ctx.restricted)
+            && let Some(original) = self.local_command(pcm, ctx, phrases).await
+        {
+            return Ok(Heard::Command(plain(&original), original));
+        }
         let turn =
             if may_answer && contextual(o) { turn::ask(o, pcm, avatar_info(o, ctx).await, false).await? } else { None };
         let original = match turn {
@@ -700,7 +724,11 @@ impl Dialogue {
                 let known = |heard: &String| {
                     !NOISE.contains(&plain(heard).as_str()) && guard::phrase(heard, phrases) != Phrase::Unknown
                 };
-                let Some(heard) = heard.filter(known) else {
+                let command = match &heard {
+                    Some(heard) => known(heard) || self.takes_back(o, ctx, heard).await,
+                    None => false,
+                };
+                let Some(heard) = heard.filter(|_| command) else {
                     self.answered = ticket.is_none();
                     self.ticket = ticket;
                     self.audio = audio;
@@ -817,6 +845,7 @@ impl Dialogue {
         choices: &[(String, Action)],
     ) -> Result<Reply> {
         self.correction = None;
+        self.notice_avatar(ctx);
         let (words, original) = match self.hear(o, pcm, !self.waiting(), all, Some(ctx)).await? {
             Heard::Answer(text) => {
                 self.question = None;
@@ -827,6 +856,9 @@ impl Dialogue {
         };
         let pending = self.question.take().filter(|(at, _)| at.elapsed() < Duration::from_secs(30)).map(|(_, q)| q);
         self.learning = None;
+        // Any other command in between ends what “it” means.
+        let it = self.it(ctx).cloned();
+        self.last_control = None;
         if pending.is_none() {
             self.retries = 0;
         }
@@ -860,6 +892,17 @@ impl Dialogue {
                 }
                 self.confirmed(phrase, avatar, Some(key.clone()), &words);
                 return Ok(Reply::Run(Action::Toggle(key.clone(), *desired)));
+            }
+            Some(Question::Control { avatar, options, learn }) => {
+                if !o.quick_controls || ctx.restricted || ctx.avatar_id.as_ref() != Some(avatar) {
+                    return Err(UNAVAILABLE);
+                }
+                let hit = controls::pick(options, &words).ok_or("Cancelled.")?;
+                let reply = self.change(ctx, hit).await?;
+                if *learn && matches!(reply, Reply::Run(_)) {
+                    self.confirmed(&hit.name, avatar, Some(hit.key.clone()), &words);
+                }
+                return Ok(reply);
             }
             Some(Question::Guess(action)) if agreed(&words) => return run(action),
             Some(Question::Close(pid)) if o.game_control && words == "confirm close" => {
@@ -918,18 +961,54 @@ impl Dialogue {
             && o.assistant
             && (words == "forget that" || words.starts_with("forget avatar ") || words.starts_with("forget toggle "))
         {
-            return self.forget_match(c, ctx, &words).await;
+            // A control's name is remembered with its numbers in digits.
+            let digits = controls::folded(&words);
+            let known = digits
+                .strip_prefix("forget toggle ")
+                .is_some_and(|name| self.remembered(name, ctx.avatar_id.as_deref()).is_some());
+            return self.forget_match(c, ctx, if known { &digits } else { &words }).await;
+        }
+        if pending.is_none() && controls::undo_request(&words) {
+            return if available(ctx, choices, &Action::Undo) {
+                Ok(Reply::Run(Action::Undo))
+            } else {
+                Ok(Reply::Message("Nothing to undo.".into()))
+            };
+        }
+        if pending.is_none() && o.discover_names && controls::previous_avatar(&words) {
+            let Some(id) = self.previous.clone() else {
+                return Ok(Reply::Message("I haven't seen you wear another avatar yet.".into()));
+            };
+            return run(&Action::Wear(id));
+        }
+        if pending.is_none()
+            && o.quick_controls
+            && !ctx.restricted
+            && let Some(wish) = controls::pronoun(&words)
+        {
+            let Some(hit) = it else {
+                return Ok(Reply::Message("I don't know which control you mean. Say its name.".into()));
+            };
+            return self.change(ctx, &controls::Found { wish, ..hit }).await;
         }
         let control = quick::without_request(&words);
         let control = control.strip_prefix("please ").unwrap_or(control);
         let uncertain = control.strip_prefix("toggled ").or_else(|| control.strip_prefix("tuggled "));
-        if pending.is_none()
-            && o.quick_controls
-            && let Some(action) = quick::parse(&words, &original).or_else(|| {
+        let mut action = None;
+        if pending.is_none() && o.quick_controls {
+            action = quick::parse(&words, &original).or_else(|| {
                 let name = uncertain?;
                 quick::parse(&format!("toggle {name}"), &original)
-            })
-        {
+            });
+            // A switch or slider is looked up by its name in the menu first. What the menu does not have
+            // can still be a parameter.
+            if action.as_ref().is_none_or(|a| matches!(a, Action::Toggle(..) | Action::Level(..)))
+                && let Some(reply) = self.control(o, ctx, &original).await?
+            {
+                return Ok(reply);
+            }
+        }
+        if let Some(action) = action {
             if let Action::Toggle(name, desired) = action {
                 if ctx.restricted {
                     return Err("Direct toggles are disabled in safe avatar mode.");
@@ -987,9 +1066,19 @@ impl Dialogue {
             return Ok(Reply::Run(action));
         }
         if pending.is_none()
-            && (["toggle ", "toggled ", "tuggled ", "turn on ", "turn off ", "draft chatbox ", "type ", "write "]
-                .iter()
-                .any(|p| control.starts_with(p))
+            && ([
+                "toggle ",
+                "toggled ",
+                "tuggled ",
+                "turn on ",
+                "turn off ",
+                "take off ",
+                "draft chatbox ",
+                "type ",
+                "write ",
+            ]
+            .iter()
+            .any(|p| control.starts_with(p))
                 || control.starts_with("turn ") && (control.ends_with(" off") || control.ends_with(" on"))
                 || ["put ", "draft ", "use "].iter().any(|p| control.starts_with(p))
                     && ["chatbox", "chat box", "text box", "textbox"].iter().any(|s| control.contains(s))
@@ -1232,7 +1321,7 @@ mod tests {
         let mut session = Session::default();
         let mut task = peer.task;
         let bodies = tokio::select! {
-            _ = crate::voice::listen(&peer.options, &peer.config, &mut audio, &mut session, &control, &mut pending) => panic!("stopped listening"),
+            _ = crate::voice::listen(&peer.options, &peer.config, &mut audio, &mut session, &control, &mut pending, true) => panic!("stopped listening"),
             received = tokio::time::timeout(Duration::from_secs(6), &mut task) => received.unwrap().unwrap(),
         };
         assert!(pending.is_none());
@@ -1552,7 +1641,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_confirmed_pronunciation_survives_restart_and_can_be_forgotten() {
-        const GET: &str = "GET /1/accounts/usr_00000000-0000-0000-0000-000000000000/voice-profile?includeMatches=true";
+        const GET: &str = "GET /1/accounts/usr_00000000-0000-0000-0000-000000000000/voice-profile?includeMatches=true&includeControls=true";
         const POST: &str = "POST /1/accounts/usr_00000000-0000-0000-0000-000000000000/voice-profile";
         let mut profile = json!({"revision":0,"avatars":{},"presets":{},"phrases":{},"preferences":{},"matches":[]});
         let mut session = Session { key: "room".into(), ..Default::default() };
@@ -1632,6 +1721,170 @@ mod tests {
             assert!(offered.iter().any(|choice| choice["phrase"] == label.as_str()));
         }
         assert!(offered.iter().any(|choice| choice["phrase"] == "wear Ember"));
+    }
+
+    /// One clip through `resolve` on an avatar with these controls. Nothing is executed.
+    async fn control(d: &mut Dialogue, heard: Value, change: impl Fn(&mut Options, &mut Context)) -> Result<Reply> {
+        let turn = heard.get("heard").is_some();
+        let steps = vec![if turn { (TURN, 200, heard) } else { (REHEARSE, 200, heard) }];
+        let mut peer = Peer::start(steps).await;
+        let o = &mut peer.options;
+        // Without spoken questions the only request is the transcript.
+        (o.contextual, o.quick_controls, o.heart_voice) = (turn, true, false);
+        let mut ctx: Context = serde_json::from_value(room()).unwrap();
+        change(o, &mut ctx);
+        (o.assistant, o.conversation) = (turn, turn);
+        let result = d.resolve(&peer.options, &peer.config, &ctx, &[1, 0, 2, 0], &[], &[]).await;
+        peer.done().await;
+        result
+    }
+    fn dressed() -> Dialogue {
+        let make = |key: &str, label: &str, menu: &str| osc::ControlInfo {
+            key: key.into(),
+            label: label.into(),
+            menu: menu.into(),
+            kind: "bool".into(),
+            aliases: vec![],
+            value: json!(true),
+            inverted: false,
+        };
+        let mut remote = remote::Remote::default();
+        remote.matches = Some(vec![]);
+        Dialogue {
+            remote: Some(remote),
+            fake_controls: Some(vec![
+                make("Hat", "Hat", "Clothes"),
+                make("Jacket", "Jacket", "Clothes"),
+                make("HandL", "Left", "Hands"),
+                make("FootL", "Left", "Feet"),
+            ]),
+            ..Default::default()
+        }
+    }
+    fn sets(reply: Result<Reply>, key: &str, value: bool) -> bool {
+        matches!(reply, Ok(Reply::Run(Action::Parameters(id, values)))
+            if id == A && values == Values::from([(key.to_owned(), json!(value))]))
+    }
+    fn says(text: &str) -> Value {
+        json!({"transcript":text})
+    }
+
+    #[tokio::test]
+    async fn a_certain_control_takes_back_an_answer_and_talk_keeps_it() {
+        let answered = |heard: &str| json!({"text":"Nice hat.","pcm":"AQACAA==","heard":heard});
+        for heard in ["Take off my hat.", "Hat off.", "Hat"] {
+            let mut d = dressed();
+            assert!(sets(control(&mut d, answered(heard), |_, _| {}).await, "Hat", false), "{heard}");
+            assert!(d.audio.is_none() && !d.answered);
+        }
+        for heard in ["I like your hat", "Hat off?", "don't take off my hat", "jackit off", "Thank you."] {
+            let reply = control(&mut dressed(), answered(heard), |_, _| {}).await;
+            assert!(matches!(reply, Ok(Reply::Message(text)) if text == "Nice hat."), "{heard}");
+        }
+        // Neither the switch being off nor a safe avatar lets it through.
+        for restricted in [false, true] {
+            let reply = control(&mut dressed(), answered("Hat off."), |o, ctx| {
+                (o.quick_controls, ctx.restricted) = (restricted, restricted);
+            })
+            .await;
+            assert!(matches!(reply, Ok(Reply::Message(text)) if text == "Nice hat."));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_similar_control_name_changes_only_after_a_yes_and_is_learned() {
+        let mut d = dressed();
+        let reply = control(&mut d, says("take off my jackit"), |_, _| {}).await;
+        assert!(matches!(reply, Ok(Reply::Message(text)) if text == "Did you want to turn Jacket off?"));
+        assert!(d.waiting() && d.followup);
+        assert!(sets(control(&mut d, says("Yeah, that's the one."), |_, _| {}).await, "Jacket", false));
+        let learned = d.correction.take().unwrap();
+        assert_eq!((learned.phrase.as_str(), learned.confirmations), ("jackit", 2));
+        d.remote.as_mut().unwrap().matches = Some(vec![learned]);
+        assert!(sets(control(&mut d, says("jackit off"), |_, _| {}).await, "Jacket", false));
+        assert_eq!(d.last_match.as_ref().unwrap().phrase, "jackit");
+        // A no, another avatar and a control that is gone change nothing.
+        for case in 0..3 {
+            let mut d = dressed();
+            control(&mut d, says("take off my jackit"), |_, _| {}).await.unwrap();
+            if case == 2 {
+                d.fake_controls = Some(vec![]);
+            }
+            let reply = control(&mut d, says(if case == 0 { "no" } else { "yes" }), |_, ctx| {
+                if case == 1 {
+                    ctx.avatar_id = Some(EMBER.into());
+                }
+            })
+            .await;
+            assert!(matches!(reply, Err(_) | Ok(Reply::Run(Action::Cancel))), "{case}");
+            assert!(d.correction.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_in_two_menus_is_asked_about_and_flips_what_it_is_then() {
+        let mut d = dressed();
+        let reply = control(&mut d, says("toggle left"), |_, _| {}).await;
+        assert!(matches!(reply, Ok(Reply::Message(text)) if text == "Which left, hands or feet?"));
+        d.fake_controls.as_mut().unwrap()[3].value = json!(false);
+        assert!(sets(control(&mut d, says("the feet one"), |_, _| {}).await, "FootL", true));
+    }
+
+    #[tokio::test]
+    async fn it_is_the_control_that_was_just_changed_on_this_avatar() {
+        let mut d = dressed();
+        assert!(sets(control(&mut d, says("take off my hat"), |_, _| {}).await, "Hat", false));
+        assert!(sets(control(&mut d, says("Turn it back on."), |_, _| {}).await, "Hat", true));
+        // Not a state of whatever avatar is worn by then, and not after something else.
+        for between in [false, true] {
+            let mut d = dressed();
+            control(&mut d, says("take off my hat"), |_, _| {}).await.unwrap();
+            if between {
+                control(&mut d, says("Hello?"), |_, _| {}).await.unwrap();
+            }
+            let reply = control(&mut d, says("turn it back on"), |_, ctx| {
+                if !between {
+                    ctx.avatar_id = Some(EMBER.into());
+                }
+            })
+            .await;
+            assert!(matches!(reply, Ok(Reply::Message(text)) if text.starts_with("I don't know which")));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_previous_avatar_is_the_one_worn_before_this_one() {
+        let mut d = dressed();
+        let back = "Go back to my previous avatar.";
+        let names = |o: &mut Options, _: &mut Context| o.discover_names = true;
+        let reply = control(&mut d, says(back), names).await;
+        assert!(matches!(reply, Ok(Reply::Message(text)) if text.starts_with("I haven't seen")));
+        for restricted in [false, true] {
+            let reply = control(&mut d, says(back), |o, ctx| {
+                o.discover_names = true;
+                (ctx.avatar_id, ctx.restricted) = (Some(EMBER.into()), restricted);
+                ctx.safe_avatar_id = Some(EMBER.into());
+            })
+            .await;
+            if restricted {
+                assert!(matches!(reply, Err(UNAVAILABLE)));
+            } else {
+                assert!(matches!(reply, Ok(Reply::Run(Action::Wear(id))) if id == A));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn switching_back_needs_a_change_to_take_back() {
+        let reply = control(&mut dressed(), says("Switch back."), |_, _| {}).await;
+        assert!(matches!(reply, Ok(Reply::Message(text)) if text == "Nothing to undo."));
+        let mut peer = Peer::start(vec![(REHEARSE, 200, says("undo"))]).await;
+        peer.options.contextual = false;
+        let ctx: Context = serde_json::from_value(room()).unwrap();
+        let undo = [("undo that".to_owned(), Action::Undo)];
+        let reply = dressed().resolve(&peer.options, &peer.config, &ctx, &[1, 0, 2, 0], &undo, &undo).await;
+        assert!(matches!(reply, Ok(Reply::Run(Action::Undo))));
+        peer.done().await;
     }
 
     #[tokio::test]

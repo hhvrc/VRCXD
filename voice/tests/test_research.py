@@ -77,7 +77,7 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("hooks", config)
         server = config["mcp_servers"]["vrcxd"]
         self.assertNotIn("command", server)
-        self.assertEqual(server["tools"]["include"], ["get_my_avatars", "get_social_context", "get_voice_context"])
+        self.assertEqual(server["tools"]["include"], ["get_avatar_controls", "get_my_avatars", "get_social_context", "get_voice_context"])
 
     async def test_explicit_question_stays_off_action_path_and_is_read_only_once(self):
         pending = Pending("https://local", "x" * 48, None)

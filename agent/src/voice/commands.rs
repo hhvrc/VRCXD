@@ -17,6 +17,7 @@ use std::{
 use tokio::sync::mpsc;
 
 pub(super) mod discovery;
+pub(super) mod editor;
 mod guard;
 mod quick;
 pub(super) mod remote;
@@ -169,6 +170,7 @@ enum Action {
     PrivateWorld(String),
     Home(Option<String>),
     Toggle(String, Option<bool>),
+    Parameters(String, Values),
     Level(String, u8),
     Control(osc::Control),
     Load(String),
@@ -278,7 +280,7 @@ impl Profile {
 
 #[derive(Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct Context {
+pub(super) struct Context {
     account_id: String,
     session: String,
     avatar_id: Option<String>,
@@ -431,6 +433,8 @@ struct Pending {
 pub(super) struct Session {
     key: String,
     undo: Option<Undo>,
+    older: Vec<Undo>,
+    diagnostics: Vec<Value>,
     pending: Option<Pending>,
     dialogue: discovery::Dialogue,
     last_instance: Option<Instant>,
@@ -469,6 +473,8 @@ impl Session {
             None => false,
         });
         if unrelated {
+            self.older.clear();
+            self.diagnostics.clear();
             self.undo = None;
         }
     }
@@ -561,17 +567,17 @@ impl Session {
             Action::Control(control) => {
                 osc::send_control(ctx.avatar_id.as_deref().ok_or("No avatar loaded.")?, control).await
             }
+            Action::Parameters(avatar, values) => {
+                self.change(c, ctx, avatar, values).await?;
+                Ok("Controls updated.".into())
+            }
             Action::Level(name, level) => {
                 if ctx.restricted || level > 100 {
                     return Err("Direct sliders are disabled in safe avatar mode.");
                 }
                 let avatar = ctx.avatar_id.clone().ok_or("No avatar loaded.")?;
-                let (key, before) = osc::slider_value(&avatar, &name).await?;
-                let mut preset = Preset { avatar_id: avatar, values: Values::from([(key.clone(), before)]) };
-                still_worn(c, ctx, &preset).await?;
-                self.undo = Some(Undo::Outfit(preset.clone()));
-                preset.values.insert(key, json!(f64::from(level) / 100.0));
-                apply(&preset).await?;
+                let (key, _) = osc::slider_value(&avatar, &name).await?;
+                self.direct(c, ctx, avatar, key, json!(f64::from(level) / 100.0)).await?;
                 Ok(format!("{name} set to {level} percent."))
             }
             Action::Toggle(name, desired) => {
@@ -580,15 +586,8 @@ impl Session {
                 }
                 let avatar = ctx.avatar_id.clone().ok_or("No avatar loaded.")?;
                 let (key, before) = osc::toggle_value(&avatar, &name).await?;
-                let mut preset = Preset { avatar_id: avatar, values: Values::from([(key.clone(), json!(before))]) };
-                still_worn(c, ctx, &preset).await?;
                 let after = desired.unwrap_or(!before);
-                if after == before {
-                    return Ok("That switch is already in the requested state.".into());
-                }
-                self.undo = Some(Undo::Outfit(preset.clone()));
-                preset.values.insert(key, json!(after));
-                apply(&preset).await?;
+                self.direct(c, ctx, avatar, key, json!(after)).await?;
                 Ok(format!("{} switch {}.", osc::label(&name), if after { "on" } else { "off" }))
             }
             Action::Join(id) => discovery::join(c, ctx, &id).await,
@@ -625,7 +624,7 @@ impl Session {
                     }
                     still_worn(c, ctx, &old).await?;
                     apply(&old).await?;
-                    self.undo = None;
+                    self.undo = self.older.pop();
                     Ok("Outfit restored".into())
                 }
             },
@@ -652,23 +651,15 @@ impl Session {
                 if switched {
                     self.wear(c, ctx, &preset.avatar_id).await?;
                     feedback("Waiting for the avatar…");
-                }
-                let before = tokio::time::timeout(Duration::from_secs(10), async {
-                    loop {
-                        match read(&preset).await {
-                            Ok(values) => break Ok(values),
-                            Err(e) if !switched => break Err(e),
-                            Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+                    tokio::time::timeout(Duration::from_secs(10), async {
+                        while read(&preset).await.is_err() {
+                            tokio::time::sleep(Duration::from_millis(500)).await;
                         }
-                    }
-                })
-                .await
-                .map_err(|_| "Avatar did not become ready.")??;
-                still_worn(c, ctx, &preset).await?;
-                if !switched {
-                    self.undo = Some(Undo::Outfit(Preset { avatar_id: preset.avatar_id.clone(), values: before }));
+                    })
+                    .await
+                    .map_err(|_| "Avatar did not become ready.")?;
                 }
-                apply(&preset).await?;
+                self.tracked(c, ctx, preset, !switched).await?;
                 Ok(format!("Sent outfit {name}"))
             }
         }
@@ -678,6 +669,7 @@ impl Session {
             return Ok("Already wearing that avatar.".into());
         }
         let change = ctx.avatar_id.clone().map(|from| Undo::Avatar { from, worn: id.to_owned() });
+        self.older.clear();
         let earlier = std::mem::replace(&mut self.undo, change);
         let failure = match execute(c, ctx, "wear", Some(id)).await {
             Ok(message) => return Ok(message),
@@ -725,6 +717,7 @@ async fn still_worn(c: &Config, ctx: &Context, p: &Preset) -> Result<()> {
     if now.session != ctx.session
         || now.account_id != ctx.account_id
         || now.avatar_id.as_ref() != Some(&p.avatar_id)
+        || now.restricted != ctx.restricted
         || !now.allows(&p.avatar_id)
     {
         return Err("Game, avatar or safety rule changed.");
