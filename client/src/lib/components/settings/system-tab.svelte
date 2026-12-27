@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { SUBTEXT_MUTED } from '#lib/details.js';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
@@ -12,7 +12,7 @@
 	import { live } from '#lib/api/live.svelte.js';
 	import { serverAuth } from '#lib/api/server-auth.svelte.js';
 	import type { Account } from '#lib/api/types.js';
-	import { setOwnerUserId, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+	import { setOwnerUserId, switchAccount, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { formatDate } from '#lib/helpers/format.js';
 	import { sessionLostSummary, webhookDeliveryText } from '#lib/settings/session-webhook.js';
 
@@ -34,7 +34,12 @@
 		}
 	}
 
-	onMount(load);
+	// Read again once a login or a switch is through, or the row would still say Logged out.
+	$effect(() => {
+		void vrchatAuth.ownerUserId;
+		void vrchatAuth.needsLogin;
+		untrack(() => void load());
+	});
 
 	async function sync(account: Account) {
 		busy = account.userId;
@@ -95,7 +100,7 @@
 								{#if account.userId === vrchatAuth.ownerUserId}
 									<Badge variant="default">This browser</Badge>
 								{:else}
-									<Button variant="link" size="sm" class="h-auto p-0" onclick={() => setOwnerUserId(account.userId)}>Use here</Button>
+									<Button variant="link" size="sm" class="h-auto p-0" onclick={() => switchAccount(account.userId)}>Use here</Button>
 								{/if}
 								<Badge variant={account.sessionValid ? 'outline' : 'destructive'}>
 									{account.sessionValid ? 'Session OK' : account.session?.lostAt ? m.view_settings_accounts_session_lost_badge() : 'Logged out'}

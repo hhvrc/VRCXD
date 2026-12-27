@@ -28,7 +28,7 @@
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import { onLiveEvent } from '#lib/api/live.svelte.js';
 	import { askPrimaryPassword, loadPrimaryPassword, primaryPassword } from '#lib/api/primary-password.svelte.js';
-	import { autoLoginCountdown, autoLoginToasts, noteSavedLoginFailure, savedAccounts, savedLoginProblemMessage } from '#lib/api/saved-logins.js';
+	import { autoLoginCountdown, autoLoginToasts, noteSavedLoginFailure, savedAccounts, savedLoginProblemMessage, switchStep } from '#lib/api/saved-logins.js';
 
 	// Picks (or creates) the VRChat account this browser works as. On load, the remembered id
 	// is checked against GET /1/accounts: still valid means no dialog; otherwise the dialog
@@ -63,9 +63,13 @@
 	// What the last form login asked to save, so resending the email code keeps it.
 	let lastSave: { saveCredentials: boolean; primaryPassword?: string } = { saveCredentials: false };
 
+	async function readAccounts() {
+		accounts = await api.get<Account[]>('/1/accounts');
+	}
+
 	async function loadAccounts(): Promise<boolean> {
 		try {
-			accounts = await api.get<Account[]>('/1/accounts');
+			await readAccounts();
 			return true;
 		} catch {
 			return false; // The token gate handles a dead server or a bad token.
@@ -166,7 +170,52 @@
 		if (!account.sessionValid) return void relogin(account);
 		setOwnerUserId(account.userId);
 		vrchatAuth.needsLogin = false;
+		switching = false;
 	}
+
+	// Settings > System's "Use here". The browser keeps its account until the other one is logged in,
+	// so the dialog can be cancelled while that account still has its session.
+	let switching = $state(false);
+	const canCancel = $derived(switching && accounts.some((a) => a.userId === vrchatAuth.ownerUserId && a.sessionValid));
+
+	$effect(() => {
+		const userId = vrchatAuth.switchTo;
+		if (userId) untrack(() => void switchTo(userId));
+	});
+
+	async function switchTo(userId: string) {
+		vrchatAuth.switchTo = '';
+		if (switching) return;
+		switching = true;
+		try {
+			// The list the button was on can be old: the session may have ended, or come back, since.
+			await readAccounts();
+		} catch (err) {
+			switching = false;
+			return void toastError(err);
+		}
+		const account = accounts.find((a) => a.userId === userId);
+		const step = switchStep(account);
+		if (account && step === 'use') return pick(account);
+		username = account?.username ?? '';
+		password = '';
+		error = '';
+		vrchatAuth.needsLogin = true;
+		if (account && step === 'relogin') await relogin(account);
+	}
+
+	function cancelSwitch() {
+		vrchatAuth.needsLogin = false;
+		twoFactor = null;
+		password = '';
+		code = '';
+		error = '';
+	}
+
+	// However the gate closed, the switch is over.
+	$effect(() => {
+		if (!vrchatAuth.needsLogin) untrack(() => (switching = false));
+	});
 
 	// The original's relogin: logs in with the saved password, asking for the primary password first
 	// when it is encrypted with it.
@@ -463,6 +512,9 @@
 						<Button type="button" variant="secondary" size="lg" class="w-full" onclick={startQr}><QrCodeIcon />{m.view_login_qr_button()}</Button>
 					{/if}
 					<Button type="button" variant="outline" size="lg" class="w-full" href="https://vrchat.com/home/register" target="_blank" rel="noopener noreferrer">{m.view_login_register()}</Button>
+					{#if canCancel && !qr}
+						<Button type="button" variant="ghost" size="lg" class="w-full" disabled={submitting} onclick={cancelSwitch}>{m.view_login_qr_cancel()}</Button>
+					{/if}
 				</div>
 			</form>
 		{:else}
@@ -497,6 +549,9 @@
 						</Button>
 					{:else}
 						<span></span>
+					{/if}
+					{#if canCancel}
+						<Button type="button" variant="outline" class="ml-auto" disabled={submitting} onclick={cancelSwitch}>{m.view_login_qr_cancel()}</Button>
 					{/if}
 					<Button type="submit" disabled={submitting || !code.trim()}>
 						{submitting ? 'Verifying…' : 'Verify'}

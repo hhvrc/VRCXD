@@ -11,7 +11,15 @@ const OWNER_KEY = 'vrcx.ownerUserId';
 //
 // `ownerUserId`: the VRChat account id this browser works as - one of the server's logged-in
 // accounts (GET /1/accounts). Every owner-scoped page reads it.
-export const vrchatAuth = $state({ needsLogin: false, ownerUserId: readText(OWNER_KEY) });
+//
+// `switchTo`: the account the user asked this browser to work as (switchAccount), until
+// VrchatLoginGate, which holds every login, takes it up.
+export const vrchatAuth = $state({ needsLogin: false, ownerUserId: readText(OWNER_KEY), switchTo: '' });
+
+/** Works as another of the server's accounts, logging it in first when its session is gone. */
+export function switchAccount(userId: string): void {
+	vrchatAuth.switchTo = userId;
+}
 
 export function setOwnerUserId(ownerUserId: string): void {
 	if (vrchatAuth.ownerUserId !== ownerUserId) navNotify.clear();
