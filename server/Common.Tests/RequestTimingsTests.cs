@@ -60,10 +60,24 @@ public class RequestTimingsTests
         });
     }
 
+    // The first response can take much of a short rate window on a cold runner.
+    // Advance the limiter clock only for a requested delay. Keep the real timer
+    // so RequestTimings still has to attribute the elapsed time to the wait.
+    private sealed class PaceClock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _now += dueTime;
+            return TimeProvider.System.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
     [Test]
     public async Task Waiting_on_the_pace_is_counted_as_pace_and_not_as_vrchat()
     {
-        var rule = new VrchatRateRule("users", new System.Text.RegularExpressions.Regex("/users/"), new VrchatRateLimiter([new(1, TimeSpan.FromMilliseconds(200))]), 0, TimeSpan.Zero);
+        var rule = new VrchatRateRule("users", new System.Text.RegularExpressions.Regex("/users/"), new VrchatRateLimiter([new(1, TimeSpan.FromMilliseconds(200))], new PaceClock()), 0, TimeSpan.Zero);
         var snapshot = await Task.Run(async () =>
         {
             var timings = RequestTimings.Start();
