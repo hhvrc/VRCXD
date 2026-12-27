@@ -1043,7 +1043,7 @@ public sealed class QueryCountTests
 
         await Assert.That(many).IsEqualTo(few);
         await Assert.That(many.People).IsLessThanOrEqualTo(12);
-        await Assert.That(many.Online).IsLessThanOrEqualTo(8);
+        await Assert.That(many.Online).IsLessThanOrEqualTo(12); // Adds favorite settings, memberships, shared time and mutual invites.
         await Assert.That(many.Avatars).IsLessThanOrEqualTo(7);
     }
 }

@@ -47,6 +47,10 @@ class ChooserTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("in character", prompts[0])
         self.assertNotIn("in character", prompts[1])
         self.assertIn("only the supplied facts", prompts[1])
+        for prompt in prompts:
+            self.assertIn("outside the game", prompt)
+            self.assertNotIn("voice companion", prompt)
+        self.assertIn("first few names in supplied order", prompts[1])
 
     async def test_research_never_passes_model_arguments_to_the_coordinator(self):
         def respond(request):

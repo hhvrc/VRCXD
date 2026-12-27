@@ -172,8 +172,10 @@ class Assistant:
             plan = {"research": True}
         elif self.scene:
             setup, last, _ = self.scene
+            dialogue = "User: " + last.replace(" / ", "\nAssistant: ", 1) + "\n" if last else ""
             question = (f"Reply in character to the latest line. Fictional scene: {setup}\n"
-                        f"Earlier dialogue: {last}\nUser: {question[:420]}\nAssistant:")
+                        "Respond only with your next line. Do not repeat previous dialogue.\n"
+                        f"{dialogue}User: {question[:420]}\nAssistant:")
             plan = {"reads": []}
         elif intent in ("chat_followup", "leave_scene", "unrelated_question"):
             plan = {"reads": []}

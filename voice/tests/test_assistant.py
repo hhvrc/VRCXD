@@ -70,7 +70,10 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(result), {"text", "pcm"})
         calls = [call.args[1] for call in service.infer.await_args_list if call.args[0] == "answer"]
         self.assertEqual(len(calls), 4)
-        self.assertIn("Welcome aboard.", calls[1]["text"])
+        self.assertEqual(calls[0]["text"].count("Assistant:"), 1)
+        self.assertTrue(calls[1]["text"].endswith(
+            "User: Start role play as a pilot\nAssistant: Welcome aboard.\nUser: Who is here?\nAssistant:"))
+        self.assertNotIn("Welcome aboard.", calls[2]["text"])
         self.assertIn("pilot", calls[2]["text"])
         service.mcp.call.assert_not_awaited()
         self.assertEqual(await assistant.turn({}, False), {"transcript": "Launch VRChat in desktop mode."})

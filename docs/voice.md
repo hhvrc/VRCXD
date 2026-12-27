@@ -344,6 +344,13 @@ direct shortcuts.
 ### Asking about the current game
 
 In contextual mode the assistant interprets “here” as your current VRChat instance.
+For an online overview, VRCXD orders the full list before sending up to six names
+to the model. Your selected favorite friend groups come first. Within each tier,
+shared time in the last 30 days has the most weight. Lifetime shared time, encounter
+count, two-way invites and invite requests in the last 30 days, and likely joinability
+also count. The model receives the order without the scores or the underlying history.
+Asking for a specific friend still searches the entire list.
+
 “How long have I been here?” uses the current lobby join time. “How long have I been
 online?” uses the current game start reported by the connected desktop agent. This
 measures the game session across world changes, not website login time. Without a

@@ -165,6 +165,41 @@ public sealed class McpAssistantTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Online_ranks_the_whole_list_before_paging_without_disclosing_history(bool local)
+    {
+        await using var app = await VrcxScenario.StartAsync(Options(local));
+        var friends = new[] { "Amy", "Ben", "Cal", "Dee", "Eli", "Fox", "Vic", "Wes", "Yan", "Zoe" }
+            .Select(name => app.Vrchat.Friend("usr_rank_" + name.ToLowerInvariant(), name)).ToArray();
+        await app.LoginAsync();
+        foreach (var friend in friends) await app.Pipeline.FriendOnlineAsync(friend, "private");
+        var me = app.AccountId!;
+        var past = DateTimeOffset.UtcNow.AddDays(-3);
+        await using (var db = app.CreateDbContext())
+        {
+            db.Worlds.Add(new World { Id = Hub, Name = "Hub", AuthorName = "Maker", FirstSeenAt = past, UpdatedAt = past });
+            db.Instances.Add(Room(Here));
+            db.LocalFavorites.Add(new LocalFavorite { OwnerUserId = me, Type = FavoriteType.Friend, GroupName = "Close", TargetId = friends[9].Id, CreatedAt = past });
+            await db.SaveChangesAsync();
+            foreach (var sender in new[] { me, friends[6].Id })
+                db.Notifications.Add(new Notification { Id = "not_" + sender, OwnerUserId = me, Type = "invite", SenderUserId = sender,
+                    ReceiverUserId = sender == me ? friends[6].Id : me, CreatedAt = past });
+            Stay(db, me, Here, past, past.AddHours(1));
+            Stay(db, friends[8].Id, Here, past, past.AddHours(1));
+            var old = past.AddDays(-60);
+            Stay(db, me, Here, old, old.AddHours(2));
+            Stay(db, friends[7].Id, Here, old, old.AddHours(2));
+            await db.SaveChangesAsync();
+        }
+        await using var mcp = await app.ConnectMcpAsync();
+        var page = await CallAsync(mcp, Voice, Ask("online", ("limit", 4)));
+        await Assert.That(string.Join(",", Ids(page, "friends"))).IsEqualTo("usr_rank_zoe,usr_rank_yan,usr_rank_wes,usr_rank_vic");
+        await Assert.That(page.GetProperty("friends").GetProperty("total").GetInt32()).IsEqualTo(10);
+        await Assert.That(page.GetRawText()).DoesNotContain("recentHours").And.DoesNotContain("Close");
+    }
+
+    [Test]
     public async Task Friends_are_online_joinable_or_located_without_their_location_tags()
     {
         await using var app = await VrcxScenario.StartAsync(Options(false));

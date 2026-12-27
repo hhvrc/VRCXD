@@ -46,7 +46,7 @@ public sealed partial class AssistantTools(
     [Description("""
         What is going on right now, for a short spoken answer. topic picks the question:
         session (when the current game started, even between worlds), world (where am I and when did I join), people (who is here with me, and whom of them I met before),
-        online (which friends are in the game), joinable (friends I could probably join), locate
+        online (friends in the game, favorites first and then by social activity), joinable (friends I could probably join), locate
         (where the friend called `name` is; several rows mean the name is ambiguous, so ask).
         people leaves out the account itself, and its encounter counts leave out this stay.
         joinable "likely" never promises a free slot. Never holds location tags, memos, nicknames or
@@ -139,7 +139,7 @@ public sealed partial class AssistantTools(
         IReadOnlyList<FriendWhereabouts> rows;
         if (topic == "online")
         {
-            rows = all.Where(f => f.State == UserState.Online).ToList();
+            rows = await activity.RankOnlineAsync(who.Id, all.Where(f => f.State == UserState.Online).ToList(), cancellationToken);
         }
         else if (topic == "joinable")
         {

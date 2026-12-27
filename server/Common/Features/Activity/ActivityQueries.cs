@@ -1,6 +1,8 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.Features.GameLog;
+using VRCX.Common.Services;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.Common.Features.Activity;
@@ -408,6 +410,68 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
         return new CompanionsResult(window, userId, name, total,
             rows.Select(r => new CompanionRow(r.UserId, r.DisplayName, r.IsFriend, Ms(r.Seconds), r.SharedDays, r.Instances, r.LastSeenTogether)).ToList(),
             summary, caveats);
+    }
+
+    private sealed class SharedTime
+    {
+        public string UserId { get; set; } = "";
+        public double Hours { get; set; }
+        public double RecentHours { get; set; }
+        public int Encounters { get; set; }
+    }
+
+    private const string SharedTimeSql = With + """
+        SELECT user_id AS "UserId", count(*)::int AS "Encounters",
+               sum(extract(epoch FROM (ends_at - starts_at)))::float8 / 3600 AS "Hours",
+               sum(extract(epoch FROM (ends_at - least(ends_at, greatest(starts_at, {6})))))::float8 / 3600 AS "RecentHours"
+        FROM together WHERE user_id = ANY({5}) GROUP BY user_id
+        """;
+
+    private const string LocalSharedTime = LocalTogether + """
+        SELECT user_id AS "UserId", count(*) AS "Encounters",
+               sum((ends_at - starts_at) / 36000000000.0) AS "Hours",
+               sum((ends_at - min(ends_at, max(starts_at, {6}))) / 36000000000.0) AS "RecentHours"
+        FROM together WHERE user_id IN (SELECT value FROM json_each({5})) GROUP BY user_id
+        """;
+
+    private Task<List<SharedTime>> SharedTimeAsync(string accountId, string[] ids, DateTimeOffset now, DateTimeOffset recent, CancellationToken ct)
+    {
+        var local = db.Database.IsSqlite();
+        var window = new TimeWindow(DateTimeOffset.UnixEpoch, now, 0, "all time");
+        return db.Database.SqlQueryRaw<SharedTime>(local ? LocalSharedTime : SharedTimeSql,
+            [.. WindowParameters(accountId, window), local ? System.Text.Json.JsonSerializer.Serialize(ids) : (object)ids,
+                local ? (object)recent.UtcTicks : recent]).ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<FriendWhereabouts>> RankOnlineAsync(string accountId, List<FriendWhereabouts> online, CancellationToken ct)
+    {
+        if (online.Count < 2) return online;
+        var now = Now;
+        var recent = now.AddDays(-30);
+        var ids = online.Select(f => f.UserId).ToArray();
+        var favorites = await FavoriteFriends.IdSetAsync(db, accountId, ct);
+        var shared = (await SharedTimeAsync(accountId, ids, now, recent, ct)).ToDictionary(r => r.UserId);
+        var invites = await db.Notifications
+            .Where(n => n.OwnerUserId == accountId && n.CreatedAt >= recent && n.CreatedAt < now && InviteTypes.Contains(n.Type))
+            .Select(n => new { Other = n.SenderUserId == accountId ? n.ReceiverUserId : n.SenderUserId, Sent = n.SenderUserId == accountId })
+            .Where(n => n.Other != null && ids.Contains(n.Other))
+            .GroupBy(n => n.Other!)
+            .Select(g => new { Id = g.Key, Sent = g.Count(n => n.Sent), Received = g.Count(n => !n.Sent) })
+            .ToDictionaryAsync(r => r.Id, ct);
+
+        // Diminishing returns keep years of history or a burst of invites from drowning out recent play.
+        double Score(FriendWhereabouts friend)
+        {
+            var seen = shared.GetValueOrDefault(friend.UserId);
+            var messages = invites.GetValueOrDefault(friend.UserId);
+            var mutual = Math.Min(messages?.Sent ?? 0, messages?.Received ?? 0);
+            return 4 * Math.Log2(1 + (seen?.RecentHours ?? 0)) + Math.Log2(1 + (seen?.Hours ?? 0))
+                + Math.Log2(1.0 + (seen?.Encounters ?? 0)) + Math.Min(3, mutual)
+                + (friend.Joinable == FriendJoinable.Likely ? 0.5 : 0);
+        }
+
+        // Whereabouts already breaks ties by name and id. Rank the full list before MCP pages it.
+        return online.OrderByDescending(f => favorites.Contains(f.UserId)).ThenByDescending(Score).ToList();
     }
 
     private sealed class EncounterSqlRow
