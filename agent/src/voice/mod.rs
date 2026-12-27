@@ -171,6 +171,7 @@ struct State {
     game_control: bool,
     connection: Option<Config>,
     push: bool,
+    cancellations: u64,
     calibrating: bool,
 }
 struct Local {
@@ -253,7 +254,10 @@ pub fn push() {
 }
 pub fn cancel() {
     if let Some(local) = LOCAL.get() {
-        local.state.send_modify(|s| s.push = false);
+        local.state.send_modify(|s| {
+            s.push = false;
+            s.cancellations = s.cancellations.wrapping_add(1);
+        });
         feedback("Cancelled");
     }
 }
@@ -328,6 +332,7 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
     let send = control.clone();
     tokio::spawn(async move {
         let mut session = Session::default();
+        let mut pending = None;
         loop {
             let mut current = updates.borrow_and_update().clone();
             current.on &= !current.calibrating;
@@ -353,10 +358,14 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
                     tokio::select! {
                         biased;
                         _ = updates.changed() => {
-                            if !updates.borrow().push { send.send_replace(Control::Disabled); }
+                            let next = updates.borrow();
+                            if !next.on || next.calibrating || next.cancellations != current.cancellations {
+                                pending = None;
+                            }
+                            if !next.push { send.send_replace(Control::Disabled); }
                             continue
                         }
-                        _ = listen(&options, &config, &mut audio, &mut session,&send) => {
+                        _ = listen(&options, &config, &mut audio, &mut session, &send, &mut pending) => {
                             feedback("Voice capture stopped");
                             break;
                         }
@@ -378,8 +387,44 @@ async fn listen(
     audio: &mut mpsc::Receiver<Vec<u8>>,
     session: &mut Session,
     control: &watch::Sender<Control>,
+    pending: &mut Option<(String, std::time::Instant)>,
 ) {
-    while let Some(begin) = audio.recv().await {
+    loop {
+        let begin = tokio::select! {
+            biased;
+            clip = audio.recv() => match clip {
+                Some(clip) => clip,
+                None => break,
+            },
+            // A new command can interrupt any network wait. Polling a ticket again is safe.
+            result = async {
+                let (ticket, started) = pending.as_ref()?;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                if started.elapsed() >= Duration::from_secs(150) {
+                    return None;
+                }
+                if session.waiting() {
+                    return Some(Ok(turn::Research::Waiting));
+                }
+                Some(turn::poll(o, ticket).await)
+            }, if pending.is_some() => {
+                match result {
+                    None => {
+                        *pending = None;
+                        feedback("Hermes timed out");
+                    }
+                    Some(Ok(turn::Research::Waiting) | Err(_)) => {}
+                    Some(Ok(turn::Research::Gone)) => *pending = None,
+                    Some(Ok(turn::Research::Ready { text })) => {
+                        *pending = None;
+                        feedback(&text);
+                        speech::say(o, &text).await;
+                        while audio.try_recv().is_ok() {}
+                    }
+                }
+                continue;
+            }
+        };
         if !begin.is_empty() {
             continue;
         }
@@ -388,6 +433,11 @@ async fn listen(
         let prompt = session.followup();
         // Taken whatever the result is, so that an answer is never spoken for a later one.
         let answer = session.answer_audio();
+        if let Some(ticket) = session.research_ticket()
+            && result.as_ref().is_ok_and(|r| r.is_ok())
+        {
+            *pending = Some((ticket, std::time::Instant::now()));
+        }
         let speak = o.assistant && !prompt;
         match result {
             Ok(Ok(msg)) => {

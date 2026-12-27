@@ -371,9 +371,15 @@ A worker operator can connect a separate Hermes agent for questions that take se
 the Docker setup above, has no settings in the tray, and has only been tried in a private
 test. Most installations do not have it, and “Hermes is not connected.” is then the reply.
 
-Where it is connected, say “ask Hermes” followed by the question. The assistant answers at
-once that it will check, and the microphone closes. Say “Hermes status” later to hear the
-result, or “Hermes cancel” to discard it. One question runs at a time, a result is kept
+With automatic research enabled on the coordinator, ask normally. The fast model can
+send complex questions and the previous brief exchange to the configured Hermes provider.
+For explicit research, say “ask Hermes” followed by the question. The assistant answers at
+once that it will check. You can keep using commands. The agent speaks the result when
+ready, without opening the microphone for a reply. Use your wake word or push-to-talk
+within a minute and say “continue” or “tell me more” for another Hermes turn. A regular
+follow-up uses the fast model with the recent exchange. Say “Hermes cancel” to discard
+a pending result. Older installations require “Hermes status” to collect it.
+One question runs at a time, a result is kept
 for three minutes, and an answer is at most 360 characters. Hermes may use the same three
 read-only lookups with a credential of its own, without memory, shell or file access.
 It cannot run a command. Its model sees the lookup results, so the same trust applies.

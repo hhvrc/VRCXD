@@ -7,6 +7,16 @@ from vrcxd_voice.protocol import BadRequest
 
 
 class AssistantTests(unittest.IsolatedAsyncioTestCase):
+    async def test_help_uses_the_generated_reply_without_accessing_account_data(self):
+        service = Mock(infer=AsyncMock(side_effect=[
+            {"transcript": "What can you help me with?"}, {"reads": []},
+            {"text": "I can explain VRChat."}]))
+        service.mcp.call = AsyncMock()
+        result = await Assistant(service).turn({}, False)
+        service.mcp.call.assert_not_awaited()
+        self.assertEqual(service.infer.await_args.args[1]["facts"], [])
+        self.assertEqual(result["text"], "I can explain VRChat.")
+
     def test_local_worker_and_api_port(self):
         env = {"VOICE_TOKEN": "a" * 48, "ASSISTANT_MCP_TOKEN": "vrcxd_mcp_" + "b" * 40,
                "ASSISTANT_SHARE_CONTEXT": "1", "ASSISTANT_MCP_PORT": "6000",

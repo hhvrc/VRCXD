@@ -25,6 +25,10 @@ LIMIT = 1680000
 
 def parse_turn(body):
     data = _object(body)
+    if set(data) == {"allowAi", "poll"} and data["allowAi"] is True:
+        if isinstance(data["poll"], str) and re.fullmatch("[0-9a-f]{32}", data["poll"]):
+            return data["poll"], False, False
+        raise BadRequest("invalid ticket")
     if data.pop("allowAi", False) is not True or type(data.get("speak")) is not bool:
         raise BadRequest("consent required")
     speak = data.pop("speak")
@@ -51,6 +55,7 @@ class Services:
             raise ValueError("invalid MCP port")
         self.mcp = Client(credential, port=port)
         self.research = None
+        self.auto_research = os.environ.get("ASSISTANT_AUTO_RESEARCH") == "1"
         if url := os.environ.get("ASSISTANT_RESEARCH"):
             self.research = Pending(url, os.environ["RESEARCH_TOKEN"], os.environ["RESEARCH_CA"])
         self.worker = urlsplit(os.environ["ASSISTANT_WORKER"])
@@ -80,6 +85,9 @@ class Services:
             # The independent speech service uses the desktop playback credential.
             token = self.token if endpoint == "speak" else self.worker_token
             headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+            if endpoint == "route_research":
+                headers["VRCXD-Research"] = "available"
+                endpoint = "route"
             conn.request("POST", "/v1/" + endpoint, json.dumps(body), headers)
             response = conn.getresponse()
             if response.status != 200:
@@ -116,19 +124,30 @@ class Assistant:
         self.services = services
         self.previous = None
 
-    async def question(self, transcript, deadline):
+    async def question(self, transcript, deadline, automatic=False):
         now = time.monotonic()
         question = clean(transcript)[:600]
+        previous = None
         if self.previous and now - self.previous[0] < 60:
-            question = f"Previous exchange: {self.previous[1]}\nCurrent question: {question}"
+            previous = self.previous[1]
+            question = f"Previous exchange: {previous}\nCurrent question: {question}"
         self.previous = None
         infer = self.services.infer
-        plan = await infer("route", {"text": question, "allowAi": True}, deadline)
+        pending = self.services.research
+        offer = automatic and self.services.auto_research is True and pending and pending.available()
+        plan = await infer("route_research" if offer else "route", {"text": question, "allowAi": True}, deadline)
+        if offer and plan == {"research": True} and plan["research"] is True:
+            text = pending.handle(clean(transcript)[:600], True, previous)
+            log.info("route=research")
+            return text, pending.ticket
         facts = []
-        for read in validate(plan):
+        reads = validate(plan)
+        for read in reads:
             # The planner chooses a source. It cannot introduce a person into the conversation.
             if read["name"] and normalize(read["name"]) not in normalize(question):
+                log.warning("Rejected unmentioned subject")
                 raise ValueError("unmentioned subject")
+        for read in reads:
             data = await collect(read, self.services.mcp.call)
             if len(pack(data)) > 2850:
                 raise ValueError("projection too large")
@@ -137,10 +156,21 @@ class Assistant:
         text = clean(answer["text"])
         if not text or len(text) > 360:
             raise ValueError("invalid answer")
-        self.previous = time.monotonic(), clean(transcript)[:100] + " / " + text[:250]
-        return text
+        self.previous = time.monotonic(), clean(transcript)[:100] + " / " + text[:250], False
+        log.info("route=quick reads=%d", len(reads))
+        return text, None
 
-    async def turn(self, clip, speak, include_heard=False):
+    def poll(self, ticket):
+        pending = self.services.research
+        if not pending:
+            return {"state": "gone"}
+        delivered = pending.delivered
+        result = pending.poll(ticket)
+        if result["state"] == "ready" and not delivered:
+            self.previous = time.monotonic(), pending.subject[:100] + " / " + result["text"][:250], True
+        return result
+
+    async def turn(self, clip, speak, include_heard=False, automatic=False):
         start = time.monotonic()
         deadline = start + 4.2
         infer = self.services.infer
@@ -149,14 +179,31 @@ class Assistant:
             return {"transcript": None}
         words = re.sub(r"^(?:(?:hey|hi|hello|please|ok|okay|hei|claude) )+", "", normalize(transcript))
         recognized = time.monotonic()
-        if words.startswith("ask hermes ") or words in ("hermes status", "hermes cancel", "cancel hermes"):
+        ticket = None
+        previous = None
+        if self.previous and recognized - self.previous[0] < 60:
+            previous = self.previous[1]
+        resume = previous and self.previous[2] and words in ("continue", "go on", "tell me more", "keep going")
+        if resume or words.startswith("ask hermes ") or words in ("hermes status", "hermes cancel", "cancel hermes"):
             self.previous = None
             pending = self.services.research
-            if words.startswith("ask hermes "):
+            if resume:
+                question = words
+            elif words.startswith("ask hermes "):
                 question = words.removeprefix("ask hermes ")
             else:
                 question = "status" if words == "hermes status" else "cancel"
-            text = pending.handle(question) if pending else "Hermes is not connected."
+            if pending:
+                old = pending.ticket
+                if question == "status" and old and not pending.delivered:
+                    result = self.poll(old)
+                    text = result.get("text") or pending.handle(question)
+                else:
+                    text = pending.handle(question, automatic, previous if resume or self.services.auto_research is True else None)
+                if automatic and pending.ticket != old:
+                    ticket = pending.ticket
+            else:
+                text = "Hermes is not connected."
         elif WATCH.search(words):
             self.previous = None
             text = "I can't register alerts yet. No alert was set."
@@ -166,7 +213,7 @@ class Assistant:
         else:
             try:
                 async with asyncio.timeout(max(0, deadline - time.monotonic())):
-                    text = await self.question(transcript, deadline)
+                    text, ticket = await self.question(transcript, deadline, automatic)
             except FAILURES as error:
                 self.previous = None
                 log.warning("Question failed (%s)", type(error).__name__)
@@ -183,6 +230,8 @@ class Assistant:
         log.info("ms recognition=%d question=%d synthesis=%d",
                  (recognized-start)*1000, (answered-recognized)*1000, (time.monotonic()-answered)*1000)
         reply = {"text": text, "pcm": audio}
+        if ticket:
+            reply["ticket"] = ticket
         if include_heard:
             reply["heard"] = transcript
         return reply
@@ -206,7 +255,12 @@ class TurnHandler(BaseHTTPRequestHandler):
         except (BadRequest, ValueError):
             return self.send_error(400)
         try:
-            result = asyncio.run(self.server.assistant.turn(clip, speak, heard))
+            assistant = self.server.assistant
+            if isinstance(clip, str):
+                result = assistant.poll(clip)
+            else:
+                automatic = self.headers.get("VRCXD-Research") == "poll"
+                result = asyncio.run(assistant.turn(clip, speak, heard, automatic))
             body = json.dumps(result).encode()
         except Exception as error:
             log.warning("Assistant failed (%s)", type(error).__name__)

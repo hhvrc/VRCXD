@@ -8,7 +8,7 @@ is needed for voice commands:
 | --- | --- | --- | --- |
 | Worker, `vrcxd_voice` | Speech to text, picking a command, wording an answer | 8090, behind Caddy on 8443 | the voice token, no VRCXD credential |
 | [Coordinator](#paired-assistant), `vrcxd_voice.assistant` (optional) | Answers questions about one VRChat account from VRCXD's stored data | 8444, TLS | the voice token and a read-only MCP token |
-| [Research service](#hermes-research), `vrcxd_voice.research` (optional) | Hands a question to Hermes when you say “ask Hermes” | 8447, TLS | its own token and its own read-only MCP token |
+| [Research service](#hermes-research), `vrcxd_voice.research` (optional) | Handles explicit research and optional automatic reasoning | 8447, TLS | its own token and its own read-only MCP token |
 
 None of them can act in the game. A command comes back as an id the PC offered, or as a transcript the PC
 checks itself, and an answer is only text and sound. What the commands do and how to set up the PC is in
@@ -352,7 +352,9 @@ an account among them. The answer is one of:
   avatars, times. With a hosted language model they leave your network.
 - For 60 seconds after an answer the coordinator keeps the question and the answer, shortened and in memory,
   and sends them to the model with the next question. So an answer's names can reach the model again.
-- A question that starts with “ask Hermes” goes to Hermes and the model provider in its profile.
+- “Ask Hermes” sends the question to Hermes and its model provider. With automatic routing enabled,
+  complex questions and the previous brief exchange can reach that provider too. A follow-up like
+  “continue” within a minute of a research answer can resume it.
 - The coordinator logs times and types of errors, never what was said or answered.
 
 ### When something fails
@@ -374,8 +376,21 @@ to `/v1/turn` without a token that gets 401 shows that it runs.
 ## Hermes research
 
 Optional, for questions that need several lookups. Say “ask Hermes who I spent most time with last month”,
-then “Hermes status” for the answer. Nothing goes to Hermes without those words, and a normal question never
-waits for it.
+and the PC speaks the result when ready. For a minute after delivery, “continue”, “go on”,
+“keep going”, “tell me more” or another “ask Hermes” can include the last research exchange.
+On the paired coordinator, set `ASSISTANT_AUTO_RESEARCH=1` only if the user agrees to share
+complex questions and short follow-up context with this research provider. The default is off.
+When the desktop supports automatic delivery and Hermes is available, the fast worker can
+select deeper reasoning in its usual routing request. It never provides Hermes with tool
+arguments. While busy, ordinary questions stay on the fast worker.
+
+The desktop advertises automatic delivery with the `VRCXD-Research: poll` header on
+`POST /v1/turn`. A new job adds a random 32-character hex `ticket` to the acknowledgement.
+While idle the agent checks the same authenticated route every two seconds for up to
+150 seconds with `{"allowAi":true,"poll":"<ticket>"}`. No audio is sent in these checks.
+Responses have a `state` of `waiting`, `gone` or `ready`. Only `ready` includes `text`, for
+playback only. Muting cancels the wait. A brief disconnect pauses it. Older versions can still use
+“Hermes status” to collect a pending answer.
 
 It runs where [Hermes](https://hermesagent.com/docs) is installed, best as a user of its own. Each question
 starts Hermes in a new temporary home that is deleted afterwards. That home gets your model, VRCXD's MCP

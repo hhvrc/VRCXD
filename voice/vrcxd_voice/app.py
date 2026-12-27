@@ -57,12 +57,12 @@ class Worker:
         return {"text": await self._chooser.answer(question)}, "conversation"
 
     async def route(self, request: Request) -> Response:
-        return await self._serve(request, "route", parse_question, self._route)
-
-    async def _route(self, question: str) -> tuple[dict[str, object], str]:
-        if self._chooser is None:
-            raise ServiceUnavailable("No language model configured")
-        return await self._chooser.route(question), "route"
+        async def plan(question: str) -> tuple[dict[str, object], str]:
+            if self._chooser is None:
+                raise ServiceUnavailable("No language model configured")
+            research = request.headers.get("VRCXD-Research") == "available"
+            return await self._chooser.route(question, research), "route"
+        return await self._serve(request, "route", parse_question, plan)
 
     async def rehearse(self, request: Request) -> Response:
         return await self._serve(request, "rehearse", parse_rehearsal, self._rehearse)

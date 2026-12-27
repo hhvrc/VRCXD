@@ -35,6 +35,7 @@ pub(super) enum Turn {
         /// What was said, to be compared with the configured phrases and nothing else. An older worker
         /// does not send it.
         heard: Option<String>,
+        ticket: Option<String>,
     },
 }
 
@@ -83,6 +84,33 @@ pub(super) async fn ask(o: &Options, pcm: &[u8]) -> Result<Option<Turn>> {
     }
 }
 
+fn valid_ticket(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "state", rename_all = "lowercase", deny_unknown_fields)]
+pub(super) enum Research {
+    Waiting,
+    Gone,
+    Ready { text: String },
+}
+
+pub(super) async fn poll(o: &Options, ticket: &str) -> Result<Research> {
+    let body = json!({"allowAi":true, "poll":ticket}).to_string();
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(2),
+        request(&o.worker, "v1/turn", Auth::Voice(&o.token), Some(&body), 8192),
+    )
+    .await
+    .map_err(|_| NO_ANSWER)?
+    .map_err(|_| NO_ANSWER)?;
+    match serde_json::from_slice(&bytes).map_err(|_| NO_ANSWER)? {
+        Research::Ready { text } if !valid_answer(&text) => Err(NO_ANSWER),
+        result => Ok(result),
+    }
+}
+
 fn parse(bytes: &[u8]) -> Result<Turn> {
     #[derive(Deserialize)]
     #[serde(untagged, deny_unknown_fields)]
@@ -96,14 +124,17 @@ fn parse(bytes: &[u8]) -> Result<Turn> {
             pcm: Value,
             #[serde(default)]
             heard: Value,
+            ticket: Option<String>,
         },
     }
     match serde_json::from_slice(bytes).map_err(|_| NO_ANSWER)? {
         Response::Transcript { transcript } => training::clean_transcript(transcript).map(Turn::Transcript),
-        Response::Answer { text, pcm, heard } if valid_answer(&text) => {
+        Response::Answer { text, pcm, heard, ticket }
+            if valid_answer(&text) && ticket.as_deref().is_none_or(valid_ticket) =>
+        {
             // Bad audio does not cost the answer. It is then spoken as any other reply.
             let audio = pcm.as_str().and_then(|s| STANDARD.decode(s).ok()).filter(|pcm| speech::playable(pcm));
-            Ok(Turn::Answer { text, audio, heard: training::clean_transcript(heard)? })
+            Ok(Turn::Answer { text, audio, heard: training::clean_transcript(heard)?, ticket })
         }
         Response::Answer { .. } => Err(NO_ANSWER),
     }
@@ -120,11 +151,11 @@ mod tests {
         assert_eq!(read(json!({"transcript":null})), Ok(Turn::Transcript(None)));
         assert_eq!(
             read(json!({"text":"Hi.","pcm":"AQACAA=="})),
-            Ok(Turn::Answer { text: "Hi.".into(), audio: Some(vec![1, 0, 2, 0]), heard: None })
+            Ok(Turn::Answer { text: "Hi.".into(), audio: Some(vec![1, 0, 2, 0]), heard: None, ticket: None })
         );
         assert_eq!(
             read(json!({"text":"Hi.","pcm":null,"heard":" Hello? "})),
-            Ok(Turn::Answer { text: "Hi.".into(), audio: None, heard: Some("Hello?".into()) })
+            Ok(Turn::Answer { text: "Hi.".into(), audio: None, heard: Some("Hello?".into()), ticket: None })
         );
         for bad in [
             json!({}),
@@ -148,9 +179,15 @@ mod tests {
     fn unusable_audio_leaves_the_answer_to_be_spoken_another_way() {
         for pcm in [json!(null), json!(""), json!("!"), json!("AQ=="), json!(1)] {
             let reply = json!({"text":"Hi.","pcm":pcm}).to_string();
-            assert_eq!(parse(reply.as_bytes()), Ok(Turn::Answer { text: "Hi.".into(), audio: None, heard: None }));
+            assert_eq!(
+                parse(reply.as_bytes()),
+                Ok(Turn::Answer { text: "Hi.".into(), audio: None, heard: None, ticket: None })
+            );
         }
-        assert_eq!(parse(br#"{"text":"Hi."}"#), Ok(Turn::Answer { text: "Hi.".into(), audio: None, heard: None }));
+        assert_eq!(
+            parse(br#"{"text":"Hi."}"#),
+            Ok(Turn::Answer { text: "Hi.".into(), audio: None, heard: None, ticket: None })
+        );
         // The longest speech that can be played also fits in the reply.
         let longest = json!({"text":"x".repeat(360),"pcm":STANDARD.encode(vec![0; speech::MAX])}).to_string();
         assert!(longest.len() <= MAX && matches!(parse(longest.as_bytes()), Ok(Turn::Answer { audio: Some(_), .. })));

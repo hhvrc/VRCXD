@@ -20,8 +20,8 @@ for an always-on installation. Both support [comparing and importing VRCX histor
   answers, check [coordinator failures](../voice/README.md#when-something-fails).
 - **Shortcuts missing on a new PC** · Reconnect the [account profile](voice.md#keep-shortcuts-with-your-account)
   before creating new aliases. A local SQLite installation also needs the original database.
-- **Hermes is quiet** · The optional service returns a result on request. Say “Hermes status”
-  after asking a question. Check the [research setup](../voice/README.md#hermes-research)
+- **Hermes is quiet** · If the answer doesn't play automatically, say “Hermes status”
+  to check for a pending answer. Check the [research setup](../voice/README.md#hermes-research)
   if the service is unavailable.
 
 ## Develop and integrate

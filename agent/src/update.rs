@@ -350,8 +350,10 @@ pub(crate) async fn request(
     let method = if body.is_some() { "POST" } else { "GET" };
     let content =
         body.map(|b| format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len())).unwrap_or_default();
+    // Older coordinators ignore this header and keep their manual status flow.
+    let research = if path == "v1/turn" && matches!(auth, Auth::Voice(_)) { "VRCXD-Research: poll\r\n" } else { "" };
     let request = format!(
-        "{method} {full_path} HTTP/1.1\r\nHost: {host_header}\r\n{header}{token}\r\nUser-Agent: vrcxd-agent/{VERSION}\r\nAccept-Encoding: identity\r\nConnection: close\r\n{content}\r\n{}",
+        "{method} {full_path} HTTP/1.1\r\nHost: {host_header}\r\n{header}{token}\r\nUser-Agent: vrcxd-agent/{VERSION}\r\nAccept-Encoding: identity\r\nConnection: close\r\n{research}{content}\r\n{}",
         body.unwrap_or_default()
     );
     let fetch = async {

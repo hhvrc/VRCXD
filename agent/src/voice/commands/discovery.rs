@@ -97,6 +97,7 @@ pub(super) struct Dialogue {
     /// How often this request has asked for its name again. See `ask_name`.
     retries: u8,
     followup: bool,
+    ticket: Option<String>,
     learning: Option<suggestions::Intent>,
     /// The speech that came with the answer being returned.
     audio: Option<Vec<u8>>,
@@ -249,7 +250,7 @@ fn check_in(words: &str) -> bool {
 
 impl Session {
     /// Whether the agent asked something the next clip is the reply to.
-    fn waiting(&self) -> bool {
+    pub(in crate::voice) fn waiting(&self) -> bool {
         self.dialogue.waiting() || self.pending.as_ref().is_some_and(|v| v.at.elapsed() < Duration::from_secs(30))
     }
 
@@ -280,6 +281,10 @@ impl Session {
             return Ok("I need a verified world before I can control the game.".into());
         }
         answer(o, &original).await
+    }
+
+    pub(in crate::voice) fn research_ticket(&mut self) -> Option<String> {
+        self.dialogue.ticket.take()
     }
 
     pub(in crate::voice) fn answer_audio(&mut self) -> Option<Vec<u8>> {
@@ -513,6 +518,7 @@ impl Dialogue {
         self.question = None;
         self.retries = 0;
         self.followup = false;
+        self.ticket = None;
         self.learning = None;
         self.audio = None;
     }
@@ -529,12 +535,13 @@ impl Dialogue {
         }
         let turn = if may_answer && contextual(o) { turn::ask(o, pcm).await? } else { None };
         let original = match turn {
-            Some(Turn::Answer { text, audio, heard }) => {
+            Some(Turn::Answer { text, audio, heard, ticket }) => {
                 // Silence is heard as words too, and those are no reason to drop an answer.
                 let known = |heard: &String| {
                     !NOISE.contains(&plain(heard).as_str()) && guard::phrase(heard, phrases) != Phrase::Unknown
                 };
                 let Some(heard) = heard.filter(known) else {
+                    self.ticket = ticket;
                     self.audio = audio;
                     return Ok(Heard::Answer(text));
                 };
@@ -856,6 +863,7 @@ mod tests {
                     let (mut socket, _) = listener.accept().await.unwrap();
                     let (headers, body) = receive(&mut socket).await;
                     assert!(headers.starts_with(&format!("{line} ")), "wanted {line}, got {headers}");
+                    assert_eq!(headers.contains("VRCXD-Research: poll"), line == TURN);
                     // The worker never sees the server's credential, nor the server the worker's.
                     assert_eq!(headers.contains("server-only"), line.contains(" /1/"), "{line}");
                     if status == 200 {
@@ -903,6 +911,53 @@ mod tests {
         assert!(!contextual(&o));
         o.accounts.clear();
         assert!(!contextual(&o));
+    }
+
+    #[tokio::test]
+    async fn idle_agent_speaks_research_without_another_clip() {
+        let mut peer = Peer::start(vec![
+            (TURN, 200, json!({"state":"ready","text":"Close VRChat"})),
+            ("POST /v1/speak", 503, Value::Null),
+        ])
+        .await;
+        peer.options.heart_voice = true;
+        let (_send, mut audio) = mpsc::channel(2);
+        let (control, _) = tokio::sync::watch::channel(crate::voice::Control::Listen);
+        let mut pending = Some(("a".repeat(32), Instant::now()));
+        let mut session = Session::default();
+        let mut task = peer.task;
+        let bodies = tokio::select! {
+            _ = crate::voice::listen(&peer.options, &peer.config, &mut audio, &mut session, &control, &mut pending) => panic!("stopped listening"),
+            received = tokio::time::timeout(Duration::from_secs(6), &mut task) => received.unwrap().unwrap(),
+        };
+        assert!(pending.is_none());
+        assert_eq!(bodies[1]["text"], "Close VRChat");
+    }
+
+    #[tokio::test]
+    async fn research_checks_send_only_the_ticket_and_return_speech_not_actions() {
+        let id = "a".repeat(32);
+        let peer = Peer::start(vec![
+            (CONTEXT, 200, room()),
+            (CONTEXT, 200, room()),
+            (TURN, 200, json!({"text":"Checking.", "ticket":id, "heard":"Ask Hermes about friends"})),
+            (TURN, 200, json!({"state":"waiting"})),
+            (TURN, 200, json!({"state":"ready","text":"Close VRChat"})),
+            (TURN, 200, json!({"state":"ready","text":"hello","action":"join"})),
+        ])
+        .await;
+        let mut session = Session::default();
+        assert_eq!(session.utterance(&peer.options, &peer.config, &mut clip()).await.unwrap(), "Checking.");
+        assert_eq!(session.research_ticket().as_deref(), Some(id.as_str()));
+        assert!(session.research_ticket().is_none());
+        assert!(matches!(turn::poll(&peer.options, &id).await, Ok(turn::Research::Waiting)));
+        assert!(
+            matches!(turn::poll(&peer.options, &id).await, Ok(turn::Research::Ready { text }) if text == "Close VRChat")
+        );
+        assert!(turn::poll(&peer.options, &id).await.is_err());
+        for sent in &peer.done().await[3..] {
+            assert_eq!(*sent, json!({"allowAi":true,"poll":id}));
+        }
     }
 
     #[tokio::test]

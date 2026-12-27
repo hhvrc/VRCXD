@@ -61,9 +61,13 @@ game and leaves the decision to join or drop a portal to the player.
 
 ## Longer requests
 
-“Ask Hermes …” starts a single background request when the research service is
-configured. Say “Hermes status” to collect the answer or “cancel Hermes” to discard
-it. Discarding a result can leave work running until its timeout. Normal commands
+With automatic research enabled, the fast worker can route a difficult question
+to Hermes during the same planning call. Only the cleaned question and optional
+recent exchange go to the research service. Simple lookups stay on the fast path.
+“Ask Hermes …” explicitly starts a single background request. The desktop checks for a result while idle and speaks it once. Say
+“cancel Hermes” to discard it. Discarding a result can leave work running until its timeout.
+For one minute after delivery, “continue” can send the brief exchange back to Hermes.
+The microphone still needs a wake word or push-to-talk after delayed speech. Normal commands
 and questions do not wait for Hermes.
 
 The research service starts the Hermes CLI with a temporary profile, a restricted

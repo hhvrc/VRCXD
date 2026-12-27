@@ -16,6 +16,26 @@ def completion(content: object, finish: str = "stop") -> httpx.Response:
 
 
 class ChooserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_research_never_passes_model_arguments_to_the_coordinator(self):
+        def respond(request):
+            schema = json.loads(request.content)["response_format"]["json_schema"]["schema"]
+            self.assertIn("mode", schema["required"])
+            return completion(json.dumps({"mode": "multi_step_reasoning", "reads": [
+                {"source": "named_friend_presence", "name": "Invented", "window": "today"}]}))
+        chooser = LlmChooser(Endpoint("http://llm:8080/v1", "qwen", None), httpx.MockTransport(respond))
+        self.addAsyncCleanup(chooser.close)
+        self.assertEqual(await chooser.route("Compare my visits", research=True), {"research": True})
+
+    async def test_help_is_a_valid_empty_plan(self):
+        def respond(request):
+            prompt = json.loads(request.content)["messages"][0]["content"]
+            self.assertIn('{"reads":[]} for assistant capabilities', prompt)
+            return completion('{"reads":[]}')
+
+        chooser = LlmChooser(Endpoint("http://llm:8080/v1", "qwen", None), httpx.MockTransport(respond))
+        self.addAsyncCleanup(chooser.close)
+        self.assertEqual(await chooser.route("What can you help me with?"), {"reads": []})
+
     async def test_route_rejects_unoffered_tools(self):
         for intent in ("online", "set_user_memo"):
             def respond(request):
