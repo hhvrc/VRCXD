@@ -186,6 +186,13 @@ impl Shipper {
 
     /// One connection, until it drops; why it ended.
     async fn session(&mut self, socket: Socket, channels: &mut Channels) -> String {
+        // A restarted agent can be connected before the game watcher's first look. Taking the game
+        // for stopped until then had a quiet log of a running VRChat told closed, and the server
+        // did not know the instance again before the next one was entered.
+        let game = match channels.game.wait_for(|game| game.looked).await {
+            Ok(game) => *game,
+            Err(_) => return "the game monitor stopped".into(),
+        };
         let (mut tx, mut rx) = socket.split();
         let (results_tx, mut results_rx) = mpsc::channel::<ActionResult>(32);
         let config_stamp = config_modified();
@@ -217,7 +224,6 @@ impl Shipper {
             secondary_game_toasts: self.config.secondary_game_toasts,
             utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60,
         };
-        let game = *channels.game.borrow_and_update();
         let state = game_state(game, self.closed_gracefully, game::launch_report());
         for message in [client_message::Message::Hello(hello), state] {
             send!(message);
@@ -808,7 +814,7 @@ mod tests {
         let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
         let (relay_tx, relay) = mpsc::channel(4);
         let (ipc_out, _) = broadcast::channel(4);
-        let (_game_tx, game) = watch::channel(GameStatus::default());
+        let (_game_tx, game) = watch::channel(GameStatus { looked: true, ..GameStatus::default() });
         let (server_version, _) = watch::channel(String::new());
         let mut channels = Channels { relay, ipc_out, game, server_version };
         let mut shipper = Shipper::new(Config::default());
@@ -823,5 +829,97 @@ mod tests {
         assert!(matches!(state, client_message::Message::GameState(_)));
         assert!(matches!(ipc, client_message::Message::Ipc(p) if p.packet.is_some()));
         assert!(matches!(batch, client_message::Message::GameLog(b) if b.entries.len() == 1));
+    }
+
+    /// A restarted agent whose server has a log open that was quiet for a while. The game watcher's
+    /// first look, `looked`, comes only after the connection. Returns the first game state sent, and
+    /// what is said of the logs within a second of the resume.
+    async fn after_a_restart(looked: GameStatus) -> (GameState, Vec<Entry>) {
+        const LOG: &str = "output_log_2021-06-23_12-00-01.txt";
+        let dir = tempfile::tempdir().unwrap();
+        // Held open, as by the VRChat that writes it.
+        let mut log = std::fs::File::create(dir.path().join(LOG)).unwrap();
+        std::io::Write::write_all(
+            &mut log,
+            b"2021.06.23 12:02:01 Log        -  [Behaviour] Joining wrld_a:1~region(eu)\n",
+        )
+        .unwrap();
+        log.set_modified(std::time::SystemTime::now() - Duration::from_secs(60)).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let (mut state, mut told) = (None, Vec::new());
+            // Resumed only once the first state came, then listened to for a second.
+            let mut until = Instant::now() + Duration::from_secs(30);
+            while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(until, ws.next()).await {
+                let Message::Binary(bytes) = frame else { continue };
+                match ClientMessage::decode(bytes).unwrap().message {
+                    Some(client_message::Message::GameState(first)) if state.is_none() => {
+                        state = Some(first);
+                        // Everything in the log is stored already.
+                        let resume = GameLogResume {
+                            concurrent_logs: true,
+                            open_logs: vec![LOG.into()],
+                            last_entry_at: Some(prost_types::Timestamp {
+                                seconds: chrono::Utc::now().timestamp() - 30,
+                                nanos: 0,
+                            }),
+                            ..Default::default()
+                        };
+                        let resume = ServerMessage { message: Some(server_message::Message::GameLogResume(resume)) };
+                        ws.send(Message::Binary(resume.encode_to_vec().into())).await.unwrap();
+                        until = Instant::now() + Duration::from_secs(1);
+                    }
+                    Some(client_message::Message::GameLog(batch)) => {
+                        told.extend(batch.entries.into_iter().filter_map(|e| e.entry));
+                    }
+                    _ => {}
+                }
+            }
+            // The socket too, so that it is still open when this is read.
+            (state.expect("a game state"), told, ws)
+        });
+
+        let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let (_relay_tx, relay) = mpsc::channel(4);
+        let (ipc_out, _) = broadcast::channel(4);
+        let (game_tx, game) = watch::channel(GameStatus::default());
+        let (server_version, _) = watch::channel(String::new());
+        let mut channels = Channels { relay, ipc_out, game, server_version };
+        let mut shipper =
+            Shipper::new(Config { vrchat_log_dir: dir.path().display().to_string(), ..Default::default() });
+        let first_look = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            game_tx.send_replace(looked);
+            let (state, told, _open) = server.await.unwrap();
+            (state, told)
+        };
+        tokio::select! {
+            answer = first_look => answer,
+            reason = shipper.session(socket, &mut channels) => panic!("the session ended: {reason}"),
+        }
+    }
+
+    // Voice control had no context (409) after the agent restarted during a game, until the next
+    // instance was entered.
+    #[tokio::test]
+    async fn a_restarted_agent_does_not_close_the_log_of_the_vrchat_that_ran_on() {
+        let running = GameStatus { looked: true, running: true, ran: true, ..GameStatus::default() };
+        let (state, told) = after_a_restart(running).await;
+        assert!(state.running, "the first state is what the first look found");
+        // Elsewhere whether the log is held is asked of Wine's processes, which a test has none of.
+        if cfg!(windows) {
+            assert!(told.is_empty(), "{told:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_restarted_agent_closes_the_log_of_a_vrchat_that_ended_meanwhile() {
+        let (state, told) = after_a_restart(GameStatus { looked: true, ..GameStatus::default() }).await;
+        assert!(!state.running);
+        assert!(matches!(told[..], [Entry::LogClosed(_)]), "{told:?}");
     }
 }

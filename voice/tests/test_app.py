@@ -68,6 +68,19 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         body = {"audio": AUDIO, "choices": CHOICES, "language": "auto"} | changes
         return await client.post("/v1/command", json=body, headers=AUTH)
 
+    async def test_conversation_requires_auth_and_consent_and_returns_only_text(self):
+        chooser = FakeChooser()
+        chooser.answer = mock.AsyncMock(return_value="Try a puzzle.")
+        client = self.client(FakeSpeech(), chooser)
+        data = {"text": "Any ideas?", "allowAi": True}
+        self.assertEqual((await client.post("/v1/answer", json=data)).status_code, 401)
+        for change in [{"allowAi": False}, {"allowAi": 1}, {"text": " "}, {"text": "a" * 1025}, {"id": 1}]:
+            self.assertEqual((await client.post("/v1/answer", json=data | change, headers=AUTH)).status_code, 400)
+        result = await client.post("/v1/answer", json=data, headers=AUTH)
+        self.assertEqual(result.json(), {"text": "Try a puzzle."})
+        chooser.answer.assert_awaited_once_with("Any ideas?")
+        self.assertEqual(chooser.calls, [])
+
     async def test_a_spoken_command_answers_with_its_id_only(self):
         speech = FakeSpeech("Mute.")
         response = await self.send(self.client(speech), language="nb")
@@ -171,7 +184,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(app_module, "BODY_SECONDS", 0.05):
             response = await self.client(FakeSpeech()).post("/v1/command", content=stalled(), headers=AUTH)
-        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.status_code, 408)
 
     async def test_failures_are_not_reported_as_not_understood(self):
         self.assertEqual((await self.send(self.client(FakeSpeech(error=RuntimeError("cuda"))))).status_code, 500)

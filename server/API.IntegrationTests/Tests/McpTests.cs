@@ -24,8 +24,9 @@ public sealed class McpTests
         "find_user", "get_activity_streaks", "get_activity_timeline", "get_avatar", "get_best_time_to_play", "get_companions_of",
         "get_copresence_summary", "get_current_instance", "get_fading_friends", "get_favorites", "get_friend_activity_pattern",
         "get_friend_changes", "get_friend_circles", "get_friend_log", "get_game_log", "get_game_sessions", "get_group", "get_hot_worlds",
-        "get_instance_players", "get_invite_history", "get_moderations", "get_mutual_friends", "get_my_activity", "get_notifications",
-        "get_online_friends", "get_previous_instances", "get_user", "get_user_history", "get_world", "list_accounts", "recall_encounter",
+        "get_instance_players", "get_invite_history", "get_moderations", "get_mutual_friends", "get_my_activity", "get_my_avatars", "get_notifications",
+        "get_online_friends", "get_previous_instances", "get_social_context", "get_user", "get_user_history", "get_voice_context", "get_world",
+        "list_accounts", "recall_encounter",
         "search_feed", "set_avatar_memo", "set_user_memo", "set_world_memo", "summarize_social_period",
     ];
 
@@ -157,8 +158,8 @@ public sealed class McpTests
             checkedTools++;
             await Assert.That(input.Contains("utcOffsetMinutes")).IsTrue().Because($"{tool.Name} takes a period or answers in local hours, weekdays or days");
         }
-        // The twelve aggregates with a period, and search_feed, get_game_sessions and get_hot_worlds.
-        await Assert.That(checkedTools).IsEqualTo(15);
+        // The twelve aggregates with a period, and search_feed, get_game_sessions, get_hot_worlds and get_social_context.
+        await Assert.That(checkedTools).IsEqualTo(16);
         // Anything that takes from/to takes the named period too.
         foreach (var tool in tools.Select(t => t.ProtocolTool))
         {

@@ -16,6 +16,28 @@ def completion(content: object, finish: str = "stop") -> httpx.Response:
 
 
 class ChooserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_route_rejects_unoffered_tools(self):
+        for intent in ("online", "set_user_memo"):
+            def respond(request):
+                return completion(json.dumps({"intent": intent, "name": ""}))
+            chooser = LlmChooser(Endpoint("http://llm:8080/v1", "qwen", None), httpx.MockTransport(respond))
+            self.addAsyncCleanup(chooser.close)
+            if intent == "online":
+                self.assertEqual((await chooser.route("Anyone around?"))["intent"], intent)
+            else:
+                with self.assertRaises(ServiceUnavailable):
+                    await chooser.route("Anyone around?")
+
+    async def test_spoken_answer_has_no_tools(self):
+        def handler(request):
+            data = json.loads(request.content)
+            self.assertNotIn("tools", data)
+            self.assertEqual(data["messages"][-1], {"role": "user", "content": "Hello"})
+            return completion("Hello there!")
+        chooser = LlmChooser(Endpoint("http://llm:8080/v1", "qwen", None), httpx.MockTransport(handler))
+        self.addAsyncCleanup(chooser.close)
+        self.assertEqual(await chooser.answer("Hello"), "Hello there!")
+
     async def choose(self, *answers, choices=CHOICES, api_key=None):
         self.requests: list[httpx.Request] = []
         left = list(answers)

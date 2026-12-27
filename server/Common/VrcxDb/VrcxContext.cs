@@ -201,6 +201,8 @@ public class VrcxContext : DbContext
 
     public DbSet<AccountWebhook> AccountWebhooks { get; set; }
 
+    public DbSet<McpToken> McpTokens { get; set; }
+
     public DbSet<VrchatRegistryBackup> VrchatRegistryBackups { get; set; }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
@@ -1336,6 +1338,24 @@ public class VrcxContext : DbContext
 
             entity.HasOne(x => x.Account).WithMany(a => a.Webhooks).HasForeignKey(x => x.AccountId)
                 .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_account_webhooks_account_id");
+        });
+
+        // A local profile's upgrade step (LocalProfile) writes this table by hand; change both.
+        modelBuilder.Entity<McpToken>(entity =>
+        {
+            entity.ToTable("mcp_tokens");
+            entity.HasKey(x => x.Id).HasName("mcp_tokens_pkey");
+            entity.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(x => x.AccountId).HasColumnName("account_id");
+            entity.Property(x => x.Name).HasColumnName("name");
+            entity.Property(x => x.SecretDigest).HasColumnName("secret_digest");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+
+            entity.HasIndex(x => x.SecretDigest).IsUnique().HasDatabaseName("ux_mcp_tokens_secret_digest");
+            entity.HasIndex(x => x.AccountId).HasDatabaseName("ix_mcp_tokens_account");
+            entity.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_mcp_tokens_account_id");
         });
         if (Database.IsSqlite())
         {

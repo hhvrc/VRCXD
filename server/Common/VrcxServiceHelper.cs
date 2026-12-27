@@ -346,6 +346,7 @@ public static class VrcxServiceHelper
         // the MCP tools share them, so neither carries query logic of its own.
         services.AddScoped<VRCX.Common.Features.Accounts.AccountQueries>();
         services.AddScoped<VRCX.Common.Features.Accounts.AccountSettingsStore>();
+        services.AddScoped<VRCX.Common.Features.McpTokens.McpTokenStore>();
         services.AddScoped<VRCX.Common.Features.StatusAutomation.StatusAutomationStore>();
         services.AddScoped<VRCX.Common.Features.Notifications.Routing.NotificationSettingsStore>();
         services.AddScoped<VRCX.Common.Features.Accounts.AccountLogin>();

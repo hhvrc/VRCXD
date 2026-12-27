@@ -21,6 +21,7 @@ var controlPort = args.Length > 1 ? int.Parse(args[1]) : 5298;
 await using var app = await VrcxScenario.StartAsync(new ScenarioOptions
 {
     KestrelPort = apiPort,
+    EnableMcp = Environment.GetEnvironmentVariable("VRCXD_E2E_MCP") == "1",
     Local = Environment.GetEnvironmentVariable("VRCXD_E2E_SQLITE") == "1",
 });
 

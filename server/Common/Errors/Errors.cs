@@ -43,6 +43,12 @@ public static class WebhookError
     public static VrcxProblem Unreadable => new("Webhook.Unreadable", "The saved webhook address cannot be decrypted with the server's current keys; enter it again", HttpStatusCode.Conflict);
 }
 
+public static class McpTokenError
+{
+    public static VrcxProblem NotFound => new("McpToken.NotFound", "No such assistant token", HttpStatusCode.NotFound);
+    public static VrcxProblem LimitReached => new("McpToken.LimitReached", "This account has as many assistant tokens as it may; revoke one first", HttpStatusCode.Conflict);
+}
+
 public static class UserError
 {
     public static VrcxProblem UserNotFound => new("User.NotFound", "User not found", HttpStatusCode.NotFound);

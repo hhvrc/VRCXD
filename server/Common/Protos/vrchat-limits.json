@@ -2,6 +2,16 @@
   "$comment": "The limits of the fields the server takes and the web client offers: VRChat's own, as the original VRCX's inputs hold them, and the port's own where noted. kind is length (characters), count (items in a list) or range (a number). server names a request property (Namespace.Type.Property, its StringLength, MaxLength or Range) or a constant (Namespace.Type.Constant, the max). client names a module export (module, export) or a line of a component (file, near: a text on that line, or on a line at most six above it for an element written over several lines; read for maxlength, min/max, length >= or .slice(0, n)); bound says which end that site holds, max when left out. VrchatLimitsTableTests (server) and vrchat-limits.test.ts (client) hold both sides to this table, and each fails on a limit of its side the table does not list.",
   "limits": [
     {
+      "name": "MCP token name", "kind": "length", "min": 1, "max": 64, "source": "the port's",
+      "server": ["VRCX.Common.Features.McpTokens.McpTokenCreate.Name"],
+      "client": [{ "module": "src/lib/settings/mcp-credentials.svelte.ts", "export": "MCP_TOKEN_NAME_MAX" }]
+    },
+    {
+      "name": "MCP token lifetime in days", "kind": "range", "min": 1, "max": 365, "source": "the port's",
+      "server": ["VRCX.Common.Features.McpTokens.McpTokenCreate.ExpiresInDays", "VRCX.Common.Features.McpTokens.McpTokenRotate.ExpiresInDays"],
+      "client": []
+    },
+    {
       "name": "desktop voice name", "kind": "length", "max": 256, "source": "VRCXD desktop speech",
       "server": ["VRCX.Common.Features.Notifications.Routing.NotificationSettingsStore.MaxDesktopVoiceLength"],
       "client": [{ "file": "src/lib/components/settings/notifications-tab.svelte", "near": "notySettings.settings.desktopVoice" }]

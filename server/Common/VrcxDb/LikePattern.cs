@@ -14,6 +14,9 @@ public static class LikePattern
     public const string Escape = "\\";
 
     /// <summary>The pattern that matches the text anywhere in a value.</summary>
-    public static string Containing(string text) =>
-        "%" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
+    public static string Containing(string text) => "%" + Exactly(text) + "%";
+
+    /// <summary>The pattern that matches the whole value, ignoring case.</summary>
+    public static string Exactly(string text) =>
+        text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal);
 }

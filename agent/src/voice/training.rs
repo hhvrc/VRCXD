@@ -169,7 +169,10 @@ fn calibrate(config: &CaptureConfig, training: &mut Training) -> Result<()> {
     // The gap after a wake word includes the chime and should never lengthen normal commands.
     let manual = CaptureConfig { wake_model: String::new(), ..config.clone() };
     let mut result = capture::calibrate(&manual, &quiet, &speech, &[])?;
-    if !config.wake_model.is_empty() {
+    if config.wake_model.starts_with("speech:") {
+        result.wake_model.clone_from(&config.wake_model);
+        result.threshold = config.threshold;
+    } else if !config.wake_model.is_empty() {
         let wake = samples("Say only your wake word once.")?;
         result.threshold = capture::calibrate(config, &quiet, &wake, &speech)?.threshold;
         result.wake_model.clone_from(&config.wake_model);
@@ -186,12 +189,16 @@ fn calibrate(config: &CaptureConfig, training: &mut Training) -> Result<()> {
     Ok(())
 }
 
-fn rehearsal_error(error: &str) -> &'static str {
+pub(super) const RECOGNITION_UNAVAILABLE: &str = "Speech recognition is unavailable. Please try again.";
+pub(super) const RECOGNITION_TIMEOUT: &str = "Speech recognition timed out. Please try again.";
+
+pub(super) fn rehearsal_error(error: &str) -> &'static str {
     match crate::update::response_status(error) {
         Some(401 | 403) => "The voice worker rejected the token. Check the voice token.",
         Some(404) => "The rehearsal endpoint was not found. Check the worker address and version.",
         Some(429) => "The voice worker is busy. Wait a moment and try again.",
-        Some(408 | 504) => "Rehearsal timed out.",
+        Some(408 | 504) => RECOGNITION_TIMEOUT,
+        Some(503) => RECOGNITION_UNAVAILABLE,
         Some(_) => "Rehearsal failed. Check the voice worker and speech provider.",
         None if error == "the answer is too large" => "The voice worker response was too large.",
         None => "Cannot reach the voice worker. Check the address, connection and TLS certificate.",
@@ -219,10 +226,14 @@ pub(super) async fn transcribe(o: &Options, samples: &[i16]) -> Result<Option<St
         request(&o.worker, "v1/rehearse", Auth::Voice(&o.token), Some(&body), 8192),
     )
     .await
-    .map_err(|_| "Rehearsal timed out.")?
+    .map_err(|_| RECOGNITION_TIMEOUT)?
     .map_err(|error| rehearsal_error(&error))?;
     let response: Response = serde_json::from_slice(&bytes).map_err(|_| "Invalid rehearsal response.")?;
-    let text = match response.transcript {
+    clean_transcript(response.transcript)
+}
+
+pub(super) fn clean_transcript(transcript: serde_json::Value) -> Result<Option<String>> {
+    let text = match transcript {
         serde_json::Value::Null => return Ok(None),
         serde_json::Value::String(s) => s,
         _ => return Err("Invalid rehearsal response."),
@@ -369,12 +380,14 @@ mod tests {
             ("/private answered 403", "token"),
             ("/private answered 404", "version"),
             ("/private answered 429", "busy"),
+            ("/private answered 503", "unavailable"),
             ("/private answered 504", "timed out"),
             ("/private answered 500", "provider"),
             ("the answer is too large", "too large"),
             ("private certificate error", "TLS"),
         ] {
             let message = super::rehearsal_error(error);
+            assert_eq!(super::super::speech::spoken_error(message), matches!(hint, "unavailable" | "timed out"));
             assert!(message.contains(hint) && !message.contains("private"));
         }
     }

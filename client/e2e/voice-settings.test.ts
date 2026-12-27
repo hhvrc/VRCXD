@@ -32,7 +32,7 @@ test('The agent keeps calibration local and preserves OSC floats when saving', a
 			const presets = { night: { avatarId, values: { Glow: { float: 1 } } } };
 			return route.fulfill({ json: {
 				options: { worker: 'https://worker.invalid', accounts: { [account]: { presets } } },
-				hasToken: true, microphones: ['Headset']
+				hasToken: true, microphones: ['Headset', 'Desk']
 			} });
 		}
 		if (body.action === 'record') {
@@ -48,10 +48,19 @@ test('The agent keeps calibration local and preserves OSC floats when saving', a
 	await expect(page.locator('#save')).toBeEnabled();
 	expect(page.url()).toBe(base + '/');
 	await page.locator('#enabled').check();
+	await page.locator('#gameControl').check();
+	await page.locator('#discoverNames').check();
+	await page.locator('#assistant').check();
+	await page.locator('#heartVoice').check();
 	await page.locator('#test').click();
 	await expect(page.locator('#notice')).toContainText('Connected');
 	await page.locator('[data-page=input]').click();
-	await page.locator('#mic').selectOption('Headset');
+	await page.locator('#conversation').check();
+	await page.locator('#contextual').check();
+	await page.locator('#mic').selectOption('Desk');
+	await page.locator('#inputMode').selectOption('both');
+	await page.locator('#secondMic').selectOption('Headset');
+	await page.locator('#word').fill('Claude');
 	await page.locator('[data-page=training]').click();
 	for (let i = 0; i < 4; i++) await page.locator('#record').click();
 	await expect(page.locator('#prompt')).toHaveText('Calibration complete');
@@ -60,7 +69,7 @@ test('The agent keeps calibration local and preserves OSC floats when saving', a
 	expect(calls).toEqual(['load', 'test', 'record', 'record', 'record', 'record', 'save']);
 	expect(saved).not.toHaveProperty('token');
 	expect(saved).toMatchObject({
-		enabled: true, capture: { microphone: 'Headset', noiseFloor: 42, silenceMs: 750 },
+		enabled: true, gameControl: true, discoverNames: true, assistant: true, conversation: true, contextual: true, heartVoice: true, capture: { wakeModel: 'speech:Claude', microphone: 'Desk', secondMicrophone: 'Headset', inputMode: 'both', noiseFloor: 42, silenceMs: 750 },
 		accounts: { [account]: { presets: { night: { avatarId, values: { Glow: { float: 1 } } } } } }
 	});
 });

@@ -53,6 +53,8 @@ struct FileState {
     /// The rest is for following several files at once.
     /// The file's own last lines say VRChat quits.
     quit: bool,
+    /// The server still considered this file open at resume, even if its quit predates the cursor.
+    resumed: bool,
     /// Nothing writes the file any more, though it does not say VRChat quit.
     closed: bool,
     /// Seen fully read and still open while VRChat ran: the log of a running client.
@@ -364,6 +366,7 @@ impl LogWatcher {
         for file in &files {
             let custom_logs = &self.custom_logs;
             let state = self.files.entry(file.name.clone()).or_insert_with(|| FileState {
+                resumed: self.open_logs.contains(&file.name),
                 ctx: LogContext::with_custom_logs(CustomLogs::new(custom_logs.clone())),
                 ..FileState::default()
             });
@@ -399,6 +402,7 @@ impl LogWatcher {
             }
             for entry in &read {
                 match entry.entry {
+                    Some(Entry::VrcQuit(_)) => state.resumed = false,
                     Some(Entry::DesktopMode(_)) => state.no_vr = Some(true),
                     Some(Entry::OpenvrInit(_)) => state.no_vr = Some(false),
                     _ => {}
@@ -417,13 +421,15 @@ impl LogWatcher {
                 // Closed when the last game ended; another one runs now.
                 state.live = false;
             }
-            if state.quit || state.closed {
+            // A newer log may have advanced the shared cursor beyond this quit. In that case
+            // send only a close for the old, released file. Never replay the quit action.
+            if (state.quit && !state.resumed) || state.closed {
                 continue;
             }
             // What still reaches a file just written is waited for.
             if now - file.modified >= SETTLED && (!game_running || unlocked(&file.path)) {
                 state.closed = true;
-                if state.sent || !state.queue.is_empty() || self.open_logs.contains(&file.name) {
+                if state.sent || !state.queue.is_empty() || state.resumed {
                     let last = state.ctx.last_line_time().unwrap_or(self.till);
                     // A client seen running was in its instance until now; an old log until its last line.
                     state.queue.push_back(log_closed(&file.name, if state.live { now } else { last }));
@@ -633,6 +639,22 @@ mod tests {
         second.write_all(QUIT.as_bytes()).unwrap();
         assert_eq!(told(&watcher.poll(u64::MAX, true)), ["2Q"]);
         assert!(!watcher.any_client_live());
+    }
+
+    #[test]
+    fn a_quit_before_the_resume_cursor_closes_only_the_stale_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = "output_log_2025-01-04_00-00-01.txt";
+        let current = "output_log_2025-01-04_00-00-02.txt";
+        append(&dir.path().join(old), &[joined(1, "a"), QUIT.into()].concat());
+        let path = dir.path().join(current);
+        append(&path, &joined(2, "b"));
+        let now = Utc::now();
+        let mut watcher = LogWatcher::new(dir.path().into(), now).with_concurrent_logs([old.into(), current.into()]);
+        let later = now + Duration::minutes(1);
+        assert!(poll_held(&mut watcher, &[&path], later, 0).is_empty());
+        assert_eq!(told(&poll_held(&mut watcher, &[&path], later, u64::MAX)), ["1X"]);
+        assert!(poll_held(&mut watcher, &[&path], later, u64::MAX).is_empty());
     }
 
     #[test]

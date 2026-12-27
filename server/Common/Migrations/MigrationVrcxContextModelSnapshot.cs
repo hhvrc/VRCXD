@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226123229_StatusPresets";
+    public override string LastMigrationId => "20261227000712_McpTokens";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1365,6 +1365,48 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasName("local_favorite_groups_pkey");
 
                 b.ToTable("local_favorite_groups");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.McpToken", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<string>("AccountId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("account_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("expires_at");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<byte[]>("SecretDigest")
+                    .IsRequired()
+                    .HasColumnType("bytea")
+                    .HasColumnName("secret_digest");
+
+                b.HasKey("Id")
+                    .HasName("mcp_tokens_pkey");
+
+                b.HasIndex("AccountId")
+                    .HasDatabaseName("ix_mcp_tokens_account");
+
+                b.HasIndex("SecretDigest")
+                    .IsUnique()
+                    .HasDatabaseName("ux_mcp_tokens_secret_digest");
+
+                b.ToTable("mcp_tokens");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.ModerationAgainst", b =>
@@ -3044,6 +3086,18 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasConstraintName("fk_local_favorite_groups_owner_user_id");
 
                 b.Navigation("Owner");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.McpToken", b =>
+            {
+                b.HasOne("VRCX.Common.VrcxDb.Account", "Account")
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_mcp_tokens_account_id");
+
+                b.Navigation("Account");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.ModerationAgainst", b =>

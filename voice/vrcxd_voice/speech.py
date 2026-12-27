@@ -24,6 +24,9 @@ MIN_LANGUAGE_PROBABILITY = 0.1
 MIN_AVERAGE_LOGPROB = -1.0
 MAX_COMPRESSION_RATIO = 2.4
 MAX_NO_SPEECH_PROBABILITY = 0.6
+# A looping decode can hold the GPU long after the HTTP deadline. Leave room for
+# a full short utterance and reject anything that may have been cut off.
+MAX_DECODE_TOKENS = 96
 
 
 class Speech(Protocol):
@@ -56,7 +59,8 @@ def join_segments(segments: Iterable[Any]) -> str | None:
     texts = []
     for segment in segments:
         if (
-            not math.isfinite(segment.avg_logprob)
+            len(segment.tokens) >= MAX_DECODE_TOKENS - 1
+            or not math.isfinite(segment.avg_logprob)
             or segment.avg_logprob < MIN_AVERAGE_LOGPROB
             or segment.compression_ratio > MAX_COMPRESSION_RATIO
             or segment.no_speech_prob > MAX_NO_SPEECH_PROBABILITY
@@ -120,7 +124,8 @@ class WhisperSpeech:
         segments, _ = self._model.transcribe(
             samples,
             language=language,
-            beam_size=5,
+            beam_size=1,
+            max_new_tokens=MAX_DECODE_TOKENS,
             temperature=0.0,
             condition_on_previous_text=False,
             without_timestamps=True,

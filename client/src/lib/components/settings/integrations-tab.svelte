@@ -3,6 +3,7 @@
 	import { AVATAR_REMOTE_DATABASE, remoteAvatarLookupEnabled, setRemoteAvatarLookup } from '#lib/content/avatar-providers.js';
 	import Languages from '@lucide/svelte/icons/languages';
 	import { SUBTEXT_MUTED } from '#lib/details.js';
+	import McpCredentials from '#lib/components/settings/mcp-credentials.svelte';
 	import SettingsGroup from '#lib/components/settings/settings-group.svelte';
 	import SettingsItem from '#lib/components/settings/settings-item.svelte';
 	import SettingsSwitch from '#lib/components/settings/settings-switch.svelte';
@@ -11,12 +12,13 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import type { AccountSettings } from '#lib/api/types.js';
+	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
 	import { translation } from '#lib/settings/translation.svelte.js';
 
-	// The settings page's Integrations tab: Discord Rich Presence, the translation API and the
-	// YouTube API key.
+	// The settings page's Integrations tab: Discord Rich Presence, the translation API, the
+	// YouTube API key and the assistants' MCP credentials.
 	const settings = $derived(accountSettings.settings);
 	const saveSettings = (patch: Partial<AccountSettings>) => accountSettings.save(patch);
 	let vrchatConfigOpen = $state(false);
@@ -78,6 +80,11 @@
 				</div>
 			</SettingsItem>
 		</SettingsGroup>
+	{/if}
+	{#if vrchatAuth.ownerUserId}
+		{#key vrchatAuth.ownerUserId}
+			<McpCredentials owner={vrchatAuth.ownerUserId} />
+		{/key}
 	{/if}
 </div>
 

@@ -9,6 +9,9 @@ fn tray_stops_saying_listening_when_the_connection_or_game_ends() {
     assert_eq!(idle_status(&state), Some("Waiting for connection"));
     state.connection = Some(Config::default());
     assert_eq!(idle_status(&state), Some("Waiting for VRChat"));
+    state.game_control = true;
+    assert_eq!(idle_status(&state), None);
+    state.game_control = false;
     state.running = true;
     assert_eq!(idle_status(&state), None);
     state.on = false;
@@ -59,7 +62,7 @@ fn only_numeric_loopback_can_receive_cleartext_speech() {
     }
 }
 
-async fn receive(socket: &mut tokio::net::TcpStream) -> (String, Value) {
+pub(super) async fn receive(socket: &mut tokio::net::TcpStream) -> (String, Value) {
     let mut bytes = Vec::new();
     let headers = loop {
         assert!(socket.read_buf(&mut bytes).await.unwrap() > 0);
@@ -78,10 +81,76 @@ async fn receive(socket: &mut tokio::net::TcpStream) -> (String, Value) {
     }
     (text, if length == 0 { Value::Null } else { serde_json::from_slice(&bytes[headers..]).unwrap() })
 }
-async fn reply(mut socket: tokio::net::TcpStream, body: Value) {
+pub(super) async fn reply(mut socket: tokio::net::TcpStream, body: Value) {
     let s = body.to_string();
     let answer = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{s}", s.len());
     socket.write_all(answer.as_bytes()).await.unwrap();
+}
+
+#[tokio::test]
+async fn answers_need_consent_and_carry_no_action_or_account() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut o = example();
+    o.worker = format!("http://{}", listener.local_addr().unwrap());
+    o.token = "t".repeat(32);
+    o.assistant = true;
+    o.conversation = true;
+    o.allow_ai = false;
+    assert_eq!(commands::discovery::answer(&o, "Why?").await, Err("Conversation is off."));
+    o.allow_ai = true;
+    let fake = tokio::spawn(async move {
+        for result in [json!({"text":"Hello!"}), json!({"text":"Hello!","id":0})] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = receive(&mut socket).await;
+            assert!(headers.starts_with("POST /v1/answer "));
+            assert_eq!(body, json!({"allowAi":true,"text":"Why?"}));
+            reply(socket, result).await;
+        }
+    });
+    assert_eq!(commands::discovery::answer(&o, "Why?").await.unwrap(), "Hello!");
+    assert!(commands::discovery::answer(&o, "Why?").await.is_err());
+    fake.await.unwrap();
+}
+
+#[tokio::test]
+async fn waiting_for_a_world_allows_only_opted_in_conversation() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut o = example();
+    o.worker = format!("http://{}", listener.local_addr().unwrap());
+    o.token = "t".repeat(32);
+    o.assistant = true;
+    o.game_control = true;
+    o.conversation = true;
+    o.allow_ai = true;
+    let c = Config {
+        client_id: "pc".into(),
+        server_address: o.worker.clone(),
+        bearer_token: "server-only".into(),
+        ..Default::default()
+    };
+    let fake = tokio::spawn(async move {
+        for question in ["Why is the sky blue?", "Close VRChat"] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert!(receive(&mut socket).await.0.starts_with("GET /1/voice/pc/context "));
+            socket.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            drop(socket);
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert!(receive(&mut socket).await.0.starts_with("POST /v1/rehearse "));
+            reply(socket, json!({"transcript":question})).await;
+            if question.starts_with("Why") {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                assert!(receive(&mut socket).await.0.starts_with("POST /v1/answer "));
+                reply(socket, json!({"text":"Scattering."})).await;
+            }
+        }
+    });
+    let (send, mut rx) = mpsc::channel(2);
+    let mut session = Session::default();
+    for expected in ["Scattering.", "I need a verified world before I can control the game."] {
+        send.send(vec![1, 0, 2, 0]).await.unwrap();
+        assert_eq!(session.utterance(&o, &c, &mut rx).await.unwrap(), expected);
+    }
+    fake.await.unwrap();
 }
 
 async fn spoken_command(change_at: Option<usize>) {

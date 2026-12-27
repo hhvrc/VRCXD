@@ -266,12 +266,15 @@ public sealed partial class ActivityQueries
             JOIN users u ON u.id = t.user_id
             LEFT JOIN worlds w ON w.id = i.world_id
             WHERE ({5} = '' OR u.display_name LIKE {5} ESCAPE '\'
-                   OR EXISTS (SELECT 1 FROM user_display_name_changes c WHERE c.user_id = t.user_id AND c.previous_display_name LIKE {5} ESCAPE '\'))
+                   OR ({11} = 1 AND EXISTS (SELECT 1 FROM user_display_name_changes c WHERE c.user_id = t.user_id AND c.previous_display_name LIKE {5} ESCAPE '\')))
               AND ({6} = '' OR i.world_id = {6})
               AND ({7} = '' OR w.name LIKE {7} ESCAPE '\')
               AND ({8} = '' OR (t.user_id <> {8} AND EXISTS (
                     SELECT 1 FROM together x
                     WHERE x.user_id = {8} AND x.instance_location = t.instance_location AND x.starts_at <= t.ends_at AND x.ends_at >= t.starts_at)))
+              AND ({10} = '' OR t.user_id = {10})
+              AND ({12} = 0 OR ({12} = 1) = EXISTS (
+                    SELECT 1 FROM friendships k WHERE k.owner_user_id = {0} AND k.friend_user_id = t.user_id AND k.ended_at IS NULL))
         ),
         people AS (
             SELECT h.user_id, count(*) AS encounters, COALESCE(sum((h.ends_at - h.starts_at) / 10000000.0), 0) AS seconds,

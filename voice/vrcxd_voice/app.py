@@ -1,4 +1,4 @@
-"""The HTTP interface: POST /v1/command, POST /v1/rehearse and GET /ready."""
+"""The HTTP interface: POST /v1/command, POST /v1/rehearse, POST /v1/answer and GET /ready."""
 
 import asyncio
 import contextlib
@@ -16,7 +16,7 @@ from .chooser import Chooser
 from .config import Config
 from .matcher import Matched, Unmatched, match
 from .openai_api import ServiceUnavailable
-from .protocol import MAX_BODY_BYTES, BadRequest, Command, Rehearsal, parse_command, parse_rehearsal
+from .protocol import MAX_BODY_BYTES, BadRequest, Command, Rehearsal, parse_command, parse_question, parse_rehearsal
 from .speech import Speech
 
 # How long a client may take to send its body, so that a stalled one does not keep its place.
@@ -47,6 +47,22 @@ class Worker:
     async def command(self, request: Request) -> Response:
         return await self._serve(request, "command", parse_command, self._recognize)
 
+    async def answer(self, request: Request) -> Response:
+        return await self._serve(request, "answer", parse_question, self._answer)
+
+    async def _answer(self, question: str) -> tuple[dict[str, object], str]:
+        if self._chooser is None:
+            raise ServiceUnavailable("No language model configured")
+        return {"text": await self._chooser.answer(question)}, "conversation"
+
+    async def route(self, request: Request) -> Response:
+        return await self._serve(request, "route", parse_question, self._route)
+
+    async def _route(self, question: str) -> tuple[dict[str, object], str]:
+        if self._chooser is None:
+            raise ServiceUnavailable("No language model configured")
+        return await self._chooser.route(question), "route"
+
     async def rehearse(self, request: Request) -> Response:
         return await self._serve(request, "rehearse", parse_rehearsal, self._rehearse)
 
@@ -57,7 +73,7 @@ class Worker:
         parse: Callable[[bytes], T],
         run: Callable[[T], Awaitable[tuple[dict[str, object], str]]],
     ) -> Response:
-        # Both endpoints share the token, the places and the timeouts.
+        # All endpoints share the token, the places and the timeouts.
         # Before anything of the body is read, and without telling a missing token from a wrong one.
         if not self._authorized(request):
             return _error(401, "unauthorized", {"WWW-Authenticate": "Bearer"})
@@ -66,14 +82,16 @@ class Worker:
             return _error(429, "busy", {"Retry-After": "1"})
         self._admitted += 1
         started = time.monotonic()
-        step = "none"
+        step = "upload"
         try:
             async with asyncio.timeout(BODY_SECONDS):
                 body = await _read_body(request)
             parsed = parse(body)
             del body
+            step = "queue"
             async with asyncio.timeout(self._timeout):
                 async with self._running:
+                    step = "processing"
                     content, step = await run(parsed)
             response = JSONResponse(content)
         except BadRequest as error:
@@ -83,7 +101,7 @@ class Worker:
         except ClientDisconnect:
             response = _error(400, "the body is incomplete")
         except TimeoutError:
-            response = _error(503, "timeout")
+            response = _error(408 if step == "upload" else 503, "timeout")
         except ServiceUnavailable as error:
             log.warning("%s", error)
             response = _error(503, "a recognition service is unavailable")
@@ -122,7 +140,7 @@ class Worker:
         found = match(transcript, command.choices)
         if isinstance(found, Matched):
             return found.id, "matcher"
-        # The only place the language model is reached from, and only with the request's own consent.
+        # Command selection still requires consent independently of conversation.
         if isinstance(found, Unmatched) and command.allow_ai and self._chooser is not None:
             return await self._chooser.choose(transcript, command.choices), "model"
         return None, "none"
@@ -153,6 +171,8 @@ def create_app(config: Config, speech: Speech, chooser: Chooser | None) -> Starl
 
     return Starlette(
         routes=[
+            Route("/v1/route", worker.route, methods=["POST"]),
+            Route("/v1/answer", worker.answer, methods=["POST"]),
             Route("/v1/command", worker.command, methods=["POST"]),
             Route("/v1/rehearse", worker.rehearse, methods=["POST"]),
             Route("/ready", worker.ready, methods=["GET"]),

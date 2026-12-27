@@ -371,9 +371,12 @@ public sealed partial class ActivityQueries
     /// <summary>
     /// Invites and invite requests per user in the window, counted from the stored notifications:
     /// what each user sent the account, and what the account sent them where VRChat listed it.
+    /// With <paramref name="user"/> only the person with that usr_ id, or those whose name contains the text.
     /// </summary>
-    public async Task<InviteCountsResult> InviteCountsAsync(string accountId, TimeWindow window, int limit, CancellationToken ct)
+    public async Task<InviteCountsResult> InviteCountsAsync(string accountId, TimeWindow window, int limit, CancellationToken ct, string? user = null)
     {
+        var id = IsUserId(user) ? user : null;
+        var like = id is null && !string.IsNullOrEmpty(user) ? LikePattern.Containing(user) : null;
         var (from, to) = (window.From, window.To);
         var perUser = db.Notifications.AsNoTracking()
             .Where(n => n.OwnerUserId == accountId && n.CreatedAt >= from && n.CreatedAt < to && InviteTypes.Contains(n.Type))
@@ -394,6 +397,7 @@ public sealed partial class ActivityQueries
             from r in perUser
             join u in db.Users on r.UserId equals u.Id into users
             from u in users.DefaultIfEmpty()
+            where (id == null || r.UserId == id) && (like == null || EF.Functions.ILike(u!.DisplayName, like, LikePattern.Escape))
             orderby r.Total descending, r.LastAt descending, r.UserId
             select new
             {

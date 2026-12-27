@@ -3,7 +3,11 @@
 //! Audio stays in memory; only finished commands leave this module.
 
 mod calibration;
+mod inputs;
+pub(super) use inputs::headset;
 mod segment;
+#[cfg(windows)]
+mod speech;
 mod wake;
 
 #[cfg(not(windows))]
@@ -47,7 +51,10 @@ pub(super) struct CaptureConfig {
     /// Empty for the system's default microphone. On Windows an endpoint id or its exact name, on
     /// Linux a PulseAudio source name. One that is missing is an error, never another microphone.
     pub(super) microphone: String,
-    /// The absolute path of a LiveKit WakeWord v2 `.onnx` model on this PC; empty for push-to-talk only.
+    pub(super) second_microphone: String,
+    pub(super) input_mode: inputs::Mode,
+    pub(super) secondary_noise_floor: f32,
+    /// A local LiveKit model, speech:Word on Windows, or empty for push-to-talk only.
     pub(super) wake_model: String,
     /// The wake word score, 0 to 1, that starts a command.
     pub(super) threshold: f32,
@@ -64,6 +71,9 @@ impl Default for CaptureConfig {
     fn default() -> Self {
         Self {
             microphone: String::new(),
+            second_microphone: String::new(),
+            input_mode: inputs::Mode::Manual,
+            secondary_noise_floor: 60.0,
             wake_model: String::new(),
             threshold: 0.5,
             silence_ms: 800,
@@ -122,6 +132,9 @@ trait Microphone {
 }
 
 trait WakeWord {
+    fn command(&mut self) -> Vec<u8> {
+        vec![]
+    }
     fn heard(&mut self, audio: &[i16]) -> Result<bool, CaptureError>;
     /// How much the audio so far sounds like the wake word, 0 to 1, whatever the threshold is.
     fn score(&mut self, audio: &[i16]) -> Result<f32, CaptureError>;
@@ -143,15 +156,16 @@ trait Host {
 
 #[derive(Default)]
 struct Pc {
+    config: CaptureConfig,
     chime: device::Chime,
 }
 
 impl Host for Pc {
-    type Mic = device::Mic;
+    type Mic = inputs::Inputs;
     type Wake = wake::Model;
 
-    fn open(&mut self, name: &str) -> Result<device::Mic, CaptureError> {
-        device::Mic::open(name)
+    fn open(&mut self, name: &str) -> Result<Self::Mic, CaptureError> {
+        inputs::Inputs::open(name, &self.config)
     }
 
     fn load_wake(&mut self, config: &CaptureConfig) -> Result<wake::Model, CaptureError> {
@@ -174,7 +188,7 @@ impl Host for Pc {
 /// it ends (16 kHz mono s16le, at most 8 seconds). One that was cancelled, or in which nobody spoke,
 /// sends nothing more, so a start replaces the one before it.
 pub(super) fn run(config: CaptureConfig, control: watch::Receiver<Control>, clips: mpsc::Sender<Vec<u8>>) {
-    drive(&config, control, &clips, &mut Pc::default());
+    drive(&config, control, &clips, &mut Pc { config: config.clone(), ..Pc::default() });
 }
 
 /// Records exactly `seconds` of the configured microphone (16 kHz mono) for calibration, and closes
@@ -259,6 +273,10 @@ fn drive<H: Host>(
                 Control::Stop => return,
                 Control::Disabled | Control::Listen => {
                     listening = asked == Control::Listen;
+                    if !listening && config.wake_model.starts_with("speech:") {
+                        wake = None;
+                        wake_usable = true;
+                    }
                     utterance = None;
                     wake_stale = true;
                 }
@@ -371,7 +389,15 @@ fn drive<H: Host>(
                             host.chime();
                             ignored += CHIME_LENGTH;
                         }
-                        utterance = Some(Segmenter::new(noise, config.silence_ms, ignored));
+                        let inline = model.command();
+                        if inline.is_empty() {
+                            utterance = Some(Segmenter::new(noise, config.silence_ms, ignored));
+                        } else {
+                            wake_stale = true;
+                            if clips.try_send(inline).is_err() {
+                                host.report(BUSY);
+                            }
+                        }
                     }
                     Begin::Busy => {
                         wake_stale = true;
@@ -380,7 +406,10 @@ fn drive<H: Host>(
                     Begin::Closed => return,
                 },
                 Err(error) => {
-                    wake_usable = false;
+                    // A desktop speech process can exit during suspend or a device change.
+                    wake_usable = config.wake_model.starts_with("speech:");
+                    wake = None;
+                    retry_at = Some(Instant::now() + RETRY);
                     fail(host, error, &mut reported);
                 }
             }

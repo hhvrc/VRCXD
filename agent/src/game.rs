@@ -95,7 +95,10 @@ pub fn game_arguments(
     desktop_mode: bool,
     previous: Option<&[String]>,
 ) -> Vec<String> {
-    let mut args = vec![url.to_owned()];
+    let mut args = Vec::new();
+    if !url.is_empty() {
+        args.push(url.to_owned());
+    }
     let configured = split_command(launch_arguments);
     match previous {
         Some(previous) if !previous.is_empty() => {
@@ -507,6 +510,9 @@ pub async fn launch(launch: &LaunchVrchat, config: &Config) -> Answer {
 /// Whether VRChat and VR run (the original's ProcessMonitor, which watched vrchat and vrserver).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GameStatus {
+    /// The processes were looked at. Until then `running` says nothing: a VRChat that outlived a
+    /// restart of the agent is not to be reported as stopped (`live`).
+    pub looked: bool,
     pub running: bool,
     pub steamvr_running: bool,
     /// The process that says so, so that a SteamVR restarted between two looks is seen as another one.
@@ -535,8 +541,17 @@ fn is_vr_runtime(name: &str) -> bool {
 /// does not, looks every 5 seconds.
 pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
     loop {
-        let (game, vr_pid) = tokio::task::spawn_blocking(|| {
-            let game = platform::processes_named(GAME_PROCESS);
+        let look = tokio::task::spawn_blocking(|| {
+            let processes = platform::process_names();
+            // There are always some: the list could not be had, which does not say VRChat stopped.
+            if processes.is_empty() {
+                return None;
+            }
+            let game: Vec<u32> = processes
+                .iter()
+                .filter(|(_, name)| name.eq_ignore_ascii_case(GAME_PROCESS))
+                .map(|(pid, _)| *pid)
+                .collect();
             // Before the state goes out: it carries the arguments, and a crash relaunch follows it.
             let mut seen = game_arguments_seen();
             let watched = seen.choose(&game);
@@ -547,13 +562,18 @@ pub async fn watch(tx: std::sync::Arc<watch::Sender<GameStatus>>) {
                 crate::vr::set_game_no_vr(true);
             }
             drop(seen);
-            let vr = platform::process_names().into_iter().find(|(_, name)| is_vr_runtime(name));
-            (watched, vr.map(|(pid, _)| pid))
+            let vr = processes.iter().find(|(_, name)| is_vr_runtime(name));
+            Some((watched, vr.map(|(pid, _)| *pid)))
         })
-        .await
-        .unwrap_or_default();
+        .await;
+        let Ok(Some((game, vr_pid))) = look else {
+            warn!("could not look at the running processes, trying again");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        };
         tx.send_if_modified(|status| {
             let next = GameStatus {
+                looked: true,
                 running: game.is_some(),
                 steamvr_running: vr_pid.is_some(),
                 vr_pid,

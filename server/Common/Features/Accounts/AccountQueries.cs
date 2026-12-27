@@ -35,6 +35,10 @@ public sealed class AccountQueries(VrcxContext db)
     public Task<bool> ExistsAsync(string accountId, CancellationToken cancellationToken) =>
         db.Accounts.AnyAsync(a => a.UserId == accountId, cancellationToken);
 
+    /// <summary>One account's display name, or null when it is not logged into this server.</summary>
+    public Task<string?> DisplayNameAsync(string accountId, CancellationToken cancellationToken) =>
+        db.Accounts.Where(a => a.UserId == accountId).Select(a => (string?)a.User.DisplayName).FirstOrDefaultAsync(cancellationToken);
+
     /// <summary>The accounts logged into this server, by display name and then id.</summary>
     public async Task<List<AccountSummary>> ListAsync(CancellationToken cancellationToken) =>
         (await ListDetailsAsync(cancellationToken))

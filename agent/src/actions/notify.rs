@@ -233,7 +233,7 @@ fn speech(shell: &std::path::Path, text: &str, voice: &str) -> tokio::process::C
 
 const SPEECH_LIMIT: Duration = Duration::from_secs(30);
 
-async fn speak(text: &str, voice: &str) -> std::io::Result<()> {
+pub(crate) async fn speak(text: &str, voice: &str) -> std::io::Result<()> {
     // Serialize speech so a burst of notifications cannot talk over itself.
     static VOICE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _voice = VOICE.lock().await;
@@ -310,7 +310,7 @@ fn alarm_wav(volume: u32, pcm: &[u8], repeat: bool) -> Vec<u8> {
     wav
 }
 
-async fn play(wav: Vec<u8>) -> std::io::Result<()> {
+pub(crate) async fn play(wav: Vec<u8>) -> std::io::Result<()> {
     use tokio::io::AsyncWriteExt;
     #[cfg(windows)]
     let mut command = powershell(

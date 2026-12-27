@@ -597,6 +597,22 @@ public sealed class CustomUserTag
 }
 
 /// <summary>
+/// A secret that lets an assistant read this account over MCP and nothing else. A revoked one is
+/// deleted, and a rotated one gets a new digest.
+/// </summary>
+public sealed class McpToken
+{
+    public Guid Id { get; set; }
+    public required string AccountId { get; set; }
+    public Account Account { get; set; } = null!;
+    public required string Name { get; set; }
+    /// <summary>SHA-256 of the secret, which itself is not stored.</summary>
+    public required byte[] SecretDigest { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+}
+
+/// <summary>
 /// A game log stay of a player the log named only by display name, and whom no user id could be
 /// matched to (older VRChat logs had no ids). Kept so the stay is not lost; instance_visits needs a user.
 /// </summary>

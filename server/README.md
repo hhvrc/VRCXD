@@ -134,6 +134,7 @@ notification sender) but have never fetched it. Stubs never produce history when
 | `video_plays`, `portal_spawns`, `sticker_spawns`, `resource_loads` | Game-log facts that are not presence. |
 | `server_runs` | One row per start of the server: `started_at`, a heartbeat every 30 s, `stopped_at` on a clean stop (null after a crash, then the last heartbeat is the end). The only record of when VRCXD was down; the import check reads it. Rows older than 400 days go at start. |
 | `account_webhooks` | One row per named destination with its account, optional event filter, address (encrypted with the keys in `VRCX__KEYS__DIR`), its masked form, format, switch, what it carries (session alerts, notifications), and the last delivery. |
+| `mcp_tokens` | One row per assistant token: its account, name, the SHA-256 of its secret, when the secret was made and when it expires. A revoked token is deleted. |
 | `game_log_clients` | One row per log-shipping PC: which account plays there, the logs of the VRChat clients running on it with the account, instance and players of each (`open_logs`), and how far its logs were stored (what a reconnect resumes from). |
 
 Postgres-native enums (`[PgEnum]`, registered through `NpgsqlEnumExtensions`): `user_state`,
@@ -430,15 +431,21 @@ bounded number of SQL statements (`QueryCountTests`) and never by asking VRChat.
 With `VRCX__MCP__ENABLED=true` the API also serves the [Model Context Protocol](https://modelcontextprotocol.io)
 at `/1/mcp` (streamable HTTP, stateless), so an AI assistant can answer questions from what the
 server has stored: who is online, where someone was, who you played with, the friend log, a
-user's history. Point the client at the web container's address, the same one the agent uses,
-with the API token as a header (`Authorization: Bearer <token>` or `VrcxToken: <token>`; a
-`?token=` query is refused). For example, for Claude Code:
+user's history. For Hermes or a paired voice assistant, create a separate **MCP token**
+in Settings → Integrations. Copy the endpoint there and supply the secret through the client's
+credential store as an `Authorization: Bearer <secret>` header. Use HTTPS or a private tunnel.
+Keep secrets out of URLs, shell history and logs. The server refuses a `?token=` query.
 
-```sh
-claude mcp add --transport http vrcxd http://<server>:5280/1/mcp --header "Authorization: Bearer <token>"
-```
+Each token works only on `/1/mcp` for one account. It can read `get_voice_context`,
+`get_my_avatars` and `get_social_context`. It cannot write memos. Tokens are issued
+with an expiry, and rotated or revoked without touching the others. Such a caller sees and may
+call the tools in `McpSetup.ScopedTools` and no others, always gets its own account, and is never
+told of another. A tool is added to that list only after a review of all it can answer. Tokens are
+managed with the API token under `/1/accounts/{accountId}/mcp-tokens` (list, create,
+`{id}/rotate`, delete). The secret is in the create or rotate answer only; `mcp_tokens` keeps its
+SHA-256. It is looked up on every request, so a revoked, rotated or expired secret stops at once.
 
-Version 1 is read-only plus memos: the tools read Postgres and Redis and never call VRChat (so
+The original server-wide API token still grants full access. With that token, the tools read Postgres and Redis and never call VRChat (so
 they cannot send VRChat anything or change anything there); the only writes are VRCXD's
 own user, world and avatar memos. With several VRChat accounts logged in, account-scoped tools
 need an `account` argument (`list_accounts` names them) and fail rather than pick one. Lists are

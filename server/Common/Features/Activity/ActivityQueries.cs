@@ -268,7 +268,8 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
     }
 
     // {5} an ILIKE pattern for the name or '', {6} a world id or '', {7} an ILIKE pattern for the
-    // world's name or '', {8} the user who has to have been there too or '', {9} the row limit.
+    // world's name or '', {8} the user who has to have been there too or '', {9} the row limit,
+    // {10} the one user to look for or '', {11} 1 when a name someone had before counts, {12} the audience.
     private const string RecallSql = With + """
         , hits AS (
             SELECT t.user_id, i.world_id, t.starts_at, t.ends_at
@@ -277,12 +278,15 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
             JOIN users u ON u.id = t.user_id
             LEFT JOIN worlds w ON w.id = i.world_id
             WHERE ({5} = '' OR u.display_name ILIKE {5}
-                   OR EXISTS (SELECT 1 FROM user_display_name_changes c WHERE c.user_id = t.user_id AND c.previous_display_name ILIKE {5}))
+                   OR ({11} = 1 AND EXISTS (SELECT 1 FROM user_display_name_changes c WHERE c.user_id = t.user_id AND c.previous_display_name ILIKE {5})))
               AND ({6} = '' OR i.world_id = {6})
               AND ({7} = '' OR w.name ILIKE {7})
               AND ({8} = '' OR (t.user_id <> {8} AND EXISTS (
                     SELECT 1 FROM together x
                     WHERE x.user_id = {8} AND x.instance_location = t.instance_location AND x.starts_at <= t.ends_at AND x.ends_at >= t.starts_at)))
+              AND ({10} = '' OR t.user_id = {10})
+              AND ({12} = 0 OR ({12} = 1) = EXISTS (
+                    SELECT 1 FROM friendships k WHERE k.owner_user_id = {0} AND k.friend_user_id = t.user_id AND k.ended_at IS NULL))
         ),
         people AS (
             SELECT h.user_id, count(*)::int AS encounters, COALESCE(sum(EXTRACT(EPOCH FROM (h.ends_at - h.starts_at))), 0)::float8 AS seconds,
@@ -310,13 +314,14 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
         ORDER BY p.last_seen DESC, p.user_id, l.place
         """;
 
-    private Task<List<RecallSqlRow>> RecallRowsAsync(string accountId, TimeWindow window, string name, string world, string? withUserId, int limit, CancellationToken ct)
+    private Task<List<RecallSqlRow>> RecallRowsAsync(string accountId, TimeWindow window, string namePattern, string world, string? withUserId, int limit, CancellationToken ct,
+        string? userId = null, bool earlierNames = true, Audience audience = Audience.Everyone)
     {
         var worldIsId = world.StartsWith("wrld_", StringComparison.Ordinal);
         return db.Database.SqlQueryRaw<RecallSqlRow>(db.Database.IsSqlite() ? LocalRecall : RecallSql,
-            [.. WindowParameters(accountId, window), name.Length == 0 ? "" : LikePattern.Containing(name),
+            [.. WindowParameters(accountId, window), namePattern,
                 worldIsId ? world : "", worldIsId || world.Length == 0 ? "" : LikePattern.Containing(world),
-                withUserId?.Trim() ?? "", Limit(limit)]).ToListAsync(ct);
+                withUserId?.Trim() ?? "", Limit(limit), userId ?? "", earlierNames ? 1 : 0, (int)audience]).ToListAsync(ct);
     }
 
     /// <summary>
@@ -329,9 +334,12 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
     {
         name = name?.Trim() ?? "";
         world = world?.Trim() ?? "";
-        var rows = await RecallRowsAsync(accountId, window, name, world, withUserId, limit, ct);
-        var coverage = await CoverageAsync(accountId, window, ct);
+        var rows = await RecallRowsAsync(accountId, window, name.Length == 0 ? "" : LikePattern.Containing(name), world, withUserId, limit, ct);
+        return Recall(window, rows, await CoverageAsync(accountId, window, ct));
+    }
 
+    private static RecallResult Recall(TimeWindow window, List<RecallSqlRow> rows, CoverageRow coverage)
+    {
         var people = rows.GroupBy(r => r.UserId).Select(g =>
         {
             var first = g.First();
@@ -424,12 +432,15 @@ public sealed partial class ActivityQueries(VrcxContext db, TimeProvider time)
             [.. WindowParameters(accountId, window), local ? System.Text.Json.JsonSerializer.Serialize(userIds) : (object)userIds]).ToListAsync(ct);
     }
 
-    /// <summary>How often the account's game log saw each of these users, ever, and when last: what tells two people with one name apart.</summary>
-    public async Task<IReadOnlyDictionary<string, EncounterCount>> EncountersAsync(string accountId, IReadOnlyCollection<string> userIds, CancellationToken ct)
+    /// <summary>
+    /// How often the account's game log saw each of these users, ever, and when last: what tells two
+    /// people with one name apart. With <paramref name="before"/>, only what it saw until then: the
+    /// start of the stay the account is in now leaves that stay out.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, EncounterCount>> EncountersAsync(string accountId, IReadOnlyCollection<string> userIds, CancellationToken ct, DateTimeOffset? before = null)
     {
         if (userIds.Count == 0) return new Dictionary<string, EncounterCount>();
-        var now = time.GetUtcNow();
-        var ever = new TimeWindow(DateTimeOffset.UnixEpoch, now, 0, "all time");
+        var ever = new TimeWindow(DateTimeOffset.UnixEpoch, before?.ToUniversalTime() ?? time.GetUtcNow(), 0, "all time");
         var rows = await EncounterRowsAsync(accountId, ever, userIds.ToArray(), ct);
         return rows.ToDictionary(r => r.UserId, r => new EncounterCount(r.UserId, r.Encounters, r.LastSeen));
     }

@@ -58,17 +58,42 @@ public sealed class LocalModeTests
     // Existing profiles only get the upgrade steps in LocalProfile.StartAsync. When
     // this changes, add the step and test the upgrade before recording the new schema.
     [Test]
-    public async Task The_local_schema_matches_the_version_two_profile()
+    public async Task The_local_schema_matches_the_version_three_profile()
     {
         await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = true });
+        var schema = await SchemaAsync(app);
+        await Assert.That(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(schema))))
+            .IsEqualTo("1064e63f7819845969bb0345798e117f534e36d9314986a935d852867e5b3135");
+    }
+
+    // A profile from before the MCP tokens gets the table the model describes, and keeps its rows.
+    [Test]
+    public async Task A_version_two_profile_gets_the_mcp_tokens_table()
+    {
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = true });
+        app.Vrchat.SetMe();
+        await app.LoginAsync();
+        var current = await SchemaAsync(app);
+        await using (var db = app.CreateDbContext())
+            await db.Database.ExecuteSqlRawAsync("DROP TABLE mcp_tokens; PRAGMA user_version=2;");
+
+        await app.RestartAsync();
+
+        await Assert.That(await SchemaAsync(app)).IsEqualTo(current);
+        var created = await app.Api.PostAsJsonAsync(app.AccountPath("mcp-tokens"), new { name = "Voice" });
+        await Assert.That(created.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await using var after = app.CreateDbContext();
+        await Assert.That((await after.Database.SqlQueryRaw<int>("SELECT user_version AS \"Value\" FROM pragma_user_version").ToListAsync()).Single()).IsEqualTo(3);
+    }
+
+    private static async Task<string> SchemaAsync(VrcxScenario app)
+    {
         await using var db = app.CreateDbContext();
         var statements = await db.Database.SqlQueryRaw<string>("""
             SELECT sql AS "Value" FROM sqlite_master
             WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name
             """).ToListAsync();
-        var schema = string.Join("\n", statements).ReplaceLineEndings("\n");
-        await Assert.That(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(schema))))
-            .IsEqualTo("be568661819631f117beea1c4e15b62faef417261fa70ff044fe973d8bbbf02b");
+        return string.Join("\n", statements).ReplaceLineEndings("\n");
     }
 
     [Test]

@@ -314,7 +314,7 @@ impl Editor {
             self.samples.clear();
             self.device = Some(device.clone());
         }
-        let total = if mic.wake_model.is_empty() { 4 } else { 7 };
+        let total = if mic.wake_model.is_empty() || mic.wake_model.starts_with("speech:") { 4 } else { 7 };
         if self.device.as_ref() != Some(&device) || step != self.samples.len() || step >= total {
             return Err("Start calibration again for this microphone and wake model.");
         }
@@ -348,8 +348,10 @@ impl Editor {
             let mut result = capture::calibrate(&manual, &clips[0], &clips[1..4], &[])?;
             if total == 7 {
                 result.threshold = capture::calibrate(&mic, &clips[0], &clips[4..], &clips[1..4])?.threshold;
-                result.wake_model = mic.wake_model;
+            } else if mic.wake_model.starts_with("speech:") {
+                result.threshold = mic.threshold;
             }
+            result.wake_model = mic.wake_model;
             Ok::<_, &'static str>(result)
         })
         .await
@@ -387,6 +389,7 @@ mod tests {
         let mut source: Value = serde_json::from_str(include_str!("example.json")).unwrap();
         let token = "w".repeat(40);
         source["token"] = json!(token);
+        source["contextual"] = json!(true);
         let key = "/accounts/usr_00000000-0000-0000-0000-000000000000/presets/night mode/values";
         *source.pointer_mut(key).unwrap() = json!({"zero":0.0,"min":-1.0,"max":1.0,"one":1,"toggle":true});
         let bytes = source.to_string();
@@ -397,6 +400,7 @@ mod tests {
         draft.pointer_mut(key).unwrap()["max"] = json!({"float":1});
         let saved = candidate(draft.clone(), old, "server").unwrap();
         assert_eq!(saved.token, token);
+        assert!(saved.contextual);
         assert_eq!(serde_json::to_value(saved).unwrap().pointer(key), source.pointer(key));
         draft["worker"] = json!("https://different.invalid");
         assert!(candidate(draft.clone(), old, "server").is_err());

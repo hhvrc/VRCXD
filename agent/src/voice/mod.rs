@@ -4,9 +4,11 @@ mod capture;
 mod commands;
 mod osc;
 pub(crate) mod settings;
+mod speech;
 #[cfg(test)]
 mod tests;
 pub(super) mod training;
+mod turn;
 
 use crate::{config::Config, game::GameStatus, platform, vr::hmd};
 use capture::{CaptureConfig, Control};
@@ -28,6 +30,19 @@ struct Options {
     enabled: bool,
     #[serde(default)]
     allow_ai: bool,
+    #[serde(default)]
+    game_control: bool,
+    #[serde(default)]
+    discover_names: bool,
+    #[serde(default)]
+    assistant: bool,
+    #[serde(default)]
+    conversation: bool,
+    /// Lets the worker answer from the data it holds for the account. See `discovery::contextual`.
+    #[serde(default)]
+    contextual: bool,
+    #[serde(default)]
+    heart_voice: bool,
     #[serde(default)]
     worker: String,
     #[serde(default)]
@@ -149,6 +164,7 @@ pub fn setup() -> ExitCode {
 struct State {
     on: bool,
     running: bool,
+    game_control: bool,
     connection: Option<Config>,
     push: bool,
     calibrating: bool,
@@ -174,7 +190,7 @@ fn idle_status(state: &State) -> Option<&'static str> {
         None
     } else if state.connection.is_none() {
         Some("Waiting for connection")
-    } else if !state.running {
+    } else if !state.running && !state.game_control {
         Some("Waiting for VRChat")
     } else {
         None
@@ -221,7 +237,7 @@ pub fn push() {
     if let Some(local) = LOCAL.get()
         && (local.state.is_closed()
             || !local.state.send_if_modified(|s| {
-                if !s.on || s.calibrating || !s.running || s.connection.is_none() {
+                if !s.on || s.calibrating || (!s.running && !s.game_control) || s.connection.is_none() {
                     return false;
                 }
                 s.push = true;
@@ -272,9 +288,11 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
             return None;
         }
     }
+    capture::headset(&game.borrow());
     let (state, mut updates) = watch::channel(State {
         on: !disabled().exists(),
         running: game.borrow_and_update().running,
+        game_control: options.game_control,
         ..Default::default()
     });
     let (control, rx) = watch::channel(Control::Disabled);
@@ -288,6 +306,7 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
     LOCAL.set(Local { state: state.clone(), hotkey: options.hotkey.clone() }).ok()?;
     tokio::spawn(async move {
         while game.changed().await.is_ok() {
+            capture::headset(&game.borrow());
             let running = game.borrow_and_update().running;
             state.send_if_modified(|s| {
                 if running == s.running {
@@ -313,12 +332,13 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
                 STATUS.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 crate::tray::refresh_voice();
             }
-            if !current.on || !current.running || current.connection.is_none() {
+            if !current.on || (!current.running && !current.game_control) || current.connection.is_none() {
                 session = Session::default();
             } else if !current.push {
                 session.cancel_pending();
             }
-            if let Some(config) = current.connection.filter(|_| current.on && current.running) {
+            if let Some(config) = current.connection.filter(|_| current.on && (current.running || current.game_control))
+            {
                 if config.bearer_token.trim() == options.token.trim() {
                     feedback("Use a separate voice worker token");
                 } else {
@@ -329,7 +349,7 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
                             if !updates.borrow().push { send.send_replace(Control::Disabled); }
                             continue
                         }
-                        _ = listen(&options, &config, &mut audio, &mut session) => {
+                        _ = listen(&options, &config, &mut audio, &mut session,&send) => {
                             feedback("Voice capture stopped");
                             break;
                         }
@@ -345,21 +365,45 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
     Some(Guard(control))
 }
 
-async fn listen(o: &Options, c: &Config, audio: &mut mpsc::Receiver<Vec<u8>>, session: &mut Session) {
+async fn listen(
+    o: &Options,
+    c: &Config,
+    audio: &mut mpsc::Receiver<Vec<u8>>,
+    session: &mut Session,
+    control: &watch::Sender<Control>,
+) {
     while let Some(begin) = audio.recv().await {
         if !begin.is_empty() {
             continue;
         }
         feedback("Listening…");
-        let result = tokio::time::timeout(Duration::from_secs(60), session.utterance(o, c, audio)).await;
+        let result = tokio::time::timeout(Duration::from_secs(60), session.trigger(o, c, audio)).await;
+        let prompt = session.followup();
+        // Taken whatever the result is, so that an answer is never spoken for a later one.
+        let answer = session.answer_audio();
+        let speak = o.assistant && !prompt;
         match result {
-            Ok(Ok(msg)) => feedback(&msg),
+            Ok(Ok(msg)) => {
+                feedback(&msg);
+                if speak {
+                    speech::reply(o, &msg, answer).await;
+                }
+            }
             Ok(Err("No speech detected.")) if status() != "Listening…" => {}
-            Ok(Err(reason)) => feedback(reason),
+            Ok(Err(reason)) => {
+                feedback(reason);
+                // A wake during loading or silence must not announce a session or microphone error.
+                if speak && speech::spoken_error(reason) {
+                    speech::say(o, reason).await;
+                }
+            }
             Err(_) => feedback("Voice request timed out"),
         }
         // Never replay a second utterance which arrived while a slow action was in flight.
         while audio.try_recv().is_ok() {}
+        if prompt && o.assistant && !o.capture.wake_model.is_empty() {
+            control.send_replace(Control::Push);
+        }
     }
 }
 

@@ -433,6 +433,9 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     max: usize,
 ) -> Result<Vec<u8>, String> {
     stream.write_all(request.as_bytes()).await.map_err(|e| e.to_string())?;
+    // TLS can accept the last part of a recording into its send buffer. Reading
+    // the response does not flush it, leaving the server waiting for the body.
+    stream.flush().await.map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     // Headers and chunk lines on top of the body.
     let limit = (max + 64 * 1024) as u64;
@@ -657,6 +660,25 @@ mod tests {
     }
 
     /// The manifest and the build fetched from a local server with the token, as the update does.
+    #[tokio::test]
+    async fn flush_the_buffered_upload_before_waiting_for_an_answer() {
+        let (client, mut server) = tokio::io::duplex(1024);
+        let client = tokio::io::BufStream::new(client);
+        let peer = async move {
+            let mut bytes = [0; 4];
+            server.read_exact(&mut bytes).await.unwrap();
+            assert_eq!(&bytes, b"clip");
+            server.write_all(b"ok").await.unwrap();
+        };
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::join!(exchange(client, "clip", 2), peer).0
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result, b"ok");
+    }
+
     #[tokio::test]
     async fn get_sends_the_token_and_reads_the_body() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

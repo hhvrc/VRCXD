@@ -18,7 +18,7 @@ https://{$VOICE_SITE} {
 	tls {$VOICE_TLS:internal}
 	header -Server
 
-	@worker path /v1/command /v1/rehearse /ready
+	@worker path /v1/command /v1/rehearse /v1/answer /v1/route /ready
 	handle @worker {
 		# The worker's own limit (MAX_BODY_BYTES in vrcxd_voice/protocol.py).
 		request_body {

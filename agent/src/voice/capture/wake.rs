@@ -8,34 +8,66 @@ use livekit_wakeword::WakeWordModel;
 use super::{CaptureError, SAMPLE_RATE, WakeWord};
 
 pub(super) struct Model {
-    model: WakeWordModel,
+    model: Engine,
     threshold: f32,
+}
+
+enum Engine {
+    LiveKit(Box<WakeWordModel>),
+    #[cfg(windows)]
+    Speech(super::speech::Speech),
 }
 
 impl Model {
     /// The crate's errors name the file, so they are not passed on.
     pub(super) fn load(path: &str, threshold: f32) -> Result<Self, CaptureError> {
+        #[cfg(windows)]
+        if let Some(word) = path.strip_prefix("speech:") {
+            return Ok(Self {
+                model: Engine::Speech(super::speech::Speech::load(word)?),
+                threshold: usable(threshold),
+            });
+        }
         let path = Path::new(path);
         if !is_local(path) || !path.is_file() {
             return Err(CaptureError::WakeModel);
         }
         let model = WakeWordModel::new(&[path], SAMPLE_RATE).map_err(|_| CaptureError::WakeModel)?;
-        Ok(Self { model, threshold: usable(threshold) })
+        Ok(Self { model: Engine::LiveKit(Box::new(model)), threshold: usable(threshold) })
     }
 }
 
 impl WakeWord for Model {
+    fn command(&mut self) -> Vec<u8> {
+        #[cfg(windows)]
+        if let Engine::Speech(m) = &mut self.model {
+            return std::mem::take(&mut m.command);
+        }
+        vec![]
+    }
     fn heard(&mut self, audio: &[i16]) -> Result<bool, CaptureError> {
         Ok(self.score(audio)? >= self.threshold)
     }
 
     fn score(&mut self, audio: &[i16]) -> Result<f32, CaptureError> {
-        let scores = self.model.predict(audio).map_err(|_| CaptureError::WakeModel)?;
+        let model = match &mut self.model {
+            Engine::LiveKit(m) => m,
+            #[cfg(windows)]
+            Engine::Speech(m) => return m.score(audio),
+        };
+        let scores = model.predict(audio).map_err(|_| CaptureError::WakeModel)?;
         Ok(scores.values().copied().fold(0.0, f32::max))
     }
 
     fn reset(&mut self) -> Result<(), CaptureError> {
-        self.model.reset().map_err(|_| CaptureError::WakeModel)
+        match &mut self.model {
+            Engine::LiveKit(m) => m.reset().map_err(|_| CaptureError::WakeModel),
+            #[cfg(windows)]
+            Engine::Speech(m) => {
+                m.reset();
+                Ok(())
+            }
+        }
     }
 }
 

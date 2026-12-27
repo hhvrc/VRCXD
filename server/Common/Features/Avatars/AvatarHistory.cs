@@ -14,7 +14,7 @@ public sealed record AvatarExistsResponse(bool Exists);
 /// the check that finds local favorites VRChat no longer serves. The rest of what the avatar
 /// endpoints do has not moved into this folder yet.
 /// </summary>
-public sealed class AvatarHistory(VrcxContext db, AccountSessionRunner runner)
+public sealed partial class AvatarHistory(VrcxContext db, AccountSessionRunner runner)
 {
     /// <summary>
     /// Avatars the account wore lately that it did not make, newest first, at most 100. Null when no

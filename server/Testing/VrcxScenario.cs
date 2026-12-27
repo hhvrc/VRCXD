@@ -302,11 +302,12 @@ public sealed class VrcxScenario : IAsyncDisposable
     /// <summary>
     /// An AI assistant's MCP client on /1/mcp (streamable HTTP), sending the API token as
     /// <c>Authorization: Bearer</c> the way MCP clients do. Needs <see cref="ScenarioOptions.EnableMcp"/>.
+    /// Give it an MCP token's secret to connect as an assistant that is bound to one account.
     /// </summary>
-    public async Task<McpClient> ConnectMcpAsync()
+    public async Task<McpClient> ConnectMcpAsync(string token = ApiToken)
     {
         var http = CreateClient(authenticated: false);
-        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", ApiToken);
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         var transport = new HttpClientTransport(new HttpClientTransportOptions
         {
             Endpoint = new Uri(http.BaseAddress!, "/1/mcp"),
@@ -342,7 +343,22 @@ public sealed class VrcxScenario : IAsyncDisposable
     {
         await CloseSocketsAsync();
         await Host.DisposeAsync();
+        // Local mode lets go of its profile as Program returns, which can be a moment after the host is gone.
+        if (_options.Local) await EventuallyAsync(() => !IsHeld(Path.Combine(_imageDirectory, "server.lock")));
         await StartHostAsync();
+
+        static bool IsHeld(string path)
+        {
+            try
+            {
+                using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                return false;
+            }
+            catch (IOException)
+            {
+                return true;
+            }
+        }
     }
 
     /// <summary>

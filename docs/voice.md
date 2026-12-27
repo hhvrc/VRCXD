@@ -87,7 +87,80 @@ shortcut (the example uses Ctrl+Shift+F8). The button starts one utterance. Sile
 seconds. Map a controller button to that key combination through your controller software if desired.
 On Linux use the tray and install `parec` from PulseAudio utilities. A PipeWire PulseAudio server works too.
 
-For hands-free use, set `capture.wakeModel` to an absolute local path to a
+### Wake words and game commands
+
+On Windows with the English (US) desktop speech recognizer installed, type one English word
+such as **Claude** in **Microphone → Windows wake word** (`capture.wakeModel` becomes
+`speech:Claude`). A hidden Windows PowerShell process runs System.Speech locally on the CPU.
+Say “Hey Claude, can you hear me?” as one sentence, or say “Claude”, wait for the
+chime and give one command. Windows passes only the words after “Hey Claude” to the worker
+as audio. For separate commands the chime marks when to speak. Other wake models use the
+two-step approach. Lower the threshold gradually if recognition misses your voice.
+Calibration measures room noise and silence. Adjust the Windows recognition threshold manually.
+
+**Launch and close VRChat by voice** (`gameControl`) keeps activation available while the agent
+is connected and the game is closed. Say “launch the game” to start VRChat with the PC's launch
+settings. In a room say “close VRChat”, then say “confirm close”. A different process
+or room invalidates the request. On Windows the agent asks the game window to close normally.
+
+**Recognize avatar and friend names automatically** (`discoverNames`) lets you say “switch my avatar
+to Ember” or “join my friend Alex”. The agent searches uploads, favorites, local favorites and recent
+avatars, or friends with a visible location. It rechecks the friend's location before sending a join
+link to the running game. VRChat still decides whether you can enter. The agent reads out ambiguous
+matches. Say “option two” or a more specific name. A model suggestion needs your
+confirmation. If free wording is enabled, candidate names may be sent to the configured worker
+and its model. These two switches default to off.
+
+**Listening mode** defaults to Manual. Both opens the selected microphones, tracks each
+noise floor and feeds the clearer signal into a single wake detector. Automatic prefers
+the second device while SteamVR is running and the headset is not marked idle. Either mode
+falls back to the available input and checks again for a disconnected one. Select each
+input in Calibration separately. Silence duration and wake threshold are shared.
+
+**Answer open-ended questions** is off by default. Turn it on with AI and spoken suggestions
+to ask one question per trigger. The agent sends the transcript to the speech worker's
+`/v1/answer` endpoint and reads back the text. It never treats that response as a command.
+If listening outside the game is enabled, general questions also work while the game is
+closed or the worker is waiting for a verified world. No account data is used for general conversation.
+Voice actions in a running game still require a verified session.
+
+**Let the worker answer about my VRChat account** requires one configured account and
+[the paired assistant](../voice/README.md#paired-assistant). Leave it off for a shared worker.
+One request to `/v1/turn` carries the triggered clip. The assistant can answer “Who's online?”,
+“Which world am I in?” or “How much have I played this week?” using the account paired on
+the server, even while the PC is waiting for game verification. It can send names and other
+private information to the speech synthesizer and play them aloud. It keeps the last question
+in memory for follow-ups for up to one minute of use. A command returns its transcript to
+the PC for validation. No generated reply can authorize an action.
+
+**Use Heart on the speech worker** is optional. Only enable it with a worker that
+supports speech synthesis. Replies can include avatar, world and friend names.
+The agent sends up to 360 characters of reply text with the voice token to
+`POST /v1/speak` as `{"voice":"af_heart","text":"Yes, I can hear you."}`.
+The response is raw mono 24 kHz signed 16-bit little-endian PCM, up to 35 seconds.
+The standard transcription worker does not include this route. A separate CPU
+service running Kokoro ONNX can serve it behind the same HTTPS proxy. If speech
+fails the tray still shows the response. Loading and session errors stay silent.
+
+**Suggest actions and listen for a reply** enables spoken feedback. With a wake word, you
+have four seconds after a question to start one reply without another trigger. Otherwise
+trigger again within 30 seconds. Other people and loudspeakers can answer too. Mute from
+the tray whenever you want to stop listening.
+
+Enable automatic names too for suggestions in a connected room. Try “I'm feeling comfy”,
+“I'm bored”, “Where's everyone?” or “What did we do yesterday?”. Topics use local phrase
+matching and, if allowed, the worker's choice among known topics. Ranking uses names,
+recent activity and previous choices, without image analysis. The recap covers recent
+log entries and the last wear time of each avatar. Choose an option number to apply a
+suggestion. A world option creates an invite-only instance in Europe. The game still
+enforces access. No option is applied just because a mood was recognized.
+
+Say “Remember that I like this one for sleeping” with the avatar on. Preferences store
+per-topic counts for avatar IDs and preset names locally by account. They contain no
+recordings or transcripts. Say “forget voice preferences” and then “confirm forget” to
+clear them. A reminder about a preset uses its current definition.
+
+For a custom wake model, set `capture.wakeModel` to an absolute local path to a
 [LiveKit WakeWord 2](https://github.com/livekit/livekit-wakeword) streaming ONNX keyword model.
 The model determines the phrase. Pick a headset microphone by exact Windows endpoint name or ID,
 or Linux PulseAudio source name. Empty means the system default. Avoid output monitors and loopback devices.
@@ -173,6 +246,6 @@ The agent checks the live account, game and room again before acting. The server
 rejects repeated command IDs. A configured safe avatar restricts voice avatar choices in ungated instances.
 Choosing a safe avatar cannot certify that an avatar or one of its outfits is appropriate. The owner selects it.
 
-MCP remains independent. A speech service has no need for a general tool client, shell, or access to the VRCXD
-database. For custom hosting implement the [worker contract](../voice/vrcxd_voice/protocol.py) and keep model credentials
+The optional [paired assistant](../voice/README.md) uses three account-scoped MCP reads on the API host.
+Hermes can use its own credential independently. The inference worker needs neither credential nor database access. For custom hosting implement the [worker contract](../voice/vrcxd_voice/protocol.py) and keep model credentials
 on the worker. To avoid all model use, leave voice disabled and use direct shortcuts.

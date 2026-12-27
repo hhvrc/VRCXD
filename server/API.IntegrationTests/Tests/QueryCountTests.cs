@@ -1005,4 +1005,45 @@ public sealed class QueryCountTests
     /// today), with room for the account's own lookups.
     /// </summary>
     private const int MaxGroupInstanceTrips = 6;
+
+    // What a spoken question reads: a room or a friend list however long takes the same reads.
+    [Test]
+    public async Task The_voice_reads_take_as_many_queries_for_300_friends_and_a_full_room_as_for_few()
+    {
+        async Task<(int People, int Online, int Avatars)> TripsAsync(int count)
+        {
+            await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { EnableMcp = true });
+            await SeedFriendsAsync(app, count);
+            await app.LoginAsync();
+            await using (var db = app.CreateDbContext())
+            {
+                for (var i = 0; i < count; i++)
+                    db.Avatars.Add(new Avatar { Id = $"avtr_q{i}", Name = $"Avatar {i}", AuthorId = app.AccountId, FirstSeenAt = DateTimeOffset.UtcNow });
+                await db.SaveChangesAsync();
+            }
+            await using var pc = await app.ConnectDesktopAsync("pc-voice");
+            await pc.GameRunningAsync(true);
+            await pc.SendLogAsync([GameLog.Location("wrld_q0:9~region(eu)", "World 0"), .. Enumerable.Range(0, Math.Min(count, 80)).Select(i => GameLog.PlayerJoined($"Friend {i}", $"usr_q{i:D4}"))]);
+            await using var mcp = await app.ConnectMcpAsync();
+            async Task<int> CountAsync(string tool, Dictionary<string, object?> arguments, string page)
+            {
+                System.Text.Json.JsonElement answer = default;
+                var trips = await app.Sql.CountAsync(async () => answer = await McpTests.CallAsync(mcp, tool, arguments));
+                await Assert.That(answer.GetProperty(page).GetProperty("total").GetInt32()).IsGreaterThan(0).Because(tool);
+                return trips;
+            }
+            return (
+                await CountAsync("get_voice_context", new() { ["topic"] = "people" }, "people"),
+                await CountAsync("get_voice_context", new() { ["topic"] = "online" }, "friends"),
+                await CountAsync("get_my_avatars", [], "avatars"));
+        }
+
+        var few = await TripsAsync(10);
+        var many = await TripsAsync(300);
+
+        await Assert.That(many).IsEqualTo(few);
+        await Assert.That(many.People).IsLessThanOrEqualTo(12);
+        await Assert.That(many.Online).IsLessThanOrEqualTo(8);
+        await Assert.That(many.Avatars).IsLessThanOrEqualTo(7);
+    }
 }

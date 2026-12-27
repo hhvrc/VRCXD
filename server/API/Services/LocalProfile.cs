@@ -77,7 +77,7 @@ internal sealed class LocalProfile : IDisposable
             await db.Database.ExecuteSqlRawAsync("PRAGMA user_version=1");
             await transaction.CommitAsync();
         }
-        else if (version > 2) throw new InvalidOperationException($"Unsupported local database version {version}.");
+        else if (version > 3) throw new InvalidOperationException($"Unsupported local database version {version}.");
 
         if (version < 2)
         {
@@ -99,6 +99,27 @@ internal sealed class LocalProfile : IDisposable
                     ) e WHERE e.instance_location IS NOT e.previous
                 ) c WHERE c.instance_location IS NOT NULL;
                 PRAGMA user_version=2;
+                """);
+            await transaction.CommitAsync();
+        }
+
+        if (version < 3)
+        {
+            // A new profile already has the table from the model; this is the same one, word for word.
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "mcp_tokens" (
+                    "id" TEXT NOT NULL CONSTRAINT "mcp_tokens_pkey" PRIMARY KEY,
+                    "account_id" TEXT NOT NULL,
+                    "name" TEXT NOT NULL,
+                    "secret_digest" BLOB NOT NULL,
+                    "created_at" INTEGER NOT NULL,
+                    "expires_at" INTEGER NOT NULL,
+                    CONSTRAINT "fk_mcp_tokens_account_id" FOREIGN KEY ("account_id") REFERENCES "accounts" ("user_id") ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS "ix_mcp_tokens_account" ON "mcp_tokens" ("account_id");
+                CREATE UNIQUE INDEX IF NOT EXISTS "ux_mcp_tokens_secret_digest" ON "mcp_tokens" ("secret_digest");
+                PRAGMA user_version=3;
                 """);
             await transaction.CommitAsync();
         }

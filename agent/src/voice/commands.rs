@@ -16,6 +16,9 @@ use std::{
 };
 use tokio::sync::mpsc;
 
+pub(super) mod discovery;
+mod guard;
+
 type Values = BTreeMap<String, Value>;
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -160,6 +163,8 @@ fn without_fillers(mut words: &[String]) -> &[String] {
 #[derive(Clone, PartialEq, Debug)]
 enum Action {
     Wear(String),
+    Join(String),
+    PrivateWorld(String),
     Load(String),
     Save(String),
     Server(&'static str),
@@ -286,10 +291,15 @@ fn route(c: &Config, endpoint: &str) -> Result<String> {
     let encoded: String = url::form_urlencoded::byte_serialize(c.client_id.as_bytes()).collect();
     Ok(format!("1/voice/{}/{endpoint}", encoded.replace('+', "%20")))
 }
+const WAITING_FOR_WORLD: &str = "Waiting for VRCXD to verify the current world.";
 async fn context(c: &Config) -> Result<Context> {
     let bytes = request(&c.server_address, &route(c, "context")?, Auth::Server(&c.bearer_token), None, 8192)
         .await
-        .map_err(|_| "Connect exactly one game in a room.")?;
+        .map_err(|e| match crate::update::response_status(&e) {
+            Some(409) => WAITING_FOR_WORLD,
+            Some(401 | 403) => "Check the PC's VRCXD connection credentials.",
+            _ => "Could not reach the VRCXD voice service.",
+        })?;
     let ctx: Context = serde_json::from_slice(&bytes).map_err(|_| "Invalid voice context.")?;
     if ctx.session.is_empty() || !valid_id(&ctx.account_id, "usr_") {
         return Err("Unknown voice account.");
@@ -342,7 +352,8 @@ async fn execute(c: &Config, ctx: &Context, action: &str, id: Option<&str>) -> s
         .map(|reply| reply.message)
         .map_err(|_| Failure { reason: "Unrecognized response.", settled: false })
 }
-fn choose(bytes: &[u8], list: &[(String, Action)]) -> Result<Action> {
+const UNRECOGNIZED: &str = "Didn't recognize a command.";
+fn choose<T: Clone>(bytes: &[u8], list: &[(String, T)]) -> Result<T> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Choice {
@@ -353,20 +364,21 @@ fn choose(bytes: &[u8], list: &[(String, Action)]) -> Result<Action> {
         .and_then(|v| v.id)
         .and_then(|i| list.get(i))
         .map(|(_, action)| action.clone())
-        .ok_or("Didn't recognize a command.")
+        .ok_or(UNRECOGNIZED)
 }
-async fn infer(o: &Options, pcm: &[u8], choices: &[(String, Action)]) -> Result<Action> {
+/// The choice the worker hears in the clip. It does not say how it found it, so with `allow_ai` the
+/// result can be a guess and must not run before it is confirmed.
+async fn infer<T: Clone>(o: &Options, pcm: &[u8], choices: &[(String, T)], allow_ai: bool) -> Result<T> {
     if pcm.is_empty() || pcm.len() > 256000 || !pcm.len().is_multiple_of(2) {
         return Err("Invalid audio length.");
     }
     let phrases: Vec<_> =
         choices.iter().enumerate().map(|(id, (phrase, _))| json!({"id":id,"phrase":phrase})).collect();
-    let confirming = choices.iter().any(|(_, a)| *a == Action::Confirm);
     let body = json!({
         "audio": base64::engine::general_purpose::STANDARD.encode(pcm),
         "choices": phrases,
         "language": if o.language.is_empty() { "auto" } else { &o.language },
-        "allowAi": o.allow_ai && !confirming
+        "allowAi": allow_ai
     });
     let bytes = request(&o.worker, "v1/command", Auth::Voice(&o.token), Some(&body.to_string()), 1024)
         .await
@@ -391,9 +403,11 @@ pub(super) struct Session {
     key: String,
     undo: Option<Undo>,
     pending: Option<Pending>,
+    dialogue: discovery::Dialogue,
 }
 impl Session {
     pub(super) fn cancel_pending(&mut self) {
+        self.dialogue.clear();
         self.pending = None;
     }
 
@@ -419,7 +433,14 @@ impl Session {
         audio: &mut mpsc::Receiver<Vec<u8>>,
     ) -> Result<String> {
         let (ctx, p, pcm) = loop {
-            let ctx = context(c).await?;
+            let ctx = match context(c).await {
+                Err(WAITING_FOR_WORLD) if discovery::answers_without_room(o) => {
+                    // No room means no pending confirmation or action, even if the world becomes
+                    // available while this clip is being transcribed.
+                    return self.without_room(o, audio).await;
+                }
+                result => result?,
+            };
             self.bind(&ctx);
             let p = o.accounts.get(&ctx.account_id).ok_or("Voice is off for this account.")?;
             let pcm =
@@ -443,7 +464,18 @@ impl Session {
             Action::Save(name) => ctx.avatar_id.as_ref() == Some(&p.presets[name].avatar_id),
             _ => true,
         });
-        let action = infer(o, &pcm, &choices).await?;
+        // Free wording is heard first, so that what a model picks can be told from what was said.
+        if (o.allow_ai || o.game_control || o.discover_names) && !confirming {
+            return match self.dialogue.resolve(o, c, &ctx, &pcm, &p.vocabulary(), &choices).await? {
+                discovery::Reply::Message(text) => Ok(text),
+                discovery::Reply::Run(action) => {
+                    let result = self.act(c, &ctx, p, action.clone()).await?;
+                    self.dialogue.learn(&ctx, &action);
+                    Ok(result)
+                }
+            };
+        }
+        let action = infer(o, &pcm, &choices, false).await?;
         self.act(c, &ctx, p, action).await
     }
     async fn act(&mut self, c: &Config, ctx: &Context, p: &Profile, action: Action) -> Result<String> {
@@ -459,6 +491,8 @@ impl Session {
             Action::Cancel => unreachable!(),
             Action::Server(command) => Ok(execute(c, ctx, command, None).await?),
             Action::Wear(id) => self.wear(c, ctx, &id).await,
+            Action::PrivateWorld(id) => discovery::private_world(c, ctx, &id).await,
+            Action::Join(id) => discovery::join(c, ctx, &id).await,
             Action::Confirm => {
                 let pending = pending
                     .filter(|v| {
@@ -1023,8 +1057,11 @@ mod tests {
         };
         assert!(ctx.allows(id));
         assert!(!ctx.allows("avtr_00000000-0000-0000-0000-000000000002"));
-        let mut s =
-            Session { key: "old".into(), undo: Some(Undo::Avatar { from: id.into(), worn: B.into() }), pending: None };
+        let mut s = Session {
+            key: "old".into(),
+            undo: Some(Undo::Avatar { from: id.into(), worn: B.into() }),
+            ..Default::default()
+        };
         s.bind(&ctx);
         assert!(s.undo.is_none());
     }

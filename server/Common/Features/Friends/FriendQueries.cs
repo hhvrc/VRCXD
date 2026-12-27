@@ -119,7 +119,7 @@ public sealed record FriendLogDate(string Type, DateTimeOffset CreatedAt);
 /// What is stored about an account's friends: the friend list with presence, the friend log, and
 /// the time spent with a user. Read only; shared by the Accounts endpoints and the MCP tools.
 /// </summary>
-public sealed class FriendQueries(VrcxContext db, IPresenceCache presence, IPendingPresenceQueue pending)
+public sealed partial class FriendQueries(VrcxContext db, IPresenceCache presence, IPendingPresenceQueue pending)
 {
     /// <summary>
     /// The account's current friends with their latest known presence, in friend-number order: GET

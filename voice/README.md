@@ -1,8 +1,9 @@
 # Voice worker
 
-Turns a short recording into one of the commands the PC offers with it. The agent on the PC that runs
-VRChat talks to it directly over HTTPS. The VRCXD server is not involved, and the worker knows nothing
-of VRChat: it gets sound and a list of phrases, and gives back a number. What the commands do and how to
+Recognizes commands and optionally answers spoken questions. The agent on the PC that runs
+VRChat talks to it over HTTPS. The default worker runs independently of VRCXD. Command
+recognition returns only an offered ID. Conversation returns only spoken text. An optional
+[paired assistant](#paired-assistant) adds read-only VRCXD lookups. What the commands do and how to
 set up the PC is in [docs/voice.md](../docs/voice.md).
 
 1. **Speech detection** (Silero, on the CPU). Silence and noise end here.
@@ -133,6 +134,12 @@ There are at most 256 choices, with distinct ids from 0 to 255 and phrases of 1 
 `{"id": null}` when nothing was said, nothing fits, or
 more than one choice does.
 
+`POST /v1/answer` requires the same bearer token and exactly
+`{"allowAi":true,"text":"Why is the sky blue?"}`. It sends the single question (up to 1024
+characters) to the configured language model without any tools or command list. It returns
+`{"text":"..."}` (up to 360 characters). A hosted model receives the question. The worker
+does not keep conversation history.
+
 `POST /v1/rehearse` takes exactly `audio` and `language` and answers `{"transcript": "..."}` or
 `{"transcript": null}`, to see how a phrase is heard while setting up. It never asks the language model.
 
@@ -188,3 +195,47 @@ python -m unittest discover -s tests -t .
 ```
 
 `requirements*.txt` are generated from the `.in` files; the command is at the top of each.
+
+## Paired assistant
+
+For a single private installation, run `python3 -m vrcxd_voice.assistant` from this directory
+beside the VRCXD API with Python 3.13 or later. The assistant uses the standard library.
+The inference worker can stay on a different machine with the GPU. No GPU driver or model
+belongs in the API process.
+
+- Deploy the API with the MCP token migration first and enable `VRCX__MCP__ENABLED=true`.
+  In Settings → Integrations create a paired voice credential for this account. Store the
+  one-time secret as `ASSISTANT_MCP_TOKEN` in the assistant service's private environment.
+  Remove the old API token and account selector from that service. Restart the assistant
+  after rotating its credential. The API on loopback port 5280 resolves the account and
+  permits only `get_voice_context`, `get_my_avatars` and `get_social_context`.
+- Set `VOICE_TOKEN` to the dedicated
+  token shared with the paired PC and worker. Anyone with this voice token can ask about
+  the paired account. Never share this deployment or its token across users.
+- Set `ASSISTANT_BIND` to a private address and `ASSISTANT_CERT` and `ASSISTANT_KEY` to
+  the TLS certificate chain and key paths. Restrict port 8444 to the trusted reverse proxy.
+  Route only `POST /v1/turn` there, validating the upstream certificate and preserving
+  Authorization and Content-Length. The example worker Caddyfile alone has no assistant.
+- Set `ASSISTANT_WORKER` to the inference HTTPS origin, with `ASSISTANT_CA` for a private CA.
+  It must serve `/v1/rehearse`, `/v1/route`, `/v1/answer` and optionally `/v1/speak`.
+  The latter accepts the Heart request described in the agent guide. Keep speech and
+  inference private if the replies should stay on your network.
+- In the tray, enable open-ended questions and contextual replies for the paired account.
+  A 404 from a worker without the assistant falls back to ordinary transcription.
+
+The request holds `audio` and `language` as for rehearsal, `allowAi: true` and a boolean
+`speak`. The response is either a transcript for PC handling or an answer with `text`
+and optional base64 PCM in `pcm`. With `includeHeard: true`, a reply can include the
+transcript in `heard` so a configured PC phrase takes precedence. The assistant uses the previous question for up to
+60 seconds to resolve follow-ups. The router sees questions, never the API token or query
+results. The synthesizer receives the spoken answer. Confirmation prompts and account
+actions still go through the agent's session checks.
+
+### Check the connection on a development machine
+
+From `server/`, set `VRCXD_E2E_MCP=1` and run
+`dotnet run --project Testing.E2EHost -- 5399 5398`. Set `VRCXD_E2E_SQLITE=1` as well
+to use SQLite. Otherwise the host starts PostgreSQL and Redis through Docker. When the
+host prints `VRCX_E2E_READY`, run `python check_mcp.py` from `voice/` in another terminal.
+This uses a fake VRChat account and a simulated transcript. It checks all three tools,
+a contextual answer and revocation without a microphone, model or live VRChat connection.

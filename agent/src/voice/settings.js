@@ -8,6 +8,7 @@ let original,
 	step = 0,
 	busy = false,
 	muted = false,
+	secondaryNoiseFloor,
 	noiseFloor;
 const notify = (message, error = false) => {
 	$('notice').textContent = message;
@@ -169,12 +170,21 @@ function options(save = false) {
 		worker: $('url').value.trim(),
 		enabled: $('enabled').checked,
 		allowAi: $('ai').checked,
+		gameControl: $('gameControl').checked,
+		discoverNames: $('discoverNames').checked,
+		assistant: $('assistant').checked,
+		conversation: $('conversation').checked,
+		contextual: $('contextual').checked,
+		heartVoice: $('heartVoice').checked,
 		language: $('language').value.trim() || 'auto',
 		hotkey: $('hotkey').value.trim(),
 		capture: {
 			...original.capture,
 			microphone: $('mic').value,
-			wakeModel: $('wake').value.trim(),
+			secondMicrophone: $('secondMic').value,
+			inputMode: $('inputMode').value,
+			secondaryNoiseFloor,
+			wakeModel: $('word').value.trim() ? 'speech:' + $('word').value.trim() : $('wake').value.trim(),
 			threshold: Number($('threshold').value),
 			silenceMs: Number($('silence').value),
 			chime: $('chime').checked,
@@ -229,6 +239,7 @@ $('browse').onclick = () =>
 	perform(async () => {
 		const r = await send('browse');
 		if (r.path) {
+			$('word').value = '';
 			$('wake').value = r.path;
 			reset();
 		}
@@ -241,16 +252,31 @@ function reset() {
 	$('record').disabled = false;
 }
 $('reset').onclick = reset;
-$('mic').onchange = reset;
-$('wake').oninput = reset;
+$('mic').onchange = $('secondMic').onchange = $('calibrateMic').onchange = reset;
+$('wake').oninput = () => {
+	$('word').value = '';
+	reset();
+};
+$('word').oninput = () => {
+	$('wake').value = '';
+	reset();
+};
 $('record').onclick = () =>
 	perform(async () => {
 		if (!$('enabled').checked || muted) throw new Error('Enable voice and unmute the tray microphone first.');
 		notify('Recording locally…');
 		try {
-			const r = await send('record', { options: options(), step });
+			const opts = options();
+			const second = $('calibrateMic').value === 'secondary';
+			if (second) {
+				if (!opts.capture.secondMicrophone) throw new Error('Select the second microphone first.');
+				opts.capture.microphone = opts.capture.secondMicrophone;
+				opts.capture.noiseFloor = secondaryNoiseFloor;
+			}
+			const r = await send('record', { options: opts, step });
 			if (r.capture) {
-				noiseFloor = r.capture.noiseFloor;
+				if (second) secondaryNoiseFloor = r.capture.noiseFloor;
+				else noiseFloor = r.capture.noiseFloor;
 				$('threshold').value = r.capture.threshold;
 				$('silence').value = r.capture.silenceMs;
 				$('replace').checked = true;
@@ -258,7 +284,7 @@ $('record').onclick = () =>
 				$('prompt').textContent = 'Calibration complete';
 				$('result').textContent =
 					'Noise floor ' +
-					noiseFloor.toFixed(1) +
+					r.capture.noiseFloor.toFixed(1) +
 					' · Silence ' +
 					r.capture.silenceMs +
 					' ms' +
@@ -294,14 +320,29 @@ $('save').onclick = () =>
 	perform(async () => {
 		const o = options(true);
 		if (
+			o.capture.inputMode !== 'manual' &&
+			(!o.capture.secondMicrophone || o.capture.microphone === o.capture.secondMicrophone)
+		)
+			throw new Error('Choose a different second microphone.');
+		if (
 			o.enabled &&
 			(!original.enabled ||
+				o.gameControl !== !!original.gameControl ||
+				o.discoverNames !== !!original.discoverNames ||
+				o.assistant !== !!original.assistant ||
+				o.conversation !== !!original.conversation ||
+				o.contextual !== !!original.contextual ||
+				o.heartVoice !== !!original.heartVoice ||
+				o.capture.inputMode !== (original.capture?.inputMode || 'manual') ||
+				o.capture.secondMicrophone !== (original.capture?.secondMicrophone || '') ||
 				o.worker !== original.worker ||
 				o.capture.wakeModel !== (original.capture?.wakeModel || '')) &&
 			!confirm(
 				'Enable voice on this PC? ' +
 					(o.capture.wakeModel
-						? 'The wake word listens locally while connected to a running game. '
+						? o.gameControl
+							? 'Wake listening stays on while connected, including outside VRChat. '
+							: 'The wake word listens locally while connected to a running game. '
 						: '') +
 					'A trigger sends audio and phrases to ' +
 					o.worker +
@@ -336,13 +377,25 @@ perform(async () => {
 	muted = result.muted;
 	$('enabled').checked = !!o.enabled;
 	$('ai').checked = !!o.allowAi;
+	$('gameControl').checked = !!o.gameControl;
+	$('discoverNames').checked = !!o.discoverNames;
+	$('assistant').checked = !!o.assistant;
+	$('conversation').checked = !!o.conversation;
+	$('contextual').checked = !!o.contextual;
+	$('heartVoice').checked = !!o.heartVoice;
+	$('inputMode').value = c.inputMode || 'manual';
+	for (const m of new Set([...result.microphones, c.secondMicrophone].filter(Boolean)))
+		$('secondMic').add(new Option(m, m));
+	$('secondMic').value = c.secondMicrophone || '';
+	secondaryNoiseFloor = c.secondaryNoiseFloor || 60;
 	$('url').value = o.worker || '';
 	$('language').value = o.language || 'auto';
 	$('hotkey').value = o.hotkey ?? 'Ctrl+Shift+F8';
 	if (result.hasToken) $('token').placeholder = 'Saved · leave blank to keep';
 	for (const m of new Set([...result.microphones, c.microphone].filter(Boolean))) $('mic').add(new Option(m, m));
 	$('mic').value = c.microphone || '';
-	$('wake').value = c.wakeModel || '';
+	if (c.wakeModel?.startsWith('speech:')) $('word').value = c.wakeModel.slice(7);
+	else $('wake').value = c.wakeModel || '';
 	$('threshold').value = c.threshold ?? 0.5;
 	$('chime').checked = c.chime ?? true;
 	$('silence').value = c.silenceMs ?? 800;

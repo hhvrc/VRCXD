@@ -14,9 +14,9 @@ from vrcxd_voice.speech import RemoteSpeech, WhisperSpeech, join_segments, to_sa
 AUDIO = np.array([0, 16384, -32768, 32767], dtype="<i2").tobytes()
 
 
-def segment(text=" Mute.", avg_logprob=-0.2, compression_ratio=0.8, no_speech_prob=0.01):
+def segment(text=" Mute.", avg_logprob=-0.2, compression_ratio=0.8, no_speech_prob=0.01, tokens=()):
     return SimpleNamespace(
-        text=text, avg_logprob=avg_logprob, compression_ratio=compression_ratio, no_speech_prob=no_speech_prob
+        tokens=tokens, text=text, avg_logprob=avg_logprob, compression_ratio=compression_ratio, no_speech_prob=no_speech_prob
     )
 
 
@@ -93,6 +93,12 @@ class WhisperSpeechTests(unittest.IsolatedAsyncioTestCase):
         model = FakeModel()
         self.assertIsNone(await self.transcribe(model, find=lambda samples: None))
         self.assertEqual((model.detected, model.calls), (0, []))
+
+    async def test_a_command_at_the_decode_limit_is_never_used(self):
+        model = FakeModel(segments=[segment("Mute.", tokens=list(range(95)))])
+        self.assertIsNone(await self.transcribe(model, "en"))
+        self.assertEqual(model.calls[0]["max_new_tokens"], 96)
+        self.assertEqual(model.calls[0]["beam_size"], 1)
 
     async def test_whisper_gets_no_retries_and_no_hints(self):
         model = FakeModel()

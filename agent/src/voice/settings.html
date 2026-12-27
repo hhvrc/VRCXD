@@ -253,13 +253,43 @@
 						><input id="enabled" type="checkbox" />Enable voice control on this PC</label
 					>
 					<p>
-						When connected to VRChat, each trigger sends a short clip and command choices to your
-						worker. Leave this off for keyboard shortcuts only.
+						Each trigger can send a short clip and command choices to your worker. Leave this off for
+						keyboard shortcuts only.
 					</p>
 					<label class="check"
 						><input id="ai" type="checkbox" />Allow a language model for unmatched phrases</label
 					>
 					<small>Optional. The worker decides where transcription and language processing run.</small>
+					<label class="check"
+						><input id="gameControl" type="checkbox" />Launch and close VRChat by voice</label
+					>
+					<small
+						>Listen while connected even when VRChat is closed. Closing needs “confirm close”.</small
+					>
+					<label class="check"
+						><input id="discoverNames" type="checkbox" />Recognize avatar and friend names
+						automatically</label
+					>
+					<small
+						>Search uploads, favorites, recent avatars and friends. Available names can be sent to the
+						speech worker. For multiple matches, say “option one” or “option two”.</small
+					>
+					<label class="check"
+						><input id="heartVoice" type="checkbox" />Use Heart on the speech worker</label
+					>
+					<small
+						>Sends reply text, including spoken names, to the configured worker’s /v1/speak endpoint.
+						If unavailable, replies stay in the tray.</small
+					>
+					<label class="check"
+						><input id="assistant" type="checkbox" />Suggest actions and listen for a reply</label
+					>
+					<small
+						>Enable automatic names above for personalized recommendations. After a spoken question,
+						listen for one reply for four seconds without another wake word. Selected avatars and
+						outfits are remembered locally per account. Say “forget voice preferences” to clear
+						them.</small
+					>
 				</article>
 				<article>
 					<h2>Speech worker</h2>
@@ -289,12 +319,43 @@
 			</section>
 			<section id="input" hidden>
 				<article>
+					<h2>Spoken answers</h2>
+					<label class="check"
+						><input id="conversation" type="checkbox" />Answer open-ended questions</label
+					>
+					<small
+						>Requires AI and spoken suggestions. Sends one transcript to your configured model for a
+						short spoken reply. Answers cannot run commands.</small
+					>
+					<label class="check"
+						><input id="contextual" type="checkbox" />Let the worker answer about my VRChat
+						account</label
+					>
+					<small
+						>Requires open-ended questions and exactly one account under Commands. Each clip goes to
+						the worker’s /v1/turn endpoint, which can look up what its operator has connected, such as
+						friends and history, and share it with its language model. Also works while VRCXD waits for
+						a verified world. Older workers answer as before.</small
+					>
 					<h2>Audio input</h2>
 					<label for="mic">Microphone</label
 					><select id="mic">
 						<option value="">System default</option>
 					</select>
-					<p>Use a headset microphone to avoid triggering commands with game audio.</p>
+					<label for="inputMode">Listening mode</label>
+					<select id="inputMode">
+						<option value="manual">Manual · primary only</option>
+						<option value="both">Both · prefer clearer speech</option>
+						<option value="automatic">Automatic · headset in VR</option>
+					</select>
+					<label for="secondMic">Second microphone · headset</label
+					><select id="secondMic">
+						<option value="">None</option>
+					</select>
+					<small
+						>Both uses one wake detector. Automatic prefers the second input when SteamVR is active and
+						the headset is not idle.</small
+					>
 					<label for="hotkey">Push-to-talk shortcut · Windows</label
 					><input id="hotkey" placeholder="Ctrl+Shift+F8" />
 					<small>Press once to speak. The tray also has a Push to talk button.</small>
@@ -302,9 +363,16 @@
 				<article>
 					<h2>Hands-free activation</h2>
 					<p>
-						Leave the model blank for push-to-talk only. A wake model listens locally on your CPU. The
-						model determines the wake phrase.
+						Leave both fields blank for push-to-talk only. A wake model listens locally on your CPU.
+						For Windows speech, say “Hey Claude, can you hear me?” in one breath or say “Claude” and
+						wait for the chime.
 					</p>
+					<label for="word">Windows wake word</label>
+					<input id="word" placeholder="Claude" maxlength="32" />
+					<small
+						>One English word using Windows desktop speech. Say it, wait for the chime, then speak.
+						Leave blank to use a model or push-to-talk.</small
+					>
 					<label for="wake">LiveKit WakeWord 2 model</label>
 					<div class="row">
 						<input id="wake" placeholder="Local .onnx file" /><button id="browse">Browse…</button>
@@ -366,8 +434,13 @@
 			<section id="training" hidden>
 				<article>
 					<h2>Calibrate this microphone</h2>
+					<label for="calibrateMic">Calibration input</label
+					><select id="calibrateMic">
+						<option value="primary">Primary</option>
+						<option value="secondary">Second</option>
+					</select>
 					<p>
-						Record room noise, then three samples of normal speech. With a wake model you’ll also
+						Record room noise, then three samples of normal speech. With a LiveKit model you’ll also
 						repeat your wake phrase three times. These clips stay in memory on this PC.
 					</p>
 					<p id="prompt"></p>

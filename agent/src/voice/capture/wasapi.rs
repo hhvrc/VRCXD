@@ -137,6 +137,11 @@ impl Microphone for Mic {
     fn read(&mut self) -> Result<Vec<i16>, CaptureError> {
         // Taking what has gathered wakes the PC less than WASAPI's event, which fires every 10 ms.
         std::thread::sleep(READ_WAIT);
+        self.drain()
+    }
+}
+impl Mic {
+    pub(super) fn drain(&mut self) -> Result<Vec<i16>, CaptureError> {
         let mut samples = Vec::new();
         // SAFETY: a packet is `frames` one-channel 16-bit samples, copied before it is released.
         unsafe {

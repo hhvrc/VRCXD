@@ -42,6 +42,16 @@ class Rehearsal:
     language: str
 
 
+def parse_question(body: bytes) -> str:
+    data = _object(body)
+    text = data.get("text")
+    if data.keys() != {"allowAi", "text"} or data["allowAi"] is not True:
+        raise BadRequest("explicit AI consent required")
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1024:
+        raise BadRequest("invalid question")
+    return text.strip()
+
+
 def parse_command(body: bytes) -> Command:
     data = _object(body)
 
