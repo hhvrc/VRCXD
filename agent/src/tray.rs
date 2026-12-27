@@ -102,7 +102,11 @@ fn icon_pixels(dot: bool) -> Vec<u8> {
 }
 
 #[cfg(target_os = "linux")]
-pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
+pub use linux::serve_linux;
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
     use crate::{config::Config, platform, status::Status};
     use ksni::TrayMethods;
     struct Icon {
@@ -144,7 +148,7 @@ pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
         fn title(&self) -> String {
             "VRCXD".into()
         }
-        fn activate(&mut self, _: i32, _: i32) {
+        fn activate(&mut self, _: i32, _: i32, _: Option<String>) {
             self.run(Command::OpenWeb);
         }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
@@ -172,7 +176,7 @@ pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
                     Entry::Item { command, label, enabled } => StandardItem {
                         label: label.into(),
                         enabled,
-                        activate: Box::new(move |tray: &mut Self| tray.run(command)),
+                        activate: Box::new(move |tray: &mut Self, _| tray.run(command)),
                         ..Default::default()
                     }
                     .into(),
@@ -180,22 +184,48 @@ pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
                 .collect()
         }
     }
-    let mut dots = DOT.subscribe();
-    let mut voice = VOICE.subscribe();
-    let icon = Icon { dot: *dots.borrow_and_update(), quit: Some(quit) };
-    let Ok(handle) = icon.spawn().await else {
-        tracing::info!("no desktop tray available");
-        return;
-    };
-    loop {
-        // An update draws the menu again, which is all a change of the voice status needs.
-        tokio::select! {
-            Ok(()) = dots.changed() => {}
-            Ok(()) = voice.changed() => {}
-            else => return,
+    pub async fn serve_linux(quit: tokio::sync::oneshot::Sender<()>) {
+        let mut dots = DOT.subscribe();
+        let mut voice = VOICE.subscribe();
+        let icon = Icon { dot: *dots.borrow_and_update(), quit: Some(quit) };
+        let Ok(handle) = icon.spawn().await else {
+            tracing::info!("no desktop tray available");
+            return;
+        };
+        loop {
+            // An update draws the menu again, which is all a change of the voice status needs.
+            tokio::select! {
+                Ok(()) = dots.changed() => {}
+                Ok(()) = voice.changed() => {}
+                else => return,
+            }
+            let dot = *dots.borrow_and_update();
+            handle.update(move |tray| tray.dot = dot).await;
         }
-        let dot = *dots.borrow_and_update();
-        handle.update(move |tray| tray.dot = dot).await;
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use ksni::Tray;
+
+        #[test]
+        fn quit_works_with_or_without_a_desktop_activation_token() {
+            for token in [None, Some("test-token".to_owned())] {
+                let (send, mut receive) = tokio::sync::oneshot::channel();
+                let mut icon = Icon { dot: false, quit: Some(send) };
+                let quit = icon
+                    .menu()
+                    .into_iter()
+                    .find_map(|entry| match entry {
+                        ksni::MenuItem::Standard(item) if item.label == "Quit" => Some(item),
+                        _ => None,
+                    })
+                    .unwrap();
+                (quit.activate)(&mut icon, token);
+                assert_eq!(receive.try_recv(), Ok(()));
+            }
+        }
     }
 }
 
