@@ -35,6 +35,29 @@ public sealed class NotificationRouterTests
         await Assert.That(await app.Jobs.NotificationsAsync()).IsEmpty();
     }
 
+    [Test]
+    public async Task A_spoken_watch_reaches_only_the_assigned_pc_even_when_a_browser_owns_audio()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_alice", "Alice");
+        await LoginAsync(app);
+        await SaveAsync(app, s =>
+        {
+            Scope(s, "Online", "Off");
+            s["notificationTts"] = "Always";
+            s["speechWatches"] = new JsonArray(new JsonObject { ["userId"] = "usr_alice", ["kind"] = "Online" });
+        });
+        await using var pc = await ConnectPcAsync(app);
+        await RouteAsync(app, pc);
+        await using var browser = await app.ConnectLiveAsync();
+        await browser.SendAsync(new ClientMessage { BrowserDelivery = new BrowserDelivery { AccountId = app.AccountId!, Audio = true } });
+        await browser.PingAsync();
+        await app.Pipeline.FriendOnlineAsync(alice, "private");
+        await RouteAsync(app, pc);
+        await Assert.That((await pc.NextNotificationAsync()).Speech).IsEqualTo("Alice has logged in");
+        await browser.AssertNoneAsync<BrowserNotification>(n => n.Speech.Length > 0);
+    }
+
     private const string Here = "wrld_n0:100~region(eu)";
     private const string WebhookUrl = "https://hooks.test/api/webhooks/1234/notify-token-AbCd";
 

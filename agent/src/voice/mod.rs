@@ -33,6 +33,10 @@ struct Options {
     #[serde(default)]
     game_control: bool,
     #[serde(default)]
+    quick_controls: bool,
+    #[serde(default)]
+    server_profiles: bool,
+    #[serde(default)]
     discover_names: bool,
     #[serde(default)]
     assistant: bool,
@@ -277,7 +281,10 @@ pub fn start(mut game: watch::Receiver<GameStatus>) -> Option<Guard> {
         return None;
     }
     match training::Training::read(&training::file()) {
-        Ok(training) => {
+        Ok(mut training) => {
+            if options.server_profiles {
+                training.ignore_local_phrases();
+            }
             let inactive = training.apply(&mut options).into_iter().filter(|v| !v).count();
             if inactive > 0 {
                 tracing::warn!(inactive, "Review inactive corrections with voice-train");

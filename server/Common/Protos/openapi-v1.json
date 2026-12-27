@@ -1083,6 +1083,121 @@
         }
       }
     },
+    "/1/accounts/{accountId}/voice-profile": {
+      "get": {
+        "tags": [
+          "Voice"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceProfile"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Voice"
+        ],
+        "summary": "",
+        "parameters": [
+          {
+            "name": "accountId",
+            "in": "path",
+            "description": "",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceProfile"
+              }
+            },
+            "application/*\u002Bjson": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/VrcxProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/1/accounts/{accountId}/invites/{userId}/photo": {
       "post": {
         "tags": [
@@ -22352,6 +22467,16 @@
       "AccountSettings": {
         "type": "object",
         "properties": {
+          "voice": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/VoiceProfile"
+              }
+            ]
+          },
           "screenshotHelper": {
             "type": "boolean",
             "description": "Embed world and instance data into VRChat screenshots as PNG metadata."
@@ -30896,6 +31021,39 @@
             "type": "boolean",
             "description": "Speak the first line of the user\u0027s memo in place of their name."
           },
+          "speechWatches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeechWatch"
+            }
+          },
+          "speechWatchCooldownSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "speechWatchQuietStart": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "speechWatchQuietEnd": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "speechWatchTimeZone": {
+            "type": "string"
+          },
           "overlayToast": {
             "type": "string",
             "description": "When XSOverlay, OVR Toolkit and the SteamVR overlay get notifications."
@@ -33843,6 +34001,21 @@
           }
         }
       },
+      "SpeechWatch": {
+        "required": [
+          "userId",
+          "kind"
+        ],
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
       "StatusAutomationPreview": {
         "required": [
           "evaluation",
@@ -35897,6 +36070,74 @@
           }
         },
         "description": "What a command spoken at a PC would act on."
+      },
+      "VoiceOutfit": {
+        "required": [
+          "avatarId",
+          "values"
+        ],
+        "type": "object",
+        "properties": {
+          "avatarId": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "VoiceProfile": {
+        "required": [
+          "revision",
+          "avatars",
+          "presets",
+          "phrases"
+        ],
+        "type": "object",
+        "properties": {
+          "revision": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "avatars": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "presets": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/VoiceOutfit"
+            }
+          },
+          "phrases": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "preferences": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "pattern": "^-?(?:0|[1-9]\\d*)$",
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "format": "uint32"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "VrchatConfigBody": {
         "required": [

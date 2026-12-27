@@ -1,14 +1,16 @@
 # VRCXD voice and Hermes integration plan
 
+> Historical proposal. See [the current assistant architecture](assistant-architecture.md) for supported features and setup.
+
 [Interactive architecture map](assistant-architecture.html) · [Proactive event proposal](proactive-voice-plan.md)
 
-Implementation in progress, December 2026. The first release targets three read-only tools
+Original design, December 2026. This proposal targeted three read-only tools
 and separate credentials for voice and Hermes. Connect Hermes to the URL copied from
 Settings → Integrations using Streamable HTTP and its own bearer token over HTTPS or
 a private tunnel. Keep the secret in the client’s credential store. Voice setup is in the
 [worker guide](../voice/README.md). The latency goal below still needs a live check.
 
-The user runs Hermes locally. VRCXD must remain usable with
+VRCXD must remain usable with
 voice disabled, with no model loaded and without Hermes. Keep the current tray integration.
 
 ## What success sounds like
@@ -36,8 +38,7 @@ question about joining must never join someone.
 - The optional paired assistant beside VRCXD handles conversation, reads selected tools and
   formats short spoken answers. It remains a separate service so its failure cannot stop tracking.
 - The inference host provides Whisper, Qwen and Heart over authenticated HTTPS. It needs no
-  VRCXD token or direct database access. Keep the existing GPU models and CPU speech synthesis.
-  T3 stays disconnected. No new container, model download or GPU allocation is required.
+  VRCXD token or direct database access.
 - Hermes and the assistant are independent clients of the same Streamable HTTP endpoint,
   `/1/mcp`. Hermes can investigate broader questions using its own model. A headset question
   does not wait for a local Hermes process. Use the [Hermes HTTP MCP client](https://hermesagent.com/docs/user-guide/features/mcp)
@@ -46,17 +47,11 @@ question about joining must never join someone.
   installations without a GPU use the same query contracts. Sending account results to an
   external model requires an explicit choice. Names and profile text are untrusted data.
 
-## Baseline and gaps
+## What changed
 
-The running endpoint advertised 36 tools. Three can replace shared memos. Read-only probes
-of `get_current_instance`, `get_online_friends` and `get_my_activity` succeeded with the
-existing full credential. The paired assistant calls six history tools and six account REST
-routes. Its present credential grants broad API access. Do not copy that credential into Hermes.
-
-The current voice router chooses one intent and a name. It retains the previous question
-for a follow-up, but has no ordered list of the people it spoke about. It cannot reliably
-answer multi-part questions. The current world lookup can fall back to partial presence
-data. The PC still requires a verified game for actions.
+The early assistant used a broad API credential and mixed REST and MCP reads.
+The paired service now uses scoped MCP reads. Use the current [operator guide](../voice/README.md)
+for setup. The phases below record the original design goals, including work that remains exploratory.
 
 ## Delivery order
 
@@ -89,7 +84,7 @@ with a placeholder only after the server passes these checks.
 | Who's here? Who just joined? | Extend `get_current_instance` using `GameLogQueries.PlayerListAsync` and `get_game_log` | Include observation source, time, self flag and count. Distinguish partial presence from a PC-observed room. |
 | Who have I met here before? | Add a bounded prior-encounter projection for the current roster in the game log feature | Exclude this stay and the speaker. Only use visits visible to this account. No query per player. |
 | Where are my friends? Who can I join? | Reuse `get_online_friends` and stored world labels. Move eligibility rules to shared friend queries. | Group by world. Distinguish private, traveling, uncertain and likely joinable. Never promise a free slot. |
-| What am I wearing? What can I switch to? | Add stored-only `get_my_avatars` over current avatar ID, own uploads, local and VRChat favorites, and usage history | Deduplicate, filter hidden or missing entries, label sources. Local presets remain on the PC. |
+| What am I wearing? What can I switch to? | Add stored-only `get_my_avatars` over current avatar ID, own uploads, local and VRChat favorites, and usage history | Deduplicate, filter hidden or missing entries, label sources. Account profiles can also hold presets. |
 | When did I last see Sam? What did we play last week? | Reuse encounter, copresence, game sessions, activity and summary tools after checking visibility | Resolve names within the account, ask on ambiguity, pass the user's time window and local offset. |
 
 The broad tools are unsuitable for scoped users until their underlying queries enforce
@@ -100,13 +95,13 @@ Use the existing request-budget and query-count tests with small and large fixtu
 
 ### 3. Move the paired assistant to the scoped interface
 
-Replace the six REST reads in `voice/vrcxd_voice/live.py` incrementally. Compare outputs
+Retire the former REST-based voice lookups. Compare outputs
 against fixtures, including empty, stale, private and over-200-player results. Use a
 standards-compatible MCP client with session initialization, JSON and event-stream handling,
 structured content, cancellation and errors. Do not assume a single event data line.
 Once coverage matches, remove the general API token from the assistant service. Keep the
 PC pairing token distinct from the inference and MCP credentials. Restrict the assistant
-route to paired devices. Document service configuration and recovery in the deployment repo.
+route to paired devices. Keep private deployment and recovery details with the operator.
 
 **Release gate.** The assistant answers with only its scoped credential. Revoking Hermes
 does not interrupt voice. Revoking voice stops lookups without interrupting tracking or
@@ -150,7 +145,7 @@ VRChat loading the model.
 Pass a single deadline through the turn, reuse connections, synthesize the first sentence
 early and prevent duplicate synthesis after a timeout. Log stage timings and outcomes only.
 Test model, TTS and MCP outages independently. Use routine timing data and synthetic fixtures.
-No GPU stress test or change to Immich is needed for this plan.
+Keep load tests separate from production workloads.
 
 ## Verification and rollback
 

@@ -54,7 +54,7 @@ public sealed class AccountSettingsStore(
 
     /// <summary>The account's app settings.</summary>
     public async Task<Result<AccountSettings>> GetAsync(string accountId, CancellationToken cancellationToken) =>
-        await db.SettingsOfAsync(accountId, cancellationToken) is { } settings ? settings : AccountError.AccountNotFound;
+        await db.SettingsOfAsync(accountId, cancellationToken) is { } settings ? settings with { Voice = null } : AccountError.AccountNotFound;
 
     /// <summary>
     /// Replaces the account's app settings with <paramref name="body"/>, brought within what the
@@ -63,7 +63,9 @@ public sealed class AccountSettingsStore(
     /// </summary>
     public async Task<Result<AccountSettings>> SaveAsync(string accountId, AccountSettings body, CancellationToken cancellationToken)
     {
-        var account = await db.Accounts.FirstOrDefaultAsync(a => a.UserId == accountId, cancellationToken);
+        // Serialize replacement with voice edits so an older settings editor cannot erase a newer profile.
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var account = await db.AccountForUpdate(accountId).SingleOrDefaultAsync(cancellationToken);
         if (account is null) return AccountError.AccountNotFound;
         if (!TrySafeAvatar(body.SafeAvatarSupplied ? body.SafeAvatarId : account.Settings.SafeAvatarId, out var safeAvatarId)) return SettingsError.InvalidSafeAvatar;
         var pc = await desktop.FindAsync(accountId, cancellationToken);
@@ -89,14 +91,16 @@ public sealed class AccountSettingsStore(
             AutoLoginDelaySeconds = Math.Clamp(body.AutoLoginDelaySeconds, 0, 10),
             UgcFolderPath = body.UgcFolderPath?.Trim() ?? "",
             SafeAvatarId = safeAvatarId,
+            Voice = account.Settings.Voice,
         };
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         await agentSettings.SendAsync(pc, account.Settings, cancellationToken);
         // The game now counts as running or not (CurrentLocations, the status rules).
         if (gameLogChanged) currentInstance.GameStateChanged(accountId);
         discordPresence.AccountChanged(accountId);
         photon.SettingsChanged(accountId);
-        return account.Settings;
+        return account.Settings with { Voice = null };
 
         // Refused, not dropped: an id that quietly became "off" would leave the user unprotected.
         static bool TrySafeAvatar(string? given, out string? id)

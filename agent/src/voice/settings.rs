@@ -162,6 +162,7 @@ async fn receive(socket: &mut TcpStream, host: &str, key: &str) -> Result<Call> 
 
 #[derive(Default)]
 struct Editor {
+    profiles: super::commands::remote::Profiles,
     original: Option<Vec<u8>>,
     loaded: bool,
     saved: bool,
@@ -246,6 +247,17 @@ impl Editor {
             }
             self.original = read()?;
             let mut result = redacted(self.original.as_deref())?;
+            self.profiles.clear();
+            if result["options"]["serverProfiles"] == true {
+                if let Some(accounts) = result["options"]["accounts"].as_object_mut() {
+                    for (id, value) in accounts {
+                        let snapshot = super::commands::remote::Remote::get(&Config::load(), id).await?;
+                        *value = json!(snapshot.profile);
+                        self.profiles.insert(id.clone(), snapshot);
+                    }
+                }
+                map_controls(&mut result["options"], true);
+            }
             result["microphones"] = json!(tokio::task::spawn_blocking(capture::microphones).await.unwrap_or_default());
             result["muted"] = json!(super::disabled().exists());
             result["trained"] = json!(training::Training::read(&training::file())?.has_calibration());
@@ -293,6 +305,11 @@ impl Editor {
                 }
                 let path = super::path();
                 std::fs::create_dir_all(platform::data_dir()).map_err(|_| "Cannot create the settings directory.")?;
+                if o.server_profiles {
+                    super::commands::remote::store(&Config::load(), &mut o, &mut self.profiles).await?;
+                } else if !self.profiles.is_empty() && !o.accounts.is_empty() {
+                    return Err("Remove linked accounts before switching to PC-only profiles.");
+                }
                 let bytes = serde_json::to_vec_pretty(&o).map_err(|_| "Cannot encode settings.")?;
                 if bytes.len() > LIMIT {
                     return Err("Voice settings are too large.");

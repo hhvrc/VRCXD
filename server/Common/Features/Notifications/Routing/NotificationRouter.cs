@@ -107,6 +107,7 @@ public sealed class NotificationRouter : IDisposable
         public readonly Dictionary<string, DateTimeOffset> Played = new(StringComparer.Ordinal);
         /// <summary>playNotyAlarm's lastAlarmAt: when the account's alarm last sounded.</summary>
         public DateTimeOffset? LastAlarmAt;
+        public DateTimeOffset? LastWatchAt;
         public readonly List<WristEntry> Rows = [];
         /// <summary>Friends on the way somewhere, pinned above the rows, by user id.</summary>
         public readonly Dictionary<string, WristEntry> Travellers = new(StringComparer.Ordinal);
@@ -606,6 +607,7 @@ public sealed class NotificationRouter : IDisposable
                 HmdAfk = desktop?.HmdAfk ?? false,
                 LastPlayedAt = NotificationDecider.DedupeKey(e) is { } dedupe && state.Played.TryGetValue(dedupe, out var last) ? last : null,
                 LastAlarmAt = state.LastAlarmAt,
+                LastWatchAt = state.LastWatchAt,
                 Nickname = account.Settings.NotificationTtsNickName && e.UserId is not null ? nicknames.GetValueOrDefault(e.UserId) : null,
             };
             var decision = NotificationDecider.Decide(e, account.Settings, context);
@@ -646,7 +648,8 @@ public sealed class NotificationRouter : IDisposable
                 {
                     Title = message.Title, Body = message.Body, OverlayText = message.Text, ImageUrl = imageUrl,
                     Desktop = decision.Goes(NotificationChannels.Desktop),
-                    Speech = pcAudio && speak && desktop.Can(Capability.Speech) ? message.Speech : "",
+                    Speech = (pcAudio || (decision.DesktopWatch && found?.Row?.AccountId == account.Id && secondary is null))
+                        && speak && desktop.Can(Capability.Speech) ? message.Speech : "",
                     Chime = pcAudio && alarm && desktop.Can(Capability.Chime),
                     Voice = account.Settings.DesktopVoice,
                     RepeatAlarm = pcAudio && alarm && account.Settings.NotificationAlarmRepeat,
@@ -701,7 +704,12 @@ public sealed class NotificationRouter : IDisposable
                     }
                     if (await _desktops.PostAsync(desktop.ClientId, new ClientAction { ShowNotification = show }, ct))
                     {
-                        if (show.Speech.Length > 0) { delivered.Add(NotificationChannels.Tts); speak = false; }
+                        if (show.Speech.Length > 0)
+                        {
+                            if (decision.DesktopWatch) state.LastWatchAt = now;
+                            delivered.Add(NotificationChannels.Tts);
+                            speak = false;
+                        }
                         if (show.Chime) { delivered.Add(NotificationChannels.Alarm); alarm = false; }
                         if (show.Desktop) delivered.Add(NotificationChannels.Desktop);
                         if (show.Xsoverlay) delivered.Add(NotificationChannels.XsOverlay);
@@ -712,6 +720,8 @@ public sealed class NotificationRouter : IDisposable
             }
 
             var toast = decision.Goes(NotificationChannels.Browser);
+            // A personal PC watch must never fall through to a browser on another device.
+            if (decision.WatchOnlySpeech) speak = false;
             if (toast || speak || alarm)
             {
                 _bus.Publish(new ServerEvent

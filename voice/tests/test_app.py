@@ -68,6 +68,16 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         body = {"audio": AUDIO, "choices": CHOICES, "language": "auto"} | changes
         return await client.post("/v1/command", json=body, headers=AUTH)
 
+    async def test_coordinator_cannot_choose_game_commands(self):
+        secret = "z" * 48
+        chooser = FakeChooser()
+        chooser.answer = mock.AsyncMock(return_value="A short answer.")
+        client = self.client(FakeSpeech(), chooser, VOICE_COORDINATOR_TOKEN=secret)
+        headers = {"Authorization": "Bearer " + secret}
+        data = {"text": "Any ideas?", "allowAi": True}
+        self.assertEqual((await client.post("/v1/answer", json=data, headers=headers)).status_code, 200)
+        self.assertEqual((await client.post("/v1/command", json={}, headers=headers)).status_code, 401)
+
     async def test_conversation_requires_auth_and_consent_and_returns_only_text(self):
         chooser = FakeChooser()
         chooser.answer = mock.AsyncMock(return_value="Try a puzzle.")

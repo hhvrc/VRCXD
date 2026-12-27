@@ -16,7 +16,9 @@
 	import { storeCheckSettings } from '#lib/content/store-checks.svelte.js';
 	import { formatDate } from '#lib/helpers/format.js';
 	import { ALARM_SOUND_ACCEPT } from '#lib/notifications/alarm-sound.js';
-	import { DESKTOP_CONDITIONS, DO_NOT_DISTURB_DURATIONS, doNotDisturbChoice, TTS_CONDITIONS, type DoNotDisturbDuration } from '#lib/notifications/noty.js';
+	import MultiSelect from '#lib/components/common/multi-select.svelte';
+	import { watchOptions, replaceWatches } from '#lib/notifications/speech-watches.js';
+	import { NOTY_FILTER_OPTIONS, DESKTOP_CONDITIONS, DO_NOT_DISTURB_DURATIONS, doNotDisturbChoice, TTS_CONDITIONS, type DoNotDisturbDuration } from '#lib/notifications/noty.js';
 	import { notySettings, testNotification } from '#lib/notifications/noty.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 
@@ -57,6 +59,10 @@
 		if (file) void notySettings.chooseAlarmSound(file);
 	}
 
+	const watches = $derived(notySettings.settings.speechWatches ?? []);
+	const people = $derived(watchOptions(sidebarData.friends, watches, m.speech_watches_missing()));
+	const events = NOTY_FILTER_OPTIONS.filter((o) => ['Online', 'Offline', 'GPS', 'OnPlayerJoined', 'OnPlayerLeft', 'invite'].includes(o.key));
+	const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0') + ':00');
 	let ttsTestVisible = $state(false);
 	let ttsTest = $state('');
 	let notificationPermission = $state(typeof Notification === 'undefined' ? 'default' : Notification.permission);
@@ -128,6 +134,33 @@
 			</div>
 		</SettingsItem>
 		<SettingsSwitch label={m.view_settings_notifications_notifications_notification_alarm_repeat()} description={m.view_settings_notifications_notifications_notification_alarm_repeat_description()} checked={notySettings.settings.notificationAlarmRepeat} disabled={!notySettings.loaded} onchange={(v) => notySettings.set('notificationAlarmRepeat', v)} />
+	</SettingsGroup>
+	<SettingsGroup title={m.speech_watches()}>
+		{#snippet description()}{m.speech_watches_note()}{/snippet}
+		{#each events as event (event.key)}
+			<SettingsItem label={event.key === 'OnPlayerJoined' ? m.speech_watches_join() : event.key === 'OnPlayerLeft' ? m.speech_watches_leave() : event.name}>
+				<MultiSelect compact class="w-60" values={watches.filter((w) => w.kind === event.key).map((w) => w.userId)}
+					options={people} placeholder={m.speech_watches_empty()} disabled={!notySettings.loaded}
+					onchange={(ids) => notySettings.save((s) => ({ speechWatches: replaceWatches(s.speechWatches ?? [], event.key, ids) }))} />
+			</SettingsItem>
+		{/each}
+		<SettingsItem label={m.speech_watches_cooldown()}>
+			<Input class="w-24" type="number" min={0} max={3600} value={notySettings.settings.speechWatchCooldownSeconds ?? 60}
+				disabled={!notySettings.loaded} onchange={(e) => { if (e.currentTarget.value && e.currentTarget.checkValidity()) notySettings.set('speechWatchCooldownSeconds', Number(e.currentTarget.value)); }} />
+		</SettingsItem>
+		<SettingsItem label={m.speech_watches_quiet()} description={m.speech_watches_hours()}>
+			<div class="flex flex-wrap items-center gap-2">
+				{#each ['speechWatchQuietStart', 'speechWatchQuietEnd'] as field}
+					{@const key = field === 'speechWatchQuietStart' ? 'speechWatchQuietStart' : 'speechWatchQuietEnd'}
+					<select class="rounded-md border bg-background p-2" aria-label={key === 'speechWatchQuietStart' ? m.speech_watches_start() : m.speech_watches_end()}
+						disabled={!notySettings.loaded} value={notySettings.settings[key] ?? 0}
+						onchange={(e) => notySettings.save({ [key]: Number(e.currentTarget.value), speechWatchTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })}>
+						{#each hours as hour, i}<option value={i}>{hour}</option>{/each}
+					</select>
+				{/each}
+				<span class="text-xs text-muted-foreground">{notySettings.settings.speechWatchTimeZone ?? 'UTC'}</span>
+			</div>
+		</SettingsItem>
 	</SettingsGroup>
 	<SettingsGroup title={m.view_settings_notifications_notifications_text_to_speech_header()}>
 		{#snippet description()}{m.notification_speech_delivery()}{/snippet}

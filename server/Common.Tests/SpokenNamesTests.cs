@@ -24,6 +24,19 @@ public sealed class SpokenNamesTests
         await Assert.That(match.MatchedOn).IsEqualTo(matchedOn);
     }
 
+    [Test]
+    [Arguments("nuck")]
+    [Arguments("nuke")]
+    [Arguments("n u k e")]
+    public async Task Friend_sound_matches_keep_ties_and_do_not_apply_to_avatar_names(string heard)
+    {
+        string[] names = ["Nuc❤", "Nuk22", "Knuckle", "Nick"];
+        var match = SpokenNames.Find(heard, names, n => n, spokenFriend: true);
+        await Assert.That(string.Join("|", match.Rows)).IsEqualTo("Nuc❤|Nuk22");
+        await Assert.That(match.MatchedOn).IsEqualTo("similar");
+        await Assert.That(SpokenNames.Find(heard, names, n => n).Rows.Contains("Nuc❤")).IsFalse();
+    }
+
     // Too short for a part of a name, unlike all of them, or nothing that can be said.
     [Test]
     [Arguments("al")]

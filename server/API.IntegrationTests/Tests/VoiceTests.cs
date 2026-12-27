@@ -10,6 +10,27 @@ namespace VRCX.API.IntegrationTests.Tests;
 // A spoken command acts on the one game of the PC it was spoken at, or on nothing.
 public sealed class VoiceTests
 {
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_second_pc_can_read_shortcuts_but_cannot_overwrite_a_newer_profile(bool local)
+    {
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
+        await app.LoginAsync();
+        var url = app.AccountPath("voice-profile");
+        var settings = await app.GetJsonAsync(app.AccountPath("settings"));
+        var profile = new { revision = 0, avatars = new { ember = "avtr_00000000-0000-0000-0000-000000000001" }, presets = new { }, phrases = new { comfy = "wear ember" } };
+        await Assert.That((await app.GetJsonAsync(url)).GetProperty("revision").GetInt32()).IsEqualTo(0);
+        await Assert.That((await app.Api.PostAsJsonAsync(url, profile)).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await app.Api.PostAsJsonAsync(url, profile)).StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That((await app.Api.PutAsJsonAsync(app.AccountPath("settings"), settings)).StatusCode).IsEqualTo(HttpStatusCode.OK);
+        var saved = await app.GetJsonAsync(url);
+        await Assert.That(saved.GetProperty("revision").GetInt32()).IsEqualTo(1);
+        await Assert.That(saved.GetProperty("phrases").GetProperty("comfy").GetString()).IsEqualTo("wear ember");
+        var bad = new { revision = 1, avatars = new { }, presets = new { }, phrases = new { }, enabled = true };
+        await Assert.That((await app.Api.PostAsJsonAsync(url, bad)).StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+    }
+
     private const string Pc = "pc-voice";
     private const string Room = "wrld_voice:1~region(eu)";
     private const string AdultRoom = "wrld_voice:2~group(grp_voice)~groupAccessType(plus)~ageGate~region(eu)";

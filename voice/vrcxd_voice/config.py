@@ -44,6 +44,7 @@ class Config:
     timeout: float
     host: str
     port: int
+    coordinator_token: str | None = field(default=None, repr=False)
 
 
 def is_local_host(host: str) -> bool:
@@ -130,7 +131,13 @@ def load(env: Mapping[str, str] = os.environ) -> Config:
             raise ConfigError("VOICE_LANGUAGES must be a comma-separated list of Whisper language codes, such as en,no")
         languages.append(code)
 
+    coordinator = env.get("VOICE_COORDINATOR_TOKEN", "").strip() or None
+    if coordinator and (coordinator == token or len(coordinator) < MIN_TOKEN_LENGTH
+                        or not all("!" <= c <= "~" for c in coordinator)):
+        raise ConfigError("VOICE_COORDINATOR_TOKEN must be a distinct printable credential")
+
     return Config(
+        coordinator_token=coordinator,
         token=token,
         speech=speech,
         llm=_endpoint(env, "VOICE_LLM", "what you said and your command list"),

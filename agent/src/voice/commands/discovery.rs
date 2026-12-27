@@ -1,43 +1,6 @@
 //! Resolve names against the active account. Only candidate phrases go to the worker.
 //! A location is read again just before joining and never comes from inference.
-mod suggestions;
-
-pub(super) async fn private_world(c: &Config, ctx: &Context, id: &str) -> Result<String> {
-    if !valid_id(id, "wrld_") || game::running_game_processes() != 1 {
-        return Err("No valid game or world.");
-    }
-    let body = json!({"worldId":id,"type":"private","canRequestInvite":false,"region":"eu","queueEnabled":false,"ageGate":false});
-    let bytes = request(
-        &c.server_address,
-        &format!("1/accounts/{}/instances", ctx.account_id),
-        Auth::Server(&c.bearer_token),
-        Some(&body.to_string()),
-        65536,
-    )
-    .await
-    .map_err(|_| "Could not create an invite-only instance.")?;
-    let row: Value = serde_json::from_slice(&bytes).map_err(|_| "Invalid instance response.")?;
-    let url = private_url(&row, id, &ctx.account_id).ok_or("Could not verify the private instance.")?;
-    if context(c).await? != *ctx || game::running_game_processes() != 1 {
-        return Err("Game or room changed. Try again.");
-    }
-    if !game::open_in_running_game(&url).await {
-        return Err("VRChat did not accept the private instance.");
-    }
-    Ok("Opening an invite-only instance.".into())
-}
-
-fn private_url(row: &Value, world: &str, account: &str) -> Option<String> {
-    let location = text(row, "location");
-    let owner = format!("private({account})");
-    if location.split_once(':')?.0 != world
-        || !location.split('~').any(|p| p == owner)
-        || location.contains("~canRequestInvite")
-    {
-        return None;
-    }
-    destination(row)
-}
+pub(super) mod suggestions;
 
 use super::{
     guard::{Phrase, Refusal},
@@ -129,6 +92,7 @@ impl Question {
 
 #[derive(Default)]
 pub(super) struct Dialogue {
+    pub(super) remote: Option<remote::Remote>,
     question: Option<(Instant, Question)>,
     /// How often this request has asked for its name again. See `ask_name`.
     retries: u8,
@@ -151,7 +115,7 @@ pub(super) enum Reply {
     Message(String),
 }
 
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let (words, _) = spoken(text);
     without_fillers(&words).join(" ").replace("vr chat", "vrchat")
 }
@@ -375,7 +339,7 @@ impl Session {
     }
 }
 
-async fn get(c: &Config, ctx: &Context, path: &str) -> Result<Value> {
+pub(super) async fn get(c: &Config, ctx: &Context, path: &str) -> Result<Value> {
     let route = format!("1/accounts/{}/{path}", ctx.account_id);
     let bytes = request(&c.server_address, &route, Auth::Server(&c.bearer_token), None, 16 * 1024 * 1024)
         .await
@@ -383,7 +347,7 @@ async fn get(c: &Config, ctx: &Context, path: &str) -> Result<Value> {
     serde_json::from_slice(&bytes).map_err(|_| "Invalid list from VRCXD.")
 }
 
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(super) fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("").trim()
 }
 
@@ -414,7 +378,7 @@ fn avatar_entries(own: &Value, favorites: &Value, local: &Value, history: &Value
     entries
 }
 
-fn destination(friend: &Value) -> Option<String> {
+pub(super) fn destination(friend: &Value) -> Option<String> {
     let loc = text(friend, "location");
     if !loc.starts_with("wrld_")
         || !loc.contains(':')
@@ -489,23 +453,59 @@ fn number(words: &str) -> Option<usize> {
     }
 }
 
+// Derived from the current catalogue each time. No stale aliases survive an account change.
+fn sound_key(word: &str) -> String {
+    let stem = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    if stem.len() < 3 || !stem.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return word.to_owned();
+    }
+    let mut key = stem.replace("ck", "k").replace("ph", "f");
+    if key.ends_with("ke") {
+        key.pop();
+    } else if key.ends_with(['c', 'q']) {
+        key.pop();
+        key.push('k');
+    }
+    key
+}
+
 fn matches(entries: &[Entry], name: &str) -> Vec<Entry> {
-    if name.is_empty() {
+    let compact = name.replace(' ', "");
+    if compact.is_empty() {
         return Vec::new();
     }
-    let mut exact = Vec::new();
-    let mut partial = Vec::new();
+    let heard = sound_key(&compact);
+    let words: Vec<_> = name.split_whitespace().map(sound_key).collect();
+    let mut best = 0;
+    let mut choices = Vec::new();
     for entry in entries {
-        let s = plain(&entry.name);
-        if s == name {
-            exact.push(entry.clone());
-        } else if s.contains(name)
-            || name.split_whitespace().any(|w| w.len() >= 3 && s.split_whitespace().any(|part| part == w))
-        {
-            partial.push(entry.clone());
+        let title = plain(&entry.name);
+        let joined = title.replace(' ', "");
+        let parts: Vec<_> = title.split_whitespace().map(sound_key).collect();
+        let score = if title == name {
+            6
+        } else if joined == compact {
+            5
+        } else if sound_key(&joined) == heard {
+            4
+        } else if words.iter().all(|w| parts.contains(w)) {
+            3
+        } else if joined.contains(&compact) {
+            2
+        } else if words.iter().any(|w| w.len() >= 3 && parts.contains(w)) {
+            1
+        } else {
+            continue;
+        };
+        if score > best {
+            best = score;
+            choices.clear();
+        }
+        if score == best {
+            choices.push(entry.clone());
         }
     }
-    if exact.is_empty() { partial } else { exact }
+    choices
 }
 
 impl Dialogue {
@@ -661,7 +661,11 @@ impl Dialogue {
         if pending.is_none() {
             self.retries = 0;
         }
-        let said = guard::phrase(&original, all);
+        let shortcut = original.get(..9).is_some_and(|s| s.eq_ignore_ascii_case("shortcut "));
+        let said = guard::phrase(if shortcut { &original[9..] } else { &original }, all);
+        if shortcut && (pending.is_some() || said == Phrase::Unknown) {
+            return Err("Unknown or unavailable shortcut.");
+        }
         if said == Phrase::One(Action::Cancel) || said == Phrase::Unknown && dismissed(&words, pending.is_some()) {
             return Ok(Reply::Run(Action::Cancel));
         }
@@ -686,7 +690,12 @@ impl Dialogue {
                 return Err("No matching close request.");
             }
             Some(Question::Forget) if words == "confirm forget" => {
-                suggestions::forget(ctx)?;
+                if let Some(r) = &mut self.remote {
+                    r.preferences.clear();
+                    r.save(c, &ctx.account_id).await?;
+                } else {
+                    suggestions::forget(ctx)?;
+                }
                 return Ok(Reply::Message("Voice preferences cleared.".into()));
             }
             Some(Question::Suggestions(intent, list)) => {
@@ -709,6 +718,12 @@ impl Dialogue {
             Phrase::One(action) => return run(action),
             Phrase::Several => return Err("That phrase matches more than one command."),
             Phrase::Unknown => {}
+        }
+        if pending.is_none()
+            && o.quick_controls
+            && let Some(action) = quick::parse(&words, &original)
+        {
+            return Ok(Reply::Run(action));
         }
         if o.game_control {
             if words == "confirm close" {
@@ -1296,6 +1311,15 @@ mod tests {
         );
         assert_eq!(entries.len(), 3);
         assert_eq!(matches(&entries, "ember").len(), 3);
+        assert_eq!(matches(&entries, "blue ember")[0].action, Action::Wear(third.into()));
+        let mut variants = entries.clone();
+        variants[0].name = "Nuc❤".into();
+        variants[1].name = "Nuk444".into();
+        variants[2].name = "Star Light Deluxe v2".into();
+        assert_eq!(matches(&variants, "nuck").len(), 2);
+        assert_eq!(matches(&variants, "n u k e").len(), 2);
+        assert_eq!(matches(&variants, "starlight")[0].action, Action::Wear(third.into()));
+        assert_eq!(matches(&variants, "light star").len(), 1);
         assert_eq!(matches(&entries, "ember red").len(), 2);
         assert_eq!(matches(&entries, "ember blue")[0].action, Action::Wear(third.into()));
         assert_eq!(query("switch my avatar to ember"), Some((Kind::Avatar, "ember")));

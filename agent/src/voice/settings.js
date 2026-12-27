@@ -171,6 +171,8 @@ function options(save = false) {
 		enabled: $('enabled').checked,
 		allowAi: $('ai').checked,
 		gameControl: $('gameControl').checked,
+		serverProfiles: $('serverProfiles').checked,
+		quickControls: $('quickControls').checked,
 		discoverNames: $('discoverNames').checked,
 		assistant: $('assistant').checked,
 		conversation: $('conversation').checked,
@@ -328,6 +330,7 @@ $('save').onclick = () =>
 			o.enabled &&
 			(!original.enabled ||
 				o.gameControl !== !!original.gameControl ||
+				o.quickControls !== !!original.quickControls ||
 				o.discoverNames !== !!original.discoverNames ||
 				o.assistant !== !!original.assistant ||
 				o.conversation !== !!original.conversation ||
@@ -378,6 +381,8 @@ perform(async () => {
 	$('enabled').checked = !!o.enabled;
 	$('ai').checked = !!o.allowAi;
 	$('gameControl').checked = !!o.gameControl;
+	$('serverProfiles').checked = !!o.serverProfiles;
+	$('quickControls').checked = !!o.quickControls;
 	$('discoverNames').checked = !!o.discoverNames;
 	$('assistant').checked = !!o.assistant;
 	$('conversation').checked = !!o.conversation;

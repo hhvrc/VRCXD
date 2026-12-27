@@ -16,7 +16,7 @@ from .chooser import Chooser
 from .config import Config
 from .matcher import Matched, Unmatched, match
 from .openai_api import ServiceUnavailable
-from .protocol import MAX_BODY_BYTES, BadRequest, Command, Rehearsal, parse_command, parse_question, parse_rehearsal
+from .protocol import MAX_BODY_BYTES, BadRequest, Command, Rehearsal, parse_answer, parse_command, parse_question, parse_rehearsal
 from .speech import Speech
 
 # How long a client may take to send its body, so that a stalled one does not keep its place.
@@ -32,6 +32,7 @@ class _TooLarge(Exception):
 class Worker:
     def __init__(self, config: Config, speech: Speech, chooser: Chooser | None) -> None:
         self._token = config.token.encode()
+        self._coordinator = (config.coordinator_token or config.token).encode()
         self._timeout = config.timeout
         self._capacity = config.concurrency + config.queue
         self._admitted = 0
@@ -48,7 +49,7 @@ class Worker:
         return await self._serve(request, "command", parse_command, self._recognize)
 
     async def answer(self, request: Request) -> Response:
-        return await self._serve(request, "answer", parse_question, self._answer)
+        return await self._serve(request, "answer", parse_answer, self._answer)
 
     async def _answer(self, question: str) -> tuple[dict[str, object], str]:
         if self._chooser is None:
@@ -73,7 +74,6 @@ class Worker:
         parse: Callable[[bytes], T],
         run: Callable[[T], Awaitable[tuple[dict[str, object], str]]],
     ) -> Response:
-        # All endpoints share the token, the places and the timeouts.
         # Before anything of the body is read, and without telling a missing token from a wrong one.
         if not self._authorized(request):
             return _error(401, "unauthorized", {"WWW-Authenticate": "Bearer"})
@@ -119,7 +119,13 @@ class Worker:
 
     def _authorized(self, request: Request) -> bool:
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        return scheme.lower() == "bearer" and hmac.compare_digest(token.strip().encode(), self._token)
+        if scheme.lower() != "bearer":
+            return False
+        value = token.strip().encode()
+        if request.url.path in ("/v1/route", "/v1/answer", "/v1/rehearse"):
+            if hmac.compare_digest(value, self._coordinator):
+                return True
+        return hmac.compare_digest(value, self._token)
 
     async def _rehearse(self, rehearsal: Rehearsal) -> tuple[dict[str, object], str]:
         # Only the agent's setup asks for this, to show how a phrase is heard. The matcher and the

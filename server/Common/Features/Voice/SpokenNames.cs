@@ -18,7 +18,7 @@ public static class SpokenNames
     /// <summary>Longer than any name; keeps the comparison bounded whatever a caller sends.</summary>
     private const int Longest = 128;
 
-    public static SpokenMatch<T> Find<T>(string said, IReadOnlyList<T> rows, Func<T, string?> name)
+    public static SpokenMatch<T> Find<T>(string said, IReadOnlyList<T> rows, Func<T, string?> name, bool spokenFriend = false)
     {
         var heard = Normalize(said);
         if (heard.Length == 0) return new SpokenMatch<T>([], null);
@@ -36,6 +36,11 @@ public static class SpokenNames
                     && r.Name.Skip(heard.Length).All(char.IsDigit)).Select(r => r.Row).ToList();
                 if (numbered.Count > 0) return new SpokenMatch<T>(numbered, "part");
             }
+            if (spokenFriend && char.IsLetter(heard[^1]) && SoundKey(heard) is { } key)
+            {
+                var alike = named.Where(r => SoundKey(r.Name) == key).Select(r => r.Row).ToList();
+                if (alike.Count > 0) return new SpokenMatch<T>(alike, "similar");
+            }
             var part = named.Where(r => r.Name.Contains(heard, StringComparison.Ordinal)).Select(r => r.Row).ToList();
             if (part.Count > 0) return new SpokenMatch<T>(part, "part");
         }
@@ -44,6 +49,18 @@ public static class SpokenNames
         if (scored.Count == 0) return new SpokenMatch<T>([], null);
         var best = scored.Max(r => r.Score);
         return new SpokenMatch<T>(scored.Where(r => r.Score == best).Select(r => r.Row).ToList(), "similar");
+    }
+
+    // Short handles often lose a silent e or acquire a different spelling of a hard k.
+    // Preserve the vowel and every other consonant so unrelated short names stay distinct.
+    private static string? SoundKey(string value)
+    {
+        var stem = value.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        if (stem.Length < ShortestPart || !stem.All(char.IsAsciiLetterLower) || char.IsDigit(value[0])) return null;
+        var key = stem.Replace("ck", "k", StringComparison.Ordinal).Replace("ph", "f", StringComparison.Ordinal);
+        if (key.EndsWith("ke", StringComparison.Ordinal)) key = key[..^1];
+        if (key.EndsWith('c') || key.EndsWith('q')) key = key[..^1] + 'k';
+        return key;
     }
 
     /// <summary>The letters and digits of a name, in lower case, without accents and in plain letters.</summary>

@@ -14,6 +14,9 @@ and 32-bit voices, and SoundPlayer. On Linux, install `spd-say` and `paplay`, th
 installed voice by name in Settings → Notifications. Use Copy to server there to play
 a custom alarm without a tab. Otherwise the agent plays the default chime. Repeat lasts
 up to one minute. Use Stop alarm in the tray or reopen the account to stop it early.
+Friends chosen under Spoken friend alerts there are announced on this PC even while a
+browser tab is open. They follow Do Not Disturb, the text-to-speech schedule and their
+own quiet hours, and need no speech worker or language model.
 
 Windows `vrcxd-agent status` also reports whether the VRCX pipe
 is listening or waiting for another program to release it.
@@ -115,6 +118,29 @@ Choose **Voice settings…** in the tray or **VRCXD Voice Settings** in the Wind
 You can also run `vrcxd-agent voice-setup` to create the example. Quit the agent for the
 [command-line training wizard](../docs/voice.md#train-recognition-on-the-pc).
 On Windows use the waiting PowerShell command in that section so the shell does not read your answers.
+
+Two newer switches in the settings window are off until you turn them on:
+
+- **Keep account shortcuts in VRCXD** (`serverProfiles`) stores avatar names, outfit presets,
+  phrases and suggestion preferences with the account on your server, so your other PCs share them.
+  The first save uploads what this PC has. The earlier local files stay on disk, unused. The worker
+  token, the microphone settings and every on/off switch stay on this PC. Commands then need the
+  server to be reachable. See [Keep shortcuts with your account](../docs/voice.md#keep-shortcuts-with-your-account).
+- **Quick in-game controls** (`quickControls`) accepts a few fixed English sentences: toggle one
+  avatar control, take a photo, set eye height, draft a chatbox message, and open an Invite+ or
+  Group+ instance of your home world. A draft is never posted and an instance is never joined for
+  you. They need OSC enabled in a single running game. See
+  [Wake words and game commands](../docs/voice.md#wake-words-and-game-commands).
+
+| Voice file, beside `voice.json` | Holds |
+|---|---|
+| `voice.json` | The worker address and token, the switches, the microphone, and each account's commands unless they are kept in VRCXD |
+| `voice-trust.json` | An optional private CA for the worker |
+| `voice-training.json` | Calibration, and the wizard's corrections for accounts whose commands are local |
+| `outfits-<user ID>.json`, `voice-preferences-<user ID>.json` | Saved outfit values and suggestion counts. Left as an unused copy once the account's commands are kept in VRCXD |
+
+Spoken answers about your account and the experimental Hermes option run on the speech worker's
+side, not in the agent. [Trust and limits](../docs/voice.md#trust-and-limits) says what they can see.
 
 ## VR overlays without SteamVR
 

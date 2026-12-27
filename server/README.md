@@ -72,6 +72,7 @@ The `VRCX:*` configuration schema, as environment variables:
 | `VRCX__PROFILING__SLOWREQUESTMS` |   | `1000`          | Log a warning with that breakdown for API requests at least this slow; `0` turns it off |
 | `VRCX__API__PATHBASE`     |          |                 | e.g. `/api` when reverse-proxied on a shared host            |
 | `VRCX__MCP__ENABLED`      |          | `false`         | Serve the MCP endpoint `/1/mcp` for AI assistants (see MCP below) |
+| `VRCX__VRCHAT__ENDPOINTHOSTS__0`, `__1`, ... | | (none) | Development only: extra hosts a custom VRChat endpoint may use besides VRChat's own domains. The server sends the account's session there, so list only hosts you trust |
 | `VRCX__WEBHOOKS__ALLOWPRIVATEADDRESSES` | | `false`    | Let an account's webhook point at loopback and private addresses, also over plain http (see Webhook below) |
 
 Layered appsettings as in OpenShock: `appsettings.json`, `appsettings.Container.json`,
@@ -149,9 +150,10 @@ Table and column names are explicit snake_case in `VrcxContext`.
   save, so the caller owns the unit of work. A field an endpoint does not carry is never cleared.
 - `PipelineService` (hosted service) keeps one websocket per account open and hands decoded
   events to `PipelineIngestor`. It also picks up accounts logged in since the last tick.
-- `FriendSyncJob` (every 5 min) diffs the friend list and applies presence from the current
-  user's online/active id lists; `FullSyncJob` (hourly) pulls groups + roles, favorites,
-  moderations, notes and notifications. Both are Hangfire recurring jobs found by `[CronJob]`;
+- `FriendSyncJob` (every 5 min) is the original's current user refresh: it applies presence from
+  the current user's online/active id lists and diffs the friend list only once the stored one is
+  over an hour old; `FullSyncJob` (hourly) pulls groups + roles, favorites, moderations, notes and
+  notifications. Both are Hangfire recurring jobs found by `[CronJob]`;
   the dashboard is at `/hangfire` behind the same API token.
 - `AccountSessionManager` owns one `VrchatApiClient` per account: login + 2FA, cookie
   persistence, resume at startup, and `session_valid = false` on a 401 instead of retrying.
@@ -222,6 +224,8 @@ with stable `type` strings (`Login.InvalidCredentials`, `User.NotFound`, …). O
 | `GET`/`POST /1/accounts/{id}/webhooks`, `PUT`/`DELETE .../webhooks/{destinationId}`, `POST .../webhooks/{destinationId}/test` | Named destinations and individual tests. Addresses are always masked |
 | `GET`/`PUT /1/accounts/{id}/notification-settings`, `POST .../import`, `.../do-not-disturb`, `.../test` | What the account is notified about and where (Notifications, below) |
 | `GET`/`PUT /1/accounts/{id}/status-automation`, `POST /1/accounts/{id}/status-automation/preview` | The status rules (below), and what they would do right now and why |
+| `GET /1/voice/{clientId}/context`, `POST /1/voice/{clientId}/command` | What a command spoken at that PC would act on, and carrying one out ([voice](../docs/voice.md)) |
+| `GET`/`POST /1/accounts/{id}/voice-profile` | The account's voice vocabulary, shared by its PCs: avatar names, presets, phrases and preferences. A save names the revision it read and answers 409 `Voice.ProfileChanged` when another PC saved since. The microphone and which commands are allowed stay on each PC, and `/settings` never carries the profile |
 | `GET /1/agent/update`, `GET /1/agent/update/{platform}` | The agent build of the server's own version, per platform (`windows-x64`, `linux-x64`): its SHA-256 and signature, and the file (Deploy, Agent updates) |
 
 ### Notifications
@@ -232,7 +236,7 @@ the browser used to decide and relay to the PC through the server, and raised no
 tab was open.
 
 - **Kinds and scopes** (`NotificationKinds`, from the original's
-  `shared/constants/feedFilters.js`): 42 event kinds (`OnPlayerJoined`, `Online`, `GPS`, `invite`,
+  `shared/constants/feedFilters.js`): 43 event kinds (`OnPlayerJoined`, `Online`, `GPS`, `invite`,
   `friendRequest`, `group.announcement`, `VideoPlay`, `BlockedOnPlayerJoined`, the Photon kinds,
   ...), each with the scopes its options allow in the original: Off/On, Off/VIP/Friends, or
   Off/VIP/Friends/Everyone (VIP is a favorite friend). Which favorite groups count for VIP is
@@ -266,6 +270,14 @@ tab was open.
   own drops and scope, then only once the friends are known, nothing over a minute old, and at
   most once in two seconds per account. It has no When-to-show condition and no once-only rule,
   and the Send Test Notification button never sounds it.
+- **Spoken friend alerts** (`speechWatches`, VRCXD's own): up to 64 pairs of a friend and one of
+  `Online`, `Offline`, `OnPlayerJoined`, `OnPlayerLeft`, `invite` or `GPS`. A match adds speech for
+  that event even where the `tts` column would not, and is otherwise decided as any speech: the
+  queue's rules, the When-to-show condition (`notificationTts`, `Never` by default) and Do Not
+  Disturb still apply. Two such alerts are at least `speechWatchCooldownSeconds` apart (60 by
+  default, 3600 at most), and none is spoken from `speechWatchQuietStart` to `speechWatchQuietEnd`,
+  hours of the day in `speechWatchTimeZone`; equal hours mean no quiet time. A watched event is
+  spoken only by the account's assigned PC, never by a page and never on a secondary game.
 - **Do Not Disturb**: on for an hour, three, or until turned off
   (`POST .../notification-settings/do-not-disturb` with `{"duration": "1h" | "3h" | "untilOff" | "off"}`),
   optionally ending when the game next starts on the account's PC, and by default also while the
@@ -295,7 +307,8 @@ tab was open.
   (`NotificationSettings.Invalid`). `POST .../import` takes what a browser kept in `localStorage`
   (the original's `sharedFeedFilters` and the single settings) and stores it only while the
   account has none, in one statement, so the first import wins and a later one changes nothing.
-- What is kept in memory and lost on a restart: the wrist feed's rows and the once-only map.
+- What is kept in memory and lost on a restart: the wrist feed's rows, the once-only map and when
+  a spoken friend alert was last delivered.
 
 ### Webhook
 
@@ -625,5 +638,3 @@ build in Debug before committing.
 - Momentary counts VRChat reports (occupants, heat, popularity, online members, instance user
   counts) are deliberately not stored; anything relative to the viewing account (membership,
   friendship, favorites, moderations) lives in a connecting table, never on the entity.
-- Invite, join and boop actions from the feed's user menu: the web client has no game to
-  launch and no invite endpoints yet.

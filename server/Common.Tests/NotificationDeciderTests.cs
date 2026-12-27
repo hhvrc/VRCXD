@@ -14,6 +14,29 @@ public class NotificationDeciderTests
     private static readonly DateTimeOffset Now = new(2026, 10, 14, 9, 30, 0, TimeSpan.Zero);
     private const string Me = "usr_me";
 
+    [Test]
+    public async Task Speech_watches_respect_friendship_dnd_expiry_cooldown_and_quiet_hours()
+    {
+        var settings = With("Online", "Off") with { SpeechWatches = [new("usr_alice", "Online")] };
+        var friend = Context(friend: true);
+        var e = Event("Online");
+        var d = NotificationDecider.Decide(e, settings, friend);
+        await Assert.That(d.DesktopWatch && d.WatchOnlySpeech && d.Goes(NotificationChannels.Tts)).IsTrue();
+        var both = NotificationDecider.Decide(e, With("Online", "Friends") with { SpeechWatches = settings.SpeechWatches }, friend);
+        await Assert.That(both.DesktopWatch && both.Goes(NotificationChannels.Tts)).IsTrue();
+        await Assert.That(both.WatchOnlySpeech).IsFalse();
+        await Assert.That(NotificationDecider.Decide(e, settings, Context()).DesktopWatch).IsFalse();
+        await Assert.That(NotificationDecider.Decide(e with { UserId = "usr_other" }, settings, friend).DesktopWatch).IsFalse();
+        await Assert.That(NotificationDecider.Decide(e, settings, friend with { LastWatchAt = Now.AddSeconds(-5) }).DesktopWatch).IsFalse();
+        await Assert.That(NotificationDecider.Decide(e with { CreatedAt = Now.AddMinutes(-3) }, settings, friend).DesktopWatch).IsFalse();
+        await Assert.That(NotificationDecider.Decide(e, settings with { NotificationTts = "Never" }, friend).DesktopWatch).IsFalse();
+        await Assert.That(NotificationDecider.Decide(e, settings with { Dnd = settings.Dnd with { Indefinite = true } }, friend).DesktopWatch).IsFalse();
+        foreach (var start in new[] { 8, 22 })
+            await Assert.That(NotificationDecider.Decide(e, settings with { SpeechWatchQuietStart = start, SpeechWatchQuietEnd = 10 }, friend).DesktopWatch).IsFalse();
+        await Assert.That(NotificationSettingsStore.Validate(settings)).IsNull();
+        await Assert.That(NotificationSettingsStore.Validate(settings with { SpeechWatches = [new("usr_alice", "Other")] })).IsNotNull();
+    }
+
     /// <summary>Settings with every toast channel always on, so only the scope under test decides.</summary>
     private static NotificationSettings Open(Action<Dictionary<string, Dictionary<string, string>>>? scopes = null, Func<NotificationSettings, NotificationSettings>? change = null)
     {

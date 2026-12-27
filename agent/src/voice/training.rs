@@ -53,6 +53,10 @@ pub(super) fn clear_calibration() -> Result<()> {
 }
 
 impl Training {
+    pub(super) fn ignore_local_phrases(&mut self) {
+        self.corrections.clear();
+    }
+
     pub(super) fn has_calibration(&self) -> bool {
         self.calibration.is_some()
     }
@@ -248,6 +252,16 @@ fn teach(o: &mut Options, training: &mut Training, spoken: bool) -> Result<()> {
     let accounts: Vec<_> = o.accounts.keys().cloned().collect();
     println!("Which account should learn this phrase?");
     let account = accounts[pick(&accounts)?].clone();
+    let runtime =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| "Cannot start training.")?;
+    let config = Config::load();
+    let remote = if o.server_profiles {
+        let r = runtime.block_on(super::commands::remote::Remote::get(&config, &account))?;
+        o.accounts.insert(account.clone(), r.profile.clone());
+        Some(r)
+    } else {
+        None
+    };
     let targets = o.accounts[&account].teachable();
     println!("Which command do you mean?");
     let index = pick(&targets.iter().map(|t| t.0.clone()).collect::<Vec<_>>())?;
@@ -272,7 +286,13 @@ fn teach(o: &mut Options, training: &mut Training, spoken: bool) -> Result<()> {
     println!("Heard “{heard}”");
     o.accounts.get_mut(&account).ok_or("Missing account.")?.learn(&heard, &target, &destination)?;
     println!("For {account}, “{heard}” will mean “{target}”.");
-    if confirm("Type yes to save this correction on this PC.")? {
+    if let Some(mut r) = remote {
+        if confirm("Type yes to save this phrase to your VRCXD account. Remove it in the Commands editor.")? {
+            r.profile = o.accounts[&account].clone();
+            runtime.block_on(r.save(&config, &account))?;
+            println!("Phrase saved.");
+        }
+    } else if confirm("Type yes to save this correction on this PC.")? {
         training.corrections.push(Correction { account, heard, target, destination });
         training.save(&file())?;
         println!("Correction saved.");
@@ -449,6 +469,9 @@ mod tests {
         o.accounts.insert(other.into(), example().accounts.remove(&c.account).unwrap());
         assert_eq!(training.apply(&mut o), [true]);
         assert_eq!(training.apply(&mut o), [false]);
+        let mut remote_training = Training { corrections: vec![correction()], ..Default::default() };
+        remote_training.ignore_local_phrases();
+        assert!(remote_training.apply(&mut o).is_empty());
         assert!(o.accounts.get_mut(&c.account).unwrap().learn(&c.heard, &c.target, &c.destination).is_err());
         let p = o.accounts.get_mut(other).unwrap();
         for bad in ["Wear Ember.", "who joined?", "confirm save", "   ", "😅", "load night-mode", "one\nline"] {

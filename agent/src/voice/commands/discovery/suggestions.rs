@@ -3,7 +3,7 @@ use super::*;
 use chrono::{Local, Timelike};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(super) enum Intent {
+pub(in crate::voice::commands) enum Intent {
     Cozy,
     Sleep,
     Different,
@@ -82,7 +82,7 @@ pub(super) fn labels() -> Vec<(String, Intent)> {
     TOPICS.iter().map(|(intent, label, _)| ((*label).to_owned(), *intent)).collect()
 }
 
-type Memory = BTreeMap<Intent, BTreeMap<String, u32>>;
+pub(in crate::voice::commands) type Memory = BTreeMap<Intent, BTreeMap<String, u32>>;
 fn file(ctx: &Context) -> std::path::PathBuf {
     platform::data_dir().join(format!("voice-preferences-{}.json", ctx.account_id))
 }
@@ -99,13 +99,24 @@ fn key(a: &Action) -> Option<String> {
         _ => None,
     }
 }
-fn remember(ctx: &Context, intent: Intent, a: &Action, explicit: bool) -> Result<()> {
+async fn remember(
+    remote: &mut Option<remote::Remote>,
+    c: &Config,
+    ctx: &Context,
+    intent: Intent,
+    a: &Action,
+    explicit: bool,
+) -> Result<()> {
     let Some(id) = key(a) else { return Ok(()) };
-    let mut prefs = memory(ctx);
+    let mut prefs = remote.as_ref().map_or_else(|| memory(ctx), |r| r.preferences.clone());
     let scores = prefs.entry(intent).or_default();
     let best = scores.values().max().copied().unwrap_or_default();
     let count = scores.entry(id).or_default();
     *count = if explicit { best } else { *count }.saturating_add(1);
+    if let Some(r) = remote {
+        r.preferences = prefs;
+        return r.save(c, &ctx.account_id).await;
+    }
     crate::config::save_json_atomic(&file(ctx), &prefs).map_err(|_| "Could not save voice preferences.")
 }
 
@@ -182,9 +193,9 @@ fn rank(name: &str, intent: Intent) -> bool {
 }
 
 impl Dialogue {
-    pub(in crate::voice::commands) fn learn(&mut self, ctx: &Context, a: &Action) {
+    pub(in crate::voice::commands) async fn learn(&mut self, c: &Config, ctx: &Context, a: &Action) {
         if let Some(intent) = self.learning.take()
-            && remember(ctx, intent, a, false).is_err()
+            && remember(&mut self.remote, c, ctx, intent, a, false).await.is_err()
         {
             tracing::warn!("Voice preference could not be saved");
         }
@@ -204,7 +215,7 @@ impl Dialogue {
                 return Err("Which avatar preference should I remember?");
             }
             let id = ctx.avatar_id.as_ref().filter(|id| ctx.allows(id)).ok_or("No eligible current avatar.")?;
-            remember(ctx, intent, &Action::Wear(id.clone()), true)?;
+            remember(&mut self.remote, c, ctx, intent, &Action::Wear(id.clone()), true).await?;
             return Ok(Reply::Message("I'll suggest this avatar first next time.".into()));
         }
         if intent == Yesterday {
@@ -237,7 +248,7 @@ impl Dialogue {
                     });
                 }
             }
-            let prefs = memory(ctx);
+            let prefs = self.remote.as_ref().map_or_else(|| memory(ctx), |r| r.preferences.clone());
             let scores = prefs.get(&intent);
             avatars.sort_by_key(|e| {
                 let id = key(&e.action).unwrap_or_default();
@@ -341,10 +352,14 @@ mod tests {
         let a = "usr_00000000-0000-0000-0000-000000000001";
         let w = "wrld_00000000-0000-0000-0000-000000000002";
         let row = json!({"location":format!("{w}:123~private({a})~region(eu)")});
-        assert!(private_url(&row, w, a).is_some());
-        assert!(private_url(&row, w, "usr_other").is_none());
-        assert!(private_url(&row, "wrld_other", a).is_none());
-        assert!(private_url(&json!({"location":format!("{w}:123~private({a})~canRequestInvite")}), w, a).is_none());
+        assert!(quick::Access::Invite.url(&row, w, a).is_some());
+        assert!(quick::Access::Invite.url(&row, w, "usr_other").is_none());
+        assert!(quick::Access::Invite.url(&row, "wrld_other", a).is_none());
+        assert!(
+            quick::Access::Invite
+                .url(&json!({"location":format!("{w}:123~private({a})~canRequestInvite")}), w, a)
+                .is_none()
+        );
     }
     #[test]
     fn history_uses_local_dates_and_omits_strangers() {

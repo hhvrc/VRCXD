@@ -33,6 +33,11 @@ public sealed record NotificationSettings
     public string NotificationTts { get; init; } = "Never";
     /// <summary>Speak the first line of the user's memo in place of their name.</summary>
     public bool NotificationTtsNickName { get; init; }
+    public SpeechWatch[] SpeechWatches { get; init; } = [];
+    public int SpeechWatchCooldownSeconds { get; init; } = 60;
+    public int SpeechWatchQuietStart { get; init; }
+    public int SpeechWatchQuietEnd { get; init; }
+    public string SpeechWatchTimeZone { get; init; } = "UTC";
     /// <summary>When XSOverlay, OVR Toolkit and the SteamVR overlay get notifications.</summary>
     public string OverlayToast { get; init; } = "Game Running";
     public bool XsNotifications { get; init; } = true;
@@ -121,3 +126,5 @@ public sealed record DoNotDisturbSettings
     /// </summary>
     public bool FollowStatus { get; init; } = true;
 }
+
+public sealed record SpeechWatch(string UserId, string Kind);

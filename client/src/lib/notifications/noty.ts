@@ -164,6 +164,11 @@ export type NotificationSettings = {
 	browserToast: string;
 	notificationTts: string;
 	notificationTtsNickName: boolean;
+	speechWatches?: import('./speech-watches.js').SpeechWatch[];
+	speechWatchCooldownSeconds?: number;
+	speechWatchQuietStart?: number;
+	speechWatchQuietEnd?: number;
+	speechWatchTimeZone?: string;
 	overlayToast: string;
 	xsNotifications: boolean;
 	ovrtHudNotifications: boolean;

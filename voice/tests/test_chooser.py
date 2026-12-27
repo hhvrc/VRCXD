@@ -22,11 +22,11 @@ class ChooserTests(unittest.IsolatedAsyncioTestCase):
                 prompt = json.loads(request.content)["messages"][0]["content"]
                 self.assertIn("VRCXD", prompt)
                 self.assertIn("VRChat", prompt)
-                return completion(json.dumps({"intent": intent, "name": ""}))
+                return completion(json.dumps({"reads": [{"source": "list_online_friends" if intent == "online" else intent, "name": "", "window": "default"}]}))
             chooser = LlmChooser(Endpoint("http://llm:8080/v1", "qwen", None), httpx.MockTransport(respond))
             self.addAsyncCleanup(chooser.close)
             if intent == "online":
-                self.assertEqual((await chooser.route("Anyone around?"))["intent"], intent)
+                self.assertEqual((await chooser.route("Anyone around?"))["reads"][0]["source"], intent)
             else:
                 with self.assertRaises(ServiceUnavailable):
                     await chooser.route("Anyone around?")

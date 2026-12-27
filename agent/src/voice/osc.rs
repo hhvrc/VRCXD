@@ -11,7 +11,9 @@
 //! With several VRChat clients running, everything is refused: OSC does not say which account a port
 //! belongs to, and by default they all ask for the same one.
 
+mod controls;
 mod listeners;
+pub(super) use controls::{Control, send_control, toggle_value};
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};

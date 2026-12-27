@@ -6,7 +6,8 @@ server configuration is still the default.
 
 ## Using the Windows build
 
-1. Use the [build instructions](#building-from-source) below or extract a local build into its own folder. Run `Start-Local.cmd`.
+1. Releases do not carry a local build yet, so [build one from source](#building-from-source)
+   first. Run `Start-Local.cmd` in the output folder (`build/local`).
 2. Open [VRCXD](http://127.0.0.1:5280/) and paste the contents of the `api-token`
    file the console names into the token prompt. Keep this file private.
 3. Sign in to VRChat in the web client. Leave the console running while you want
@@ -85,7 +86,8 @@ Use a private directory on a local drive. Only one server can hold a profile ope
 
 ## Building from source
 
-Install the repository's .NET SDK, Node and pnpm. Start in the repository root.
+Install the .NET SDK `server/global.json` names (11), Node and the pnpm version in
+`client/package.json`. Start in the repository root.
 
 ```sh
 cd client

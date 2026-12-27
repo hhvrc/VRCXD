@@ -1,6 +1,10 @@
 # Proactive voice plan
 
-Proposed work, December 2026. A design from reading the source; nothing was built or run.
+> Historical proposal. See [the current assistant architecture](assistant-architecture.md) for supported features and setup.
+
+The shipped subset uses recurring friend selections in notification settings, one
+account-wide cooldown and desktop delivery. The separate table, one-shot rules,
+voice registration and MCP changes below are proposals only.
 "Proactive voice" means the PC says something the user did not just ask for: "Alex has logged
 in", "Sam has invited you to The Black Cat". It must work with no browser open, stay off until
 asked for, and never become a second notification system.

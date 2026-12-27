@@ -171,6 +171,15 @@ public sealed class NotificationSettingsStore(VrcxContext db, TimeProvider time)
     /// <summary>Why the settings cannot be saved, or null.</summary>
     public static VrcxProblem? Validate(NotificationSettings settings)
     {
+        if (settings.SpeechWatches is not { Length: <= 64 } watches ||
+            watches.Any(w => w is null || w.UserId is not { Length: > 4 and <= 80 } || !w.UserId.StartsWith("usr_", StringComparison.Ordinal)
+                || w.Kind is not ("Online" or "Offline" or "OnPlayerJoined" or "OnPlayerLeft" or "invite" or "GPS"))
+            || watches.Distinct().Count() != watches.Length)
+            return NotificationSettingsError.Invalid("Expected up to 64 distinct speech watches for friends");
+        if (settings.SpeechWatchCooldownSeconds is < 0 or > 3600 || settings.SpeechWatchQuietStart is < 0 or > 23
+            || settings.SpeechWatchQuietEnd is < 0 or > 23 || settings.SpeechWatchTimeZone is not { Length: > 0 and <= 128 }
+            || !TimeZoneInfo.TryFindSystemTimeZoneById(settings.SpeechWatchTimeZone, out _))
+            return NotificationSettingsError.Invalid("Invalid speech watch schedule");
         foreach (var (channel, column) in settings.Channels ?? [])
         {
             if (!NotificationChannels.All.Contains(channel)) return NotificationSettingsError.Invalid($"'{channel}' is not a channel");

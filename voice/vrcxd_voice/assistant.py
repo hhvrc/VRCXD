@@ -10,12 +10,11 @@ import os
 import re
 import ssl
 import time
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit
 
-from . import history, live
-from .dialogue import Dialogue
+from .research import Pending
+from .context import clean, collect, pack, validate
 from .mcp import Client, Unavailable
 from .matcher import normalize
 from .protocol import BadRequest, _object, parse_rehearsal
@@ -42,10 +41,24 @@ class Services:
         credential = os.environ["ASSISTANT_MCP_TOKEN"]
         if len(self.token) < 32 or self.token == credential:
             raise ValueError("separate credentials required")
-        self.mcp = Client(credential)
+        if os.environ.get("ASSISTANT_SHARE_CONTEXT") != "1":
+            raise ValueError("choose a trusted worker before sharing context")
+        self.worker_token = os.environ.get("ASSISTANT_WORKER_TOKEN", self.token)
+        if len(self.worker_token) < 32 or self.worker_token == credential:
+            raise ValueError("invalid worker credential")
+        port = int(os.environ.get("ASSISTANT_MCP_PORT", "5280"))
+        if not 1 <= port <= 65535:
+            raise ValueError("invalid MCP port")
+        self.mcp = Client(credential, port=port)
+        self.research = None
+        if url := os.environ.get("ASSISTANT_RESEARCH"):
+            self.research = Pending(url, os.environ["RESEARCH_TOKEN"], os.environ["RESEARCH_CA"])
         self.worker = urlsplit(os.environ["ASSISTANT_WORKER"])
-        if self.worker.scheme != "https" or not self.worker.hostname:
-            raise ValueError("HTTPS worker required")
+        self.loopback = self.worker.scheme == "http" and self.worker.hostname in ("127.0.0.1", "::1")
+        if (not self.worker.hostname or self.worker.scheme != "https" and not self.loopback
+                or self.worker.username is not None or self.worker.path not in ("", "/")
+                or self.worker.query or self.worker.fragment):
+            raise ValueError("HTTPS or numeric loopback worker required")
         self.tls = ssl.create_default_context(cafile=os.environ.get("ASSISTANT_CA"))
         self.connection = None
 
@@ -54,14 +67,19 @@ class Services:
         if remaining <= 0:
             raise TimeoutError()
         if self.connection is None:
-            self.connection = http.client.HTTPSConnection(
-                self.worker.hostname, self.worker.port, context=self.tls, timeout=remaining)
+            if self.loopback:
+                self.connection = http.client.HTTPConnection(self.worker.hostname, self.worker.port, timeout=remaining)
+            else:
+                self.connection = http.client.HTTPSConnection(
+                    self.worker.hostname, self.worker.port, context=self.tls, timeout=remaining)
         conn = self.connection
         conn.timeout = remaining
         if conn.sock:
             conn.sock.settimeout(remaining)
         try:
-            headers = {"Authorization": "Bearer " + self.token, "Content-Type": "application/json"}
+            # The independent speech service uses the desktop playback credential.
+            token = self.token if endpoint == "speak" else self.worker_token
+            headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
             conn.request("POST", "/v1/" + endpoint, json.dumps(body), headers)
             response = conn.getresponse()
             if response.status != 200:
@@ -84,9 +102,9 @@ class Services:
         return raw if endpoint == "speak" else json.loads(raw)
 
 
-ACTION = re.compile(r"^(?:(?:can|could|would) you )?(?:please )?(?:join|wear|change|switch|launch|start|close|quit|"
+ACTION = re.compile(r"^(?:(?:can|could|would) you )?(?:please )?(?:toggle|draft chatbox|set eye height|take a photo|take a picture|shortcut|join|wear|change|switch|launch|start|close|quit|"
                     r"save|load|put on|put me|mute|unmute|cancel|confirm|undo|forget|remember|open|take me|"
-                    r"swap|use my avatar|exit vrchat|do not disturb|turn on|turn off|ta på|bytt|who joined|"
+                    r"swap|use my avatar|exit vrchat|do not disturb|turn on|turn off|ta på|bytt|"
                     r"i feel|im feeling|i am feeling|im bored|can you hear me|test)\b")
 WATCH = re.compile(r"\b(?:(?:tell|ping|notify|remind|alert|let) me(?: know)? (?:when|if|whenever)|"
                    r"(?:set|create) (?:a |an )?(?:watch|alert|reminder)|si fra (?:når|hvis)|varsle meg)\b")
@@ -96,31 +114,31 @@ FAILURES = (OSError, ValueError, LookupError, TypeError, http.client.HTTPExcepti
 class Assistant:
     def __init__(self, services):
         self.services = services
-        self.dialogue = Dialogue()
+        self.previous = None
 
-    async def lookup(self, intent, name):
-        call = self.services.mcp.call
-        answer = await live.lookup(intent, name, call)
-        if answer:
-            return answer
-        names = []
-
-        async def social(kind, arguments):
-            if kind not in history.KINDS:
-                raise ValueError("invalid social context")
-            offset = datetime.now().astimezone().utcoffset()
-            data = await call("get_social_context", kind=kind, utcOffsetMinutes=int(offset.total_seconds() / 60),
-                              **arguments)
-            for row in (data.get("result") or {}).get("rows", []):
-                if display := live.name_of(row):
-                    names.append(display)
-            return data
-
-        text = await history.lookup(intent, name, social)
-        if not text:
-            raise Unavailable()
-        spoken = sorted({n for n in names if n in text}, key=text.index)
-        return live.Answer(text, spoken[:4], ambiguous="Which one?" in text)
+    async def question(self, transcript, deadline):
+        now = time.monotonic()
+        question = clean(transcript)[:600]
+        if self.previous and now - self.previous[0] < 60:
+            question = f"Previous exchange: {self.previous[1]}\nCurrent question: {question}"
+        self.previous = None
+        infer = self.services.infer
+        plan = await infer("route", {"text": question, "allowAi": True}, deadline)
+        facts = []
+        for read in validate(plan):
+            # The planner chooses a source. It cannot introduce a person into the conversation.
+            if read["name"] and normalize(read["name"]) not in normalize(question):
+                raise ValueError("unmentioned subject")
+            data = await collect(read, self.services.mcp.call)
+            if len(pack(data)) > 2850:
+                raise ValueError("projection too large")
+            facts.append(data)
+        answer = await infer("answer", {"text": question, "facts": facts, "allowAi": True}, deadline)
+        text = clean(answer["text"])
+        if not text or len(text) > 360:
+            raise ValueError("invalid answer")
+        self.previous = time.monotonic(), clean(transcript)[:100] + " / " + text[:250]
+        return text
 
     async def turn(self, clip, speak, include_heard=False):
         start = time.monotonic()
@@ -131,55 +149,27 @@ class Assistant:
             return {"transcript": None}
         words = re.sub(r"^(?:(?:hey|hi|hello|please|ok|okay|hei|claude) )+", "", normalize(transcript))
         recognized = time.monotonic()
-        resolved = self.dialogue.resolve(words)
-        if WATCH.search(words):
-            self.dialogue.clear()
-            intent, name = "watch", ""
-        elif resolved:
-            intent, name = resolved
-        elif self.dialogue.ambiguity:
-            intent, name = "clarify", ""
-        elif ACTION.match(words) or words in {"hello", "hi", "hey", "hei"}:
-            self.dialogue.clear()
-            return {"transcript": transcript}
-        else:
-            previous = self.dialogue.context()
-            question = f"Previous intent: {previous}\nCurrent: {transcript[:800]}" if previous else transcript[:800]
-            try:
-                route = await infer("route", {"text": question, "allowAi": True}, deadline)
-                intent, name = route["intent"], route["name"]
-            except FAILURES:
-                intent, name = "unavailable", ""
-        if intent == "command":
-            self.dialogue.clear()
-            return {"transcript": transcript}
-        routed = time.monotonic()
-        if intent == "watch":
+        if words.startswith("ask hermes ") or words in ("hermes status", "hermes cancel", "cancel hermes"):
+            self.previous = None
+            pending = self.services.research
+            if words.startswith("ask hermes "):
+                question = words.removeprefix("ask hermes ")
+            else:
+                question = "status" if words == "hermes status" else "cancel"
+            text = pending.handle(question) if pending else "Hermes is not connected."
+        elif WATCH.search(words):
+            self.previous = None
             text = "I can't register alerts yet. No alert was set."
-        elif intent == "clarify":
-            text = "Who do you mean?"
-        elif intent in ("chat", "unavailable"):
-            previous = self.dialogue.context()
-            self.dialogue.clear()
-            text = "I couldn't get a reply from the language model."
-            if intent == "chat":
-                try:
-                    prompt = f"Previous VRChat topic: {previous}\nCurrent: {transcript}" if previous else transcript
-                    text = (await infer("answer", {"text": prompt[:1024], "allowAi": True}, deadline))["text"]
-                except FAILURES:
-                    pass
+        elif ACTION.match(words):
+            self.previous = None
+            return {"transcript": transcript}
         else:
             try:
-                async with asyncio.timeout_at(asyncio.get_running_loop().time() + max(0, deadline - time.monotonic())):
-                    answer = await self.lookup(intent, name)
-                text = answer.text
-                if answer.ambiguous:
-                    self.dialogue.ask(intent, answer.people)
-                else:
-                    self.dialogue.remember(intent, name, answer.people, answer.room)
+                async with asyncio.timeout(max(0, deadline - time.monotonic())):
+                    text = await self.question(transcript, deadline)
             except FAILURES as error:
-                self.dialogue.clear()
-                log.warning("Lookup failed (%s)", type(error).__name__)
+                self.previous = None
+                log.warning("Question failed (%s)", type(error).__name__)
                 text = "I couldn't verify that in VRCXD."
         answered = time.monotonic()
         audio = None
@@ -190,9 +180,8 @@ class Assistant:
                     audio = base64.b64encode(pcm).decode()
             except FAILURES:
                 log.warning("Synthesis unavailable")
-        log.info("ms recognition=%d routing=%d answer=%d synthesis=%d",
-                 (recognized-start)*1000, (routed-recognized)*1000,
-                 (answered-routed)*1000, (time.monotonic()-answered)*1000)
+        log.info("ms recognition=%d question=%d synthesis=%d",
+                 (recognized-start)*1000, (answered-recognized)*1000, (time.monotonic()-answered)*1000)
         reply = {"text": text, "pcm": audio}
         if include_heard:
             reply["heard"] = transcript

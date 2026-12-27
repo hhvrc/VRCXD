@@ -78,6 +78,7 @@ public sealed record NotificationContext
     public DateTimeOffset? LastPlayedAt { get; init; }
     /// <summary>When the account's alarm last sounded (the original's lastAlarmAt), if it has.</summary>
     public DateTimeOffset? LastAlarmAt { get; init; }
+    public DateTimeOffset? LastWatchAt { get; init; }
     /// <summary>The first line of the account's memo on the user, for speech.</summary>
     public string? Nickname { get; init; }
 
@@ -100,6 +101,8 @@ public sealed record NotificationMessage(string Title, string Body, string Text,
 public sealed record NotificationDecision(IReadOnlySet<string> Channels, NotificationMessage? Message, string? Played)
 {
     public static readonly NotificationDecision None = new(new HashSet<string>(), null, null);
+    public bool DesktopWatch { get; init; }
+    public bool WatchOnlySpeech { get; init; }
     public bool Goes(string channel) => Channels.Contains(channel);
 }
 
@@ -152,9 +155,14 @@ public static class NotificationDecider
         if (Wrist(e, kind, settings, context)) channels.Add(NotificationChannels.Wrist);
 
         string? played = null;
+        var watch = false;
+        var watchOnly = false;
         if (!e.TravelingElsewhere && Queued(e, kind, context))
         {
             var wanted = NotificationChannels.Silenced.Where(c => ScopePasses(settings, c, kind, context)).ToList();
+            watch = Watch(e, settings, context);
+            watchOnly = watch && !wanted.Contains(NotificationChannels.Tts);
+            if (watchOnly) wanted.Add(NotificationChannels.Tts);
             if (wanted.Count > 0 && Plays(e, settings, context, out played))
                 channels.UnionWith(wanted.Where(c => ConditionMet(c, settings, context)));
             // playFilteredNoty: the alarm column is asked the queue's same rule beside the noty
@@ -164,7 +172,25 @@ public static class NotificationDecider
         }
 
         if (channels.Count == 0) return new NotificationDecision(channels, null, played);
-        return new NotificationDecision(channels, Render(e, context), played);
+        return new NotificationDecision(channels, Render(e, context), played)
+        {
+            DesktopWatch = watch && channels.Contains(NotificationChannels.Tts),
+            WatchOnlySpeech = watchOnly && channels.Contains(NotificationChannels.Tts),
+        };
+    }
+
+    private static bool Watch(NotificationEvent e, NotificationSettings settings, NotificationContext context)
+    {
+        if (!context.IsFriend || e.UserId is null || e.Forced || settings.SpeechWatches is not { Length: > 0 }
+            || !settings.SpeechWatches.Any(w => w.UserId == e.UserId && w.Kind == e.Kind)
+            || context.Now - context.LastWatchAt < TimeSpan.FromSeconds(settings.SpeechWatchCooldownSeconds)) return false;
+
+        var start = settings.SpeechWatchQuietStart;
+        var end = settings.SpeechWatchQuietEnd;
+        if (start == end) return true;
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById(settings.SpeechWatchTimeZone, out var zone)) return false;
+        var hour = TimeZoneInfo.ConvertTime(context.Now, zone).Hour;
+        return start < end ? hour < start || hour >= end : hour >= end && hour < start;
     }
 
     private static string Scope(NotificationSettings settings, string channel, NotificationKind kind) =>

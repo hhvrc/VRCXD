@@ -154,7 +154,7 @@ public sealed partial class AssistantTools(
         }
         else
         {
-            (rows, matchedOn) = SpokenNames.Find(said, all, f => NameOrNull(f.DisplayName, f.UserId));
+            (rows, matchedOn) = SpokenNames.Find(said, all, f => NameOrNull(f.DisplayName, f.UserId), spokenFriend: true);
         }
 
         IReadOnlyList<string> caveats = topic switch

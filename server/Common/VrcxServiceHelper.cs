@@ -384,6 +384,7 @@ public static class VrcxServiceHelper
         services.AddScoped<VRCX.Common.Features.Avatars.OwnAvatars>();
         services.AddSingleton<VRCX.Common.Features.Voice.VoiceCommandIds>();
         services.AddScoped<VRCX.Common.Features.Voice.VoiceCommands>();
+        services.AddScoped<VRCX.Common.Features.Voice.VoiceProfiles>();
         services.AddSingleton<VRCX.Common.Features.Avatars.SafeAvatarSwitcher>();
         services.AddHostedService(sp => sp.GetRequiredService<VRCX.Common.Features.Avatars.SafeAvatarSwitcher>());
         services.AddScoped<VRCX.Common.Features.Instances.InstanceQueries>();

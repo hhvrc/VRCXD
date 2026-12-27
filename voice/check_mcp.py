@@ -27,16 +27,20 @@ class HostTest(unittest.IsolatedAsyncioTestCase):
         token = self.manage("POST", body={"name": "Assistant test", "expiresInDays": 1})
         try:
             client = Client(token["secret"], port=5399)
-            infer = AsyncMock(return_value={"transcript": "Who is online?"})
+            infer = AsyncMock(side_effect=[{"transcript": "Who is online?"},
+                                           {"reads": [{"source": "online", "name": "", "window": "default"}]},
+                                           {"text": "Alice Example is online."}])
             assistant = Assistant(SimpleNamespace(mcp=client, infer=infer))
             online = await client.call("get_voice_context", topic="online", limit=5)
             self.assertIn("Alice Example", json.dumps(online))
             reply = await assistant.turn({}, speak=False, include_heard=True)
             self.assertIn("Alice Example", reply["text"])
             self.assertEqual(reply["heard"], "Who is online?")
-            infer.assert_awaited_once()
-            await assistant.lookup("avatars", "")
-            await assistant.lookup("activity", "")
+            facts = json.dumps(infer.await_args.args[1]["facts"])
+            self.assertIn("Alice Example", facts)
+            self.assertNotIn("usr_", facts)
+            await client.call("get_my_avatars", limit=5)
+            await client.call("get_social_context", kind="activity", timeWindow="7d", limit=1)
         finally:
             self.manage("DELETE", "/" + token["token"]["id"])
         with self.assertRaises(Unavailable):

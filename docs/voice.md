@@ -9,17 +9,22 @@
 | Speak fixed phrases | Set up the [speech worker](../voice/README.md) and enable voice on the PC. Leave `allowAi` false. | The worker receives a short microphone clip and candidate phrases after a trigger. Speech recognition still uses a model. |
 | Use your own words | Also configure a language model on the worker and set `allowAi` true. | For unmatched phrases the worker can send text and choices to its configured model. |
 | Listen for a wake word | Also set a local wake model path. | Detection runs on the CPU. No continuous audio stream goes to the worker. |
+| Share shortcuts between your PCs | Turn on **Keep account shortcuts in VRCXD** (`serverProfiles`). | Avatar names, outfit values, phrases and preference counts go to your VRCXD server. |
+| Ask about friends, worlds or play time | Set up the [paired assistant](../voice/README.md#paired-assistant) and turn on contextual replies. | The triggered clip goes to the assistant. Selected facts, including names, go to its language model. |
 
-The worker can run on the same PC, on a LAN machine such as a GPU-equipped NAS, or on a hosted server.
+Everything on this page is optional and off until you turn it on. Each PC decides for itself whether
+it listens and which commands it accepts. A server or a worker cannot switch those on.
+
+The worker can run on the same PC, on another machine on your network with a graphics card, or on a hosted server.
 The worker operator chooses where speech and language models run. Confirm that policy before sending
 audio. A hosted speech provider can receive the recording even with `allowAi` false. Use a local
 worker with local models to keep recordings and transcripts on your own machines.
 
-## Start on a NAS with an RTX 3060
+## Start on a home server with an NVIDIA card
 
 Use a Docker host with access to the NVIDIA card. The VRCXD server itself needs no GPU.
 From `voice/`, copy [the GPU settings](../voice/env/gpu.env) to a private `.env` file.
-Set a unique random `VOICE_TOKEN`, the name the PC connects to in `VOICE_SITE`, and the NAS's
+Set a unique random `VOICE_TOKEN`, the name the PC connects to in `VOICE_SITE`, and that machine's
 LAN address in `VOICE_BIND`. Restrict access to your devices. For speech recognition alone,
 remove the three language-model settings marked in the file before running the commands below.
 If you keep those settings, add `qwen3-4b` after `large-v3` in the first command to download both models.
@@ -31,7 +36,7 @@ docker compose ps
 ```
 
 With the default internal TLS setting, verify and trust Caddy's public root certificate
-(`caddy-data/caddy/pki/authorities/local/root.crt`) on the PC. Keep all private keys on the NAS.
+(`caddy-data/caddy/pki/authorities/local/root.crt`) on the PC. Keep all private keys on the worker machine.
 Use `https://<VOICE_SITE>:8443` as the agent's worker URL. Test fixed phrases before enabling
 free wording. To use the optional language model, restore the three settings, run
 `docker compose run --rm --build provision qwen3-4b`, repeat `docker compose up -d --build`
@@ -56,6 +61,42 @@ This works with either a local SQLite server or a remote server. The editor uses
 on Windows where available and otherwise opens in the default browser. It listens on loopback
 only while editing, for up to 20 minutes. Reopen it from the tray if it expires. The worker token
 is stored in the local voice file. Keep that file private and out of shared backups.
+
+Saving asks you to confirm when voice is first enabled, and again when you change the worker
+address, the wake word, the microphones or one of the switches that widen what voice can do.
+The prompt names the worker that will receive your audio.
+
+### Keep shortcuts with your account
+
+By default the avatar names, outfit presets and alternate phrases live in `voice.json` on this PC.
+**Keep account shortcuts in VRCXD** (`serverProfiles`, off by default) stores them with your account
+on your VRCXD server instead, so a second PC or a reinstall gets the same commands.
+
+- **What moves.** Avatar names and IDs, outfit presets with their saved values, alternate phrases,
+  and the preference counts behind suggestions. The worker address, its token, the microphone
+  settings, calibration and every on/off switch stay on the PC. The server refuses a profile that
+  tries to carry any of them.
+- **First save.** When the server has no profile for the account yet, the editor uploads what this
+  PC has: the commands from `voice.json`, the corrections from the training wizard that are still
+  active, the values in `outfits-<user ID>.json` and the counts in `voice-preferences-<user ID>.json`.
+  If a saved outfit no longer fits its preset, the import stops and asks you to check the outfits.
+- **Later PCs.** When the server already has a profile, add the account under **Commands** without
+  any avatars, presets or phrases, save, and reopen the editor. The stored commands then appear.
+  A PC that brings different commands of its own is refused, so nothing is overwritten by accident.
+- **After import.** The editor clears the portable commands in `voice.json`. The separate
+  outfit, training and preference files remain on disk as legacy copies. They do not follow later edits. `voice-training.json` still holds this PC's calibration.
+  Delete the outfit and preference files yourself once you are happy with the result.
+- **Editing in two places.** Each save is checked against the version the editor opened. If another
+  PC saved in between, the save is refused. Reopen the editor and repeat the edit.
+- **Going back.** There is no export to the PC. To return to PC-only shortcuts, turn voice off, remove the accounts
+  in the editor, turn the option off, save, and enter the commands again.
+
+Limits: a profile holds up to 250 entries, where an avatar or a phrase counts once and a preset
+twice. Names are up to 64 characters, a preset holds up to 64 controls, and the whole profile stays
+under 256 KiB. With this option on, every voice command and `vrcxd-agent shortcut` reads the profile
+from the server first and fails when the server cannot be reached. Voice still needs the account
+listed in `voice.json` on each PC that should listen for it. Anyone who can use your VRCXD server's
+API token can read and change the profile.
 
 For a worker with a private CA, an administrator can place `voice-trust.json` beside `voice.json`.
 Set `origin` to the exact HTTPS origin (for example `https://voice.example.lan:8443`, without a
@@ -103,6 +144,27 @@ is connected and the game is closed. Say “launch the game” to start VRChat w
 settings. In a room say “close VRChat”, then say “confirm close”. A different process
 or room invalidates the request. On Windows the agent asks the game window to close normally.
 
+**Quick in-game controls** (`quickControls`, off by default) adds a few fixed sentences that need
+no setup per avatar. The PC matches the whole sentence itself, so extra words make it fail
+rather than guess. Enable OSC in VRChat and run one game client.
+
+| Say | What happens | Limits |
+| --- | --- | --- |
+| “toggle shirt” or “toggle my shirt” | Flips one on/off control of the avatar you wear. “undo that” flips it back. | The name must equal the last part of exactly one writable on/off parameter. Refused while a safe avatar restricts the room. |
+| “take a photo”, “close camera” | Presses the button of VRChat's own camera. | Open the camera in VRChat first. |
+| “set eye height to 150 centimeters” | Sets your eye height. | Whole centimetres from 20 to 500, inside the range the world allows. A number with a decimal point is refused. |
+| “draft chatbox see you tomorrow” | Opens VRChat's chatbox keyboard with the text filled in. | Up to 144 characters. Nothing is posted until you send it yourself. |
+| “open invite plus at home” | Creates an Invite+ instance of your home world and opens its page in the game. | You choose whether to join. The region is always Europe. |
+| “open group plus at home for Night Owls” | The same for a Group+ instance of that group. | The group name must match exactly and your role must be allowed to create Group+ instances. |
+
+At least ten seconds must pass between two instance requests. When a request times out the agent
+does not try again, because the instance may already exist. Check your instances first. The
+sentences are English only. These controls use the transcript from the worker, not its language
+model, so they work with `allowAi` off.
+
+When one of the options that listen to free wording is on, start a sentence with “shortcut” to
+run a configured command by its exact phrase and nothing else, as in “shortcut wear Ember”.
+
 **Recognize avatar and friend names automatically** (`discoverNames`) lets you say “switch my avatar
 to Ember” or “join my friend Alex”. The agent searches uploads, favorites, local favorites and recent
 avatars, or friends with a visible location. It rechecks the friend's location before sending a join
@@ -110,6 +172,12 @@ link to the running game. VRChat still decides whether you can enter. The agent 
 matches. Say “option two” or a more specific name. A model suggestion needs your
 confirmation. If free wording is enabled, candidate names may be sent to the configured worker
 and its model. These two switches default to off.
+
+Names are matched the way they are usually heard. Symbols, missing spaces and trailing digits are
+ignored, a name spelled out letter by letter still fits, and common respellings count as the same
+sound (`ck` and `k`, `ph` and `f`, a silent final `e`). The closest kind of match wins. When several
+names fit equally well the agent asks instead of picking one. This works on English-style spellings
+of plain letters. Names in other scripts need an alternate phrase.
 
 **Listening mode** defaults to Manual. Both opens the selected microphones, tracks each
 noise floor and feeds the clearer signal into a single wake detector. Automatic prefers
@@ -129,9 +197,10 @@ Voice actions in a running game still require a verified session.
 One request to `/v1/turn` carries the triggered clip. The assistant can answer “Who's online?”,
 “Which world am I in?” or “How much have I played this week?” using the account paired on
 the server, even while the PC is waiting for game verification. It can send names and other
-private information to the speech synthesizer and play them aloud. It keeps the last question
-in memory for follow-ups for up to one minute of use. A command returns its transcript to
-the PC for validation. No generated reply can authorize an action.
+private information to the language model and the speech synthesizer and play them aloud. It
+keeps the last question and answer in memory for one minute to resolve a follow-up. A command
+returns its transcript to the PC for validation. No generated reply can authorize an action.
+[Asking about the current game](#asking-about-the-current-game) says what the model sees.
 
 **Use Heart on the speech worker** is optional. Only enable it with a worker that
 supports speech synthesis. Replies can include avatar, world and friend names.
@@ -152,11 +221,13 @@ Enable automatic names too for suggestions in a connected room. Try “I'm feeli
 matching and, if allowed, the worker's choice among known topics. Ranking uses names,
 recent activity and previous choices, without image analysis. The recap covers recent
 log entries and the last wear time of each avatar. Choose an option number to apply a
-suggestion. A world option creates an invite-only instance in Europe. The game still
-enforces access. No option is applied just because a mood was recognized.
+suggestion. A world option creates an invite-only instance in Europe and opens its page in
+the game. You choose whether to join, and the game still enforces access. No option is
+applied just because a mood was recognized.
 
 Say “Remember that I like this one for sleeping” with the avatar on. Preferences store
-per-topic counts for avatar IDs and preset names locally by account. They contain no
+per-topic counts for avatar IDs and preset names by account, on this PC or, with
+[account shortcuts](#keep-shortcuts-with-your-account) on, on your VRCXD server. They contain no
 recordings or transcripts. Say “forget voice preferences” and then “confirm forget” to
 clear them. A reminder about a preset uses its current definition.
 
@@ -196,9 +267,18 @@ players cannot hear your practice. Press Enter at the main menu to finish and st
    leaves `voice.json` and saved outfits alone.
 
 For recording, voice must be enabled and the tray microphone switch must be on before quitting.
-The wizard stores calibrated values and confirmed text corrections in `voice-training.json`
+By default, the wizard stores calibrated values and confirmed text corrections in `voice-training.json`
 beside `voice.json`. It never saves audio. Learned phrases join the choices sent to the worker
 on subsequent commands, so avoid private names. Calibration overrides manual values until cleared.
+
+With [account shortcuts](#keep-shortcuts-with-your-account) on, the wizard reads the account's
+commands from your server and asks before saving a new phrase there. The phrase then works on
+every PC of that account. Remove it under **Commands** in the settings editor: step 4 and
+**Reset** only reach corrections stored on this PC, and those are no longer used once the account
+has moved. The wizard needs the server to be reachable in this mode. Calibration always stays local.
+
+The wizard asks before each thing that leaves the PC or is kept: one practice clip to the worker,
+each learned phrase, and the calibration values. Answer anything but `yes` to skip it.
 
 ### Tuning tips
 
@@ -232,7 +312,8 @@ necessary, waits for its controls and checks values after sending them. A timeou
 applied outfit. A preset cannot change an avatar's own implementation or make unavailable controls writable.
 
 Saving captures only the controls named in the preset. A spoken save needs “confirm save” within 30 seconds.
-Saved values live beside the configuration in `outfits-<user ID>.json`. If the configured parameter set
+Saved values live beside the configuration in `outfits-<user ID>.json`, or in the account's profile
+when [account shortcuts](#keep-shortcuts-with-your-account) are on. If the configured parameter set
 changes, capture again. Undo remembers one change in the current voice session. A combined avatar and
 outfit change remembers the previous avatar. A same-avatar change remembers the prior parameter values.
 The shortcut CLI has no persistent undo history.
@@ -247,8 +328,10 @@ rejects repeated command IDs. A configured safe avatar restricts voice avatar ch
 Choosing a safe avatar cannot certify that an avatar or one of its outfits is appropriate. The owner selects it.
 
 The optional [paired assistant](../voice/README.md) uses three account-scoped MCP reads on the API host.
-Hermes can use its own credential independently. The inference worker needs neither credential nor database access. For custom hosting implement the [worker contract](../voice/vrcxd_voice/protocol.py) and keep model credentials
-on the worker. To avoid all model use, leave voice disabled and use direct shortcuts.
+It cannot write to VRChat or change VRCXD. The inference worker needs neither that credential nor
+database access. For custom hosting implement the [worker contract](../voice/vrcxd_voice/protocol.py)
+and keep model credentials on the worker. To avoid all model use, leave voice disabled and use
+direct shortcuts.
 
 ### Asking about the current game
 
@@ -260,6 +343,37 @@ reliable timestamp it says it cannot verify the start. Ask “And overall?” or
 about this lobby?” to switch between them.
 
 Ask “What's Pax up to?” to check a friend's visible presence. Decorative symbols
-and trailing digits can be omitted. When several friends fit, choose a name or
-say “the second one”. A private location stays private. The language model gets the
-previous topic for follow-ups, without the retrieved friend list or account secret.
+and trailing digits can be omitted, and a name that only sounds like a friend's can
+still match. The reply then says the spelling it matched. When several friends fit,
+the assistant asks which one you mean. Say the name. A private location stays private.
+
+What the language model sees: for each question it first picks at most two kinds of
+lookup from a fixed list, such as who is online or your play time in a period. It can
+name only a person you mentioned. The assistant runs those lookups and hands the model
+a trimmed result: display names, world names, counts and how long ago things happened.
+IDs, links and tokens are removed first, and each list is cut to six rows. The model
+also gets your previous question and answer for one minute. So friend names and
+activity do reach the model the operator configured. The operator has to switch this
+sharing on for the assistant (`ASSISTANT_SHARE_CONTEXT=1`), and you switch contextual
+replies on for the PC. Use it only with a worker and model you trust with that data.
+
+Limits: answers are one short sentence, at most 360 characters. When a lookup fails
+or returns too much, the reply is “I couldn't verify that in VRCXD.” rather than a
+guess. A model can still phrase a fact wrongly, so check anything that matters in the
+web client. The assistant cannot set reminders: “tell me when Pax comes online” is
+answered with a notice that no alert was set. For spoken alerts about chosen friends
+use **Settings → Notifications → Spoken friend alerts** in the web client, which
+needs no model.
+
+### Hermes research (experimental)
+
+A worker operator can connect a separate Hermes agent for questions that take several lookups. This is an early option. It is not part of
+the Docker setup above, has no settings in the tray, and has only been tried in a private
+test. Most installations do not have it, and “Hermes is not connected.” is then the reply.
+
+Where it is connected, say “ask Hermes” followed by the question. The assistant answers at
+once that it will check, and the microphone closes. Say “Hermes status” later to hear the
+result, or “Hermes cancel” to discard it. One question runs at a time, a result is kept
+for three minutes, and an answer is at most 360 characters. Hermes may use the same three
+read-only lookups with a credential of its own, without memory, shell or file access.
+It cannot run a command. Its model sees the lookup results, so the same trust applies.

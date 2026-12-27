@@ -73,6 +73,7 @@ public static class AutoAcceptMode
 /// </summary>
 public sealed record AccountSettings
 {
+    public VRCX.Common.Features.Voice.VoiceProfile? Voice { get; init; }
     /// <summary>Embed world and instance data into VRChat screenshots as PNG metadata.</summary>
     public bool ScreenshotHelper { get; init; } = true;
     /// <summary>Also add the world id to the screenshot's file name.</summary>

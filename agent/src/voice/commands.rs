@@ -18,6 +18,8 @@ use tokio::sync::mpsc;
 
 pub(super) mod discovery;
 mod guard;
+mod quick;
+pub(super) mod remote;
 
 type Values = BTreeMap<String, Value>;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -26,7 +28,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 /// the chime and opening the microphone before them.
 const CLIP_WAIT: Duration = Duration::from_secs(15);
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Profile {
     avatars: BTreeMap<String, String>,
@@ -165,6 +167,9 @@ enum Action {
     Wear(String),
     Join(String),
     PrivateWorld(String),
+    Home(Option<String>),
+    Toggle(String),
+    Control(osc::Control),
     Load(String),
     Save(String),
     Server(&'static str),
@@ -404,11 +409,20 @@ pub(super) struct Session {
     undo: Option<Undo>,
     pending: Option<Pending>,
     dialogue: discovery::Dialogue,
+    last_instance: Option<Instant>,
 }
 impl Session {
     pub(super) fn cancel_pending(&mut self) {
         self.dialogue.clear();
         self.pending = None;
+    }
+
+    fn bind_profile(&mut self, current: Option<remote::Remote>) {
+        // A confirmation must never overwrite another PC's newer outfit or revive a deleted preset.
+        if self.dialogue.remote != current {
+            self.cancel_pending();
+            self.dialogue.remote = current;
+        }
     }
 
     fn bind(&mut self, ctx: &Context) {
@@ -443,6 +457,12 @@ impl Session {
             };
             self.bind(&ctx);
             let p = o.accounts.get(&ctx.account_id).ok_or("Voice is off for this account.")?;
+            self.bind_profile(if o.server_profiles {
+                Some(remote::Remote::get(c, &ctx.account_id).await?)
+            } else {
+                None
+            });
+            let p = self.dialogue.remote.as_ref().map_or(p, |r| &r.profile).clone();
             let pcm =
                 tokio::time::timeout(CLIP_WAIT, audio.recv()).await.ok().flatten().ok_or("No speech detected.")?;
             // Silence can leave a trigger without a clip. Bind a new trigger to its own session.
@@ -453,6 +473,7 @@ impl Session {
         if context(c).await? != ctx {
             return Err("Game or avatar changed. Try again.");
         }
+        let p = &p;
         feedback("Recognizing…");
         let mut choices = p.vocabulary();
         let confirming = self.pending.as_ref().is_some_and(|v| v.at.elapsed() < Duration::from_secs(30));
@@ -465,12 +486,12 @@ impl Session {
             _ => true,
         });
         // Free wording is heard first, so that what a model picks can be told from what was said.
-        if (o.allow_ai || o.game_control || o.discover_names) && !confirming {
+        if (o.allow_ai || o.game_control || o.discover_names || o.quick_controls) && !confirming {
             return match self.dialogue.resolve(o, c, &ctx, &pcm, &p.vocabulary(), &choices).await? {
                 discovery::Reply::Message(text) => Ok(text),
                 discovery::Reply::Run(action) => {
                     let result = self.act(c, &ctx, p, action.clone()).await?;
-                    self.dialogue.learn(&ctx, &action);
+                    self.dialogue.learn(c, &ctx, &action).await;
                     Ok(result)
                 }
             };
@@ -491,7 +512,35 @@ impl Session {
             Action::Cancel => unreachable!(),
             Action::Server(command) => Ok(execute(c, ctx, command, None).await?),
             Action::Wear(id) => self.wear(c, ctx, &id).await,
-            Action::PrivateWorld(id) => discovery::private_world(c, ctx, &id).await,
+            Action::PrivateWorld(_) | Action::Home(_) => {
+                if self.last_instance.is_some_and(|at| at.elapsed() < Duration::from_secs(10)) {
+                    return Err("Check the previous instance first.");
+                }
+                self.last_instance = Some(Instant::now());
+                if let Action::Home(group) = action {
+                    quick::home(c, ctx, group).await
+                } else if let Action::PrivateWorld(id) = action {
+                    quick::open(c, ctx, &id, quick::Access::Invite).await
+                } else {
+                    unreachable!()
+                }
+            }
+            Action::Control(control) => {
+                osc::send_control(ctx.avatar_id.as_deref().ok_or("No avatar loaded.")?, control).await
+            }
+            Action::Toggle(name) => {
+                if ctx.restricted {
+                    return Err("Direct toggles are disabled in safe avatar mode.");
+                }
+                let avatar = ctx.avatar_id.clone().ok_or("No avatar loaded.")?;
+                let (key, before) = osc::toggle_value(&avatar, &name).await?;
+                let mut preset = Preset { avatar_id: avatar, values: Values::from([(key.clone(), json!(before))]) };
+                still_worn(c, ctx, &preset).await?;
+                self.undo = Some(Undo::Outfit(preset.clone()));
+                preset.values.insert(key, json!(!before));
+                apply(&preset).await?;
+                Ok(format!("Toggled {name}."))
+            }
             Action::Join(id) => discovery::join(c, ctx, &id).await,
             Action::Confirm => {
                 let pending = pending
@@ -499,6 +548,11 @@ impl Session {
                         v.at.elapsed() < Duration::from_secs(30) && ctx.avatar_id.as_ref() == Some(&v.preset.avatar_id)
                     })
                     .ok_or("No pending save.")?;
+                if let Some(remote) = &mut self.dialogue.remote {
+                    remote.profile.presets.insert(pending.name, pending.preset);
+                    remote.save(c, &ctx.account_id).await?;
+                    return Ok("Outfit saved".into());
+                }
                 let mut presets = stored(&ctx.account_id)?;
                 presets.insert(pending.name, pending.preset);
                 config::save_json_atomic(&preset_path(&ctx.account_id), &presets)
@@ -539,7 +593,11 @@ impl Session {
                 Ok(format!("Replace {name}? Say confirm save within 30 seconds."))
             }
             Action::Load(name) => {
-                let preset = resolve(p, &name, stored(&ctx.account_id)?)?;
+                let preset = resolve(
+                    p,
+                    &name,
+                    if self.dialogue.remote.is_some() { BTreeMap::new() } else { stored(&ctx.account_id)? },
+                )?;
                 let switched = ctx.avatar_id.as_ref() != Some(&preset.avatar_id);
                 if switched {
                     self.wear(c, ctx, &preset.avatar_id).await?;
@@ -630,6 +688,8 @@ async fn apply(p: &Preset) -> Result<()> {
 pub(super) async fn shortcut(o: &Options, c: &Config, phrase: &str, confirm: bool) -> Result<String> {
     let ctx = context(c).await?;
     let p = o.accounts.get(&ctx.account_id).ok_or("Configure the current account in voice.json.")?;
+    let remote = if o.server_profiles { Some(remote::Remote::get(c, &ctx.account_id).await?) } else { None };
+    let p = remote.as_ref().map_or(p, |r| &r.profile);
     let action = p
         .vocabulary()
         .into_iter()
@@ -644,6 +704,7 @@ pub(super) async fn shortcut(o: &Options, c: &Config, phrase: &str, confirm: boo
         return Err("That command needs an active voice session.");
     }
     let mut session = Session::default();
+    session.dialogue.remote = remote.clone();
     let result = session.act(c, &ctx, p, action).await?;
     if save { session.act(c, &ctx, p, Action::Confirm).await } else { Ok(result) }
 }
@@ -672,6 +733,23 @@ mod tests {
         session.cancel_pending();
         assert!(session.pending.is_none());
         assert!(session.undo.is_some());
+    }
+
+    #[test]
+    fn another_pc_editing_the_profile_invalidates_a_pending_save() {
+        let mut session = Session::default();
+        let mut profile = remote::Remote::default();
+        session.bind_profile(Some(profile.clone()));
+        session.pending = Some(Pending {
+            at: Instant::now(),
+            name: "day".into(),
+            preset: Preset { avatar_id: B.into(), values: Values::new() },
+        });
+        session.bind_profile(Some(profile.clone()));
+        assert!(session.pending.is_some());
+        profile.profile.avatars.insert("other".into(), A.into());
+        session.bind_profile(Some(profile));
+        assert!(session.pending.is_none());
     }
 
     /// What the fake server does with the next command.

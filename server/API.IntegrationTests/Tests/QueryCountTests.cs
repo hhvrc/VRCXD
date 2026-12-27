@@ -1021,7 +1021,7 @@ public sealed class QueryCountTests
                     db.Avatars.Add(new Avatar { Id = $"avtr_q{i}", Name = $"Avatar {i}", AuthorId = app.AccountId, FirstSeenAt = DateTimeOffset.UtcNow });
                 await db.SaveChangesAsync();
             }
-            await using var pc = await app.ConnectDesktopAsync("pc-voice");
+            await using var pc = await app.ConnectDesktopAsync("pc-voice", capabilities: GameLogCapabilities);
             await pc.GameRunningAsync(true);
             await pc.SendLogAsync([GameLog.Location("wrld_q0:9~region(eu)", "World 0"), .. Enumerable.Range(0, Math.Min(count, 80)).Select(i => GameLog.PlayerJoined($"Friend {i}", $"usr_q{i:D4}"))]);
             await using var mcp = await app.ConnectMcpAsync();

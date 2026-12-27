@@ -20,6 +20,9 @@ upstream, from where they are ported.
 - Every feature and fix comes with tests. Every upstream VRCX bug that applies to the port gets
   a regression test, and every closed upstream issue and PR is accounted for in the ledger
   (`upstream/README.md`).
+- Update the relevant [guide](../docs/README.md) when setup, defaults or data sharing change.
+  Check examples against the implementation and label proposed behavior clearly. Use fictional
+  examples and keep deployment details, account data and credentials out of public docs.
 - Development setup: `server/README.md`, `client/README.md`, `agent/README.md`.
 - `legacy/` is the original's code, kept for reference. Do not change it.
 

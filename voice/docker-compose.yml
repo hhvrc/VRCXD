@@ -33,6 +33,7 @@ services:
     restart: unless-stopped
     environment:
       VOICE_TOKEN: ${VOICE_TOKEN:?a token of its own, at least 32 characters}
+      VOICE_COORDINATOR_TOKEN: ${VOICE_COORDINATOR_TOKEN:-}
       VOICE_DEVICE: ${VOICE_DEVICE:-cpu}
       VOICE_COMPUTE_TYPE: ${VOICE_COMPUTE_TYPE:-}
       VOICE_CPU_THREADS: ${VOICE_CPU_THREADS:-}

@@ -1,10 +1,20 @@
 # Voice worker
 
-Recognizes commands and optionally answers spoken questions. The agent on the PC that runs
-VRChat talks to it over HTTPS. The default worker runs independently of VRCXD. Command
-recognition returns only an offered ID. Conversation returns only spoken text. An optional
-[paired assistant](#paired-assistant) adds read-only VRCXD lookups. What the commands do and how to
-set up the PC is in [docs/voice.md](../docs/voice.md).
+Recognizes voice commands and optionally answers spoken questions for the
+[agent](../agent/README.md) on the PC that runs VRChat. There are three programs here. Only the first
+is needed for voice commands:
+
+| Program | Does | Listens on | Holds |
+| --- | --- | --- | --- |
+| Worker, `vrcxd_voice` | Speech to text, picking a command, wording an answer | 8090, behind Caddy on 8443 | the voice token, no VRCXD credential |
+| [Coordinator](#paired-assistant), `vrcxd_voice.assistant` (optional) | Answers questions about one VRChat account from VRCXD's stored data | 8444, TLS | the voice token and a read-only MCP token |
+| [Research service](#hermes-research), `vrcxd_voice.research` (optional) | Hands a question to Hermes when you say “ask Hermes” | 8447, TLS | its own token and its own read-only MCP token |
+
+None of them can act in the game. A command comes back as an id the PC offered, or as a transcript the PC
+checks itself, and an answer is only text and sound. What the commands do and how to set up the PC is in
+[docs/voice.md](../docs/voice.md).
+
+The worker handles a command in these steps:
 
 1. **Speech detection** (Silero, on the CPU). Silence and noise end here.
 2. **Speech to text**: Whisper on a GPU or CPU, or a transcription service you configure.
@@ -21,7 +31,7 @@ set up the PC is in [docs/voice.md](../docs/voice.md).
 | NAS or other PC with an NVIDIA card | [env/gpu.env](env/gpu.env) | nothing |
 | Any machine, the gaming PC included, on the CPU | [env/cpu.env](env/cpu.env) | nothing |
 | Hosted transcription | [env/hosted.env](env/hosted.env) | every recording with speech in it |
-| Hosted language model | [env/hosted.env](env/hosted.env) | what you said and the command list, with `allowAi` |
+| Hosted language model | [env/hosted.env](env/hosted.env) | what you said and the command list, with `allowAi`; with the coordinator also the facts it looked up, such as friends' names and worlds |
 | No language model | leave `VOICE_LLM_URL` empty | nothing |
 
 Turning speech into text always needs a model. Without any, use shortcuts instead of voice.
@@ -53,6 +63,7 @@ docker compose ps                                  # worker: healthy
 ```
 
 `VOICE_TOKEN` is a token of its own. Do not reuse the VRCXD server's, which can act as your VRChat account.
+All tokens and who holds them are under [Tokens](#tokens).
 
 `provision` downloads the named models from Hugging Face into `./models`, at a pinned revision, and
 checks the weights' SHA-256. It is the only step that needs the internet, and nothing sends what you
@@ -134,23 +145,35 @@ There are at most 256 choices, with distinct ids from 0 to 255 and phrases of 1 
 `{"id": null}` when nothing was said, nothing fits, or
 more than one choice does.
 
-`POST /v1/answer` requires the same bearer token and exactly
-`{"allowAi":true,"text":"Why is the sky blue?"}`. It sends the single question (up to 1024
-characters) to the configured language model without any tools or command list. It returns
-`{"text":"..."}` (up to 360 characters). A hosted model receives the question. The worker
-does not keep conversation history.
-
 `POST /v1/rehearse` takes exactly `audio` and `language` and answers `{"transcript": "..."}` or
-`{"transcript": null}`, to see how a phrase is heard while setting up. It never asks the language model.
+`{"transcript": null}`. The agent's setup uses it to show how a phrase is heard, and the coordinator to
+transcribe. It never asks the language model.
+
+`POST /v1/answer` takes exactly `{"allowAi": true, "text": "Why is the sky blue?"}`, with 1 to 1024
+characters of text, and answers `{"text": "..."}`, at most 360 characters. The coordinator adds `facts`, a
+list of at most two entries and 6000 characters of JSON, which the model is told to rely on for anything
+personal or current.
+
+`POST /v1/route` takes the same body without `facts` and answers with what to look up:
+`{"reads": [{"source": "online", "name": "", "window": "default"}]}`, at most two reads from the fixed lists
+in [context.py](vrcxd_voice/context.py). Only the coordinator uses it. The worker looks nothing up itself.
+
+The last two need a language model and answer 503 without one. The worker keeps no conversation history.
+
+There is no `/v1/speak` or `/v1/turn` here. `/v1/turn` is the coordinator's. `/v1/speak` belongs to a
+separate speech synthesizer, described in [docs/voice.md](../docs/voice.md).
 
 Anything but a 200 is a failure and not "not understood". The body is `{"error": "..."}`:
 
 | Status | Meaning |
 | --- | --- |
 | 400, 413 | The request breaks the rules above |
-| 401 | No token or a wrong one |
+| 401 | No token, a wrong one, or the coordinator's token on `/v1/command` |
+| 404 | No such endpoint |
+| 408 | The body took longer than 10 seconds to arrive |
 | 429 | `VOICE_CONCURRENCY` and `VOICE_QUEUE` are used up; `Retry-After` says when to try again |
-| 500, 503 | Recognition failed, a service is unreachable, or `VOICE_TIMEOUT_SECONDS` passed |
+| 500 | An unexpected error; the log has its type only |
+| 503 | A service is unreachable, missing or gave an unusable answer, or `VOICE_TIMEOUT_SECONDS` passed |
 | 502 | From Caddy: the worker is not running or still loads its model |
 
 `GET /ready` needs no token and answers `{"ready": true}` once speech can be recognised. It does not
@@ -158,24 +181,26 @@ cover the language model: `docker compose ps` shows that one's health.
 
 ## Privacy
 
-Recordings and transcripts exist in memory only while a command is handled. They are never written or
+In the worker, recordings and transcripts exist in memory only while a request is handled. They are never written or
 logged; the log has a request's status, the step that answered and the time it took. The containers are
 read-only, and the language model runs without its web page, slot view and prompt logs. It keeps the
 last prompt, with what was said, in its own memory until the next one or a restart. ONNX Runtime's and
 the Hugging Face client's telemetry are switched off. What a hosted service keeps is up to that service.
+What the coordinator and Hermes see and keep is [below](#what-is-shared-and-kept).
 
 ## Settings
 
 | Variable | Default | |
 | --- | --- | --- |
-| `VOICE_TOKEN` | required | At least 32 characters |
+| `VOICE_TOKEN` | required | At least 32 printable ASCII characters, no spaces |
+| `VOICE_COORDINATOR_TOKEN` | none | A second token, different from `VOICE_TOKEN`, that works on `/v1/rehearse`, `/v1/route` and `/v1/answer` only. See [Tokens](#tokens). |
 | `VOICE_DEVICE` | `cpu` | `cuda` in `docker-compose.gpu.yml` |
 | `VOICE_COMPUTE_TYPE` | `int8`, on CUDA `int8_float16` | CTranslate2's compute type |
 | `VOICE_CPU_THREADS` | `0` | 0 lets CTranslate2 choose |
 | `VOICE_WHISPER` | `small` | The directory under `models/`; without Docker `VOICE_WHISPER_DIR`, its path |
 | `VOICE_LANGUAGES` | `en,no` | What `auto` chooses between |
-| `VOICE_CONCURRENCY`, `VOICE_QUEUE` | `1`, `2` | Commands handled at once, and waiting |
-| `VOICE_TIMEOUT_SECONDS` | `15` | For one command, waiting included |
+| `VOICE_CONCURRENCY`, `VOICE_QUEUE` | `1`, `2` | Requests handled at once, and waiting |
+| `VOICE_TIMEOUT_SECONDS` | `15` | For one request, waiting included |
 | `VOICE_STT_URL`, `_MODEL`, `_API_KEY`, `_HOSTED_CONSENT` | none | A transcription service, up to `/v1`, instead of Whisper here |
 | `VOICE_LLM_URL`, `_MODEL`, `_API_KEY`, `_HOSTED_CONSENT` | none | The language model, up to `/v1` |
 | `VOICE_GPU` | `0` | Which card, as `nvidia-smi` numbers them |
@@ -186,56 +211,245 @@ decides on the language by itself; `VOICE_LANGUAGES` then counts only when it na
 model service has to offer `/chat/completions` with `json_schema` response formats, `temperature` 0 and
 `max_completion_tokens`. Reasoning models that refuse a temperature do not work.
 
+## Paired assistant
+
+The coordinator answers “Who's online?” or “How long have I been here?” from what VRCXD has stored. It
+serves one VRChat account and one PC. It needs Python 3.13 or newer and nothing from `requirements.txt`.
+
+It has to run on the machine that serves the VRCXD API, because it reaches the API on `127.0.0.1` only. The
+worker can be there too or on another machine, such as the one with the GPU. A question goes:
+
+1. The PC sends the clip to `/v1/turn`. The worker transcribes it (`/v1/rehearse`).
+2. A command is returned to the PC as a transcript. Nothing is looked up.
+3. For a question, the worker's language model picks at most two lookups (`/v1/route`). The coordinator
+   checks them against its fixed list and refuses a name that is not in your question or the exchange before it.
+4. The coordinator reads them over MCP and strips ids, links and every field it does not know.
+5. The worker words the answer from those facts (`/v1/answer`).
+
+### Set up
+
+1. Get the worker running with a language model, and test voice commands from the PC first.
+2. Start the VRCXD server with `VRCX__MCP__ENABLED=true`. In **Settings → Integrations**, under **Assistant
+   access (MCP)**, choose **Add for paired voice** and copy the secret. It is shown once.
+3. Get a TLS certificate for the coordinator. A self-signed one will do, with the address the proxy uses:
+
+   ```sh
+   openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj "/CN=coordinator" \
+     -addext "subjectAltName=IP:192.0.2.10" -keyout coordinator.key -out coordinator.pem
+   ```
+
+4. Write the settings to a file outside this checkout that only the service's user can read:
+
+   ```sh
+   VOICE_TOKEN=<the worker's VOICE_TOKEN>
+   ASSISTANT_WORKER_TOKEN=<the worker's VOICE_COORDINATOR_TOKEN, if you set one>
+   ASSISTANT_MCP_TOKEN=vrcxd_mcp_...
+   ASSISTANT_SHARE_CONTEXT=1
+   ASSISTANT_WORKER=https://voice.example.lan:8443
+   ASSISTANT_CA=/etc/vrcxd-voice/root.crt
+   ASSISTANT_BIND=192.0.2.10
+   ASSISTANT_CERT=/etc/vrcxd-voice/coordinator.pem
+   ASSISTANT_KEY=/etc/vrcxd-voice/coordinator.key
+   ```
+
+   Leave the `ASSISTANT_WORKER_TOKEN` line out if there is no such token.
+5. Start it from this directory, or have a service manager do so with the same file:
+
+   ```sh
+   set -a; . /etc/vrcxd-voice/assistant.env; set +a
+   python3 -m vrcxd_voice.assistant
+   ```
+
+6. The agent has one worker URL, so the proxy there has to send `/v1/turn` to the coordinator and the rest
+   to the worker. The [Caddyfile](Caddyfile) here does not. Put `coordinator.pem` (never the key) in `certs/`,
+   add this above the last `handle` block and run `docker compose restart caddy`:
+
+   ```caddyfile
+   handle /v1/turn {
+     request_body {
+       max_size 350KB
+     }
+     reverse_proxy https://192.0.2.10:8444 {
+       transport http {
+         tls_trust_pool file /certs/coordinator.pem
+       }
+     }
+   }
+   ```
+
+   Let only that proxy reach port 8444. Another proxy has to keep `Authorization` and `Content-Length`; the
+   coordinator does not take chunked bodies.
+7. [Turn it on at the PC](#turning-it-on).
+
+| Variable | Default | |
+| --- | --- | --- |
+| `VOICE_TOKEN` | required | The token the PC sends. The same as the worker's, as the agent uses one for both |
+| `ASSISTANT_MCP_TOKEN` | required | The secret from **Settings → Integrations**. Starts with `vrcxd_mcp_` |
+| `ASSISTANT_SHARE_CONTEXT` | required | `1`: you agree that the worker and its language model get the looked up facts |
+| `ASSISTANT_WORKER` | required | The worker's origin without a path. `https`, or `http` on `127.0.0.1` or `[::1]`, such as `http://127.0.0.1:8090` |
+| `ASSISTANT_WORKER_TOKEN` | `VOICE_TOKEN` | What it sends the worker, except for `/v1/speak` |
+| `ASSISTANT_CA` | the system's | The CA that signed the worker's certificate, for `VOICE_TLS=internal` Caddy's `root.crt` |
+| `ASSISTANT_MCP_PORT` | `5280` | The VRCXD API's port on `127.0.0.1` |
+| `ASSISTANT_BIND` | required | The address to listen on. The port is always 8444 |
+| `ASSISTANT_CERT`, `ASSISTANT_KEY` | required | Paths of its certificate chain and key |
+| `ASSISTANT_RESEARCH` | none | The [research service](#hermes-research)'s origin. Needs the next two |
+| `RESEARCH_TOKEN`, `RESEARCH_CA` | none | That service's token, and the CA or certificate to trust it by |
+
+### Turning it on
+
+Nothing of this happens by default. The operator sets `ASSISTANT_SHARE_CONTEXT=1`, and in the agent's
+**Voice settings…** all of these have to be on, with exactly one account under **Commands**:
+
+- **Allow a language model for unmatched phrases** (`allowAi`)
+- **Suggest actions and listen for a reply** (`assistant`)
+- **Answer open-ended questions** (`conversation`)
+- **Let the worker answer about my VRChat account** (`contextual`)
+
+Without the last one the agent uses `/v1/command`, `/v1/rehearse` and `/v1/answer` as before, and no account
+data is involved. **Use Heart on the speech worker** (`heartVoice`) also asks for speech. Leave it off
+unless the worker's origin has a `/v1/speak`: without one, replies are only shown in the tray.
+
+### Tokens
+
+| Token | Held by | Opens | Does not open |
+| --- | --- | --- | --- |
+| `VOICE_TOKEN` | PC, worker, coordinator | Everything on the worker, and `/v1/turn` | VRCXD |
+| `VOICE_COORDINATOR_TOKEN`, on the coordinator `ASSISTANT_WORKER_TOKEN` | worker, coordinator | `/v1/rehearse`, `/v1/route`, `/v1/answer` | `/v1/command`, `/v1/turn`, VRCXD |
+| `ASSISTANT_MCP_TOKEN` | coordinator | `get_voice_context`, `get_my_avatars` and `get_social_context` for one account | Other tools and accounts, any write, the rest of the API |
+| `RESEARCH_TOKEN` | coordinator, research service | `/v1/research` | Everything else |
+| Hermes's MCP token | research service | The same three tools for its account | As above |
+
+- Make each its own. The programs refuse some mix-ups, not all of them. Never use the VRCXD API token for any.
+- Whoever has `VOICE_TOKEN` can ask about the paired account through `/v1/turn`. Do not share the token or
+  the deployment between people.
+- The PC never gets an MCP token, and no language model is shown any token.
+- An MCP token expires (90 days unless you chose otherwise) and can be rotated or revoked in **Settings →
+  Integrations**, at once. Restart the coordinator with the new secret after rotating.
+
+For Docker, set `VOICE_COORDINATOR_TOKEN` in the worker's private `.env` and recreate
+the worker. Set the same value as `ASSISTANT_WORKER_TOKEN` on the coordinator.
+Leave both unset for the single-token setup.
+
+### `POST /v1/turn`
+
+With `Authorization: Bearer <VOICE_TOKEN>` and a body of at most 350000 bytes:
+
+```json
+{ "audio": "<as for /v1/command>", "language": "auto", "allowAi": true, "speak": false, "includeHeard": true }
+```
+
+`allowAi` must be `true`, `speak` is required and `includeHeard` may be left out. Any other field is refused,
+an account among them. The answer is one of:
+
+- `{"transcript": "wear Ember"}` for the PC to handle as a command, or `null` when nothing was understood;
+- `{"text": "...", "pcm": null, "heard": "..."}`, an answer. `pcm` is base64 of raw mono 24 kHz signed 16 bit
+  little endian audio when `speak` was true and there is a synthesizer. `heard` is there with
+  `includeHeard`, so that a phrase configured on the PC wins over an answer.
+
+### What is shared and kept
+
+- The worker and its language model get the transcript and the facts looked up for it: names, worlds,
+  avatars, times. With a hosted language model they leave your network.
+- For 60 seconds after an answer the coordinator keeps the question and the answer, shortened and in memory,
+  and sends them to the model with the next question. So an answer's names can reach the model again.
+- A question that starts with “ask Hermes” goes to Hermes and the model provider in its profile.
+- The coordinator logs times and types of errors, never what was said or answered.
+
+### When something fails
+
+| What happens | Why |
+| --- | --- |
+| It exits at start | A setting is missing or refused. The error names the missing variable or the rule |
+| “I couldn't verify that in VRCXD.” | A lookup or the language model failed, or time ran out. It does not guess instead. Check that MCP is on, the MCP token is valid and the worker has a language model |
+| “I can't register alerts yet. No alert was set.” | You asked to be told about something later, which it cannot do |
+| 503 | The worker did not transcribe: unreachable, refused the token or its certificate, busy or too slow |
+| 400, 401, 413 | A wrong body, a wrong token, or a body that is too large or has no `Content-Length` |
+| 404 at the PC | The proxy does not route `/v1/turn`. The agent then goes on without the coordinator |
+| An answer without sound | No synthesizer, or it failed. `pcm` is `null` and the agent asks `/v1/speak` itself |
+
+A turn has 4.2 seconds for transcribing, looking up, answering and speaking, which cannot be changed. A
+worker on the CPU rarely makes that. Turns are handled one at a time. There is no health endpoint; a `POST`
+to `/v1/turn` without a token that gets 401 shows that it runs.
+
+## Hermes research
+
+Optional, for questions that need several lookups. Say “ask Hermes who I spent most time with last month”,
+then “Hermes status” for the answer. Nothing goes to Hermes without those words, and a normal question never
+waits for it.
+
+It runs where [Hermes](https://hermesagent.com/docs) is installed, best as a user of its own. Each question
+starts Hermes in a new temporary home that is deleted afterwards. That home gets your model, VRCXD's MCP
+server cut down to the three read-only tools, no memory, and nothing else from your profile. The restriction
+that holds even if Hermes ignored this is the MCP token: use one, and never the VRCXD API token.
+
+1. In **Settings → Integrations** choose **Add for Hermes**, and copy the secret and the endpoint. The
+   endpoint must be `https`.
+2. Write a profile as JSON, readable only by that user. Secrets go in as they are; `${VAR}` does not work
+   here, as Hermes gets only `PATH`, `LANG` and `SSL_CERT_FILE` from the environment. For a private CA set
+   `SSL_CERT_FILE`.
+
+   ```json
+   {
+     "model": { "provider": "custom", "base_url": "https://llm.example.lan/v1", "default": "<model>", "api_key": "<key>" },
+     "mcp_servers": {
+       "vrcxd": {
+         "url": "https://vrcxd.example.lan/1/mcp",
+         "headers": { "Authorization": "Bearer vrcxd_mcp_..." }
+       }
+     }
+   }
+   ```
+
+   `provider` must be `custom`. That does not make it local: the model at `base_url` sees the questions and
+   everything Hermes reads. Hermes asks for a context of at least
+   [64,000 tokens](https://hermesagent.com/docs/integrations/providers), so the `llm` container here, with
+   16384, does not do.
+3. Make a certificate as for the coordinator, set these and run `python3 -m vrcxd_voice.research`:
+
+   | Variable | |
+   | --- | --- |
+   | `HERMES_CLI` | Path of the `hermes` program |
+   | `HERMES_PROFILE` | Path of the JSON profile |
+   | `RESEARCH_BIND` | The address to listen on. The port is always 8447 |
+   | `RESEARCH_TOKEN` | A token of its own, at least 32 characters |
+   | `RESEARCH_CERT`, `RESEARCH_KEY` | Paths of its certificate chain and key |
+
+4. Give the coordinator `ASSISTANT_RESEARCH=https://<address>:8447`, the same `RESEARCH_TOKEN` and
+   `RESEARCH_CA`, and restart it. Let only the coordinator reach port 8447.
+
+The question is an argument of the `hermes` process, so other users of that machine can see it while it runs.
+
+What it says:
+
+- “Hermes is not connected.” `ASSISTANT_RESEARCH` is not set.
+- “Hermes is still working on the previous question.” There is one at a time.
+- “Hermes couldn't verify that.” It was unreachable, failed, took over 105 seconds, or its answer was longer
+  than 360 characters. The service answers 503 for all but the first and logs no reason.
+- “There's no recent Hermes answer.” An answer is given once, and only within 180 seconds of the question.
+
+“Cancel Hermes” discards the answer. It does not stop the run, so a new question may have to wait for it.
+
 ## Development
 
-The tests use fakes: no weights, GPU or network.
+The tests use fakes: no weights, GPU, network, Hermes or VRChat. They need the packages in
+`requirements.txt`.
 
 ```sh
 python -m unittest discover -s tests -t .
 ```
 
+`test_assistant.py`, `test_mcp.py` and `test_research.py` cover the coordinator and the research service. They
+do not start Hermes or either TLS listener, so try those by hand after changing them.
+
+To check the coordinator against a real VRCXD API with a fake VRChat account, run this from `server/`:
+
+```sh
+VRCXD_E2E_MCP=1 VRCXD_E2E_SQLITE=1 dotnet run --project Testing.E2EHost -- 5399 5398
+```
+
+Without `VRCXD_E2E_SQLITE=1` it starts PostgreSQL and Redis through Docker. Once it prints `VRCX_E2E_READY`,
+run `python check_mcp.py` from `voice/` in another terminal. It makes an MCP token, calls the three tools,
+answers a simulated question and checks that the revoked token stops working. The speech and the model's
+replies are simulated.
+
 `requirements*.txt` are generated from the `.in` files; the command is at the top of each.
-
-## Paired assistant
-
-For a single private installation, run `python3 -m vrcxd_voice.assistant` from this directory
-beside the VRCXD API with Python 3.13 or later. The assistant uses the standard library.
-The inference worker can stay on a different machine with the GPU. No GPU driver or model
-belongs in the API process.
-
-- Deploy the API with the MCP token migration first and enable `VRCX__MCP__ENABLED=true`.
-  In Settings → Integrations create a paired voice credential for this account. Store the
-  one-time secret as `ASSISTANT_MCP_TOKEN` in the assistant service's private environment.
-  Remove the old API token and account selector from that service. Restart the assistant
-  after rotating its credential. The API on loopback port 5280 resolves the account and
-  permits only `get_voice_context`, `get_my_avatars` and `get_social_context`.
-- Set `VOICE_TOKEN` to the dedicated
-  token shared with the paired PC and worker. Anyone with this voice token can ask about
-  the paired account. Never share this deployment or its token across users.
-- Set `ASSISTANT_BIND` to a private address and `ASSISTANT_CERT` and `ASSISTANT_KEY` to
-  the TLS certificate chain and key paths. Restrict port 8444 to the trusted reverse proxy.
-  Route only `POST /v1/turn` there, validating the upstream certificate and preserving
-  Authorization and Content-Length. The example worker Caddyfile alone has no assistant.
-- Set `ASSISTANT_WORKER` to the inference HTTPS origin, with `ASSISTANT_CA` for a private CA.
-  It must serve `/v1/rehearse`, `/v1/route`, `/v1/answer` and optionally `/v1/speak`.
-  The latter accepts the Heart request described in the agent guide. Keep speech and
-  inference private if the replies should stay on your network.
-- In the tray, enable open-ended questions and contextual replies for the paired account.
-  A 404 from a worker without the assistant falls back to ordinary transcription.
-
-The request holds `audio` and `language` as for rehearsal, `allowAi: true` and a boolean
-`speak`. The response is either a transcript for PC handling or an answer with `text`
-and optional base64 PCM in `pcm`. With `includeHeard: true`, a reply can include the
-transcript in `heard` so a configured PC phrase takes precedence. The assistant uses the previous question for up to
-60 seconds to resolve follow-ups. The router sees questions, never the API token or query
-results. The synthesizer receives the spoken answer. Confirmation prompts and account
-actions still go through the agent's session checks.
-
-### Check the connection on a development machine
-
-From `server/`, set `VRCXD_E2E_MCP=1` and run
-`dotnet run --project Testing.E2EHost -- 5399 5398`. Set `VRCXD_E2E_SQLITE=1` as well
-to use SQLite. Otherwise the host starts PostgreSQL and Redis through Docker. When the
-host prints `VRCX_E2E_READY`, run `python check_mcp.py` from `voice/` in another terminal.
-This uses a fake VRChat account and a simulated transcript. It checks all three tools,
-a contextual answer and revocation without a microphone, model or live VRChat connection.

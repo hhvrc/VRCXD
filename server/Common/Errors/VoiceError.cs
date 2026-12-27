@@ -6,6 +6,7 @@ namespace VRCX.Common.Errors;
 /// <summary>Why a spoken command from a PC was not carried out.</summary>
 public static class VoiceError
 {
+    public static VrcxProblem ProfileChanged => new("Voice.ProfileChanged", "The voice profile changed on another PC. Reopen it before saving.", HttpStatusCode.Conflict);
     public static VrcxProblem NoContext => new("Voice.NoContext", "That PC is not running exactly one VRChat client that is signed in and in an instance", HttpStatusCode.Conflict);
     public static VrcxProblem StaleSession => new("Voice.StaleSession", "The account, the game or the instance changed since the command was spoken", HttpStatusCode.Conflict);
     public static VrcxProblem DuplicateCommand => new("Voice.DuplicateCommand", "This command was already received", HttpStatusCode.Conflict);
