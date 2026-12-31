@@ -1,0 +1,39 @@
+name: Notify Hosts
+on:
+  workflow_run:
+    workflows: [Repository, release, Agent, Audit, Client, E2E, Server, Voice]
+    branches: [develop]
+    types: [completed]
+
+permissions:
+  actions: read
+
+concurrency:
+  group: notify-hosts-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: >-
+      vars.HOSTS_REPOSITORY != '' &&
+      github.event.workflow_run.event == 'push' &&
+      contains(fromJSON('["success","skipped"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Wait for the last successful push check
+        id: checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=develop&event=push&head_sha=$SHA&per_page=100" \
+            --jq '"ready=\(.total_count > 0 and (.workflow_runs | length) == .total_count and all(.workflow_runs[]; .conclusion == "success" or .conclusion == "skipped"))"' >> "$GITHUB_OUTPUT"
+      - name: Request a deployment check
+        if: steps.checks.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.HOSTS_DISPATCH_TOKEN }}
+          TARGET: ${{ vars.HOSTS_REPOSITORY }}
+        run: |
+          gh api --method POST "repos/$TARGET/dispatches" \
+            -f event_type=deployment-source -f 'client_payload[source]=vrcxd'
