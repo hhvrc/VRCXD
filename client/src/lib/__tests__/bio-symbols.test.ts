@@ -3,7 +3,7 @@ import { replaceBioSymbols, sanitizeEntity } from '../helpers/format.js';
 
 // The original's sanitizeEntityJson over names and descriptions: replaceBioSymbols on each field.
 describe('look-alike punctuation in names', () => {
-	test('full-width look-alikes go back to the real characters', () => {
+	test('upstream #479 full-width look-alikes go back to the real characters', () => {
 		expect(replaceBioSymbols('hello？')).toBe('hello?');
 		expect(replaceBioSymbols('test＃')).toBe('test#');
 		expect(replaceBioSymbols('mail＠home')).toBe('mail@home');

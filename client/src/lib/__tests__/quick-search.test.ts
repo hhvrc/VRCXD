@@ -7,9 +7,9 @@ vi.mock('../api/vrchat-auth.svelte', () => {
 	const vrchatAuth = auth;
 	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
 });
-vi.mock('../api/client', () => ({ api: { get }, accountPath: (account: string, rest = '') => `/1/accounts/${account}${rest}` }));
+vi.mock('../api/client', async () => ({ api: { get }, accountPath: (await import('./helpers/mocks.js')).accountPath }));
 
-const { quickSearch } = await import('../nav/quick-search.svelte');
+const { quickSearch, affectsQuickSearch } = await import('../nav/quick-search.svelte');
 type QuickFriend = import('../nav/quick-search.svelte').QuickFriend;
 type QuickItem = import('../nav/quick-search.svelte').QuickItem;
 
@@ -36,12 +36,45 @@ describe('quick search matching', () => {
 		get.mockReset();
 	});
 
+	test('a late response cannot replace the latest search or restore a cleared index', async () => {
+		const old = Promise.withResolvers<Index>();
+		get.mockReturnValueOnce(old.promise);
+		const first = quickSearch.load();
+		await withIndex({ friends: [friend('new', 'Alice')] });
+		old.resolve(emptyIndex);
+		await first;
+		expect(search('Alice').friends[0].id).toBe('new');
+		const pending = withIndex({ friends: [friend('old', 'Alice')] });
+		quickSearch.clear();
+		await pending;
+		expect(search('Alice').friends).toEqual([]);
+	});
+
+	test('filters other accounts and status updates without losing avatar or name changes', () => {
+		const matters = (kind: string, value: object) => affectsQuickSearch({ event: { case: kind, value } } as Parameters<typeof affectsQuickSearch>[0]);
+		expect(matters('friendship', { ownerUserId: 'usr_other' })).toBe(false);
+		expect(matters('friendship', { ownerUserId: 'usr_me' })).toBe(true);
+		expect(matters('user', { changed: ['trust', 'status'] })).toBe(false);
+		expect(matters('user', { changed: ['status', 'avatar'] })).toBe(true);
+		expect(matters('user', { changed: ['display_name'] })).toBe(true);
+	});
+
 	test('names match as a substring, any case, with spaces in the query ignored', async () => {
 		await withIndex({ friends: [friend('u1', 'HelloWorld'), friend('u2', 'Alice')] });
 		expect(search('llo').friends.map((f) => f.id)).toEqual(['u1']);
 		expect(search('alice').friends.map((f) => f.id)).toEqual(['u2']);
 		expect(search('al ice').friends.map((f) => f.id)).toEqual(['u2']);
 		expect(search('bob').friends).toEqual([]);
+	});
+
+	// A name pasted in, or a Chinese one put in whole by an input method, found nobody until one
+	// more key was typed.
+	test('upstream #1721 #1789 a whole name put in at once, Chinese or mixed, is found at once', async () => {
+		await withIndex({ friends: [friend('u1', '星空旅人'), friend('u2', '小明Spark'), friend('u3', 'Spark')] });
+		expect(search('星空旅人').friends.map((f) => f.id)).toEqual(['u1']);
+		expect(search('旅人').friends.map((f) => f.id)).toEqual(['u1']);
+		expect(search('小明Spark').friends.map((f) => f.id)).toEqual(['u2']);
+		expect(search('Spark').friends.map((f) => f.id)).toEqual(['u3', 'u2']);
 	});
 
 	test('an empty or blank query matches nothing', async () => {
@@ -63,9 +96,10 @@ describe('quick search matching', () => {
 		expect(search('Test').friends).toHaveLength(10);
 	});
 
-	test('own groups are the ones the account owns, the rest are joined groups', async () => {
+	// A partial name should find groups in the search bar.
+	test('upstream #472 own groups are the ones the account owns, the rest are joined groups', async () => {
 		await withIndex({ groups: [item('g1', 'My Group', 'usr_me'), item('g2', 'Other Group', 'usr_other'), item('g3', 'Another My Group', 'usr_me')] });
-		const results = search('Group');
+		const results = search('rouP');
 		expect(results.ownGroups.map((g) => g.id).sort()).toEqual(['g1', 'g3']);
 		expect(results.joinedGroups.map((g) => g.id)).toEqual(['g2']);
 	});
@@ -114,5 +148,62 @@ describe('quick search matching', () => {
 		quickSearch.clear();
 		expect(quickSearch.query).toBe('');
 		expect(search('Alice').friends).toEqual([]);
+	});
+});
+
+// Upstream 340e2176: the original's quick search history, in memory only.
+describe('quick search history', () => {
+	beforeEach(() => quickSearch.clear());
+
+	test('newest first, one entry per id, the image kept or empty', () => {
+		quickSearch.addToHistory({ id: 'usr_a', type: 'friend', name: 'Alice', imageUrl: 'https://img/a' });
+		quickSearch.addToHistory({ id: 'wrld_1', type: 'world', name: 'World', imageUrl: null });
+		quickSearch.addToHistory({ id: 'usr_a', type: 'friend', name: 'Alice', imageUrl: 'https://img/a' });
+		expect(quickSearch.history).toEqual([
+			{ id: 'usr_a', type: 'friend', name: 'Alice', imageUrl: 'https://img/a' },
+			{ id: 'wrld_1', type: 'world', name: 'World', imageUrl: '' }
+		]);
+	});
+
+	test('keeps the ten most recent', () => {
+		for (let i = 0; i < 12; i++) quickSearch.addToHistory({ id: `avtr_${i}`, type: 'avatar', name: `A${i}` });
+		expect(quickSearch.history.map((h) => h.id)).toEqual(Array.from({ length: 10 }, (_, i) => `avtr_${11 - i}`));
+	});
+
+	test('one entry can be removed, or all cleared', () => {
+		quickSearch.addToHistory({ id: 'grp_1', type: 'group', name: 'G1' });
+		quickSearch.addToHistory({ id: 'grp_2', type: 'group', name: 'G2' });
+		quickSearch.removeFromHistory('grp_1');
+		expect(quickSearch.history.map((h) => h.id)).toEqual(['grp_2']);
+		quickSearch.clearHistory();
+		expect(quickSearch.history).toEqual([]);
+	});
+
+	test('another account starts with no history', () => {
+		quickSearch.addToHistory({ id: 'usr_a', type: 'friend', name: 'Alice' });
+		quickSearch.clear();
+		expect(quickSearch.history).toEqual([]);
+	});
+});
+
+describe('upstream #914 #939 #948 names are found by look-alike and Chinese queries', () => {
+	beforeEach(() => {
+		auth.ownerUserId = 'usr_me';
+		quickSearch.clear();
+		get.mockReset();
+	});
+
+	// Users saw a fancy-lettered name missed by the plain letters it looks like.
+	test('upstream #914 a name in look-alike characters is found by the plain letters', async () => {
+		await withIndex({ friends: [friend('u1', 'Ⓗⓔⓛⓛⓞ'), friend('u2', 'Ｗｏｒｌｄ'), friend('u3', 'Bob')] });
+		expect(search('hello').friends.map((f) => f.id)).toEqual(['u1']);
+		expect(search('world').friends.map((f) => f.id)).toEqual(['u2']);
+	});
+
+	// Users saw searching friends find nothing for Chinese names.
+	test('upstream #939 #948 a Chinese name is found by part of it', async () => {
+		await withIndex({ friends: [friend('u1', '星空旅人'), friend('u2', 'Alice')] });
+		expect(search('空旅').friends.map((f) => f.id)).toEqual(['u1']);
+		expect(search('旅人').friends.map((f) => f.id)).toEqual(['u1']);
 	});
 });

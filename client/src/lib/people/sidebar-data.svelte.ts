@@ -1,14 +1,18 @@
-import { loadFriendGroups } from '#lib/people/friend-groups.js';
+import { loadFriendGroups, type FriendGroup } from '#lib/people/friend-groups.js';
 import { isRealInstance } from '#lib/instances/location.js';
-import { accountPath, api, ApiError } from '#lib/api/client.js';
+import { accountPath, api } from '#lib/api/client.js';
 import type { Friend } from '#lib/api/types.js';
 import type { ServerEvent } from '#lib/gen/vrcx_live_pb.js';
-import { timestampDate } from '@bufbuild/protobuf/wkt';
-import type { FriendGroup } from '#lib/components/sidebar/sidebar-utils.js';
 import { debounce } from '#lib/helpers/debounce.js';
-import { patchFriendPresence, planSidebarEvent, type SidebarPlan } from '#lib/people/sidebar-events.js';
+import { toastError } from '#lib/helpers/feedback.js';
+import { planSidebarEvent, type SidebarPlan } from '#lib/people/sidebar-events.js';
+import { m } from '#lib/paraglide/messages.js';
 import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+import { friendsTopic } from '#lib/live/topics/friends.svelte.js';
+import { currentInstanceTopic } from '#lib/live/topics/current-instance.svelte.js';
+import { gameInstanceOf, type CurrentInstance, type GameInstance } from '#lib/live/topics/current-instance.js';
+import type { TopicHandle } from '#lib/api/topics.svelte.js';
 
 // What the right-hand sidebar shows: friends with their favorite groups, the account itself, and
 // open instances in the account's groups (the original refreshes these every five minutes).
@@ -30,18 +34,30 @@ export type Me = {
 	hasSharedConnectionsOptOut?: boolean;
 	hasDiscordFriendsOptOut?: boolean;
 	allowAvatarCopying?: boolean;
+	ageVerified?: boolean;
+	ageVerificationStatus?: string | null;
 	homeLocation?: string | null;
 	fallbackAvatar?: string | null;
 	accountStanding?: string;
 };
 export type GroupInstance = { location: string; groupId: string; groupName: string; groupIconUrl?: string | null; userCount: number; capacity: number; ageGate: boolean };
 
-type GameInstance = { location: string | null; playerIds: Set<string>; joinedAt?: string | null };
-
 // One copy for the whole app: the sidebar, Friends Locations, the feed's menus, the user dialog,
 // the notifications and the wrist overlay all read these. start() loads them once per account and
 // keeps them current from the live socket (sidebar-live.ts), so a page or the sidebar mounting
 // again reads them as they are instead of asking the server again.
+//
+// The game's instance and its players come from the current_instance topic the same way.
+//
+// The friend list comes from the live socket's friends topic: a snapshot and then the server's
+// deltas. There is no other way it is read. The web client and the server are released together,
+// so there is no server without the topic to fall back for; and a socket that will not come up
+// leaves nothing here live anyway, so that is said (error) instead of showing a list as if it were
+// current.
+
+/** How long the friend list may wait for the topic's snapshot, the first or the one after a lost connection, before the wait is said to be a problem. */
+export const FRIENDS_TOPIC_WAIT_MS = 4000;
+
 class SidebarData {
 	friends = $state.raw<Friend[]>([]);
 	groups = $state.raw<FriendGroup[]>([]);
@@ -50,22 +66,36 @@ class SidebarData {
 	currentLocation = $state<string | null>(null);
 	/** The game's instance by the desktop app's game log and who is in it: the original's lastLocation.friendList. */
 	gameInstance = $state.raw<GameInstance>({ location: null, playerIds: new Set() });
-	/** The friend list has been read for this account (Friends Locations shows its spinner until then). */
+	/** The friend list has come for this account (Friends Locations shows its spinner until then). */
 	friendsLoaded = $state(false);
 	refreshing = $state(false);
 	error = $state('');
 
 	/** The account the data above belongs to. */
 	#owner = '';
-	#running = new Map<string, Promise<void>>();
+	#running = new Map<string, { done: Promise<void>; again: boolean }>();
+	#session = 0;
+	#profileVersion = 0;
+	#edit = 0;
 	#ids: { of: Friend[]; ids: Set<string> } = { of: [], ids: new Set() };
+	/** The friends topic for #owner, while held. */
+	#topic: TopicHandle<Friend[]> | undefined;
+	/** The current instance topic for #owner, while held. */
+	#instanceTopic: TopicHandle<CurrentInstance> | undefined;
+	#topicWait: ReturnType<typeof setTimeout> | undefined;
+	/** Settles once the friend list is first there for #owner, or the server said it never will be. */
+	#friendsReady: { promise: Promise<void>; resolve: () => void } = SidebarData.#deferred();
+
+	static #deferred() {
+		let resolve = () => {};
+		const promise = new Promise<void>((r) => (resolve = r));
+		return { promise, resolve };
+	}
 
 	// Reads the events can't stand in for, held while events keep coming but run at least every
 	// 10 seconds (the original's friend store has no such reads: its pipeline events carry the users).
-	#reloadFriends = debounce(() => this.loadFriends(true), { wait: 1500, maxWait: 10_000 });
 	#reloadFavorites = debounce(() => this.loadFavorites(true), { wait: 1500, maxWait: 10_000 });
 	#reloadMe = debounce(() => this.loadMe(true), { wait: 1500, maxWait: 10_000 });
-	#reloadGame = debounce(() => this.loadGameInstance(true), { wait: 1500, maxWait: 10_000 });
 	#reloadGroups = debounce(() => this.loadGroupInstances(true), { wait: 1500, maxWait: 10_000 });
 
 	/** The favorite groups the sidebar shows, all of them when none are picked: the original's VIP groups. */
@@ -96,19 +126,20 @@ class SidebarData {
 	 */
 	start(): void {
 		const owner = vrchatAuth.ownerUserId;
-		if (!owner || owner === this.#owner) return;
-		this.#reset(owner);
-		void this.loadFriends();
+		if ((owner ?? '') === this.#owner) return;
+		this.#reset(owner ?? '');
+		if (!owner) return;
+		this.#followFriends(owner);
+		this.#followInstance(owner);
 		void this.loadFavorites();
 		void this.loadMe();
-		void this.loadGameInstance();
 		void this.loadGroupInstances();
 	}
 
-	/** The friend list, read once: what a page that only looks friends up waits for. */
+	/** The friend list once it has come: what a page that only looks friends up waits for. */
 	async ensureFriends(): Promise<Friend[]> {
 		this.start();
-		if (!this.friendsLoaded) await (this.#running.get('friends') ?? this.loadFriends());
+		if (this.#owner && !this.friendsLoaded) await this.#friendsReady.promise;
 		return this.friends;
 	}
 
@@ -116,22 +147,9 @@ class SidebarData {
 	apply(event: ServerEvent): SidebarPlan {
 		const owner = vrchatAuth.ownerUserId;
 		if (!owner || owner !== this.#owner) return {};
-		const plan = planSidebarEvent(event, { owner, isFriend: (id) => this.isFriend(id), gameLocation: this.gameInstance.location });
-		if (plan.presence) {
-			const at = (event.at ? timestampDate(event.at) : new Date()).toJSON();
-			const next = patchFriendPresence(this.friends, plan.presence, at);
-			if (next) this.friends = next;
-		}
-		if (plan.player) {
-			const playerIds = new Set(this.gameInstance.playerIds);
-			if (plan.player.joined) playerIds.add(plan.player.userId);
-			else playerIds.delete(plan.player.userId);
-			this.gameInstance = { ...this.gameInstance, playerIds };
-		}
-		if (plan.friends) this.#reloadFriends();
+		const plan = planSidebarEvent(event, { owner });
 		if (plan.favorites) this.#reloadFavorites();
 		if (plan.me) this.#reloadMe();
-		if (plan.game) this.#reloadGame();
 		if (plan.groups) this.#reloadGroups();
 		return plan;
 	}
@@ -139,12 +157,16 @@ class SidebarData {
 	/** The live socket came back: whatever changed while it was down was never seen, so read it all once. */
 	resync(): void {
 		if (!vrchatAuth.ownerUserId || vrchatAuth.ownerUserId !== this.#owner) return;
-		for (const held of [this.#reloadFriends, this.#reloadFavorites, this.#reloadMe, this.#reloadGame, this.#reloadGroups]) held.cancel();
-		void this.loadFriends(true);
+		for (const held of [this.#reloadFavorites, this.#reloadMe, this.#reloadGroups]) held.cancel();
+		// The friends and current instance topics subscribe again on the new connection and their snapshots replace what they held.
 		void this.loadFavorites(true);
 		void this.loadMe(true);
-		void this.loadGameInstance(true);
 		void this.loadGroupInstances(true);
+	}
+
+	/** Only the selected PC starting or stopping can change the profile's location. */
+	gameChanged() {
+		if (this.#owner && this.#owner === vrchatAuth.ownerUserId) this.#reloadMe();
 	}
 
 	/** Friend favorites were changed from this app (the favorites pages, a user's favorite button). */
@@ -154,8 +176,17 @@ class SidebarData {
 
 	#reset(owner: string) {
 		this.#owner = owner;
+		this.#session++;
+		this.refreshing = false;
+		this.#stopWaiting();
+		this.#topic?.release();
+		this.#topic = undefined;
+		this.#friendsReady.resolve();
+		this.#friendsReady = SidebarData.#deferred();
+		this.#instanceTopic?.release();
+		this.#instanceTopic = undefined;
 		this.#running.clear();
-		for (const held of [this.#reloadFriends, this.#reloadFavorites, this.#reloadMe, this.#reloadGame, this.#reloadGroups]) held.cancel();
+		for (const held of [this.#reloadFavorites, this.#reloadMe, this.#reloadGroups]) held.cancel();
 		this.friends = [];
 		this.groups = [];
 		this.me = null;
@@ -177,28 +208,56 @@ class SidebarData {
 		// A read asked for before anything started (a dialog opened first) starts it all.
 		this.start();
 		const running = this.#running.get(key);
-		if (running && !fresh) return running;
-		const promise = (running ? running.then(() => undefined) : Promise.resolve())
-			.then(() => work(owner, () => vrchatAuth.ownerUserId === owner && this.#owner === owner))
-			.finally(() => {
-				if (this.#running.get(key) === promise) this.#running.delete(key);
-			});
-		this.#running.set(key, promise);
-		return promise;
+		if (running) {
+			if (fresh) running.again = true;
+			return running.done;
+		}
+		const request = { done: Promise.resolve(), again: false };
+		const current = () => this.#running.get(key) === request && vrchatAuth.ownerUserId === owner;
+		this.#running.set(key, request);
+		request.done = Promise.resolve().then(async () => {
+			try {
+				while (current()) {
+					request.again = false;
+					await work(owner, () => current() && !request.again);
+					if (!request.again) break;
+				}
+			} finally {
+				if (this.#running.get(key) === request) this.#running.delete(key);
+			}
+		});
+		return request.done;
 	}
 
-	loadFriends(fresh = false): Promise<void> {
-		return this.#once('friends', fresh, async (owner, current) => {
-			try {
-				const friends = await api.get<Friend[]>(accountPath(owner, '/friends'));
-				if (!current()) return;
+	/** Follows the account's friends topic: its snapshot and deltas are the list from then on. */
+	#followFriends(owner: string) {
+		const topic = friendsTopic(owner);
+		this.#topic = topic;
+		topic.listen((friends, status) => {
+			if (this.#topic !== topic) return;
+			if (status === 'live' && friends) {
+				this.#stopWaiting();
 				this.friends = friends;
 				this.friendsLoaded = true;
 				this.error = '';
-			} catch (err) {
-				if (current()) this.error = ApiError.from(err).message;
+				this.#friendsReady.resolve();
+			} else if (status === 'closed') {
+				// The server refused the subscription (it has no such account): no list will come.
+				this.#stopWaiting();
+				this.#friendsReady.resolve();
+			} else {
+				// Nothing else reads the list, so a socket that does not deliver it is said, not hidden,
+				// also over a list it delivered before. Each failed retry is part of the same wait.
+				this.#topicWait ??= setTimeout(() => {
+					if (this.#topic === topic) this.error = m.sidebar_friends_waiting_for_live();
+				}, FRIENDS_TOPIC_WAIT_MS);
 			}
 		});
+	}
+
+	#stopWaiting() {
+		clearTimeout(this.#topicWait);
+		this.#topicWait = undefined;
 	}
 
 	loadFavorites(fresh = false): Promise<void> {
@@ -210,17 +269,23 @@ class SidebarData {
 
 	loadMe(fresh = false): Promise<void> {
 		return this.#once('me', fresh, async (owner, current) => {
+			const version = this.#profileVersion;
 			const me = await api.get<Me>(accountPath(owner, '/me')).catch(() => null);
 			if (!me || !current()) return;
-			this.me = me;
+			// An edit saved meanwhile has the newer profile, but its answer does not say where the
+			// account is, so that much of the read still counts.
+			this.me = version === this.#profileVersion ? me : this.me && { ...this.me, currentLocation: me.currentLocation };
 			this.currentLocation = me.currentLocation ?? null;
 		});
 	}
 
-	loadGameInstance(fresh = false): Promise<void> {
-		return this.#once('game', fresh, async (owner, current) => {
-			const data = await api.get<{ location: string | null; playerIds: string[]; joinedAt?: string | null }>(accountPath(owner, '/game/instance')).catch(() => null);
-			if (data && current()) this.gameInstance = { location: data.location, playerIds: new Set(data.playerIds), joinedAt: data.joinedAt ?? null };
+	/** Follows the account's current instance topic: the game's instance and its players are read from it. */
+	#followInstance(owner: string) {
+		const topic = currentInstanceTopic(owner);
+		this.#instanceTopic = topic;
+		topic.listen((state) => {
+			if (this.#instanceTopic !== topic) return;
+			this.gameInstance = state ? gameInstanceOf(state, owner) : { location: null, playerIds: new Set() };
 		});
 	}
 
@@ -245,26 +310,44 @@ class SidebarData {
 	async refresh() {
 		const account = vrchatAuth.ownerUserId;
 		if (!account || this.refreshing) return;
+		this.start();
+		const session = this.#session;
+		const current = () => session === this.#session && account === vrchatAuth.ownerUserId;
 		this.refreshing = true;
 		try {
-			await api.post(accountPath(account, '/friends/refresh'), {}).catch(() => {});
-			await Promise.all([this.loadFriends(true), this.loadFavorites(true), this.loadMe(true)]);
+			// A refresh VRChat refused is said, and what the server holds is still reloaded.
+			await api.post(accountPath(account, '/friends/refresh'), {}).catch((err) => {
+				if (current()) toastError(err);
+			});
+			if (!current()) return;
+			// What the refresh changed about the friends comes as the topic's deltas. What its events
+			// asked for is read right here, not once more when their wait is over.
+			this.#reloadFavorites.cancel();
+			this.#reloadMe.cancel();
+			await Promise.all([this.loadFavorites(true), this.loadMe(true)]);
 		} finally {
-			this.refreshing = false;
+			if (session === this.#session) this.refreshing = false;
 		}
 	}
 
 	async saveMe(changes: { status?: string; statusDescription?: string }) {
-		const account = vrchatAuth.ownerUserId;
-		if (!account) return;
-		this.me = await api.put<Me>(accountPath(account, '/me'), changes);
+		await this.#editProfile('/me', changes);
 	}
 
-	/** The original's own-profile toggles: Avatar Cloning, Booping, Show Mutual Friends, Show Discord Connections. */
-	async saveOptions(changes: { allowAvatarCopying?: boolean; isBoopingEnabled?: boolean; hasSharedConnectionsOptOut?: boolean; hasDiscordFriendsOptOut?: boolean }) {
+	/** The original's own-profile toggles: Avatar Cloning, Booping, Show Mutual Friends, Show Discord Connections, Display Age Verification. */
+	async saveOptions(changes: { allowAvatarCopying?: boolean; isBoopingEnabled?: boolean; hasSharedConnectionsOptOut?: boolean; hasDiscordFriendsOptOut?: boolean; ageVerificationStatus?: '18+' | 'hidden' }) {
+		await this.#editProfile('/me/options', changes);
+	}
+
+	async #editProfile(path: string, changes: object) {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
-		const me = await api.put<Me>(accountPath(account, '/me/options'), changes);
+		this.start();
+		const session = this.#session;
+		const edit = ++this.#edit;
+		const me = await api.put<Me>(accountPath(account, path), changes);
+		if (session !== this.#session || account !== vrchatAuth.ownerUserId || edit < this.#profileVersion) return;
+		this.#profileVersion = edit;
 		this.me = { ...me, currentLocation: me.currentLocation ?? this.me?.currentLocation };
 	}
 }

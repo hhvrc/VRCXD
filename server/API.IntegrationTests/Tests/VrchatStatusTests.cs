@@ -1,30 +1,15 @@
-using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using VRCX.Common.Services;
+using VRCX.Testing.FakeVrchat;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
 // Upstream issue 1396: the original's status bar and login page show status.vrchat.com's incidents.
 public sealed class VrchatStatusTests
 {
-    private sealed class StatusStub(string description, string indicator) : HttpMessageHandler
+    private static async Task<(VRCX.Testing.VrcxScenario App, FakeVrchatStatus Stub)> StartAsync(string description, string indicator)
     {
-        public int Calls;
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Interlocked.Increment(ref Calls);
-            var url = request.RequestUri!.ToString();
-            var body = url.EndsWith("summary.json", StringComparison.Ordinal)
-                ? """{"components":[{"name":"API","status":"major_outage"},{"name":"Website","status":"operational"},{"name":"Realtime","status":"degraded_performance"}]}"""
-                : $$$"""{"page":{"updated_at":"2026-11-08T12:00:00.000Z"},"status":{"indicator":"{{{indicator}}}","description":"{{{description}}}"}}""";
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
-        }
-    }
-
-    private static async Task<(VRCX.Testing.VrcxScenario App, StatusStub Stub)> StartAsync(string description, string indicator)
-    {
-        var stub = new StatusStub(description, indicator);
+        var stub = new FakeVrchatStatus(description, indicator);
         var app = await VRCX.Testing.VrcxScenario.StartAsync(new()
         {
             ConfigureServices = s => s.AddHttpClient(VrchatStatus.ClientName).ConfigurePrimaryHttpMessageHandler(() => stub),
@@ -53,8 +38,8 @@ public sealed class VrchatStatusTests
     [Test, Regressions.Issue(1396)]
     public async Task Issue_1396_all_systems_operational_is_no_issue()
     {
-        var (app, stub) = await StartAsync("All Systems Operational", "none");
-        await using var _ = app;
+        await using var app = await VRCX.Testing.VrcxScenario.StartAsync();
+        var stub = app.Services.GetRequiredService<FakeVrchatStatus>();
 
         var status = await app.GetJsonAsync("/1/vrchat-status");
 

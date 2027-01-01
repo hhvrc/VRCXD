@@ -1,0 +1,32 @@
+# TLS for the voice worker: the PC's agent speaks HTTPS straight to this, not through the VRCXD
+# server. VOICE_SITE is the name or address in the agent's URL; VOICE_TLS is what `tls` gets:
+#   internal                             Caddy's own certificate authority, trusted on the PC once
+#   /certs/fullchain.pem /certs/key.pem  a certificate of yours
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	# A client that connects to an address sends no server name.
+	default_sni {$VOICE_SITE}
+	# HTTP/3 needs a UDP port that is not published.
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://{$VOICE_SITE} {
+	tls {$VOICE_TLS:internal}
+	header -Server
+
+	@worker path /v1/command /v1/rehearse /v1/answer /v1/route /ready
+	handle @worker {
+		# The worker's own limit (MAX_BODY_BYTES in vrcxd_voice/protocol.py).
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy worker:8090
+	}
+	handle {
+		respond 404
+	}
+}

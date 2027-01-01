@@ -1,17 +1,21 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { goto } from '$app/navigation';
+	import Ban from '@lucide/svelte/icons/ban';
 	import Bell from '@lucide/svelte/icons/bell';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import Check from '@lucide/svelte/icons/check';
 	import Mail from '@lucide/svelte/icons/mail';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
 	import Send from '@lucide/svelte/icons/send';
+	import ShieldUser from '@lucide/svelte/icons/shield-user';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import UserPlus from '@lucide/svelte/icons/user-plus';
 	import Users from '@lucide/svelte/icons/users';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
+	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import InviteResponseDialog from '#lib/components/invite/invite-response-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
@@ -23,14 +27,16 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { groupHref, iconSrc } from '#lib/api/links.js';
 	import type { Notification } from '#lib/api/types.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
-	import { canInvite, desktop } from '#lib/instances/instance-launch.svelte.js';
-	import { parseLocation } from '#lib/instances/location.js';
+	import { canInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
-	import { canDecline, detailsOf, fromNow, isNotificationExpired, linkHref, notificationLabel, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
+	import { FRIEND_NOTIFICATION_TYPES, asksBeforeResponding, canDecline, canOpenModeration, detailsOf, fromNow, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, respondAction, respondQuestion, responseIcon, stillOffers, webLink, type NotificationResponse } from '#lib/notifications/notification-meta.js';
+	import { acceptNotification, boopBack, deleteNotification, hideNotification, inviteAndHide, invitePlace, once, respondToNotification } from '#lib/notifications/notifications-api.js';
+	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
@@ -48,17 +54,27 @@
 		boop: MessageCircle,
 		message: Mail
 	};
-	const FRIEND_TYPES = ['invite', 'requestInvite', 'inviteResponse', 'requestInviteResponse', 'friendRequest', 'ignoredFriendRequest', 'boop'];
 
 	let tab = $state<Category>('friend');
 	let confirming = $state<Confirming | undefined>();
-	let inviteTarget = $state<string | undefined>();
-	let requestTarget = $state<string | undefined>();
+	let inviteTarget = $state<Notification | undefined>();
+	let requestTarget = $state<Notification | undefined>();
 	let boopFor = $state<Notification | undefined>();
 	let boopOpen = $state(false);
 	let error = $state('');
 
 	const account = $derived(vrchatAuth.ownerUserId);
+	$effect(() => {
+		if (!account) return;
+		return () => {
+			confirming = undefined;
+			inviteTarget = undefined;
+			requestTarget = undefined;
+			boopFor = undefined;
+			boopOpen = false;
+			error = '';
+		};
+	});
 	const center = notificationCenter;
 	const location = $derived(sidebarData.currentLocation);
 	const canSendInvite = $derived(!!location && desktop.gameRunning && canInvite(location, account, location));
@@ -73,11 +89,16 @@
 	$effect(() => {
 		const open = center.open;
 		if (open && !wasOpen) {
-			center.load().then(() => {
-				tab = center.unseenIn('friend').length ? 'friend' : center.unseenIn('group').length ? 'group' : center.unseenIn('other').length ? 'other' : 'friend';
-			});
-		} else if (!open && wasOpen) center.flushSeen();
+			// The rows are the topic's and already current; read outside the effect, so a notification
+			// arriving while the sheet is open does not switch the tab.
+			tab = untrack(() => (center.unseenIn('friend').length ? 'friend' : center.unseenIn('group').length ? 'group' : center.unseenIn('other').length ? 'other' : 'friend'));
+		} else if (!open && wasOpen) untrack(() => center.flushSeen());
 		wasOpen = open;
+		if (open) {
+			center.now = Date.now();
+			const clock = setInterval(() => (center.now = Date.now()), 1000);
+			return () => clearInterval(clock);
+		}
 	});
 	$effect(() => {
 		if (center.open) center.shown(lists[tab].unseen);
@@ -95,6 +116,12 @@
 		if (n.senderUserId?.startsWith('grp_') || isGroupNotice(n)) return d.imageUrl || n.imageUrl || null;
 		const friend = sidebarData.friends.find((f) => f.userId === n.senderUserId);
 		return friend?.thumbnailImageUrl ?? null;
+	}
+
+	/** The original's Open moderation on a join request: the group's tool on Invites > Join. */
+	function openModeration(n: Notification) {
+		center.open = false;
+		showGroupMemberModeration(notificationGroupId(n), '', 'join');
 	}
 
 	function openSender(n: Notification) {
@@ -118,50 +145,54 @@
 		} else openLink(n.link);
 	}
 
-	async function act(work: () => Promise<unknown>) {
+	function openLink(link: string | null | undefined) {
+		const url = webLink(link);
+		if (url) openExternalLink(url);
+	}
+
+	/** Runs an action on the row as it is now: it may have been answered elsewhere while a dialog was open. */
+	async function act(n: Notification, work: (current: Notification) => Promise<unknown>) {
 		confirming = undefined;
+		const owner = account;
 		try {
-			await work();
-			error = '';
+			await once(n, () => work(center.allRows.find((r) => r.id === n.id) ?? n));
+			if (owner === account) error = '';
 		} catch (err) {
-			error = ApiError.from(err).message;
+			if (owner === account) error = ApiError.from(err).message;
 		}
-		await center.load();
+		// What the action changed comes back as the topic's delta.
 	}
 
-	const path = (n: Notification, action = '') => accountPath(account, `/notifications/${encodeURIComponent(n.id)}${action}`);
-	const accept = (n: Notification) => (confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_accept_friend_request(); }, run: () => act(() => api.post(path(n, '/accept'), {})) });
-	const decline = (n: Notification) => (confirming = { get title() { return m.confirm_title(); }, description: `Continue? Decline ${n.type}`, run: () => act(() => api.post(path(n, '/hide'), {})) });
-	const removeLog = (n: Notification) => (confirming = { get title() { return m.confirm_title(); }, description: `Continue? Delete ${n.type}`, run: () => act(() => api.delete(path(n))) });
-
-	function sendInvite(n: Notification) {
+	const accept = (n: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => act(n, acceptNotification) });
+	const decline = (n: Notification) => (confirming = { get description() { return m.confirm_decline_type({ type: n.type }); }, run: () => act(n, hideNotification) });
+	const removeLog = (n: Notification) => (confirming = { get description() { return m.confirm_delete_type({ type: n.type }); }, run: () => act(n, deleteNotification) });
+	const sendInvite = (n: Notification) => {
+		// Where you were asked about is where the invite goes, or nowhere.
+		const asked = location;
+		if (!asked) return;
 		confirming = {
-			get title() { return m.confirm_title(); },
-			get description() { return m.confirm_send_invite(); },
-			run: () =>
-				act(async () => {
-					if (!location || !n.senderUserId) return;
-					await api.post(accountPath(account, `/invites/${encodeURIComponent(n.senderUserId)}`), { location, worldName: parseLocation(location).worldId });
-					await api.post(path(n, '/hide'), {});
-				})
+			get description() { return m.confirm_send_invite() + '\n\n' + invitePlace(asked); },
+			run: () => act(n, (current) => inviteAndHide(current, asked, () => canSendInvite && location === asked))
 		};
-	}
+	};
 
-	function respond(n: Notification, response: NonNullable<Notification['responses']>[number]) {
-		if (response.type === 'link') {
-			const href = linkHref(response.data);
-			if (href) {
-				center.open = false;
-				goto(href);
-			} else openLink(response.data);
-			return;
-		}
-		if (response.icon === 'reply' && n.type === 'boop') {
+	function respond(n: Notification, response: NotificationResponse) {
+		const action = respondAction(n, response);
+		if (action.kind === 'navigate') {
+			center.open = false;
+			goto(action.href);
+		} else if (action.kind === 'external') openLink(action.link);
+		else if (action.kind === 'boop') {
 			boopFor = n;
 			boopOpen = true;
-			return;
+		} else {
+			const run = () => act(n, async (current) => {
+				if (!stillOffers(current, response)) throw new Error(m.dialog_info_push_expired());
+				await respondToNotification(current, response);
+			});
+			if (asksBeforeResponding(n, response)) confirming = { get description() { return respondQuestion(n, response); }, destructive: responseIcon(n, response) === Ban, run };
+			else void run();
 		}
-		act(() => api.post(path(n, '/respond'), { responseType: response.type, responseData: response.data }));
 	}
 
 	function viewMore() {
@@ -206,7 +237,7 @@
 		<HoverCard.Trigger>
 			{#snippet child({ props })}
 				<div {...props} class="mb-1.5 flex items-center gap-2.5 rounded-md bg-muted/50 px-3 py-2">
-					<button type="button" class="size-8 shrink-0 cursor-pointer" onclick={() => openSender(n)}>{@render avatar(n, 'size-8')}</button>
+					<button type="button" class="size-8 shrink-0 cursor-pointer" aria-label={senderName(n) || notificationLabel(n.type)} onclick={() => openSender(n)}>{@render avatar(n, 'size-8')}</button>
 					<div class="min-w-0 flex-1">
 						<div class="flex w-full min-w-0 items-center gap-2 text-sm font-medium">
 							<button type="button" class="cursor-pointer truncate" onclick={() => openSender(n)}>{senderName(n)}</button>
@@ -225,16 +256,17 @@
 						<div class="flex items-center gap-1">
 							{#if !expired}
 								{#if n.type === 'friendRequest'}{@render action(m.view_notification_actions_accept(), () => accept(n), Check)}{/if}
-								{#if n.type === 'invite'}{@render action(m.view_notification_actions_decline_with_message(), () => (inviteTarget = n.id), MessageCircle)}{/if}
+								{#if n.type === 'invite'}{@render action(m.view_notification_actions_decline_with_message(), () => (inviteTarget = n), MessageCircle)}{/if}
 								{#if n.type === 'requestInvite'}
 									{#if canSendInvite}{@render action(m.view_notification_actions_invite(), () => sendInvite(n), Check)}{/if}
-									{@render action(m.view_notification_actions_decline_with_message(), () => (requestTarget = n.id), MessageCircle)}
+									{@render action(m.view_notification_actions_decline_with_message(), () => (requestTarget = n), MessageCircle)}
 								{/if}
 								{#each n.responses ?? [] as response (`${response.text}:${response.type}`)}
 									{@render action(response.text, () => respond(n, response), responseIcon(n, response))}
 								{/each}
-								{#if canDecline(n)}{@render action(m.view_notification_actions_decline(), () => (shiftKey.held ? act(() => api.post(path(n, '/hide'), {})) : decline(n)), X, true)}{/if}
+								{#if canDecline(n)}{@render action(m.view_notification_actions_decline(), () => (shiftKey.held ? act(n, hideNotification) : decline(n)), X, true)}{/if}
 							{/if}
+							{#if canOpenModeration(n)}{@render action(m.view_notification_actions_open_moderation(), () => openModeration(n), ShieldUser)}{/if}
 							{#if n.type !== 'friendRequest' && n.type !== 'ignoredFriendRequest'}{@render action(m.view_notification_actions_delete_log(), () => removeLog(n), Trash2, true)}{/if}
 						</div>
 					</div>
@@ -252,7 +284,7 @@
 			{#if isGroupNotice(n)}
 				{#if n.title}<p class="mb-1 text-sm font-medium">{n.title}</p>{/if}
 				{#if n.message}<p class="text-xs leading-relaxed wrap-break-word whitespace-pre-line text-muted-foreground">{n.message}</p>{/if}
-			{:else if FRIEND_TYPES.includes(n.type)}
+			{:else if FRIEND_NOTIFICATION_TYPES.has(n.type)}
 				{#if d.worldId}<div class="mb-1 text-xs"><Location location={d.worldId} hint={d.worldName ?? ''} /></div>{/if}
 				{#if message(n)}<p class="text-xs leading-relaxed wrap-break-word text-muted-foreground">{n.message || d.inviteMessage || d.requestMessage || d.responseMessage}</p>{/if}
 			{:else}
@@ -273,7 +305,7 @@
 			<div class="flex items-center pr-6"><Sheet.Title>{m.side_panel_notification_center_title()}</Sheet.Title></div>
 		</Sheet.Header>
 		<Tooltip.Provider>
-			<Tabs.Root bind:value={() => tab, (v) => (tab = v as Category)} class="flex min-h-0 flex-1 flex-col">
+			<Tabs.Root bind:value={() => tab, (v) => { if (v !== tab) void center.flushSeen(); tab = v as Category; }} class="flex min-h-0 flex-1 flex-col">
 				<Tabs.List class="mt-2 mr-4 ml-2 grid w-auto grid-cols-3">
 					{#each [['friend', m.side_panel_notification_center_tab_friend()], ['group', m.side_panel_notification_center_tab_group()], ['other', m.side_panel_notification_center_tab_other()]] as [value, label] (value)}
 						<Tabs.Trigger {value}>
@@ -314,9 +346,9 @@
 </Sheet.Root>
 
 <ActionDialogs bind:confirming />
-<InviteResponseDialog bind:target={inviteTarget} type="response" onsent={() => center.load()} />
-<InviteResponseDialog bind:target={requestTarget} type="requestResponse" onsent={() => center.load()} />
+<InviteResponseDialog bind:target={inviteTarget} type="response" onsent={() => {}} />
+<InviteResponseDialog bind:target={requestTarget} type="requestResponse" onsent={() => {}} />
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.senderDisplayName ?? ''} onsend={(emoji) => target.senderUserId && act(() => api.post(accountPath(account, `/users/${encodeURIComponent(target.senderUserId!)}/boop`), { emojiId: emoji || null }))} />
+	<BoopDialog bind:open={boopOpen} name={target.senderDisplayName ?? ''} onsend={(emoji) => act(target, () => boopBack(target, emoji))} />
 {/if}

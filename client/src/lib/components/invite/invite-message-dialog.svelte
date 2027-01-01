@@ -8,7 +8,7 @@
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
 	import { timeToText } from '#lib/helpers/format.js';
-	import { fitImage, MAX_INPUT_BYTES } from '#lib/content/image-upload.js';
+	import { fitImage, imageFileProblem } from '#lib/content/image-upload.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import type { InviteMessage } from '#lib/nav/tools.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
@@ -23,10 +23,13 @@
 	let {
 		open = $bindable(false),
 		type,
+		bulk,
 		send
 	}: {
 		open?: boolean;
 		type: MessageType;
+		/** Set when the message goes to several at once: who gets it, said before it is sent. How that went is the caller's to report. */
+		bulk?: string;
 		/** Sends the chosen slot, with the picture when one is attached. */
 		send: (slot: number, photo: Blob | null) => Promise<unknown>;
 	} = $props();
@@ -93,14 +96,10 @@
 		const file = (event.currentTarget as HTMLInputElement).files?.[0];
 		error = '';
 		if (!file) return clearPhoto();
-		if (file.size >= MAX_INPUT_BYTES) {
+		const problem = imageFileProblem(file);
+		if (problem) {
 			clearPhoto();
-			error = 'File size too large';
-			return;
-		}
-		if (!file.type.match(/image.*/)) {
-			clearPhoto();
-			error = "File isn't an image";
+			error = problem;
 			return;
 		}
 		try {
@@ -110,7 +109,7 @@
 			photoUrl = URL.createObjectURL(fitted);
 		} catch (err) {
 			clearPhoto();
-			error = err instanceof Error ? err.message : String(err);
+			error = ApiError.from(err).message;
 		}
 	}
 
@@ -120,7 +119,7 @@
 		try {
 			const attached = canAttach ? photo : null;
 			await send(slot, attached);
-			toast.success(SENT[type][attached ? 1 : 0]);
+			if (bulk === undefined) toast.success(SENT[type][attached ? 1 : 0]);
 			confirming = undefined;
 			editing = undefined;
 			open = false;
@@ -219,6 +218,10 @@
 	<Dialog.Content class="bg-background sm:max-w-125" showCloseButton={false}>
 		<Dialog.Header><Dialog.Title>{HEADERS[type]}</Dialog.Title></Dialog.Header>
 		<span class="text-sm">{m.dialog_invite_message_confirmation()}</span>
+		{#if bulk}
+			<p class="text-sm break-words text-muted-foreground">{confirming?.message}</p>
+			<p class="text-sm break-words whitespace-pre-line">{bulk}</p>
+		{/if}
 		{#if error}<p class="text-sm text-destructive">{error}</p>{/if}
 		<Dialog.Footer>
 			<Button variant="secondary" class="mr-2" onclick={() => (confirming = undefined)}>{m.dialog_invite_message_cancel()}</Button>
@@ -232,6 +235,7 @@
 		<Dialog.Header><Dialog.Title>{EDIT_HEADERS[type]}</Dialog.Title></Dialog.Header>
 		<span class="text-sm">{m.dialog_edit_invite_message_description()}</span>
 		<textarea bind:value={draft} rows="2" maxlength="64" class="mt-2 w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm"></textarea>
+		{#if bulk}<p class="text-sm break-words whitespace-pre-line">{bulk}</p>{/if}
 		{#if error}<p class="text-sm text-destructive">{error}</p>{/if}
 		<Dialog.Footer>
 			<Button variant="secondary" class="mr-2" onclick={() => (editing = undefined)}>{m.dialog_invite_message_cancel()}</Button>

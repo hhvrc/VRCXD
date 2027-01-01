@@ -1,17 +1,10 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import Apple from '@lucide/svelte/icons/apple';
-	import Check from '@lucide/svelte/icons/check';
+	import MyAvatarActions from './my-avatar-actions.svelte';
+	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
-	import Eye from '@lucide/svelte/icons/eye';
 	import ImageIcon from '@lucide/svelte/icons/image';
-	import Monitor from '@lucide/svelte/icons/monitor';
-	import Pencil from '@lucide/svelte/icons/pencil';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import Smartphone from '@lucide/svelte/icons/smartphone';
-	import Tag from '@lucide/svelte/icons/tag';
-	import UserIcon from '@lucide/svelte/icons/user';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -28,6 +21,7 @@
 	export type AvatarAction =
 		| 'details'
 		| 'wear'
+		| 'controls'
 		| 'manageTags'
 		| 'makePrivate'
 		| 'makePublic'
@@ -106,20 +100,7 @@
 						{/snippet}
 					</ContextMenu.Trigger>
 					<ContextMenu.Content>
-						<ContextMenu.Item onSelect={() => onaction('details', item)}><Eye class="size-4" />{m.dialog_avatar_actions_view_details()}</ContextMenu.Item>
-						<ContextMenu.Item disabled={item.isCurrent} onSelect={() => onaction('wear', item)}><Check class="size-4" />{m.dialog_avatar_actions_select()}</ContextMenu.Item>
-						<ContextMenu.Separator />
-						<ContextMenu.Item onSelect={() => onaction('manageTags', item)}><Tag class="size-4" />{m.dialog_avatar_actions_manage_tags()}</ContextMenu.Item>
-						<ContextMenu.Separator />
-						<ContextMenu.Item onSelect={() => onaction(avatar.releaseStatus === 'public' ? 'makePrivate' : 'makePublic', item)}>
-							<UserIcon class="size-4" />{avatar.releaseStatus === 'public' ? 'Make Private' : 'Make Public'}
-						</ContextMenu.Item>
-						<ContextMenu.Item onSelect={() => onaction('rename', item)}><Pencil class="size-4" />{m.dialog_avatar_actions_rename()}</ContextMenu.Item>
-						<ContextMenu.Item onSelect={() => onaction('changeDescription', item)}><Pencil class="size-4" />{m.dialog_avatar_actions_change_description()}</ContextMenu.Item>
-						<ContextMenu.Item disabled onSelect={() => onaction('changeTags', item)}><Pencil class="size-4" />{m.dialog_avatar_actions_change_content_tags()}</ContextMenu.Item>
-						<ContextMenu.Item disabled onSelect={() => onaction('changeStyles', item)}><Pencil class="size-4" />{m.dialog_avatar_actions_change_styles_author_tags()}</ContextMenu.Item>
-						<ContextMenu.Item disabled onSelect={() => onaction('changeImage', item)}><ImageIcon class="size-4" />{m.dialog_avatar_actions_change_image()}</ContextMenu.Item>
-						<ContextMenu.Item onSelect={() => onaction('createImpostor', item)}><RefreshCw class="size-4" />{m.dialog_avatar_actions_create_impostor()}</ContextMenu.Item>
+						<MyAvatarActions {item} {onaction} />
 					</ContextMenu.Content>
 				</ContextMenu.Root>
 			</div>
@@ -145,9 +126,9 @@
 				<span><Badge variant="outline" class="px-1.5 py-0 text-xs">{avatar.releaseStatus === 'public' ? 'Public' : 'Private'}</Badge></span>
 				<span class="text-muted-foreground">{m.dialog_avatar_info_platform()}</span>
 				<div class="flex items-center gap-1">
-					{#if isPC}<Badge class="border-platform-pc! text-platform-pc" variant="outline"><Monitor class="h-3 w-3" /></Badge>{/if}
-					{#if isQuest}<Badge class="border-platform-quest! text-platform-quest" variant="outline"><Smartphone class="h-3 w-3" /></Badge>{/if}
-					{#if isIos}<Badge class="border-platform-ios text-platform-ios" variant="outline"><Apple class="h-3 w-3" /></Badge>{/if}
+					{#if isPC}<PlatformBadge platform="standalonewindows" iconClass="h-3 w-3" />{/if}
+					{#if isQuest}<PlatformBadge platform="android" iconClass="h-3 w-3" />{/if}
+					{#if isIos}<PlatformBadge platform="ios" iconClass="h-3 w-3" />{/if}
 				</div>
 				{#if avatar.performancePc}<span class="text-muted-foreground">{m.dialog_avatar_info_pc_performance()}</span><span>{avatar.performancePc}</span>{/if}
 				{#if avatar.performanceAndroid}<span class="text-muted-foreground">{m.dialog_avatar_info_android_performance()}</span><span>{avatar.performanceAndroid}</span>{/if}

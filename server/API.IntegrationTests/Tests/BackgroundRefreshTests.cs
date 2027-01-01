@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using VRCX.API.Services;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
+using VRCX.Testing.Desktop;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -79,6 +80,33 @@ public sealed class BackgroundRefreshTests
         }
     }
 
+    // An instance of a group that had since been closed down raised an error wherever its group was
+    // looked up, over and over.
+    [Test, Regressions.Issue(1354)]
+    public async Task Issue_1354_an_instance_of_a_group_that_is_gone_raises_no_error_and_is_not_asked_about_again()
+    {
+        const string location = "wrld_club:5~group(grp_gone)~groupAccessType(public)~region(eu)";
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.World("wrld_club", "Club");
+        app.Vrchat.Fail("GET", "groups/grp_gone", System.Net.HttpStatusCode.Forbidden, "You don't have access to that group");
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-1354");
+        await pc.SendLogAsync(GameLog.Location(location, "Club"));
+        app.Vrchat.ClearRequests();
+
+        await app.Jobs.StubRefreshAsync();
+        app.Time.Advance(TimeSpan.FromMinutes(5));
+        await app.Jobs.StubRefreshAsync();
+
+        await Assert.That(app.Vrchat.CountOf("GET", "groups/grp_gone")).IsEqualTo(1);
+        var history = await app.GetJsonAsync(app.AccountPath("previous-instances?worldId=wrld_club"));
+        await Assert.That(history.EnumerateArray().Single().GetProperty("location").GetString()).IsEqualTo(location);
+        var log = await app.GetJsonAsync(app.AccountPath("game-log?types=Location"));
+        await Assert.That(log.GetArrayLength()).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("GET", "groups/grp_gone")).IsEqualTo(1);
+        await Assert.That(app.Logs.Errors).IsEmpty();
+    }
+
     [Test]
     public async Task A_filled_in_stub_is_no_longer_tried()
     {
@@ -114,25 +142,7 @@ public sealed class BackgroundRefreshTests
     // ---- friends' profiles -----------------------------------------------------
 
     [Test]
-    public async Task A_friends_profile_week_is_fixed_by_their_id_and_spread_over_two_days()
-    {
-        var ids = Enumerable.Range(0, 1000).Select(i => $"usr_{Guid.NewGuid()}").ToArray();
-        var ages = ids.Select(ProfileRefreshService.StaleAfterFor).ToArray();
-
-        // The same every time it is asked (and in every process: it is not string.GetHashCode).
-        await Assert.That(ids.Select(ProfileRefreshService.StaleAfterFor)).IsEquivalentTo(ages);
-        await Assert.That(ProfileRefreshService.StaleAfterFor("usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469"))
-            .IsEqualTo(ProfileRefreshService.StaleAfterFor("usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469"));
-
-        await Assert.That(ages.Min()).IsGreaterThanOrEqualTo(TimeSpan.FromDays(6));
-        await Assert.That(ages.Max()).IsLessThanOrEqualTo(TimeSpan.FromDays(8));
-        // Spread: every quarter-day of the two days gets some of them.
-        var buckets = ages.GroupBy(a => (int)((a - TimeSpan.FromDays(6)).TotalHours / 6)).ToDictionary(g => g.Key, g => g.Count());
-        for (var b = 0; b < 8; b++) await Assert.That(buckets.GetValueOrDefault(b)).IsGreaterThan(50);
-    }
-
-    [Test]
-    public async Task The_profile_loop_takes_never_fetched_friends_first_then_only_those_past_their_own_week()
+    public async Task The_profile_loop_takes_never_fetched_friends_first_then_only_those_at_least_a_day_old()
     {
         await using var app = await VrcxScenario.StartAsync();
         var fresh = app.Vrchat.Friend("usr_profile_fresh", "Fresh");
@@ -142,9 +152,9 @@ public sealed class BackgroundRefreshTests
         var now = DateTimeOffset.UtcNow;
         await using (var db = app.CreateDbContext())
         {
-            await db.Users.Where(u => u.Id == fresh.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now - ProfileRefreshService.StaleAfterFor(fresh.Id) + TimeSpan.FromHours(1)));
+            await db.Users.Where(u => u.Id == fresh.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now - TimeSpan.FromHours(23)));
             await db.Users.Where(u => u.Id == never.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, (DateTimeOffset?)null));
-            await db.Users.Where(u => u.Id == due.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now - ProfileRefreshService.StaleAfterFor(due.Id) - TimeSpan.FromHours(1)));
+            await db.Users.Where(u => u.Id == due.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.ProfileFetchedAt, now - TimeSpan.FromHours(24)));
         }
         var loop = Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<ProfileRefreshService>(app.Services);
 

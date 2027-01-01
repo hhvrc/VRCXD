@@ -2,8 +2,11 @@ import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 import { SvelteMap } from 'svelte/reactivity';
 import { accountPath, api } from '#lib/api/client.js';
 import type { Instance } from '#lib/api/types.js';
-import { parseLocation, type ParsedLocation } from '#lib/instances/location.js';
+import { isRealInstance, parseLocation, type ParsedLocation } from '#lib/instances/location.js';
 import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
+import { desktop } from '#lib/agent/desktop.svelte.js';
+import { m } from '#lib/paraglide/messages.js';
+import { copyText } from '#lib/helpers/feedback.js';
 import { createInstanceBody, DEFAULT_INSTANCE_CHOICES, quickInstanceChoices, REGIONS, usableCategories, usableVibes, type InstanceCategory, type InstanceChoices, type InstanceVibe } from '#lib/instances/instance-create.js';
 
 export { REGIONS, type InstanceChoices };
@@ -81,108 +84,31 @@ export function buildLegacyInstanceTag(options: {
 	return tags.join('');
 }
 
-/** The desktop app the game runs next to: the page reaches VRChat through it. */
-export const desktop = $state({
-	connected: false,
-	gameRunning: false,
-	clientName: '',
-	/** The game session times of the account's PC (the original's $online_for and last session). */
-	gameStartedAt: null as string | null,
-	lastGameStartedAt: null as string | null,
-	lastGameStoppedAt: null as string | null,
-	/** VRChat last started in desktop mode on that PC (the original's isGameNoVR). */
-	gameNoVr: false,
-	/** SteamVR runs on that PC (the original's isSteamVRRunning). */
-	steamVrRunning: false,
-	/** Nobody wears the headset (the agent's OpenVR, the original's isHmdAfk). */
-	hmdAfk: false,
-	/** What that PC's agent does (see AgentCapability); an older agent declares nothing. */
-	capabilities: [] as AgentCapability[],
-	os: null as string | null,
-	/** Where VRChat keeps its files on that PC. */
-	folders: null as AgentFolders | null
-});
-
-/** The ClientAction families an agent declares, as the server names them. */
-export type AgentCapability =
-	| 'launch'
-	| 'open_instance'
-	| 'screenshots'
-	| 'ipc'
-	| 'folders'
-	| 'pick_path'
-	| 'vrchat_config'
-	| 'registry'
-	| 'local_moderations'
-	| 'cache'
-	| 'save_media'
-	| 'notifications'
-	| 'discord'
-	| 'calendar'
-	| 'settings'
-	| 'openvr';
-
-export type AgentFolders = { appData: string; photos: string; screenshots: string; cache: string; ugcPhotos: string; crashDumps: string };
-
-/** Whether the account's PC is connected and its agent does this. */
-export const agentCan = (capability: AgentCapability): boolean => desktop.connected && desktop.capabilities.includes(capability);
-
-export async function refreshDesktop(): Promise<void> {
-	const owner = vrchatAuth.ownerUserId;
-	if (!owner) return;
-	try {
-		const status = await api.get<{
-			connected: boolean;
-			gameRunning: boolean;
-			clientName?: string | null;
-			gameStartedAt?: string | null;
-			lastGameStartedAt?: string | null;
-			lastGameStoppedAt?: string | null;
-			gameNoVr?: boolean;
-			steamVrRunning?: boolean;
-			hmdAfk?: boolean;
-			capabilities?: string[];
-			os?: string | null;
-			folders?: AgentFolders | null;
-		}>(accountPath(owner, '/desktop'));
-		desktop.connected = status.connected;
-		desktop.gameRunning = status.gameRunning;
-		desktop.clientName = status.clientName ?? '';
-		desktop.gameStartedAt = status.gameStartedAt ?? null;
-		desktop.lastGameStartedAt = status.lastGameStartedAt ?? null;
-		desktop.lastGameStoppedAt = status.lastGameStoppedAt ?? null;
-		desktop.gameNoVr = status.gameNoVr ?? false;
-		desktop.steamVrRunning = status.steamVrRunning ?? false;
-		desktop.hmdAfk = status.hmdAfk ?? false;
-		desktop.capabilities = (status.capabilities ?? []) as AgentCapability[];
-		desktop.os = status.os ?? null;
-		desktop.folders = status.folders ?? null;
-	} catch {
-		desktop.connected = false;
-		desktop.gameRunning = false;
-		desktop.steamVrRunning = false;
-		desktop.hmdAfk = false;
-		desktop.capabilities = [];
-	}
-}
-
 /** The original's canOpenInstanceInGame. */
 export const canOpenInGame = (): boolean => desktop.connected && desktop.gameRunning;
 
-/** The original's launchGame, on the desktop app's PC. Throws Desktop.GameRunning unless a second copy is asked for. */
+/**
+ * The original's launchGame, on the desktop app's PC, in the profile chosen in the launch options.
+ * Throws Desktop.GameRunning unless a second copy is asked for.
+ */
 export async function launchGame(location: string, shortName: string | null | undefined, options: { desktopMode: boolean; allowSecondInstance: boolean }): Promise<void> {
+	const profile = loadLaunchProfile(vrchatAuth.ownerUserId);
+	const path = ownPath('/game/launch');
 	const url = await gameLaunchLink(location, shortName);
-	await api.post(ownPath('/game/launch'), { url, ...options });
+	await api.post(path, { url, ...options, profile });
 }
 
 // The original's isOpeningInstance: a second click while one is opening, or within a second of it,
 // is ignored, since two quick opens hang VRChat (upstream issue 1384).
-let openingInstance = false;
+const opening = $state({ now: false });
+
+/** An instance is being opened in the game, or was within the last second: the original's isOpeningInstance. */
+export const isOpeningInstance = (): boolean => opening.now;
 
 /** The original's tryOpenInstanceInVrc: falls back to a self invite. Returns which of the two happened, or 'ignored' during the guard. */
 export async function openInGame(location: string, shortName?: string | null): Promise<'opened' | 'invited' | 'ignored'> {
-	if (openingInstance) return 'ignored';
-	openingInstance = true;
+	if (opening.now) return 'ignored';
+	opening.now = true;
 	try {
 		const url = await gameLaunchLink(location, shortName);
 		await api.post(ownPath('/game/open'), { url });
@@ -191,7 +117,7 @@ export async function openInGame(location: string, shortName?: string | null): P
 		await selfInvite(location, shortName);
 		return 'invited';
 	} finally {
-		setTimeout(() => (openingInstance = false), 1000);
+		setTimeout(() => (opening.now = false), 1000);
 	}
 }
 
@@ -199,11 +125,11 @@ export async function openInGame(location: string, shortName?: string | null): P
 export async function joinInstance(location: string, shortName?: string | null): Promise<string> {
 	if (!canOpenInGame()) {
 		await selfInvite(location, shortName);
-		return 'Self invite sent';
+		return m.message_invite_self_sent();
 	}
 	const result = await openInGame(location, shortName);
 	if (result === 'ignored') return '';
-	return result === 'opened' ? 'Opened in VRChat' : 'Could not open it in VRChat, self invite sent';
+	return result === 'opened' ? m.message_instance_opened_in_game() : m.message_instance_open_failed_self_invite();
 }
 
 const LAUNCH_MODE_KEY = 'vrcx.launchAsDesktop';
@@ -211,8 +137,51 @@ const LAUNCH_MODE_KEY = 'vrcx.launchAsDesktop';
 export const loadLaunchAsDesktop = (): boolean => readSetting<boolean>(LAUNCH_MODE_KEY, false) === true;
 export const saveLaunchAsDesktop = (value: boolean): void => storeSetting(LAUNCH_MODE_KEY, value);
 
+/** The highest profile the server takes; VRChat names no limit of its own. */
+export const MAX_LAUNCH_PROFILE = 2147483647;
+
+// Kept per account: a VRChat profile holds a login of its own, so another account's launch belongs in another one.
+const launchProfileKey = (account: string) => `vrcx.launchProfile.${account}`;
+
+const isLaunchProfile = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_LAUNCH_PROFILE;
+
+/**
+ * What is typed in the launch options' profile field (upstream PR 1986): a profile number, null for
+ * an emptied field (the PC's own launch arguments decide), or undefined for anything else.
+ */
+export function parseLaunchProfile(text: string): number | null | undefined {
+	const typed = text.trim();
+	if (!typed) return null;
+	const value = /^\d+$/.test(typed) ? Number(typed) : undefined;
+	return isLaunchProfile(value) ? value : undefined;
+}
+
+/** The profile this account's launches start VRChat in, or null to leave it to the PC's launch arguments. */
+export function loadLaunchProfile(account: string): number | null {
+	const stored = account ? readSetting<unknown>(launchProfileKey(account), null) : null;
+	return isLaunchProfile(stored) ? stored : null;
+}
+
+export function saveLaunchProfile(account: string, profile: number | null): void {
+	if (account) storeSetting(launchProfileKey(account), profile);
+}
+
 export function getShortNames(location: string): Promise<ShortNames> {
 	return api.get<ShortNames>(ownPath('/instances/short-name'), { location });
+}
+
+/**
+ * The New Instance dialog's Copy, as the original's copyInstanceUrl: looks the short name up again
+ * and copies the launch url through copyText, which says "copied" or "Copy failed" itself. A short
+ * name that cannot be looked up leaves the url without one. Returns the short name for the dialog
+ * to keep, and whether the copy went through so the dialog can show the failure too.
+ */
+export async function copyNewInstanceUrl(location: string): Promise<{ shortName: string; copied: boolean }> {
+	const L = parseLocation(location);
+	const names = await getShortNames(location).catch((): ShortNames => ({}));
+	const shortName = names.shortName ?? '';
+	const copied = await copyText(launchUrl({ worldId: L.worldId, instanceId: L.instanceId, shortName }));
+	return { shortName, copied };
 }
 
 export function selfInvite(location: string, shortName?: string | null): Promise<unknown> {
@@ -222,12 +191,15 @@ export function selfInvite(location: string, shortName?: string | null): Promise
 /** The original's getLaunchUrl: a closed instance needs a short or secure name, and a public one may have none. */
 export async function gameLaunchLink(location: string, shortName?: string | null): Promise<string> {
 	const L = parseLocation(location);
-	if (shortName && L.accessType !== 'public' && L.groupAccessType !== 'public') {
-		return `vrchat://launch?ref=vrcx.app&id=${location}&shortName=${shortName}`;
-	}
+	if (shortName && L.accessType !== 'public' && L.groupAccessType !== 'public') return vrchatLaunchUrl(location, shortName);
 	const names = await getShortNames(location).catch((): ShortNames => ({}));
-	const name = names.shortName || names.secureName;
-	return name ? `vrchat://launch?ref=vrcx.app&id=${location}&shortName=${name}` : `vrchat://launch?ref=vrcx.app&id=${location}`;
+	return vrchatLaunchUrl(location, names.shortName || names.secureName);
+}
+
+/** The vrchat://launch link VRChat's launcher opens, as the original's getLaunchUrl writes it: the tag and names unescaped. */
+export function vrchatLaunchUrl(location: string, shortName?: string | null): string {
+	const url = `vrchat://launch?ref=vrcx.app&id=${location}`;
+	return shortName ? `${url}&shortName=${shortName}` : url;
 }
 
 /** The original's checkCanInviteSelf. */
@@ -236,6 +208,18 @@ export function canInviteSelf(location: string, ownUserId: string, friendIds?: R
 	const L = parseLocation(location);
 	if (L.userId === ownUserId) return true;
 	return !(L.accessType === 'friends' && friendIds && !friendIds.has(L.userId ?? ''));
+}
+
+/**
+ * What the original's InstanceActionBar shows for an instance. Launch and the button beside it
+ * come together, and only where checkCanInviteSelf holds: not for a closed instance, nor for a
+ * friends instance of someone who is no friend. The second button opens the instance in the
+ * running game where that can be done and is a self invite otherwise; while an instance is
+ * opening it is a spinner that cannot be clicked.
+ */
+export function instanceActionBar(location: string, ownUserId: string, friendIds?: ReadonlySet<string>): { visible: boolean; opensInGame: boolean; opening: boolean } {
+	const opensInGame = canOpenInGame();
+	return { visible: isRealInstance(location) && canInviteSelf(location, ownUserId, friendIds), opensInGame, opening: opensInGame && isOpeningInstance() };
 }
 
 export type CreatedInstance = { location: string; instanceId: string; shortName?: string | null; secureName?: string | null };

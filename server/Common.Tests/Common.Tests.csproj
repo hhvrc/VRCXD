@@ -3,6 +3,18 @@
     <ProjectReference Include="..\Common\Common.csproj" />
   </ItemGroup>
 
+  <!-- The tables the client or the agent is held to as well (location cases, launch links); their tests read them. -->
+  <ItemGroup>
+    <None Include="..\Common\Protos\location-cases.json" Link="location-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Common\Protos\launch-url-cases.json" Link="launch-url-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Common\Protos\notification-kinds.json" Link="notification-kinds.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The upstream items no part tests, and why; UpstreamTagTests holds this project's tags to it. -->
+  <ItemGroup>
+    <None Include="..\..\upstream\not-applicable.json" Link="not-applicable.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Props -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

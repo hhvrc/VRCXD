@@ -1,23 +1,21 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 // Upstream issues and PRs whose behaviour lives in a client module. A describe or test title
-// starting "upstream #n" is what server/Testing/upstream-coverage.py counts.
+// starting "upstream #n" is what upstream/coverage.py counts.
 
 vi.mock('#lib/api/client.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#lib/api/client.js')>();
 	return { ...actual, api: { get: vi.fn(async () => ({})), post: vi.fn(async () => ({})), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), upload: vi.fn() } };
 });
-vi.mock('#lib/api/vrchat-auth.svelte.js', () => {
-	const vrchatAuth = { ownerUserId: 'usr_me' };
-	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
-});
+vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 
 const { api } = await import('#lib/api/client.js');
 const { vrchatImageAt } = await import('#lib/api/links.js');
 const { openInGame } = await import('#lib/instances/instance-launch.svelte.js');
 const { formatDifference, replaceBioSymbols } = await import('#lib/helpers/format.js');
+const { LogTable } = await import('#lib/activity/log-table.svelte.js');
 
-describe('upstream #1178 small icons load the image at their size', () => {
+describe('upstream #1178 #1179 small icons load the image at their size', () => {
 	test('a VRChat file url becomes the image endpoint at the asked size', () => {
 		expect(vrchatImageAt('https://api.vrchat.cloud/api/1/file/file_0e8c4e32-7444-44ea-ade4-313c010d4bae/3/file')).toBe(
 			'https://api.vrchat.cloud/api/1/image/file_0e8c4e32-7444-44ea-ade4-313c010d4bae/3/128'
@@ -51,6 +49,24 @@ describe('upstream #1384 a quick second open in VRChat is ignored', () => {
 		expect(post).toHaveBeenCalledTimes(2);
 		expect(post.mock.calls[0][1]).toEqual({ url: 'vrchat://launch?ref=vrcx.app&id=wrld_x:1~private(usr_a)&shortName=abc' });
 		vi.advanceTimersByTime(1000);
+	});
+});
+
+// Picking New Friend also listed every Unfriend, and Friend Request every cancelled one, because a
+// type only had to contain the word picked.
+describe('upstream #1427 the friend log type filter', () => {
+	const rows = ['Friend', 'Unfriend', 'FriendRequest', 'CancelFriendRequest'].map((type) => ({ type }));
+	const shown = (picked: string[]) => {
+		const table = new LogTable<{ type: string }>([], 'VRCX_friendLogTableFilters', () => true);
+		table.rows = rows;
+		table.setTypes(picked);
+		return table.shown.map((row) => row.type);
+	};
+
+	test('a picked type shows only its own rows', () => {
+		expect(shown(['Friend'])).toEqual(['Friend']);
+		expect(shown(['FriendRequest'])).toEqual(['FriendRequest']);
+		expect(shown(['Unfriend', 'CancelFriendRequest'])).toEqual(['Unfriend', 'CancelFriendRequest']);
 	});
 });
 

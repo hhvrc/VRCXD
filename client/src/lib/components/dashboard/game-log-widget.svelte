@@ -1,9 +1,7 @@
 <script lang="ts">
-	import { gameLogEventMatters } from '#lib/people/sidebar-events.js';
 	import { CENTERED_NOTE } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
-	import { untrack } from 'svelte';
 	import LogIn from '@lucide/svelte/icons/log-in';
 	import LogOut from '@lucide/svelte/icons/log-out';
 	import MapPin from '@lucide/svelte/icons/map-pin';
@@ -12,10 +10,10 @@
 	import LocationMenu from '#lib/components/instance/location-menu.svelte';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api } from '#lib/api/client.js';
 	import { formatDateFilter } from '#lib/helpers/format.js';
 	import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
-	import { watchLive } from '#lib/api/live.svelte.js';
+	import { GAME_LOG_TYPE_LABELS } from '#lib/activity/type-labels.js';
+	import { gameLogTopic } from '#lib/live/topics/game-log.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { customTag } from '#lib/people/custom-tags.svelte.js';
@@ -23,39 +21,26 @@
 	import { filterActive } from './widget-filters';
 	import WidgetSettingsMenu from './widget-settings-menu.svelte';
 
-	// The original's GameLogWidget: the newest 200 game log rows of the chosen types.
+	// The original's GameLogWidget: the newest 200 game log rows of the chosen types, from the
+	// game_log topic, which carries the newest rows of every type.
 	let { config = {}, configUpdater }: { config?: Record<string, unknown>; configUpdater?: (config: Record<string, unknown>) => void } = $props();
 
 	const TYPES = ['Location', 'OnPlayerJoined', 'OnPlayerLeft', 'VideoPlay', 'PortalSpawn', 'Event', 'External'] as const;
-	const LABELS: Record<string, string> = {
-		Location: 'Location',
-		OnPlayerJoined: 'Player joined',
-		OnPlayerLeft: 'Player left',
-		VideoPlay: 'Video play',
-		PortalSpawn: 'Portal spawn',
-		Event: 'Event',
-		External: 'External'
-	};
 	const MAX = 200;
 
 	let rows = $state.raw<GameLogRow[]>([]);
 	const showDetail = $derived(config.showDetail === true);
 	const filtered = $derived(rows.filter((row) => (TYPES as readonly string[]).includes(row.type) && filterActive(config.filters, row.type)).slice(0, MAX));
 
-	async function load() {
+	$effect(() => {
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
-		try {
-			rows = await api.get<GameLogRow[]>(accountPath(account, '/game-log'), { types: '', limit: 500 });
-		} catch {
-			rows = [];
-		}
-	}
-
-	$effect(() => {
-		if (!vrchatAuth.ownerUserId) return;
-		untrack(load);
-		return watchLive((event) => gameLogEventMatters(event, vrchatAuth.ownerUserId), load, 1000);
+		const topic = gameLogTopic(account);
+		const stop = topic.listen((state) => (rows = state?.rows ?? []));
+		return () => {
+			stop();
+			topic.release();
+		};
 	});
 
 	const open = (id: string | null | undefined) => id && userDialog.open(id);
@@ -65,7 +50,7 @@
 
 <div class="flex h-full min-h-0 flex-col">
 	<WidgetHeader title={m.dashboard_widget_game_log()} icon="ri-history-line" href="/game-log">
-		<WidgetSettingsMenu options={TYPES} labels={LABELS} {config} {configUpdater} toggles={[{ key: 'showDetail', label: m.table_gameLog_detail(), checked: showDetail }]} />
+		<WidgetSettingsMenu options={TYPES} labels={GAME_LOG_TYPE_LABELS} {config} {configUpdater} toggles={[{ key: 'showDetail', label: m.table_gameLog_detail(), checked: showDetail }]} />
 	</WidgetHeader>
 
 	<div class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">

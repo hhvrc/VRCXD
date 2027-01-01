@@ -33,6 +33,12 @@ export function writeTableState(persistKey: string, patch: PersistedTable) {
 	storeSetting(tableStorageKey(persistKey), { ...readTableState(persistKey), ...patch, updatedAt: Date.now() });
 }
 
+/**
+ * What the header menu's Reset all forgets, as the original's resetAll: the sizes, order and
+ * visibility, and also the sorting, page size and order lock, so the table is as it first was.
+ */
+export const RESET_ALL_KEYS: (keyof PersistedTable)[] = ['columnSizing', 'columnOrder', 'columnVisibility', 'sorting', 'pageSize', 'columnOrderLocked'];
+
 export function removeTableState(persistKey: string, keys: (keyof PersistedTable)[]) {
 	const current: PersistedTable = { ...readTableState(persistKey) };
 	for (const key of keys) delete current[key];

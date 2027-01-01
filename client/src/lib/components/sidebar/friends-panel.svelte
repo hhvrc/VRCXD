@@ -5,25 +5,28 @@
 	import PersonAvatar from '#lib/components/common/person-avatar.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import BackToTop from '#lib/components/common/back-to-top.svelte';
-	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import { inviteToLocation, requestInvite, sendBoop } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import type { Friend } from '#lib/api/types.js';
 	import { iconSrc } from '#lib/api/links.js';
 	import { friendComparator } from '#lib/people/friend-sort.js';
-	import { canInvite, canInviteSelf, desktop, instanceDialogs, selfInvite } from '#lib/instances/instance-launch.svelte.js';
-	import { isRealInstance, parseLocation } from '#lib/instances/location.js';
+	import { canInvite, canInviteSelf } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
+	import { runSidebarAction } from '#lib/people/sidebar-actions.js';
+	import SelfInviteItems from './self-invite-items.svelte';
+	import SidebarSectionHeader from './sidebar-section-header.svelte';
+	import { isRealInstance } from '#lib/instances/location.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
 	import { editProfile } from '#lib/content/edit-profile.svelte.js';
-	import { statusPresets } from '#lib/settings/status-presets.svelte.js';
-	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import { statusPresets } from '#lib/settings/account-settings.svelte.js';
+	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import FriendItem from './friend-item.svelte';
-	import { ownStatusClass } from './sidebar-utils';
+	import { ownStatusClass, statusClass, statusMenuLabel, USER_STATUSES } from '#lib/people/user-status.js';
 
 	// The original's FriendsSidebar: Me, Favorites (optionally split by group), Same Instance, Online,
 	// Active and Offline, each section folding and remembered.
@@ -32,13 +35,6 @@
 		| { type: 'me'; key: string }
 		| { type: 'instance'; key: string; location: string; count: number }
 		| { type: 'friend'; key: string; friend: Friend; groupByInstance?: boolean; last?: boolean };
-
-	const STATUS_OPTIONS = [
-		{ value: 'join me', className: 'joinme', get label() { return m.dialog_user_status_join_me(); } },
-		{ value: 'active', className: 'online', get label() { return m.view_friends_locations_online(); } },
-		{ value: 'ask me', className: 'askme', get label() { return m.dialog_user_status_ask_me(); } },
-		{ value: 'busy', className: 'busy', get label() { return m.dialog_user_status_busy(); } }
-	];
 
 	function fold(key: string, fallback = true) {
 		let value = $state(readSetting<boolean>(key, fallback));
@@ -60,7 +56,6 @@
 	const instancesCollapsed = fold('VRCX_sidebarGroupByInstanceCollapsed', false);
 	let collapsedGroups = $state<string[]>([]);
 	const now = $derived(clock(1000).now);
-	let notice = $state('');
 	let boopFor = $state<Friend | undefined>();
 	let boopOpen = $state(false);
 
@@ -155,28 +150,14 @@
 		return list;
 	});
 
-	function say(text: string) {
-		notice = text;
-		setTimeout(() => notice === text && (notice = ''), 3000);
-	}
-
-	async function act(work: () => Promise<unknown>, done: string) {
-		try {
-			await work();
-			say(done);
-		} catch (err) {
-			say(ApiError.from(err).message);
-		}
-	}
-
-	const saveMe = (changes: { status?: string; statusDescription?: string }) => act(() => sidebarData.saveMe(changes), 'Status updated');
-	const presetText = (p: { status: string; statusDescription: string }) => p.statusDescription || STATUS_OPTIONS.find((o) => o.value === p.status)?.label || p.status;
+	const saveMe = (changes: { status?: string; statusDescription?: string }) => runSidebarAction('status', () => sidebarData.saveMe(changes));
+	const presetText = (p: { status: string; statusDescription: string }) => p.statusDescription || statusMenuLabel(p.status);
 
 	function invite(friend: Friend) {
 		let location = sidebarData.currentLocation ?? '';
 		if (location === 'traveling') location = me?.travelingToLocation ?? '';
 		if (!location) return;
-		act(() => api.post(accountPath(account, `/invites/${encodeURIComponent(friend.userId)}`), { location, worldName: parseLocation(location).worldId }), m.message_invite_sent());
+		runSidebarAction('invite', () => inviteToLocation(friend.userId, location));
 	}
 
 	// The original's BackToTop for this list.
@@ -189,10 +170,7 @@
 			{#each rows as row (row.key)}
 				<div style="content-visibility: auto; contain-intrinsic-size: auto {row.type === 'friend' ? 48 : 28}px">
 					{#if row.type === 'toggle'}
-						<div class="flex cursor-pointer items-center pt-4 pb-1.5 text-xs" style={row.padding ? `padding: ${row.padding}` : undefined} role="button" tabindex="0" onclick={row.onclick} onkeydown={(e) => e.key === 'Enter' && row.onclick()}>
-							<ChevronDown class={['size-4 transition-transform duration-200 ease-in-out', !row.expanded && '-rotate-90']} />
-							<span class="ml-1.5">{row.label}{#if row.count !== undefined}&nbsp;&horbar; {row.count}{/if}</span>
-						</div>
+						<SidebarSectionHeader label={row.label} count={row.count} expanded={row.expanded} style={row.padding ? `padding: ${row.padding}` : undefined} onclick={row.onclick} />
 					{:else if row.type === 'me'}
 						{#if me}
 							<ContextMenu.Root>
@@ -215,9 +193,9 @@
 								</ContextMenu.Trigger>
 								<ContextMenu.Content>
 									<ContextMenu.Sub>
-										<ContextMenu.SubTrigger>Edit Status</ContextMenu.SubTrigger>
+										<ContextMenu.SubTrigger>{m.dialog_user_actions_edit_status()}</ContextMenu.SubTrigger>
 										<ContextMenu.SubContent>
-											{#each STATUS_OPTIONS as option (option.value)}
+											{#each USER_STATUSES as option (option.value)}
 												<ContextMenu.CheckboxItem class="gap-2" checked={me.status === option.value} onSelect={() => saveMe({ status: option.value })}>
 													<i class={['x-user-status', option.className]}></i>{option.label}
 												</ContextMenu.CheckboxItem>
@@ -225,7 +203,7 @@
 										</ContextMenu.SubContent>
 									</ContextMenu.Sub>
 									<ContextMenu.Sub>
-										<ContextMenu.SubTrigger>Status History</ContextMenu.SubTrigger>
+										<ContextMenu.SubTrigger>{m.dialog_social_status_history()}</ContextMenu.SubTrigger>
 										<ContextMenu.SubContent>
 											<ContextMenu.CheckboxItem checked={!me.statusDescription} onSelect={() => saveMe({ statusDescription: '' })}>{m.dialog_gallery_select_none()}</ContextMenu.CheckboxItem>
 											{#if me.statusHistory.length}<ContextMenu.Separator />{/if}
@@ -240,7 +218,7 @@
 											<ContextMenu.SubContent>
 												{#each presets as preset, i (i)}
 													<ContextMenu.Item class="gap-2" onSelect={() => saveMe({ status: preset.status, statusDescription: preset.statusDescription })}>
-														<i class={['x-user-status', STATUS_OPTIONS.find((o) => o.value === preset.status)?.className]}></i>
+														<i class={['x-user-status', statusClass(preset.status)]}></i>
 														<span class="max-w-45 truncate">{presetText(preset)}</span>
 													</ContextMenu.Item>
 												{/each}
@@ -269,7 +247,7 @@
 								</ContextMenu.Trigger>
 								<ContextMenu.Content>
 									{#if friend.state === 'online'}
-										<ContextMenu.Item onSelect={() => act(() => api.post(accountPath(account, `/invite-requests/${encodeURIComponent(friend.userId)}`), {}), m.message_user_request_invite_sent())}>{m.dialog_user_actions_request_invite()}</ContextMenu.Item>
+										<ContextMenu.Item onSelect={() => runSidebarAction('requestInvite', () => requestInvite(friend.userId))}>{m.dialog_user_actions_request_invite()}</ContextMenu.Item>
 									{/if}
 									{#if desktop.gameRunning}
 										<ContextMenu.Item disabled={!sidebarData.currentLocation || !canInvite(sidebarData.currentLocation, account, sidebarData.currentLocation)} onSelect={() => invite(friend)}>{m.dialog_launch_invite()}</ContextMenu.Item>
@@ -283,8 +261,7 @@
 									>
 									{#if hasLocation}
 										<ContextMenu.Separator />
-										<ContextMenu.Item disabled={!canInviteSelf(where, account, friendIds)} onSelect={() => (instanceDialogs.launch = { location: where })}>{m.dialog_user_info_launch_invite_tooltip()}</ContextMenu.Item>
-										<ContextMenu.Item disabled={!canInviteSelf(where, account, friendIds)} onSelect={() => act(() => selfInvite(where), m.message_invite_self_sent())}>{m.dialog_user_info_self_invite_tooltip()}</ContextMenu.Item>
+										<SelfInviteItems location={where} disabled={!canInviteSelf(where, account, friendIds)} />
 									{/if}
 								</ContextMenu.Content>
 							</ContextMenu.Root>
@@ -294,12 +271,11 @@
 			{/each}
 		</div>
 	</div>
-	{#if notice}<div class="absolute right-2 bottom-2 left-2 rounded-md border bg-card px-3 py-2 text-xs shadow">{notice}</div>{/if}
 </div>
 
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.displayName} onsend={(emoji) => act(() => api.post(accountPath(account, `/users/${encodeURIComponent(target.userId)}/boop`), { emojiId: emoji || null }), 'Boop sent')} />
+	<BoopDialog bind:open={boopOpen} name={target.displayName} onsend={(emoji) => runSidebarAction('boop', () => sendBoop(target.userId, emoji))} />
 {/if}
 
 <BackToTop target={scroller} />

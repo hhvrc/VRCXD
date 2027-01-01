@@ -12,7 +12,8 @@
 	import { timeToText } from '#lib/helpers/format.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { userColour, userStatusClass } from './sidebar-utils';
+	import { nameColour } from '#lib/people/user-colour.js';
+	import { userStatusClass } from '#lib/people/user-status.js';
 
 	// The original's sidebar FriendItem: picture with status dot, name, then where they are, their
 	// time there when grouped by instance, or their status text when not online.
@@ -21,7 +22,7 @@
 	const hideNicknames = $derived(appearance.hideNicknames.value);
 	const dark = $derived(appearance.isDarkMode);
 	const traveling = $derived(friend.location === 'traveling');
-	const colour = $derived(userColour(friend, dark));
+	const colour = $derived(nameColour(friend, dark));
 	const activeOrOffline = $derived(friend.state === 'active' || friend.state === 'offline');
 	const recentInvite = $derived(recentActions.isRecent(friend.userId, ...INVITE_ACTIONS));
 </script>

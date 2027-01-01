@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
@@ -38,7 +39,7 @@
 		<div class="flex min-h-0 w-full flex-col items-center justify-center gap-2 p-3">
 			{#if key}
 				<div class="flex items-center gap-2 text-base text-muted-foreground">
-					{#if info?.icon}<i class={[info.icon, 'text-base']} aria-hidden="true"></i>{/if}
+					{#if info?.icon}<Icon name={info.icon} class="text-base" />{/if}
 					<span>{info?.label ?? key}</span>
 					<Button variant="ghost" size="icon-sm" aria-label={m.dashboard_actions_delete()} onclick={() => onselect(null)}><Trash2 class="size-3.5" /></Button>
 				</div>
@@ -76,7 +77,7 @@
 							class={['flex cursor-pointer items-center gap-2 rounded-md border p-2 text-left text-sm hover:bg-accent', option.key === key ? 'border-primary bg-primary/5 ring-1 ring-primary/40' : 'border-primary/20']}
 							onclick={() => choose({ key: option.key, config: { ...option.defaultConfig } })}
 						>
-							<i class={[option.icon, 'text-base']} aria-hidden="true"></i><span>{option.label}</span>
+							<Icon name={option.icon} class="text-base" /><span>{option.label}</span>
 						</button>
 					{/each}
 				</div>
@@ -90,7 +91,7 @@
 							class={['flex cursor-pointer items-center gap-2 rounded-md border p-2 text-left text-sm hover:bg-accent', option.key === key && 'border-primary bg-primary/5 ring-1 ring-primary/40']}
 							onclick={() => choose(option.key)}
 						>
-							<i class={[option.icon, 'text-base']} aria-hidden="true"></i><span>{option.label}</span>
+							<Icon name={option.icon} class="text-base" /><span>{option.label}</span>
 						</button>
 					{/each}
 				</div>

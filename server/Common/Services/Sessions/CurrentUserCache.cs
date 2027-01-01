@@ -19,6 +19,7 @@ public sealed class CurrentUserCache(TimeProvider time)
     private sealed record Entry(CurrentUser User, DateTimeOffset FetchedAt);
 
     private readonly ConcurrentDictionary<string, Entry> _byAccount = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _platforms = new(StringComparer.Ordinal);
 
     /// <summary>A whole auth/user, as VRChat just sent it.</summary>
     public void Set(CurrentUser user)
@@ -26,7 +27,14 @@ public sealed class CurrentUserCache(TimeProvider time)
         // The 2FA step of a login answers with nothing but the methods: not the account.
         if (user.RequiresTwoFactorAuth is { Count: > 0 } || string.IsNullOrEmpty(user.Id)) return;
         _byAccount[user.Id] = new Entry(user, time.GetUtcNow());
+        if (user.Presence?.Platform is { } platform) _platforms[user.Id] = platform;
     }
+
+    /// <summary>
+    /// auth/user's presence.platform as last sent. It outlives <see cref="Invalidate"/>: a write makes
+    /// the copy too old to answer GET /me with, not the account any less on its headset.
+    /// </summary>
+    public string? PresencePlatform(string accountId) => _platforms.GetValueOrDefault(accountId);
 
     /// <summary>
     /// The pipeline's user-update: part of the user. The fields it carries replace the stored ones;

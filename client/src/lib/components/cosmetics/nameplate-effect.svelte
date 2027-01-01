@@ -1,13 +1,16 @@
 <script lang="ts">
 	import CosmeticImages from './cosmetic-images.svelte';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { cosmetics } from '#lib/settings/cosmetics.svelte.js';
+	import { cosmetics, type Cosmetic } from '#lib/settings/cosmetics.svelte.js';
 
 	// The original's NameplateEffect: a gradient strip under the profile header with the effect's
-	// animation at its right end.
-	let { nameplateEffect, class: className = '' }: { nameplateEffect?: string | null; class?: string } = $props();
+	// animation at its right end. Shown when the VRChat Profile Cosmetics setting is on, or when
+	// `enabled` says so; a `cosmetic` given whole (an inventory item's hover preview) is drawn instead
+	// of looking one up. Both as the original's enabled and metadata props since upstream 71e5dce7.
+	let { nameplateEffect, cosmetic, enabled, class: className = '' }: { nameplateEffect?: string | null; cosmetic?: Cosmetic; enabled?: boolean; class?: string } = $props();
 
-	const effect = $derived(appearance.displayVRCProfileCosmetics.value ? cosmetics.get('nameplateEffect', nameplateEffect) : undefined);
+	const shown = $derived(enabled ?? appearance.displayVRCProfileCosmetics.value);
+	const effect = $derived(shown ? (cosmetic ?? cosmetics.get('nameplateEffect', nameplateEffect)) : undefined);
 	const gradient = $derived(effect?.gradientStart && effect.gradientEnd ? `linear-gradient(90deg, #${effect.gradientStart}, #${effect.gradientEnd})` : undefined);
 </script>
 

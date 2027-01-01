@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width,initial-scale=1" />
+		<title>VRCXD · Voice settings</title>
+		<style>
+			:root {
+				color-scheme: dark;
+				--line: #38404b;
+				--accent: #83e4d2;
+				--quiet: #aeb9c7;
+				font:
+					14px/1.45 'Segoe UI',
+					system-ui,
+					sans-serif;
+				color: #f4f6fa;
+				background: #13171e;
+			}
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+			}
+			main,
+			header,
+			footer {
+				max-width: 760px;
+				margin: auto;
+				padding: 18px 24px;
+			}
+			header {
+				padding-bottom: 0;
+			}
+			h1 {
+				font-size: 23px;
+				letter-spacing: -0.5px;
+				margin: 4px 0;
+			}
+			h2 {
+				font-size: 16px;
+				margin: 0 0 6px;
+			}
+			p {
+				margin: 5px 0 12px;
+				color: var(--quiet);
+			}
+			small {
+				font-size: 12px;
+				color: var(--quiet);
+			}
+			.brand {
+				color: var(--accent);
+				font-weight: 650;
+				letter-spacing: 1.2px;
+				font-size: 11px;
+			}
+			nav {
+				display: flex;
+				border-bottom: 1px solid var(--line);
+				gap: 18px;
+				overflow: auto;
+				margin-top: 10px;
+			}
+			button,
+			a {
+				font: inherit;
+				cursor: pointer;
+				color: inherit;
+			}
+			button {
+				background: #2c3541;
+				border: 1px solid #475262;
+				border-radius: 7px;
+				padding: 7px 12px;
+				font-weight: 550;
+			}
+			button:hover {
+				background: #3a4755;
+			}
+			button:disabled {
+				opacity: 0.5;
+				cursor: default;
+			}
+			button.primary {
+				background: var(--accent);
+				color: #102a29;
+				border-color: transparent;
+			}
+			button.primary:hover {
+				background: #a5f6e4;
+			}
+			nav button {
+				background: none;
+				border: 0;
+				border-bottom: 2px solid transparent;
+				border-radius: 0;
+				padding: 9px 1px;
+				color: var(--quiet);
+				white-space: nowrap;
+			}
+			nav button[aria-pressed='true'] {
+				color: var(--accent);
+				border-bottom-color: currentColor;
+			}
+			button.remove {
+				color: #ffc3bc;
+				padding: 6px 10px;
+			}
+			article {
+				border: 1px solid var(--line);
+				background: #1c222b;
+				border-radius: 12px;
+				padding: 16px;
+				margin-bottom: 13px;
+			}
+			label {
+				display: block;
+				font-weight: 500;
+				margin: 10px 0 4px;
+			}
+			[hidden] {
+				display: none !important;
+			}
+			label.check {
+				display: flex;
+				gap: 10px;
+				align-items: center;
+				margin: 4px 0;
+			}
+			input,
+			select {
+				font: inherit;
+				color: inherit;
+				background: #10151c;
+				border: 1px solid #46505e;
+				border-radius: 6px;
+				padding: 8px;
+				width: 100%;
+				min-width: 0;
+			}
+			input[type='checkbox'] {
+				width: 18px;
+				height: 18px;
+				accent-color: var(--accent);
+				margin: 0;
+				flex: none;
+			}
+			:focus-visible {
+				outline: 2px solid var(--accent);
+				outline-offset: 2px;
+			}
+			.row {
+				display: flex;
+				align-items: center;
+				gap: 9px;
+				margin: 8px 0;
+			}
+			.row > * {
+				flex: 1;
+				min-width: 0;
+			}
+			.row > button {
+				flex: none;
+			}
+			.sub {
+				border-top: 1px solid var(--line);
+				padding: 10px 0;
+				margin: 10px 0;
+			}
+			.sub .row {
+				flex-wrap: wrap;
+			}
+			.sub input,
+			.sub select {
+				min-width: 85px;
+			}
+			main {
+				min-height: 330px;
+				padding-bottom: 6px;
+			}
+			footer {
+				position: sticky;
+				bottom: 0;
+				background: #13171efc;
+				border-top: 1px solid var(--line);
+				padding-top: 12px;
+			}
+			footer .row {
+				justify-content: flex-end;
+				margin: 0;
+			}
+			#notice {
+				flex: 1;
+				font-size: 13px;
+				color: var(--accent);
+				overflow-wrap: anywhere;
+			}
+			#notice.error {
+				color: #ffb7ac;
+			}
+			#state {
+				float: right;
+				border-radius: 20px;
+				padding: 4px 12px;
+				background: #25323a;
+				color: var(--accent);
+				font-size: 12px;
+			}
+			#prompt {
+				font-weight: 600;
+				color: var(--accent);
+			}
+			@media (max-width: 500px) {
+				main,
+				header,
+				footer {
+					padding-left: 12px;
+					padding-right: 12px;
+				}
+				.row {
+					flex-wrap: wrap;
+				}
+				#notice {
+					flex-basis: 100%;
+				}
+				nav {
+					gap: 12px;
+				}
+				.row > input {
+					flex-basis: 100%;
+				}
+			}
+		</style>
+		<script src="/settings.js" defer></script>
+	</head>
+	<body>
+		<header>
+			<span id="state">Loading…</span><span class="brand">VRCXD &nbsp; / &nbsp; THIS PC</span>
+			<h1>Voice control</h1>
+			<nav aria-label="Voice settings">
+				<button data-page="worker" aria-pressed="true">Connection</button>
+				<button data-page="input">Microphone</button>
+				<button data-page="actions">Commands</button>
+				<button data-page="training">Calibration</button>
+			</nav>
+		</header>
+		<main>
+			<section id="worker">
+				<article>
+					<label class="check"
+						><input id="enabled" type="checkbox" />Enable voice control on this PC</label
+					>
+					<p>
+						Each trigger can send a short clip and command choices to your worker. Leave this off for
+						keyboard shortcuts only.
+					</p>
+					<label class="check"
+						><input id="ai" type="checkbox" />Allow a language model for unmatched phrases</label
+					>
+					<small>Optional. The worker decides where transcription and language processing run.</small>
+					<label class="check"
+						><input id="gameControl" type="checkbox" />Launch and close VRChat by voice</label
+					>
+					<small
+						>Listen while connected even when VRChat is closed. Closing needs “confirm close”.</small
+					>
+					<label class="check"
+						><input id="serverProfiles" type="checkbox" />Keep account shortcuts in VRCXD</label>
+                    <small>Import active corrections, saved outfits and preferences, and save commands to your server. To recover existing shortcuts, add the account without any commands, save and reopen.</small>
+                    <label class="check"><input id="localCommands" type="checkbox" />Recognize quick commands on this PC</label>
+                    <small>Use the Windows CPU recognizer after a trigger. Unclear speech still goes to your configured speech worker.</small>
+                    <label class="check"><input id="liveEditor" type="checkbox" />Allow the VRCXD web avatar editor</label>
+                    <small>With quick controls and account shortcuts enabled, share live controls and recent command diagnostics with VRCXD. Authenticated clients can operate controls. Connected assistants can read them.</small>
+                    <label class="check"><input id="quickControls" type="checkbox" />Quick in-game controls</label>
+					<small>Allow spoken avatar toggles, camera, height, chat drafts and creating home instances. Opening an instance leaves joining to you.</small>
+					<label class="check"
+						><input id="discoverNames" type="checkbox" />Recognize avatar and friend names
+						automatically</label
+					>
+					<small
+						>Search uploads, favorites, recent avatars and friends. Available names can be sent to the
+						speech worker. For multiple matches, say the version or a distinguishing name.</small
+					>
+					<label class="check"
+						><input id="heartVoice" type="checkbox" />Use Heart on the speech worker</label
+					>
+					<small
+						>Sends reply text, including spoken names, to the configured worker’s /v1/speak endpoint.
+						If unavailable, replies stay in the tray.</small
+					>
+					<label class="check"
+						><input id="assistant" type="checkbox" />Suggest actions and listen for a reply</label
+					>
+					<small
+						>Enable automatic names above for personalized recommendations. After a spoken question,
+						listen for one reply for four seconds without another wake word. Selected avatars and
+						outfits are remembered locally per account. Say “forget voice preferences” to clear
+						them.</small
+					>
+				</article>
+				<article>
+					<h2>Speech worker</h2>
+					<label for="url">Worker URL</label
+					><input id="url" type="url" spellcheck="false" placeholder="https://voice.example.lan:8443" />
+					<label for="token">Voice token</label
+					><input
+						id="token"
+						type="password"
+						autocomplete="new-password"
+						placeholder="Separate worker token · 32+ characters"
+					/>
+					<p>Use a dedicated token. Your VRCXD API token cannot be used here.</p>
+					<button id="test">Test connection</button> <small>Uses one second of generated silence.</small>
+				</article>
+				<article>
+					<label for="language">Speech language</label
+					><input id="language" list="languages" maxlength="12" placeholder="auto" /><datalist
+						id="languages"
+					>
+						<option value="auto"></option>
+						<option value="en"></option>
+						<option value="no"></option>
+					</datalist>
+					<small>Use auto or a language code supported by your worker.</small>
+				</article>
+			</section>
+			<section id="input" hidden>
+				<article>
+					<h2>Spoken answers</h2>
+                    <label class="check"><input id="continueListening" type="checkbox" />Listen for follow-up questions</label>
+                    <small>After a contextual answer, listen for five seconds without a wake word. Nearby speech can be sent to your worker. Up to three replies. Game actions still require a fresh trigger.</small>
+                    <label class="check"><input id="shareAvatar" type="checkbox" />Share current avatar controls with the assistant</label>
+                    <small>Include the worn avatar name and a short list of available toggle labels with contextual questions in a verified room.</small>
+					<label class="check"
+						><input id="conversation" type="checkbox" />Answer open-ended questions</label
+					>
+					<small
+						>Requires AI and spoken suggestions. Sends one transcript to your configured model for a
+						short spoken reply. Answers cannot run commands.</small
+					>
+					<label class="check"
+						><input id="contextual" type="checkbox" />Let the worker answer about my VRChat
+						account</label
+					>
+					<small
+						>Requires open-ended questions and exactly one account under Commands. Each clip goes to
+						the worker’s /v1/turn endpoint, which can look up what its operator has connected, such as
+						friends and history, and share it with its language model. Also works while VRCXD waits for
+						a verified world. Older workers answer as before.</small
+					>
+					<h2>Audio input</h2>
+					<label for="mic">Microphone</label
+					><select id="mic">
+						<option value="">System default</option>
+					</select>
+					<label for="inputMode">Listening mode</label>
+					<select id="inputMode">
+						<option value="manual">Manual · primary only</option>
+						<option value="both">Both · prefer clearer speech</option>
+						<option value="automatic">Automatic · headset in VR</option>
+					</select>
+					<label for="secondMic">Second microphone · headset</label
+					><select id="secondMic">
+						<option value="">None</option>
+					</select>
+					<small
+						>Both uses one wake detector. Automatic prefers the second input when SteamVR is active and
+						the headset is not idle.</small
+					>
+					<label for="hotkey">Push-to-talk shortcut · Windows</label
+					><input id="hotkey" placeholder="Ctrl+Shift+F8" />
+					<small>Press once to speak. The tray also has a Push to talk button.</small>
+				</article>
+				<article>
+					<h2>Hands-free activation</h2>
+					<p>
+						Leave both fields blank for push-to-talk only. A wake model listens locally on your CPU.
+						For Windows speech, say “Hey Claude, can you hear me?” in one breath or say “Claude” and
+						wait for the chime.
+					</p>
+					<label for="word">Windows wake word</label>
+					<input id="word" placeholder="Claude" maxlength="32" />
+					<small
+						>One English word using Windows desktop speech. Say it, wait for the chime, then speak.
+						Leave blank to use a model or push-to-talk.</small
+					>
+					<label for="wake">LiveKit WakeWord 2 model</label>
+					<div class="row">
+						<input id="wake" placeholder="Local .onnx file" /><button id="browse">Browse…</button>
+					</div>
+					<label class="check"
+						><input type="checkbox" id="chime" />Play a chime after the wake word</label
+					>
+					<div class="row">
+						<label
+							>Wake threshold<input type="number" id="threshold" min="0.05" max="1" step="any"
+						/></label>
+						<label
+							>Silence to end speech (ms)<input type="number" id="silence" min="300" max="3000"
+						/></label>
+					</div>
+					<small
+						>A higher threshold reduces accidental triggers. VRChat may still broadcast your
+						voice.</small
+					>
+				</article>
+			</section>
+			<section id="actions" hidden>
+				<article>
+					<h2>VRChat account</h2>
+					<p>Copy your user ID from Settings → Voice in VRCXD. Each account has its own shortcuts.</p>
+					<div class="row">
+						<select id="account" aria-label="Account"></select
+						><button id="newAccount">Add account</button
+						><button id="deleteAccount" class="remove">Remove</button>
+					</div>
+					<label for="user">User ID</label><input id="user" spellcheck="false" placeholder="usr_…" />
+					<p>
+						Built in · “who joined”, “do not disturb”, “turn off do not disturb”, “undo that”,
+						“cancel”.
+					</p>
+				</article>
+				<article>
+					<h2>Avatars</h2>
+					<p>Say “wear Ember” for an avatar named Ember. Safe avatar restrictions still apply.</p>
+					<div id="avatars"></div>
+					<button id="addAvatar">+ Avatar</button>
+				</article>
+				<article>
+					<h2>Outfit presets</h2>
+					<p>
+						Say “load night mode” or “save as night mode”. Enable OSC in VRChat. Parameter names must
+						match your avatar.
+					</p>
+					<div id="presets"></div>
+					<button id="addPreset">+ Outfit</button>
+				</article>
+				<article>
+					<h2>Alternate phrases</h2>
+					<p>Map your own wording or a frequent mishearing to a command.</p>
+					<div id="phrases"></div>
+					<button id="addPhrase">+ Phrase</button>
+				</article>
+			</section>
+			<section id="training" hidden>
+				<article>
+					<h2>Calibrate this microphone</h2>
+					<label for="calibrateMic">Calibration input</label
+					><select id="calibrateMic">
+						<option value="primary">Primary</option>
+						<option value="secondary">Second</option>
+					</select>
+					<p>
+						Record room noise, then three samples of normal speech. With a LiveKit model you’ll also
+						repeat your wake phrase three times. These clips stay in memory on this PC.
+					</p>
+					<p id="prompt"></p>
+					<div class="row">
+						<button id="record">Record room noise</button><button id="reset">Start over</button>
+					</div>
+					<p id="result"></p>
+					<label id="trained" class="check" hidden
+						><input id="replace" type="checkbox" />Replace prior training calibration with these
+						values</label
+					>
+					<small>Review the values under Microphone before saving. Learned phrases are preserved.</small>
+				</article>
+				<article>
+					<h2>Vocabulary</h2>
+					<p>
+						Add names and alternate phrases under Commands. Try fixed commands before enabling free
+						wording.
+					</p>
+					<button id="teach">Edit commands</button>
+				</article>
+			</section>
+		</main>
+		<footer>
+			<div class="row">
+				<span id="notice" role="status" aria-live="polite">Connecting to the agent…</span
+				><button id="cancel">Cancel</button
+				><button class="primary" disabled id="save">Save &amp; restart agent</button>
+			</div>
+		</footer>
+	</body>
+</html>

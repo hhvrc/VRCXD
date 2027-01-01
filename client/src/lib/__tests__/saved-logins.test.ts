@@ -8,7 +8,8 @@ import {
 	isPrimaryPassword,
 	noteSavedLoginFailure,
 	savedAccounts,
-	savedLoginProblemMessage
+	savedLoginProblemMessage,
+	switchStep
 } from '../api/saved-logins.js';
 import type { Account } from '../api/types.js';
 
@@ -39,9 +40,17 @@ describe('auto-login delay', () => {
 });
 
 describe('saved accounts', () => {
-	test('lists live sessions and accounts with a saved password', () => {
-		const list = savedAccounts([account('usr_live', true), account('usr_saved', false, true), account('usr_gone', false)]);
-		expect(list.map((a) => a.userId)).toEqual(['usr_live', 'usr_saved']);
+	// Switching accounts should keep every saved login available, even after its session expires.
+	test('upstream #56 #128 lists live sessions and accounts with a saved password', () => {
+		const list = savedAccounts([account('usr_live', true), account('usr_saved', false, true), account('usr_gone', false), account('usr_alt', false, true)]);
+		expect(list.map((a) => a.userId)).toEqual(['usr_live', 'usr_saved', 'usr_alt']);
+	});
+
+	test('switching to an account logs it in first when its session is gone', () => {
+		expect(switchStep(account('usr_live', true, true))).toBe('use');
+		expect(switchStep(account('usr_saved', false, true))).toBe('relogin');
+		expect(switchStep(account('usr_gone', false))).toBe('form');
+		expect(switchStep(undefined)).toBe('form');
 	});
 
 	test('the primary password takes 1 to 32 characters', () => {

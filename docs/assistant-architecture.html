@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VRCXD · Assistant architecture</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 var(--font-sans,system-ui);color:var(--foreground,#1b2837)}main{max-width:1070px;margin:auto;--sub:var(--muted-foreground,#697886);--line:var(--border,#d6dde6);--panel:var(--card,#fff);--faint:var(--secondary,#f1f5f9);--live:var(--success,#128969);--build:var(--info,#2472d6);--plan:var(--warning,#b26a19);--ink:var(--foreground,#1b2837);--focus:var(--chart-2,#007d87)}
+header,.legend,nav,.row,.key{display:flex;align-items:center;flex-wrap:wrap}header{justify-content:space-between;gap:10px;margin:4px 0 15px}small,.zone,.kicker{letter-spacing:1.3px;font:600 10px/1.5 var(--font-mono,monospace);text-transform:uppercase;color:var(--sub)}.legend{gap:12px;color:var(--sub);font-size:12px}.dot{display:inline-block;border-radius:50%;width:8px;height:8px;background:var(--live);margin-right:5px}.build{background:var(--build)}.plan{background:transparent;border:1.5px dashed var(--plan)}.local{background:var(--sub)}
+button{color:inherit;font:inherit;cursor:pointer}nav{gap:4px;margin-bottom:14px}nav button{font-size:13px;font-weight:550;padding:7px 12px;border-radius:20px;border:1px solid transparent;background:var(--faint)}nav button[aria-pressed=true]{background:var(--ink);color:var(--background,#fff)}button:focus-visible{outline:2px solid var(--focus);outline-offset:3px}button:hover{border-color:var(--focus)}
+#map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px 24px;position:relative;padding:25px 0 0;isolation:isolate}#links{position:absolute;inset:0;z-index:-1;overflow:visible;width:100%;height:100%;pointer-events:none}.node{position:relative;display:flex;text-align:left;flex-direction:column;align-items:flex-start;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius,10px);padding:12px;transition:opacity .18s,box-shadow .18s;min-width:0}.node b{font-size:15px;letter-spacing:-.3px}.node .desc{font-size:12px;line-height:1.45;color:var(--sub)}.node .row{width:100%;justify-content:space-between;gap:4px}.row .dot{margin:0}.node .zone{position:absolute;top:-22px;left:0;white-space:nowrap;background:var(--background,#fff);padding-right:4px}.glyph{width:23px;height:23px;fill:none;stroke:var(--focus);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;margin-bottom:3px}.node.active{box-shadow:inset 0 0 0 1px var(--focus);border-color:var(--focus)}.node.dim{opacity:.45}.node.selected{outline:2px solid var(--focus);outline-offset:2px}.note{font-size:12px;color:var(--sub);margin:11px 0 0}.detail{background:var(--faint);padding:16px;border-radius:var(--radius,10px);margin-top:14px}.detail h2{font-size:17px;letter-spacing:-.35px;margin:3px 0 6px}.detail p{margin:0;max-width:80ch}.steps{display:grid;gap:9px;margin-top:12px}.step{display:grid;grid-template-columns:23px 1fr;gap:8px;align-items:start;font-size:13px}.num{background:var(--panel);border:1px solid var(--line);color:var(--focus);border-radius:50%;text-align:center;font:600 11px/21px var(--font-mono,monospace)}.detail .kicker{color:var(--focus)}.key{gap:7px 20px;color:var(--sub);font-size:12px;margin-top:13px}.key strong{color:var(--ink)}.tiny{font-size:11px;color:var(--sub);margin-top:10px}.split{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}.split>div{border-top:1px solid var(--line);padding:12px 0 0;font-size:12px;color:var(--sub)}.split b{font-size:13px;display:block;color:var(--ink);margin-bottom:3px}
+@media(max-width:540px){#map{gap:33px 10px}.node{padding:8px 6px;gap:3px}.node b{font-size:12px;line-height:1.25;overflow-wrap:anywhere}.node .desc{font-size:10.5px}.node .zone{font-size:8px;letter-spacing:.4px;top:-18px}.glyph{width:18px;height:18px}.legend{font-size:11px;gap:8px}nav button{font-size:12px;padding:6px 9px}.detail{padding:12px}.split{gap:10px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body><main>
+<header><small>VRCXD / System map</small><div class="legend"><span><i class="dot"></i>Supported</span><span><i class="dot local"></i>User setup</span></div></header>
+<nav aria-label="Trace a request"></nav>
+<div id="map"><svg id="links" aria-hidden="true"></svg></div>
+<p class="note">Choose a flow to highlight its path, or select a component for details.</p>
+<section class="detail" aria-live="polite" id="detail"></section>
+<div class="split"><div><b>What stays on the PC</b>Wake detection, microphone selection, audio playback, device consent and final desktop checks. Only triggered clips go to the worker.</div><div><b>What stays with VRCXD</b>Account credentials, account profiles, private records, notification rules and action validation. Neither Hermes nor the model gets direct database access.</div></div>
+<div class="key"><span><strong>3</strong> scoped reads</span><span><strong>&lt;5 s</strong> target to first audio</span></div>
+<p class="tiny">Design snapshot · December 2026 · This diagram runs offline and makes no network requests. Example deployment. Optional components require setup.</p>
+</main>
+<script>
+const nodes=[
+['hermes','Optional service','Hermes','Your AI client','local','M4 5h16v12H9l-5 4z M8 9h8 M8 13h5','Hermes connects directly to MCP. Give it a dedicated, revocable credential over HTTPS or a private tunnel. It does not need the microphone or the GPU worker.'],
+['pc','Gaming PC','Desktop agent','Wake word · tray · audio','','M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v4 M8 22h8','The Rust agent listens for a wake phrase locally. It sends one short recording to the paired assistant. The PC checks commands against the current game and rejects stale confirmations.'],
+['game','Gaming PC','VRChat','Game log · OSC','','M3 7h18l1 10-3 2-4-4H9l-4 4-3-2z M6 11h4 M8 9v4 M16 11h.1 M18 13h.1','Game logs feed VRCXD. The desktop agent handles local operations. VRCXD validates the account, room and safe-avatar rules before avatar selection through the existing VRChat API.'],
+['mcp','Server','MCP server','Scoped reads','','M7 3H3v18h4 M17 3h4v18h-4 M14 7l-4 10 M7 11l-2 1 2 1 M17 11l2 1-2 1','The existing /1/mcp endpoint is live. Three scoped tools limit access to lobby and friends, avatars, and social history. Each client gets a different credential bound to one account.'],
+['app','Server','VRCXD','API · assistant · rules','','M12 2l10 5-10 5L2 7z M2 12l10 5 10-5 M2 17l10 5 10-5','The API tracks activity and verifies game actions. A separate optional assistant handles voice turns. The coordinator reads facts through scoped MCP tools.'],
+['watch','Server','Event watches','Rules · cooldowns','','M4 17h16l-2-4V9a6 6 0 0 0-12 0v4z M10 21h4 M12 2v1','Select a friend and an event in Notifications. The existing notification router checks Do Not Disturb, quiet hours, duplicate suppression and PC availability. Never announce arbitrary invite text.'],
+['data','Storage','Stored state','PostgreSQL · cache','','M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0 M4 6v12a8 3 0 0 0 16 0V6 M4 12a8 3 0 0 0 16 0','VRCXD reads its database and Redis-compatible cache through shared feature queries. MCP reads do not make VRChat requests. Local mode uses SQLite instead.'],
+['gpu','Worker','Inference','Whisper · Qwen · Heart','','M5 5h14v14H5z M9 9h6v6H9z M9 2v3 M15 2v3 M9 19v3 M15 19v3 M2 9h3 M2 15h3 M19 9h3 M19 15h3','Whisper recognizes English and Norwegian, Qwen routes questions or chats, and Heart synthesizes speech on CPU. These are example models. The coordinator handles contextual turns.'],
+['model','Optional service','Research model','Long context','local','M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6 M15 8h.1','Hermes can use a separate model endpoint for longer requests. Check available memory when sharing hardware.']
+]
+const paths=[
+['Overview','Three independent ways in','Use voice from the headset, request deeper research, or let a saved rule announce an event. VRCXD keeps tracking even when all three are off.',[],[]],
+['Voice question','“Who here have I met before?”','One triggered recording travels from the PC to the paired assistant. A short answer comes back with audio.',['pc','gpu','app','mcp','data'],['The agent detects the wake word and sends the clip over HTTPS.','The assistant asks Whisper for text. Recognized command openings skip generation.','The scoped lobby query excludes you and the current visit, and flags partial presence data.','The worker can return audio. Brief context helps with follow-up questions.']],
+['Hermes','“Ask Hermes who I played with last week.”','The coordinator acknowledges a longer request while the optional service looks into it.',['pc','gpu','app','hermes','model','mcp','data'],['The PC sends one clip. Explicit requests and optionally complex questions start background research with brief context.','Hermes uses its own model and scoped MCP credential. Only three read tools are available.','VRCXD looks up stored facts for the paired account. Hermes returns a short answer.','The PC speaks the result automatically. Say “continue” after waking it for more detail. “Cancel Hermes” discards it.']],
+['Avatar change','“Switch to Ember.”','A model can help identify a name. It cannot execute a game action on its own.',['pc','game','app','gpu','mcp','data'],['Whisper transcribes the command. The PC matches configured phrases and avatar names.','Ask for confirmation on uncertain matches. Check the running game, account, room and safety restrictions.','VRCXD handles avatar selection. The agent handles local OSC presets. A timeout must never replay a change.']],
+['Proactive alert','“Tell me when Alex comes online.”','Configure a spoken friend alert in Notifications. Voice registration is a proposal.',['data','app','watch','pc'],['A saved watch targets one friend and event. The watch stays active until removed.','The router sees a committed event and checks freshness, cooldown, quiet hours and Do Not Disturb.','An assigned PC speaks a short template through its notification channel. No open browser or AI call is required.','The alert does not require microphone access.']]
+]
+const edges=[[0,3,2],[1,2,3],[1,4,1,2,3,4],[4,0,2],[3,4,1,3],[4,5,4],[3,6,1,2,3],[4,7,1,2,3],[0,8,2],[4,6,4],[2,4,3]]
+const map=document.querySelector('#map'),svg=document.querySelector('#links'),detail=document.querySelector('#detail')
+let active=0,chosen=-1
+nodes.forEach(([id,zone,label,desc,status,icon],i)=>{
+ const b=document.createElement('button');b.className='node';b.id=id;b.setAttribute('aria-label',label+' · '+zone+' · '+({build:'In development',plan:'Proposed',local:'User setup'}[status]||'Live'))
+ b.innerHTML='<span class="zone">'+zone+'</span><span class="row"><svg viewBox="0 0 24 24" class="glyph" aria-hidden="true"><path d="'+icon+'"/></svg><i class="dot '+status+'"></i></span><b>'+label+'</b><span class="desc">'+desc+'</span>'
+ b.onclick=()=>select(0,chosen===i?-1:i);map.appendChild(b)
+})
+paths.forEach(([name],i)=>{let b=document.createElement('button');b.textContent=name;b.onclick=()=>select(i,-1);document.querySelector('nav').appendChild(b)})
+function draw(){
+ const rect=map.getBoundingClientRect()
+ const boxes=nodes.map(([id])=>{let r=document.getElementById(id).getBoundingClientRect();return [r.left-rect.left+r.width/2,r.top-rect.top+r.height/2]})
+ svg.innerHTML=edges.map(([a,b,...modes])=>{
+ const lit=chosen>=0?[a,b].includes(chosen):active?modes.includes(active):false
+ return '<path d="M'+boxes[a].join(' ')+' L'+boxes[b].join(' ')+'" stroke="'+(lit?'var(--focus)':'var(--sub)')+'" stroke-width="'+(lit?2.5:1.5)+'" opacity="'+(lit ? 1 : (active || chosen >= 0) ? .18 : .5)+'" '+([a,b].includes(5)||a===7?'stroke-dasharray="4 4"':'')+'/>'
+ }).join('')
+}
+function select(i,k){
+ active=i;chosen=k
+ const [,title,body,on,steps]=paths[i]
+ document.querySelectorAll('nav button').forEach((b,n)=>b.setAttribute('aria-pressed',n===i&&k<0))
+ document.querySelectorAll('.node').forEach((b,n)=>{
+ let hot=k>=0?(k===n||edges.some(e=>e.slice(0,2).includes(n)&&e.slice(0,2).includes(k))):on.includes(b.id)
+ b.classList.toggle('active',hot);b.classList.toggle('dim',!hot&&(i!==0||k>=0));b.classList.toggle('selected',n===k);b.setAttribute('aria-pressed',n===k)
+ })
+ detail.innerHTML='<div class="kicker">'+(k>=0?nodes[k][1]:['System boundaries','Contextual reads','Scoped access','Command path','Notification policy'][i])+'</div><h2>'+(k>=0?nodes[k][2]:title)+'</h2><p>'+(k>=0?nodes[k][6]:body)+'</p>'+(steps.length?'<div class="steps">'+steps.map((s,j)=>'<div class="step"><span class="num">'+(j+1)+'</span><span>'+s+'</span></div>').join('')+'</div>':'')
+ draw()
+}
+select(0,-1);new ResizeObserver(draw).observe(map)
+</script></body></html>

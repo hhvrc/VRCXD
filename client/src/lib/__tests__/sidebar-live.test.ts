@@ -4,16 +4,18 @@ import { NotificationReceivedSchema, PresenceChangedSchema, ServerEventSchema, t
 
 const get = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/client.js', async (original) => ({ ...(await original<typeof import('../api/client.js')>()), api: { get, post: vi.fn(async () => ({})) } }));
-vi.mock('#lib/api/vrchat-auth.svelte.js', () => {
-	const vrchatAuth = { ownerUserId: 'usr_me' };
-	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
-});
+vi.mock('#lib/api/vrchat-auth.svelte.js', () => import('./helpers/mocks.js').then((m) => m.vrchatAuthModule()));
 // The socket itself is live-socket.test.ts's; here the events and reconnects are handed in.
 const hooks = vi.hoisted(() => ({ events: [] as ((event: ServerEvent) => void)[], reconnects: [] as (() => void)[] }));
 vi.mock('#lib/api/live.svelte.js', () => ({
 	onLiveEvent: (listener: (event: ServerEvent) => void) => (hooks.events.push(listener), () => {}),
 	onReconnect: (listener: () => void) => (hooks.reconnects.push(listener), () => {})
 }));
+
+// The topics deliver nothing in these tests: what is counted is what the wiring reads over REST.
+vi.mock('#lib/live/topics/friends.svelte.js', () => import('./helpers/mocks.js').then((m) => ({ friendsTopic: m.quietTopic })));
+vi.mock('#lib/live/topics/current-instance.svelte.js', () => import('./helpers/mocks.js').then((m) => ({ currentInstanceTopic: m.quietTopic })));
+vi.mock('#lib/live/topics/notifications.svelte.js', () => import('./helpers/mocks.js').then((m) => ({ notificationsTopic: m.quietTopic })));
 
 const { startSidebarLive } = await import('../people/sidebar-live.js');
 
@@ -26,7 +28,6 @@ beforeEach(async () => {
 	get.mockImplementation(async (path: string) => {
 		if (path.endsWith('/notifications')) return { items: [] };
 		if (path.endsWith('/favorites')) return { groups: [], favorites: [] };
-		if (path.endsWith('/game/instance')) return { location: null, playerIds: [] };
 		if (path.endsWith('/me')) return { id: 'usr_me' };
 		return [];
 	});
@@ -47,21 +48,17 @@ describe('sidebar live wiring', () => {
 		expect(hooks.reconnects).toHaveLength(1);
 	});
 
-	test('a reconnect reads the friends, favorites, profile, game, groups and notifications once', async () => {
+	test('a reconnect reads the favorites, profile and groups once, and leaves friends, the game instance and notifications to their topics', async () => {
 		hooks.reconnects.forEach((listener) => listener());
 		await vi.advanceTimersByTimeAsync(20_000);
-		for (const path of ['/friends', '/favorites', '/me', '/game/instance', '/group-instances', '/notifications']) expect(asked(path)).toBe(1);
+		for (const path of ['/favorites', '/me', '/group-instances']) expect(asked(path)).toBe(1);
+		for (const path of ['/friends', '/notifications', '/game/instance']) expect(asked(path)).toBe(0);
 	});
 
-	test('only your own notifications read the notification center again', async () => {
-		const note = (ownerUserId: string) => send({ case: 'notification', value: create(NotificationReceivedSchema, { ownerUserId, type: 'invite' }) });
-		note('usr_other');
+	test('a notification reads nothing: the notification center follows its topic', async () => {
+		send({ case: 'notification', value: create(NotificationReceivedSchema, { ownerUserId: 'usr_me', type: 'invite' }) });
 		await vi.advanceTimersByTimeAsync(20_000);
-		expect(asked('/notifications')).toBe(0);
-		note('usr_me');
-		note('usr_me');
-		await vi.advanceTimersByTimeAsync(20_000);
-		expect(asked('/notifications')).toBe(1);
+		expect(get).not.toHaveBeenCalled();
 	});
 
 	test('presence reads nothing', async () => {

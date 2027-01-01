@@ -1,0 +1,31 @@
+using System.Net.Mime;
+using Asp.Versioning;
+using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
+using VRCX.Common.Problems;
+using VRCX.Common;
+using VRCX.Common.Features.QuickSearch;
+
+namespace VRCX.API.Controller.QuickSearch;
+
+/// <summary>
+/// The original's Ctrl+K search. Everything is read by Common/Features/QuickSearch; the route stays
+/// under /accounts, where it was while it was part of the accounts controller.
+/// </summary>
+[Tags("Accounts")]
+[ApiVersion("1")]
+public sealed class QuickSearchController(QuickSearchQueries queries) : AccountControllerBase
+{
+    /// <summary>Everything the quick search dialog matches against, read once when it opens.</summary>
+    /// <response code="200">The index</response>
+    /// <response code="404">No such account</response>
+    [HttpGet("{accountId}/quick-search")]
+    [ProducesResponseType<QuickSearchIndexResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> GetQuickSearchIndex([FromRoute] string accountId, CancellationToken cancellationToken)
+    {
+        return Ok(await queries.IndexAsync(accountId, cancellationToken));
+    }
+}

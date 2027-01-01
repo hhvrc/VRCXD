@@ -122,6 +122,26 @@ public sealed class PhotonTests
         await Assert.That(lobby.Events[0].ImageUrl).IsEqualTo("https://api.vrchat.cloud/api/1/file/file_e/1/");
     }
 
+    // The service tells pages the lobby changed when its version moved. It once compared a sum of
+    // the counts, which stood still once the table was full and each new row pushed out the last.
+    [Test]
+    public async Task A_new_row_in_a_full_table_still_moves_the_lobbys_version()
+    {
+        var lobby = InInstance();
+        while (lobby.Events.Count < PhotonLobby.MaxEvents)
+            lobby.Add(new PhotonFeedEntry { Text = "filler", Type = "Event", CreatedAt = T0 });
+        var full = lobby.Version;
+
+        lobby.Add(new PhotonFeedEntry { Text = "one more", Type = "Event", CreatedAt = T0 });
+
+        await Assert.That(lobby.Events.Count).IsEqualTo(PhotonLobby.MaxEvents);
+        await Assert.That(lobby.Version).IsGreaterThan(full);
+        // Reading the lobby leaves it.
+        var settled = lobby.Version;
+        lobby.Timeouts(T0, 6000, 2);
+        await Assert.That(lobby.Version).IsEqualTo(settled);
+    }
+
     [Test]
     public async Task Players_still_for_too_long_time_out()
     {
@@ -136,6 +156,66 @@ public sealed class PhotonTests
         await Assert.That(lobby.Timeouts(now.AddSeconds(1), 6000, 1)).IsEmpty();
         await Assert.That(PhotonLobby.TimeToText(9_000)).IsEqualTo("10s");
         await Assert.That(PhotonLobby.TimeToText(3_725_000)).IsEqualTo("1h 2m");
+    }
+
+    [Test]
+    public async Task The_photon_topic_recovers_from_overflow_and_ignores_another_accounts_lobby()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var live = await app.ConnectLiveAsync();
+        var hub = app.Services.GetRequiredService<VRCX.Common.Live.Topics.TopicHub>();
+        hub.MaxQueued = 0;
+        await live.SubscribeAsync(1, "photon", app.AccountId);
+        await Assert.That((await live.ClosedAsync(1)).Reason).IsEqualTo(TopicCloseReason.Overflow);
+        hub.MaxQueued = 256;
+        var fresh = await live.SubscribeSnapshotAsync(2, "photon", app.AccountId);
+        await Assert.That(fresh.Photon.State.Enabled).IsFalse();
+        await using var other = await app.ConnectDesktopAsync("pc-other-lobby", signedInAs: "usr_other_lobby");
+        await other.SendLogAsync(GameLog.Location("wrld_other:1", "Elsewhere"));
+        await other.GameStateAsync(true);
+        await other.SendIpcAsync(Ipc.Photon(Joined(0).GetRawText()));
+        await live.WaitForAsync<PhotonUpdated>(p => p.AccountId == "usr_other_lobby");
+        await live.AssertNoDeltaAsync(2, TimeSpan.FromMilliseconds(100));
+    }
+
+    [Test]
+    public async Task The_photon_topic_tracks_the_lobby_and_sends_only_new_events_until_the_room_changes()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var live = await app.ConnectLiveAsync();
+        var empty = await live.SubscribeSnapshotAsync(1, "photon", app.AccountId);
+        await Assert.That(empty.Photon.State.Enabled).IsFalse();
+        await using var pc = await app.ConnectDesktopAsync("pc-lobby");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location("wrld_topic:1", "Club"));
+        await pc.GameStateAsync(true);
+        await pc.SendIpcAsync(Ipc.Photon(Joined(0).GetRawText()));
+        var joined = await live.DeltaAsync(1, d => d.Photon.State?.Players.Count == 2);
+        var rest = await app.GetJsonAsync(app.AccountPath("photon"));
+        await Assert.That(joined.Photon.State.Master).IsEqualTo(rest.GetProperty("master").GetInt32());
+        await Assert.That(joined.Photon.State.Players[1].UserId).IsEqualTo(rest.GetProperty("players")[1].GetProperty("userId").GetString());
+
+        await pc.SendIpcAsync(Ipc.Photon(Event(43, """ "254":2, "245":"first" """, 1).GetRawText()));
+        var first = await live.DeltaAsync(1, d => d.Photon.Events is not null);
+        await Assert.That(first.Photon.Events.Prepend.Single().Text).IsEqualTo("first");
+        await pc.SendIpcAsync(Ipc.Photon(Event(43, """ "254":2, "245":"second" """, 2).GetRawText()));
+        var second = await live.DeltaAsync(1, d => d.Rev == first.Rev + 1);
+        await Assert.That(second.Photon.Events.Keep).IsEqualTo(1);
+        await Assert.That(second.Photon.Events.Prepend.Single().Text).IsEqualTo("second");
+        await Assert.That(second.Photon.PreviousEvents).IsNull();
+
+        await pc.SendLogAsync(GameLog.Location("wrld_topic:2", "Next"));
+        var reset = await live.DeltaAsync(1, d => d.Photon.PreviousEvents is not null);
+        await Assert.That(reset.Photon.Events.Keep).IsEqualTo(0);
+        await Assert.That(reset.Photon.PreviousEvents.Prepend.Count).IsEqualTo(2);
+        await live.UnsubscribeAsync(1);
+        await pc.SendIpcAsync(Ipc.Photon(Joined(5).GetRawText()));
+        await live.AssertNoDeltaAsync(1, PhotonService.PublishDelay + TimeSpan.FromMilliseconds(200));
+        await using var reconnected = await app.ConnectLiveAsync();
+        var snapshot = await reconnected.SubscribeSnapshotAsync(2, "photon", app.AccountId);
+        await Assert.That(snapshot.Photon.PreviousEvents.Count).IsEqualTo(2);
+        await Assert.That(snapshot.Photon.State.Players.Count).IsEqualTo(2);
     }
 
     [Test]
@@ -173,6 +253,56 @@ public sealed class PhotonTests
         await Assert.That(await db.ModerationsAgainst.CountAsync(r => r.OwnerUserId == app.AccountId)).IsEqualTo(0);
     }
 
+    // The moderations the stream tells of are not stored as notifications: the router reads them
+    // from the update's notys and decides them as the original's photon feed entries.
+    [Test]
+    public async Task A_block_in_the_photon_stream_reaches_the_notification_router()
+    {
+        PhotonService.PublishDelay = TimeSpan.FromMilliseconds(20);
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var live = await app.ConnectLiveAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-photon-noty");
+        const string here = "wrld_4cf554b4-430c-4f8f-b53e-1f294eed230b:1";
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location(here, "Club"));
+        await pc.GameStateAsync(true);
+        await pc.SendIpcAsync(Ipc.Photon(Joined(0).GetRawText()));
+        await live.WaitForAsync<PhotonUpdated>(p => p.AccountId == app.AccountId);
+        await app.Jobs.NotificationsAsync();
+
+        await pc.SendIpcAsync(Ipc.Photon(Event(33, """ "245":{"0":21,"1":2,"10":true,"11":false} """, 1).GetRawText()));
+        await live.WaitForAsync<PhotonUpdated>(p => p.NotysJson.Contains("Blocked"));
+
+        var routed = await app.Jobs.NotificationsAsync();
+        await Assert.That(routed.Select(r => (r.AccountId, r.Kind))).Contains((app.AccountId!, "Blocked"));
+    }
+
+    // The stored row keeps the avatar's name alone, so the public or private dot comes from the
+    // stream's own table; a change only the game log told of has none.
+    [Test]
+    public async Task An_avatar_change_in_the_photon_stream_says_on_the_wrist_whether_the_avatar_is_public()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-photon-avatar");
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"), GameLog.Location("wrld_1:1", "Club"));
+        await pc.GameStateAsync(true);
+        await app.Jobs.NotificationsAsync();
+        await pc.SendLogAsync(GameLog.PlayerJoined("Cat", "usr_cat"), GameLog.AvatarChange("Cat", "Robot"), GameLog.AvatarChange("Cat", "Mouse"));
+
+        // The packets carry the PC's clock, to the tenth of a microsecond Postgres does not keep.
+        string Now(JsonElement packet) => packet.GetRawText().Replace(T0.ToString("O"), app.Time.GetUtcNow().AddTicks(3).ToString("O"));
+        await pc.SendIpcAsync(Ipc.Photon(Now(Joined(0))));
+        var changed = User("usr_ann", "Ann", avatar: "avtr_b").Replace("\"releaseStatus\":\"public\"", "\"releaseStatus\":\"private\"");
+        await pc.SendIpcAsync(Ipc.Photon(Now(Event(42, $$""" "254":2, "245":{{changed}} """, 0))));
+        await pc.PingAsync();
+        await app.Jobs.NotificationsAsync();
+        await pc.PingAsync();
+
+        var rows = pc.Received.Where(m => m.Action?.UpdateWristFeed is not null).Last().Action.UpdateWristFeed.Rows.Where(r => r.Kind == "AvatarChange");
+        await Assert.That(rows.Select(r => (r.Name, r.ShortText, r.ReleaseStatus))).IsEquivalentTo([("Ann", "Avatar avtr_b", "private"), ("Cat", "Mouse", "")]);
+    }
+
     [Test]
     public async Task Hud_lines_read_as_the_original_drew_them()
     {
@@ -181,8 +311,16 @@ public sealed class PhotonTests
         await Assert.That(PhotonHud.Line(new PhotonFeedEntry { Type = "ChangeAvatar", Avatar = avatar }).Text).IsEqualTo("ChangeAvatar Fox (Private)");
         await Assert.That(PhotonHud.Line(new PhotonFeedEntry { Type = "OnPlayerJoined", Platform = "Quest", Avatar = avatar }).Text).IsEqualTo("has joined Android Fox");
         await Assert.That(PhotonHud.Line(new PhotonFeedEntry { Type = "ChangeStatus", Status = "busy", PreviousStatus = "active", StatusDescription = "afk", PreviousStatusDescription = "afk" }).Text).IsEqualTo("ChangeStatus active → busy");
+        var status = PhotonHud.Entry(new PhotonFeedEntry { Type = "ChangeStatus", Status = "busy", PreviousStatus = "active", StatusDescription = "Away" }, false, false);
+        await Assert.That((status.PreviousStatus, status.Status, status.StatusDescription)).IsEqualTo(("active", "busy", "Away"));
+        var description = PhotonHud.Entry(new PhotonFeedEntry { Type = "ChangeStatus", Status = "busy", PreviousStatus = "busy", StatusDescription = "Away" }, false, false);
+        await Assert.That((description.Status, description.Text)).IsEqualTo(("", "ChangeStatus Away"));
         await Assert.That(PhotonHud.Line(new PhotonFeedEntry { Type = "Moderation", Text = "Blocked", Color = "yellow" })).IsEqualTo(("Blocked", "yellow"));
         await Assert.That(PhotonHud.Line(Entry("SpawnEmoji", "Thinking")).Text).IsEqualTo("SpawnEmoji Thinking");
+        await Assert.That(PhotonHud.Entry(new PhotonFeedEntry { Type = "ChangeAvatar", Avatar = avatar }, false, false).ReleaseStatus).IsEqualTo("private");
+        await Assert.That(PhotonHud.Entry(new PhotonFeedEntry { Type = "OnPlayerJoined", Avatar = avatar }, false, false).ReleaseStatus).IsEqualTo("");
+        var portal = PhotonHud.Entry(new PhotonFeedEntry { Type = "PortalSpawn", WorldName = "Club", Location = "wrld_1:5~region(jp)~strict" }, false, false);
+        await Assert.That((portal.Text, portal.Location, portal.Region, portal.Strict)).IsEqualTo(("PortalSpawn Club", "Club", "jp", true));
         await Assert.That(PhotonHud.Passes("VIP", "usr_ann", true, false)).IsFalse();
         await Assert.That(PhotonHud.Passes("Friends", "", true, true)).IsFalse();
         await Assert.That(PhotonHud.Passes("Everyone", "", false, false)).IsTrue();
@@ -238,5 +376,24 @@ public sealed class PhotonTests
             var action = await pc.NextActionAsync();
             if (action.ActionCase == ClientAction.ActionOneofCase.UpdateHud && match(action.UpdateHud)) return action.UpdateHud;
         }
+    }
+
+    // A join list from the Photon logger with a player VRChat had sent no user or avatar for stopped
+    // the whole list from being read.
+    [Test, Regressions.Pr(1415)]
+    public async Task Pr_1415_a_player_without_a_user_or_avatar_does_not_lose_the_others()
+    {
+        var lobby = new PhotonLobby();
+        lobby.Reset("wrld_1:1");
+        const string noAvatar = """{"user":{"id":"usr_bare","displayName":"Bare"},"avatarDict":null,"favatarDict":null}""";
+        var joined = JsonSerializer.Deserialize<JsonElement>(
+            $$$"""{"type":"OnOperationResponse","OnOperationResponseData":{"OperationCode":226,"Parameters":{"248":{"248":1},"254":1,"249":{"1":{{{User("usr_me", "Me")}}},"2":{"inVRMode":true},"3":null,"4":{{{noAvatar}}},"5":{{{User("usr_ann", "Ann")}}}},"252":[1,2,3,4,5]}},"dt":"{{{Dt(0)}}}"}""");
+
+        lobby.Apply(joined, NoBlacklist, T0);
+
+        await Assert.That(lobby.DisplayNameOf(4)).IsEqualTo("Bare");
+        await Assert.That(lobby.DisplayNameOf(5)).IsEqualTo("Ann");
+        lobby.Apply(Event(43, """ "254":5, "245":"still here" """, 1), NoBlacklist, T0);
+        await Assert.That(lobby.Events[0].DisplayName).IsEqualTo("Ann");
     }
 }

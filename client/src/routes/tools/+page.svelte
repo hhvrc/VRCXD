@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { onMount } from 'svelte';
@@ -8,6 +9,7 @@
 	import CalendarDialog from '#lib/components/tools/calendar-dialog.svelte';
 	import ExportDialogs from '#lib/components/tools/export-dialogs.svelte';
 	import GroupListsDialog from '#lib/components/tools/group-lists-dialog.svelte';
+	import GroupModerationDialog from '#lib/components/tools/group-moderation-dialog.svelte';
 	import InfoPushDialog from '#lib/components/tools/info-push-dialog.svelte';
 	import LaunchOptionsDialog from '#lib/components/tools/launch-options-dialog.svelte';
 	import InviteMessagesDialog from '#lib/components/tools/invite-messages-dialog.svelte';
@@ -15,8 +17,10 @@
 	import NoteExportDialog from '#lib/components/tools/note-export-dialog.svelte';
 	import PurchaseHistoryDialog from '#lib/components/tools/purchase-history-dialog.svelte';
 	import RegistryBackupDialog from '#lib/components/tools/registry-backup-dialog.svelte';
+	import SetAvatarTagsDialog from '#lib/components/tools/set-avatar-tags-dialog.svelte';
+	import { setAvatarTagsDialog } from '#lib/content/set-avatar-tags.svelte.js';
 	import VrchatConfigDialog from '#lib/components/tools/vrchat-config-dialog.svelte';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { openFolder } from '#lib/agent/agent.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { toast } from 'svelte-sonner';
@@ -34,6 +38,7 @@
 	let collapsed = $state<Record<string, boolean>>({});
 	let exportTool = $state<'export-friend-list' | 'export-own-avatars' | 'discord-names' | null>(null);
 	let groupMode = $state<'blocked-groups' | 'group-invites' | null>(null);
+	let groupModerationOpen = $state(false);
 	let noteExportOpen = $state(false);
 	let inviteMessagesOpen = $state(false);
 	let reportsOpen = $state(false);
@@ -71,7 +76,7 @@
 			return;
 		}
 		if (!vrchatAuth.ownerUserId) {
-			notice = 'Log in to VRChat first.';
+			notice = m.view_tools_login();
 			return;
 		}
 		if (tool.kind === 'agent') {
@@ -98,6 +103,9 @@
 			case 'group-invites':
 				groupMode = tool.key;
 				break;
+			case 'group-moderation':
+				groupModerationOpen = true;
+				break;
 			case 'export-notes':
 				noteExportOpen = true;
 				break;
@@ -106,6 +114,9 @@
 				break;
 			case 'moderation-reports':
 				reportsOpen = true;
+				break;
+			case 'set-avatar-tags':
+				setAvatarTagsDialog.show();
 				break;
 			case 'purchase-history':
 				purchasesOpen = true;
@@ -162,7 +173,7 @@
 		{#each toolCategories as category (category.key)}
 			<div class="mb-6">
 				<button type="button" class="mb-3 flex w-full cursor-pointer items-center rounded-lg p-2 px-3 text-left transition-all duration-200 ease-in-out" onclick={() => toggleCategory(category.key)}>
-					<i class="ri-arrow-down-s-line mr-2 text-sm transition-transform duration-300 {collapsed[category.key] ? '-rotate-90' : ''}" aria-hidden="true"></i>
+					<Icon name="ri-arrow-down-s-line" class="mr-2 text-sm transition-transform duration-300 {collapsed[category.key] ? '-rotate-90' : ''}" />
 					<span class="ml-1.5 text-base font-semibold">{category.label}</span>
 				</button>
 				{#if !collapsed[category.key]}
@@ -176,7 +187,7 @@
 								onclick={() => trigger(tool)}
 								onkeydown={(e) => e.key === 'Enter' && trigger(tool)}
 							>
-								<i class="{tool.icon} inline-flex items-center justify-center text-2xl" aria-hidden="true"></i>
+								<Icon name={tool.icon} class="inline-flex items-center justify-center text-2xl" />
 								<div class="min-w-0 flex-1">
 									<div class="flex items-start gap-2">
 										<div class="flex-1 text-sm font-medium">{tool.title}</div>
@@ -193,9 +204,9 @@
 												}}
 											>
 												<span class="relative inline-flex size-4">
-													<i class="ri-side-bar-line inline-flex size-4 items-center justify-center text-base" aria-hidden="true"></i>
+													<Icon name="ri-side-bar-line" class="inline-flex size-4 items-center justify-center text-base" />
 													<span class="absolute -top-1 -right-1 grid size-2.5 place-items-center rounded-full bg-background shadow-sm">
-														<i class="{pinned ? 'ri-subtract-line' : 'ri-add-line'} inline-flex size-2 items-center justify-center text-3xs" aria-hidden="true"></i>
+														<Icon name={pinned ? 'ri-subtract-line' : 'ri-add-line'} class="inline-flex size-2 items-center justify-center text-3xs" />
 													</span>
 												</span>
 											</Button>
@@ -214,9 +225,11 @@
 
 <ExportDialogs bind:tool={exportTool} />
 <GroupListsDialog bind:mode={groupMode} />
+<GroupModerationDialog bind:open={groupModerationOpen} />
 <NoteExportDialog bind:open={noteExportOpen} />
 <InviteMessagesDialog bind:open={inviteMessagesOpen} />
 <ModerationReportsDialog bind:open={reportsOpen} />
+<SetAvatarTagsDialog open={setAvatarTagsDialog.open} avatarId={setAvatarTagsDialog.avatarId} tags={setAvatarTagsDialog.tags} onclose={() => setAvatarTagsDialog.close()} />
 <PurchaseHistoryDialog bind:open={purchasesOpen} />
 <CalendarDialog bind:open={calendarOpen} />
 <InfoPushDialog bind:open={infoPushOpen} />

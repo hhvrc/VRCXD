@@ -23,6 +23,9 @@ public static partial class VrchatText
         return Spaces().Replace(result, " ").TrimEnd();
     }
 
+    // Compare the text PostgreSQL will keep, even when VRChat pads a name with NULs.
+    internal static string GroupName(string? name) => ReplaceBioSymbols(VrcxDb.NulStripping.Strip(name ?? ""));
+
     /// <summary>ReplaceBioSymbols that keeps a null as null, for optional fields.</summary>
     [return: NotNullIfNotNull(nameof(text))]
     public static string? ReplaceBioSymbolsOrNull(string? text) => text is null ? null : ReplaceBioSymbols(text);

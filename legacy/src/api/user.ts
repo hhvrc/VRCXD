@@ -1,26 +1,36 @@
 import type {
     AccountStanding,
     ChangeUserTagsRequest,
+    CreateProfileThemeRequest,
+    CreateProfileThemeResponse,
     CurrentUser,
+    DeleteProfileThemeResponse,
     Feedback,
     GetMutualFriends,
     GetMutualGroups,
+    GetMutuals,
+    GetPrivateProfile,
+    GetPublicProfile,
+    GetUser,
+    GetUserFeedback,
     GetUserNotes,
     LimitedUserGroups,
     LimitedUserSearch,
     MutualFriend,
     Mutuals,
     PrivateProfile,
+    ProfileThemeId,
     PublicProfile,
     SearchUsers,
     UpdateProfileRequest,
+    UpdateProfileThemeRequest,
+    UpdateProfileThemeResponse,
     UpdateUserClientConfigRequest,
-    UpdateUserRequest,
     User,
     UserClientConfig,
     UserNote
 } from 'vrchat';
-import type { Json, VrcxCurrentUser, VrcxUser } from '../types/vrcx';
+import type { Json, SaveCurrentUserParams, VrcxCurrentUser, VrcxUser } from '../types/vrcx';
 import { patchAndRefetchActiveQuery, queryKeys } from '../queries';
 import { request } from '../services/request';
 import { useUserStore } from '../stores';
@@ -31,7 +41,7 @@ function getCurrentUserId(): string {
 }
 
 const userReq = {
-    getUser(params: { userId: string }): Promise<{ json: Json<User>; ref: VrcxUser; params: { userId: string } }> {
+    getUser(params: GetUser['path']): Promise<{ json: Json<User>; ref: VrcxUser; params: GetUser['path'] }> {
         return request(`users/${params.userId}`, {
             method: 'GET'
         }).then((json) => {
@@ -89,7 +99,9 @@ const userReq = {
         });
     },
 
-    getUserFeedback(params: { userId: string }): Promise<{ json: Json<Feedback[]>; params: { userId: string } }> {
+    getUserFeedback(
+        params: GetUserFeedback['path']
+    ): Promise<{ json: Json<Feedback[]>; params: GetUserFeedback['path'] }> {
         return request(`users/${params.userId}/feedback`, {
             method: 'GET',
             params: {
@@ -105,8 +117,8 @@ const userReq = {
     },
 
     saveCurrentUser(
-        params: UpdateUserRequest
-    ): Promise<{ json: Json<CurrentUser>; ref: VrcxCurrentUser; params: UpdateUserRequest }> {
+        params: SaveCurrentUserParams
+    ): Promise<{ json: Json<CurrentUser>; ref: VrcxCurrentUser; params: SaveCurrentUserParams }> {
         return request(`users/${getCurrentUserId()}`, {
             method: 'PUT',
             params
@@ -139,7 +151,7 @@ const userReq = {
         });
     },
 
-    getMutualCounts(params: { userId: string }): Promise<{ json: Json<Mutuals>; params: { userId: string } }> {
+    getMutualCounts(params: GetMutuals['path']): Promise<{ json: Json<Mutuals>; params: GetMutuals['path'] }> {
         return request(`users/${params.userId}/mutuals`, {
             method: 'GET'
         }).then((json) => {
@@ -181,9 +193,9 @@ const userReq = {
         });
     },
 
-    getPublicProfile(params: { userId: string }): Promise<{
+    getPublicProfile(params: GetPublicProfile['path']): Promise<{
         json: Json<PublicProfile>;
-        params: { userId: string };
+        params: GetPublicProfile['path'];
         ref: Json<PublicProfile> & { $lastFetch?: number };
     }> {
         return request(`profile/${params.userId}`, {
@@ -199,7 +211,9 @@ const userReq = {
         });
     },
 
-    getPrivateProfile(params: { userId: string }): Promise<{ json: Json<PrivateProfile>; params: { userId: string } }> {
+    getPrivateProfile(
+        params: GetPrivateProfile['path']
+    ): Promise<{ json: Json<PrivateProfile>; params: GetPrivateProfile['path'] }> {
         return request(`profile/${params.userId}/private`, {
             method: 'GET'
         }).then((json) => {
@@ -276,13 +290,9 @@ const userReq = {
         });
     },
 
-    saveProfileTheme(params: {
-        buttonColor: string;
-        iconColor: string;
-        themeId: string;
-        name: string;
-        subtextColor: string;
-    }) {
+    saveProfileTheme(
+        params: UpdateProfileThemeRequest & { themeId: ProfileThemeId }
+    ): Promise<{ json: UpdateProfileThemeResponse; params: UpdateProfileThemeRequest & { themeId: ProfileThemeId } }> {
         return request(`profile/theme/${params.themeId}`, {
             method: 'PUT',
             params
@@ -295,7 +305,9 @@ const userReq = {
         });
     },
 
-    createProfileTheme(params: { buttonColor?: string; iconColor?: string; name: string; subtextColor?: string }) {
+    createProfileTheme(
+        params: CreateProfileThemeRequest
+    ): Promise<{ json: Json<CreateProfileThemeResponse>; params: CreateProfileThemeRequest }> {
         return request(`profile/theme`, {
             method: 'POST',
             params
@@ -308,7 +320,9 @@ const userReq = {
         });
     },
 
-    deleteProfileTheme(params: { id: string }) {
+    deleteProfileTheme(params: {
+        id: ProfileThemeId;
+    }): Promise<{ json: DeleteProfileThemeResponse; params: { id: ProfileThemeId } }> {
         return request(`profile/theme/${params.id}`, {
             method: 'DELETE'
         }).then((json) => {

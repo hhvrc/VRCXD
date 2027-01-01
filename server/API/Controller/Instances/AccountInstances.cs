@@ -1,0 +1,267 @@
+using System.Net.Mime;
+using System.Text.Json;
+using Asp.Versioning;
+using Microsoft.AspNetCore.Mvc;
+using VRCX.API.Attributes;
+using VRCX.Common.Problems;
+using VRCX.Vrchat;
+using VRCX.API.Models.Response;
+using VRCX.API.Services;
+using VRCX.Common.Services;
+
+namespace VRCX.API.Controller.Instances;
+
+public sealed record CreateInstanceBody(
+    string WorldId,
+    string Type,
+    bool CanRequestInvite,
+    string Region,
+    string? GroupId,
+    string? GroupAccessType,
+    bool QueueEnabled,
+    IReadOnlyList<string>? RoleIds,
+    string? MinimumAvatarPerformance,
+    bool AgeGate,
+    string? DisplayName,
+    string? Description = null,
+    IReadOnlyList<string>? Languages = null,
+    string? CategoryId = null,
+    IReadOnlyList<string>? VibeIds = null);
+
+public sealed record SelfInviteBody(string Location, string? ShortName);
+public sealed record InstanceLocationBody(string Location);
+public sealed record RenameInstanceBody(string Location, string? DisplayName);
+
+/// <summary>VRChat's instance as it sends it, and this account's permissions in the group owning it.</summary>
+public sealed class LiveInstanceResponse
+{
+    public required JsonElement Instance { get; init; }
+    /// <summary>Null unless a group owns the instance.</summary>
+    public IReadOnlyList<string>? GroupPermissions { get; init; }
+    /// <summary>The account's game is in this instance, by its desktop app (announcements need that).</summary>
+    public bool InThisInstance { get; init; }
+    /// <summary>When the account last joined this instance in the past week, by its game log (the original's Last Join).</summary>
+    public DateTimeOffset? LastJoinedAt { get; init; }
+}
+
+public sealed record InstanceCalendarLinkBody(string Location, string? CalendarEntryId);
+/// <summary>ImageUrl is a VRChat file URL (a gallery photo); without one the group's banner is used, as in the original.</summary>
+public sealed record InstanceAnnouncementBody(string Location, string Message, string? ImageUrl);
+
+// The original's New Instance, Launch and Invite dialogs: everything they ask VRChat for.
+public sealed partial class AccountInstancesController
+{
+    private static readonly string[] InstanceCreatePermissions = ["group-instance-public-create", "group-instance-plus-create", "group-instance-open-create"];
+
+    /// <summary>What the New Instance dialog offers this account: its groups with their permissions, and whether it has VRC+.</summary>
+    /// <response code="200">The options</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/instances/options")]
+    [ProducesResponseType<InstanceOptionsResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> GetInstanceOptions([FromRoute] string accountId, [FromServices] VRCX.Common.Features.Locations.CurrentLocations locations,
+        CancellationToken cancellationToken)
+    {
+        // Where the account is as GET me and the Player List have it: the game log while the game runs.
+        var currentLocation = (await locations.CurrentLocationAsync(accountId, cancellationToken))?.Location;
+        return await ReadLiveAsync(accountId, async client =>
+        {
+            // The original's dialog reads the current user it holds; the auth/user GET me answers from
+            // while it is under a minute old (and kept current by the pipeline) stands in for it.
+            // The three reads are not paced (VrchatRatePolicy.Upstream), so they go out together.
+            var meRead = profileStore.KeptCurrentUser(accountId) is { } stored ? Task.FromResult(stored) : client.GetCurrentUserAsync(cancellationToken);
+            var groupsRead = client.GetUserGroupsAsync(accountId, cancellationToken);
+            var permissionsRead = client.GetGroupPermissionsAsync(accountId, cancellationToken);
+            await Task.WhenAll(meRead, groupsRead, permissionsRead);
+            var (me, groups, permissions) = (await meRead, await groupsRead, await permissionsRead);
+            return new InstanceOptionsResponse
+            {
+                DisplayName = me.DisplayName,
+                IsSupporter = me.IsSupporter,
+                AgeVerified = me.AgeVerificationStatus == "18+",
+                CurrentLocation = currentLocation,
+                Groups = groups.Select(g =>
+                {
+                    IReadOnlyList<string> allowed = permissions.TryGetValue(g.GroupId, out var held) ? held : [];
+                    return new InstanceOptionGroup
+                    {
+                        Id = g.GroupId,
+                        Name = g.Name,
+                        IconUrl = g.IconUrl,
+                        Privacy = g.Privacy,
+                        Permissions = allowed,
+                        CanCreateInstance = allowed.Contains("*") || InstanceCreatePermissions.Any(allowed.Contains),
+                    };
+                }).ToList(),
+            };
+        });
+    }
+
+    /// <summary>A group's roles, for a members-only instance.</summary>
+    /// <response code="200">The roles</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/groups/{groupId}/roles")]
+    [ProducesResponseType<IReadOnlyList<VRCX.Vrchat.Models.GroupRole>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> ListGroupRoles([FromRoute] string accountId, [FromRoute] string groupId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.GetGroupRolesAsync(groupId, cancellationToken));
+
+    /// <summary>Create an instance. The owner is this account, or the group for a group instance.</summary>
+    /// <response code="200">The instance</response>
+    /// <response code="409">No live session</response>
+    /// <response code="502">VRChat refused</response>
+    [HttpPost("{accountId}/instances")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VRCX.Vrchat.Models.Instance>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> CreateInstance([FromRoute] string accountId, [FromBody] CreateInstanceBody body, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, async client =>
+        {
+            var request = new Dictionary<string, object>
+            {
+                ["type"] = body.Type,
+                ["canRequestInvite"] = body.CanRequestInvite,
+                ["worldId"] = body.WorldId,
+                ["ownerId"] = accountId,
+                ["region"] = body.Region,
+            };
+            if (body.Type == "group")
+            {
+                request["ownerId"] = body.GroupId ?? "";
+                request["groupAccessType"] = body.GroupAccessType ?? "plus";
+                request["queueEnabled"] = body.QueueEnabled;
+                if (body.GroupAccessType == "members") request["roleIds"] = body.RoleIds ?? [];
+                // The caller checks the group's age-gated create permission.
+                if (body.AgeGate) request["ageGate"] = true;
+            }
+            // No other instance is age gated: the original asks for it on a group's instance only.
+            if (!string.IsNullOrEmpty(body.MinimumAvatarPerformance)) request["minimumAvatarPerformance"] = body.MinimumAvatarPerformance;
+            if (!string.IsNullOrEmpty(body.DisplayName)) request["displayName"] = body.DisplayName;
+            if (!string.IsNullOrEmpty(body.Description)) request["description"] = body.Description;
+            if (body.Languages is { Count: > 0 } languages) request["languages"] = languages.Take(3).ToList();
+            if (!string.IsNullOrEmpty(body.CategoryId)) request["categoryId"] = body.CategoryId;
+            if (body.VibeIds is { Count: > 0 } vibeIds) request["vibeIds"] = vibeIds.Take(3).ToList();
+            return await client.CreateInstanceAsync(request, cancellationToken);
+        });
+
+    /// <summary>The instance categories and vibes VRChat offers (instanceOptions, upstream fd9fff94), for New Instance and the category icon.</summary>
+    /// <response code="200">{ categories, vibes }, kept as VRChat sends them</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/instances/catalog")]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> GetInstanceCatalog([FromRoute] string accountId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.GetInstanceCatalogAsync(cancellationToken));
+
+    /// <summary>An instance's short and secure names, which a launch link needs for a closed instance.</summary>
+    /// <response code="200">The names, kept as VRChat sends them</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/instances/short-name")]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> GetInstanceShortName([FromRoute] string accountId, [FromQuery] string location, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.GetInstanceShortNameAsync(location, cancellationToken));
+
+    /// <summary>
+    /// An instance as VRChat sends it now, for the original's InstanceActionBar: player and platform counts,
+    /// languages, queue, disabled content, hype train; with the owning group's permissions for Close and Rename.
+    /// The answer is kept for a minute (the bar is opened again and again on one instance); refresh=true, the
+    /// bar's refresh button, reads it again (upstream issue 1394: Refresh must show the current count).
+    /// </summary>
+    /// <param name="accountId">usr_…</param>
+    /// <param name="location">The instance</param>
+    /// <param name="refresh">Read it from VRChat whatever the age of the kept answer</param>
+    /// <param name="cancellationToken"></param>
+    /// <response code="200">The instance</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/instances/live")]
+    [ProducesResponseType<LiveInstanceResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> GetLiveInstance([FromRoute] string accountId, [FromQuery] string location, [FromQuery] bool refresh, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, async client =>
+        {
+            var live = await instanceQueries.LiveAsync(client, accountId, location, refresh, cancellationToken);
+            return new LiveInstanceResponse { Instance = live.Instance, GroupPermissions = live.GroupPermissions, InThisInstance = live.InThisInstance, LastJoinedAt = live.LastJoinedAt };
+        });
+
+    /// <summary>The instance join queues this account is waiting in, oldest first (the original's queuedInstances).</summary>
+    /// <response code="200">The queues</response>
+    [HttpGet("{accountId}/instance-queue")]
+    [ProducesResponseType<IReadOnlyList<VRCX.Common.Services.Live.QueuedInstance>>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [MapToApiVersion("1")]
+    public IActionResult ListInstanceQueues([FromRoute] string accountId) =>
+        Ok(instanceQueries.QueuedBy(accountId));
+
+    /// <summary>Link a group calendar event to an instance, or unlink with null (the original's Calendar Link).</summary>
+    /// <response code="200">The instance, as VRChat sends it</response>
+    /// <response code="409">No live session</response>
+    /// <response code="502">VRChat refused</response>
+    [HttpPut("{accountId}/instances/calendar-event")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> LinkInstanceCalendarEvent([FromRoute] string accountId, [FromBody] InstanceCalendarLinkBody body, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.LinkInstanceCalendarEventAsync(body.Location, string.IsNullOrEmpty(body.CalendarEntryId) ? null : body.CalendarEntryId, cancellationToken));
+
+    /// <summary>Send an announcement to everyone in a group instance (the original's Instance Announcement).</summary>
+    /// <response code="204">Sent</response>
+    /// <response code="409">No live session</response>
+    /// <response code="502">VRChat refused</response>
+    [HttpPost("{accountId}/instances/announcement")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> AnnounceInInstance([FromRoute] string accountId, [FromBody] InstanceAnnouncementBody body, CancellationToken cancellationToken)
+    {
+        var imageUrl = body.ImageUrl;
+        if (string.IsNullOrEmpty(imageUrl) && VRCX.Vrchat.VrchatLocation.Parse(body.Location).GroupId is { } groupId)
+            imageUrl = await instanceQueries.GroupBannerAsync(groupId, cancellationToken);
+        var imageId = VrchatFileUrl.FileId(imageUrl);
+        var imageVersion = imageId is null ? null : VrchatFileUrl.Version(imageUrl);
+        return await RunAsync(accountId, client => client.AnnounceInInstanceAsync(body.Location, "Instance Announcement", body.Message.Trim(), imageId, imageVersion, cancellationToken));
+    }
+
+    /// <summary>Close an instance this account owns or moderates (the original's Close Instance, not a hard close).</summary>
+    /// <response code="200">The closed instance, as VRChat sends it</response>
+    /// <response code="409">No live session</response>
+    /// <response code="502">VRChat refused</response>
+    [HttpPost("{accountId}/instances/close")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> CloseInstance([FromRoute] string accountId, [FromBody] InstanceLocationBody body, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.CloseInstanceAsync(body.Location, cancellationToken));
+
+    /// <summary>Rename an instance (its display name; empty clears it), as the original's Rename Instance.</summary>
+    /// <response code="200">The instance, as VRChat sends it</response>
+    /// <response code="409">No live session</response>
+    /// <response code="502">VRChat refused</response>
+    [HttpPut("{accountId}/instances/display-name")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> RenameInstance([FromRoute] string accountId, [FromBody] RenameInstanceBody body, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.RenameInstanceAsync(body.Location, body.DisplayName?.Trim() ?? "", cancellationToken));
+
+    /// <summary>Ask VRChat to invite this account to an instance.</summary>
+    /// <response code="204">Sent</response>
+    /// <response code="409">No live session</response>
+    /// <response code="502">VRChat refused</response>
+    [HttpPost("{accountId}/instances/self-invite")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> SelfInvite([FromRoute] string accountId, [FromBody] SelfInviteBody body, CancellationToken cancellationToken) =>
+        RunAsync(accountId, client => client.SelfInviteAsync(body.Location, body.ShortName, cancellationToken));
+}

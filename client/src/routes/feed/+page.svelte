@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { nearestPageSize, readTableState, restoredPageSize, writeTableState } from '#lib/settings/table-state.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import { COUNT_BADGE, LOADING_OVERLAY } from '#lib/styles.js';
@@ -15,12 +16,15 @@
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import ListFilter from '@lucide/svelte/icons/list-filter';
+	import EyeOff from '@lucide/svelte/icons/eye-off';
+	import Info from '@lucide/svelte/icons/info';
+	import UserX from '@lucide/svelte/icons/user-x';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { RangeCalendar } from '#lib/components/ui/range-calendar/index.js';
@@ -31,22 +35,38 @@
 	import AvatarInfo from '#lib/components/details/avatar-info.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import UserContextMenu from '#lib/components/common/user-context-menu.svelte';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import MultiSelect from '#lib/components/common/multi-select.svelte';
+	import {
+		FEED_EXCLUDED_USERS_KEY,
+		excludeParam,
+		excludePickerOptions,
+		excludeUser,
+		readExcludedUsers,
+		setExcludedUsers,
+		storedExcludedUsers,
+		type ExcludedUsers
+	} from '#lib/activity/feed-filters.js';
+	import { ApiError } from '#lib/api/client.js';
+	import { loadFeed } from '#lib/activity/feed-api.js';
+	import { mergeFeed } from '#lib/activity/feed-view.js';
+	import { feedTopic } from '#lib/live/topics/feed.svelte.js';
 	import { FEED_TYPES, type FeedEntry, type FeedType } from '#lib/api/types.js';
-	import { formatDateFilter, formatDifference, getFaviconUrl, replaceBioSymbols, statusClass, timeToText } from '#lib/helpers/format.js';
-	import { live, watchLive } from '#lib/api/live.svelte.js';
+	import { formatDateFilter, formatDifference, getFaviconUrl, replaceBioSymbols, timeToText } from '#lib/helpers/format.js';
+	import { statusClass } from '#lib/people/user-status.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
-	import { feedEventMatters } from '#lib/people/sidebar-events.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 
-	// The original's Feed view over GET /1/accounts/{id}/feed. Filters (type set, favorites
-	// only, search, date range) go to the server; like the original, the result is capped at
-	// maxTableSize rows and sorted and paged here. New rows arrive by refetching when the live
-	// socket reports a presence or profile change.
+	// The original's Feed view. The newest rows come over the feed topic, which the server keeps
+	// current, and are filtered here (type set, favorites only, search, date range, excluded users;
+	// feed-view.ts); older rows are read over GET /1/accounts/{id}/feed when the page opens, when a
+	// filter or the search changes and quietly when the live connection returns, and the topic's rows
+	// are laid over them. Like the original, the table is capped at maxTableSize rows (the search
+	// limit while one is typed) and sorted and paged here.
 
 	// Settings > Interface > Table Entries Settings and Table Page Sizes.
 	const MAX_TABLE_SIZE = $derived(appearance.maxTableSize.value);
+	const SEARCH_LIMIT = $derived(appearance.searchLimit.value);
 	const PAGE_SIZES = $derived(appearance.tablePageSizes.value);
 	const FILTERS_KEY = 'VRCX_feedTableFilters';
 	const VIP_KEY = 'VRCX_feedTableVIPFilter';
@@ -54,10 +74,15 @@
 
 	let filter = $state<FeedType[]>(readSetting<FeedType[]>(FILTERS_KEY, []).filter((t) => FEED_TYPES.includes(t)));
 	let vip = $state(readSetting<boolean>(VIP_KEY, false));
+	// The original's excluded users (feedTable.excludedUserIds): left out of every type, by the server.
+	let excluded = $state.raw<ExcludedUsers>(readExcludedUsers(readSetting<unknown>(FEED_EXCLUDED_USERS_KEY, {})));
 	let search = $state('');
 	let dateFrom = $state('');
 	let dateTo = $state('');
-	let rows = $state<FeedEntry[]>([]);
+	// What the search box held when REST was last read: the search the table shows.
+	let searched = $state('');
+	let restRows = $state.raw<FeedEntry[]>([]);
+	let liveRows = $state.raw<FeedEntry[]>([]);
 	let loading = $state(false);
 	let loadError = $state('');
 
@@ -84,8 +109,12 @@
 	const activeFilterSelection = $derived(filter.length === 0 ? ['All'] : filter as string[]);
 
 	function rowKey(row: FeedEntry) {
-		return `row:${row.rowId}:${row.type}`;
+		return row.key;
 	}
+
+	const query = $derived({ types: filter, vip, search: searched, from: dateFrom, to: dateTo, excluded: new Set(excluded.keys()) });
+	const limit = $derived(searched.trim() ? SEARCH_LIMIT : MAX_TABLE_SIZE);
+	const rows = $derived(mergeFeed(liveRows, restRows, query, limit));
 
 	const sorted = $derived.by(() => {
 		if (sortAsc === null) return rows;
@@ -97,34 +126,34 @@
 	const totalItems = $derived(rows.length > MAX_TABLE_SIZE && rows.length < MAX_TABLE_SIZE + 51 ? MAX_TABLE_SIZE : rows.length);
 	const pageCount = $derived(Math.max(1, Math.ceil(totalItems / pageSize)));
 	const pageRows = $derived(sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize));
-	const hasActiveFilters = $derived(search.trim().length > 0 || vip || filter.length > 0 || !!dateFrom || !!dateTo);
+	const hasActiveFilters = $derived(search.trim().length > 0 || vip || filter.length > 0 || !!dateFrom || !!dateTo || excluded.size > 0);
 
-	let requestId = 0;
-	async function lookup() {
+	const requestId = new Latest();
+	/** Reads the table over REST. `quiet` when nothing the user did asked for it: the loading icon stays off. */
+	async function lookup(quiet = false) {
 		const ownerUserId = vrchatAuth.ownerUserId;
 		if (!ownerUserId) return;
-		const id = ++requestId;
-		loading = true;
+		const current = requestId.start();
+		if (!quiet) loading = true;
 		loadError = '';
+		searched = search;
 		storeSetting(FILTERS_KEY, filter);
 		storeSetting(VIP_KEY, vip);
+		storeSetting(FEED_EXCLUDED_USERS_KEY, storedExcludedUsers(excluded));
 		try {
-			const result = await api.get<FeedEntry[]>(accountPath(ownerUserId, '/feed'), {
-				types: filter.join(','),
-				search: search.trim(),
-				vip,
-				from: dateFrom,
-				to: dateTo,
-				limit: search.trim() ? appearance.searchLimit.value : MAX_TABLE_SIZE
-			});
-			if (id !== requestId) return;
-			rows = result;
+			const result = await loadFeed(
+				ownerUserId,
+				{ types: filter, search: search.trim(), vip, from: dateFrom, to: dateTo, exclude: excludeParam(excluded) },
+				search.trim() ? SEARCH_LIMIT : MAX_TABLE_SIZE
+			);
+			if (!current()) return;
+			restRows = result;
 			if (currentPage > Math.max(1, Math.ceil(result.length / pageSize))) currentPage = 1;
 		} catch (err) {
-			if (id !== requestId) return;
+			if (!current()) return;
 			loadError = ApiError.from(err).message;
 		} finally {
-			if (id === requestId) loading = false;
+			if (current()) loading = false;
 		}
 	}
 
@@ -133,11 +162,23 @@
 		untrack(lookup);
 	});
 
-	// Refetch (debounced) when the feed can have grown: a friend's presence, or a status, avatar or
-	// bio change (the feed's rows), not every user the server hears about.
 	$effect(() => {
-		if (!vrchatAuth.ownerUserId) return;
-		return watchLive((event) => feedEventMatters(event, (id) => !sidebarData.friendsLoaded || sidebarData.isFriend(id)), lookup, 750);
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
+		const topic = feedTopic(account);
+		// After the live connection was lost, what came meanwhile is in the new snapshot, but REST is
+		// read again too (quietly), for the older rows the topic does not carry.
+		let lost = false;
+		const stop = topic.listen((value, status) => {
+			liveRows = value ?? [];
+			if (status === 'live' && lost) untrack(() => lookup(true));
+			lost = status === 'connecting' && (lost || value !== undefined);
+		});
+		return () => {
+			stop();
+			topic.release();
+			liveRows = [];
+		};
 	});
 
 	function handleFeedFilterChange(value: string[]) {
@@ -148,6 +189,23 @@
 		else if (wasAll && types.length) filter = types;
 		else filter = types.length === FEED_TYPES.length ? [] : types;
 		currentPage = 1;
+		lookup();
+	}
+
+	const friendName = (id: string) => friendOf(id)?.displayName;
+	const pickerOptions = $derived(excludePickerOptions(excluded, sidebarData.friends, friendName));
+
+	function setExcluded(ids: string[]) {
+		excluded = setExcludedUsers(excluded, ids, friendName);
+		currentPage = 1;
+		lookup();
+	}
+
+	/** The original's excludeFeedUser: Hide from feed in a row's context menu. */
+	function hideFromFeed(userId: string, displayName: string) {
+		const next = excludeUser(excluded, userId, displayName);
+		if (next === excluded) return;
+		excluded = next;
 		lookup();
 	}
 
@@ -194,15 +252,15 @@
 		if (next !== pageSize) untrack(() => setPageSize(String(next)));
 	});
 
-	// The context menu's state and location: the shared friend list, which the live socket keeps current.
+	// The context menu's state and location: the shared friend list, which the friends topic keeps current.
 	const friendsById = $derived(new Map(sidebarData.friends.map((f) => [f.userId, f])));
 	const friendOf = (userId: string) => friendsById.get(userId);
 
 	function friendState(userId: string): string {
-		return live.presence.get(userId)?.state ?? friendOf(userId)?.state ?? '';
+		return friendOf(userId)?.state ?? '';
 	}
 	function friendLocation(userId: string): string {
-		return live.presence.get(userId)?.location ?? friendOf(userId)?.location ?? '';
+		return friendOf(userId)?.location ?? '';
 	}
 
 	function bioLinkDifference(previousLinks: string[] | null | undefined, links: string[] | null | undefined) {
@@ -223,11 +281,7 @@
 <Tooltip.Provider>
 	<div class="feed flex min-h-0 w-full flex-1 flex-col">
 		{#if !vrchatAuth.ownerUserId}
-			<Card.Root>
-				<Card.Header>
-					<Card.Description>Log in to VRChat to see the feed.</Card.Description>
-				</Card.Header>
-			</Card.Root>
+			<LoginRequired>{m.view_feed_login()}</LoginRequired>
 		{:else}
 			<!-- toolbar -->
 			<div class="mx-0 mt-0 mb-2 flex items-center">
@@ -235,9 +289,8 @@
 					<Popover.Root bind:open={popoverOpen}>
 						<Popover.Trigger>
 							{#snippet child({ props })}
-								<Button {...props} variant="outline" size="sm" class="mx-2 h-8 gap-1.5">
-									<ListFilter class="size-4" />
-									Filter
+								<Button {...props} variant="outline" size="sm" class="mx-2 h-8 gap-1.5 {activeFilterCount ? 'bg-accent text-accent-foreground' : ''}" title={m.view_feed_date_filter_tooltip()} aria-label={m.view_feed_date_filter_tooltip()}>
+									<CalendarDays class="size-4" />
 									{#if activeFilterCount}
 										<Badge variant="secondary" class={COUNT_BADGE}>{activeFilterCount}</Badge>
 									{/if}
@@ -260,6 +313,10 @@
 							lookup();
 						}}
 					/>
+					<div class="ml-2 flex items-center gap-1" title={m.view_feed_user_filter_placeholder()}>
+						<UserX class="size-4 text-muted-foreground" />
+						<MultiSelect class="h-8 w-40" compact values={[...excluded.keys()]} options={pickerOptions} placeholder={m.view_feed_user_filter_placeholder()} onchange={setExcluded} />
+					</div>
 				</div>
 				<ToggleGroup.Root
 					type="multiple"
@@ -326,6 +383,8 @@
 											<button
 												type="button"
 												class="inline-flex h-6 cursor-pointer items-center justify-center text-xs text-muted-foreground hover:text-foreground"
+												aria-label={m.common_actions_view_details()}
+												aria-expanded={isExpanded}
 												onclick={(e) => {
 													e.stopPropagation();
 													toggleExpanded(key);
@@ -361,6 +420,10 @@
 														if (e.key === 'Enter') userDialog.open(row.userId);
 													}}>{row.displayName}</span
 												>
+												{#snippet append(M)}
+													<M.Separator />
+													<M.Item onSelect={() => hideFromFeed(row.userId, row.displayName)}><EyeOff class="size-4" />{m.view_feed_exclude_user()}</M.Item>
+												{/snippet}
 											</UserContextMenu>
 										</Table.Cell>
 										<Table.Cell class="min-w-0">
@@ -385,7 +448,7 @@
 												{/if}
 											{:else if row.type === 'Avatar'}
 												<div class="w-full min-w-0 truncate">
-													<AvatarInfo imageUrl={row.currentAvatarImageUrl} userId={row.userId} ownerId={row.ownerId} avatarName={row.avatarName} />
+													<AvatarInfo imageUrl={row.currentAvatarImageUrl || row.currentAvatarThumbnailImageUrl} userId={row.userId} ownerId={row.ownerId} avatarName={row.avatarName} />
 												</div>
 											{:else if row.type === 'Bio'}
 												<span class="block w-full min-w-0 truncate">{replaceBioSymbols(row.bio)}</span>
@@ -428,7 +491,7 @@
 																		<ViewableImage src={row.previousCurrentAvatarThumbnailImageUrl} full={row.previousCurrentAvatarImageUrl} imageClass="h-30 w-40 rounded" />
 																	<br />
 																	<AvatarInfo
-																		imageUrl={row.previousCurrentAvatarThumbnailImageUrl}
+																		imageUrl={row.previousCurrentAvatarThumbnailImageUrl || row.previousCurrentAvatarImageUrl}
 																		userId={row.userId}
 																		ownerId={row.previousOwnerId}
 																		avatarName={row.previousAvatarName}
@@ -440,7 +503,7 @@
 																{#if row.currentAvatarThumbnailImageUrl}
 																		<ViewableImage src={row.currentAvatarThumbnailImageUrl} full={row.currentAvatarImageUrl} imageClass="h-30 w-40 rounded" />
 																	<br />
-																	<AvatarInfo imageUrl={row.currentAvatarThumbnailImageUrl} userId={row.userId} ownerId={row.ownerId} avatarName={row.avatarName} />
+																	<AvatarInfo imageUrl={row.currentAvatarThumbnailImageUrl || row.currentAvatarImageUrl} userId={row.userId} ownerId={row.ownerId} avatarName={row.avatarName} />
 																{/if}
 															</div>
 														</div>
@@ -456,6 +519,10 @@
 												{:else if row.type === 'Bio'}
 													{@const links = bioLinkDifference(row.previousBioLinks, row.bioLinks)}
 													<div class="pl-5 text-sm">
+														<div class="mb-2 flex w-fit items-center gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-xs text-muted-foreground">
+															<Info class="size-3.5 shrink-0" />
+															<span>{m.view_feed_bio_time_inaccurate()}</span>
+														</div>
 														<!-- eslint-disable-next-line svelte/no-at-html-tags -- formatDifference escapes its input -->
 														<pre class="font-[inherit] text-xs leading-5.5 whitespace-pre-wrap">{@html formatDifference(replaceBioSymbols(row.previousBio), replaceBioSymbols(row.bio))}</pre>
 														{#if links.length}

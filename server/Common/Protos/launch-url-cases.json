@@ -1,0 +1,25 @@
+{
+	"description": "Which links the game may be launched with or handed, for every check in the repo: the server's LaunchUrl.IsValid (server/Common.Tests/LaunchUrlTests.cs), which refuses a launch or open before it reaches the PC, and the agent's is_valid_launch_url (agent/src/game.rs), which does not take the server's word for it because it starts the process. Both run every case. Only a vrchat://launch link the client builds is valid: ref=vrcx.app, an id made of location tag characters, and an optional shortName; anything else could carry arguments to the game's command line.",
+	"fields": {
+		"url": "The link as it was sent.",
+		"valid": "Whether it may be launched.",
+		"note": "Why, where that is not obvious."
+	},
+	"cases": [
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld_1:123~private(usr_1)~region(eu)", "valid": true },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld_a:1~hidden(usr_a)~region(eu)&shortName=abc-1", "valid": true },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld_1:1&shortName=abc_D-1", "valid": true },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld_1:1~group(grp_1)~groupAccessType(plus)~canRequestInvite~region(jp)", "valid": true },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld_1:1&shortName=a b", "valid": false, "note": "A space would split the game's arguments." },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld 1", "valid": false },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld_a:1 --evil", "valid": false, "note": "An argument for the game after the link." },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld_1:1\" --evil", "valid": false, "note": "A quote that would end the link on the command line." },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=a&x=\"y\"", "valid": false, "note": "A parameter other than shortName." },
+		{ "url": "vrchat://launch?id=wrld_1:1", "valid": false, "note": "Without ref=vrcx.app." },
+		{ "url": "https://vrchat.com/home/launch?worldId=wrld_1", "valid": false },
+		{ "url": "https://example.test", "valid": false },
+		{ "url": "", "valid": false },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld_1:1\n", "valid": false, "note": "A newline at the end. .NET's $ matches before a final newline and the server once took this; the agent's regex never did." },
+		{ "url": "vrchat://launch?ref=vrcx.app&id=wrld_1:1\n--evil", "valid": false }
+	]
+}

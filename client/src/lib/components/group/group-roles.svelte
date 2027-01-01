@@ -15,7 +15,8 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api } from '#lib/api/client.js';
-	import { hasGroupPermission, notifyGroupChanged, type Group, type GroupRole } from '#lib/groups/group-dialog.svelte.js';
+	import { hasGroupPermission, hasPermission, notifyGroupChanged, type Group, type GroupRole } from '#lib/groups/group-dialog.svelte.js';
+	import { DEFAULT_MAX_ROLES, groupLimits } from '#lib/groups/group-limits.js';
 	import { replaceBioSymbols } from '#lib/helpers/format.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -55,6 +56,8 @@
 
 	let group = $state<Group | undefined>();
 	let roles = $state<GroupRole[]>([]);
+	// The config's MAX_ROLES, as the original's isAtMaxRoles reads it (upstream 0eff8ee2).
+	let maxRoles = $state(DEFAULT_MAX_ROLES);
 	let permissions = $state<Permission[]>([]);
 	let loading = $state(true);
 	let form = $state<Form>(blank());
@@ -85,7 +88,7 @@
 	const assignable = $derived(permissions.filter((p) => p.name !== '*'));
 	const standardPermissions = $derived(assignable.filter((p) => p.isManagementPermission !== true));
 	const managementPermissions = $derived(assignable.filter((p) => p.isManagementPermission === true));
-	const title = $derived(canManage ? 'Manage Group Roles' : 'Group Roles');
+	const title = $derived(canManage ? m.dialog_group_roles_header() : m.dialog_group_roles_view_header());
 
 	const isOwnerRole = (role: GroupRole) => !!role.permissions?.includes('*');
 	const isMyRole = (role: GroupRole) => myRoleIds.includes(role.id);
@@ -115,7 +118,7 @@
 	async function loadViewOnlyPermissions() {
 		try {
 			const options = await api.get<{ groups: { id: string; permissions?: string[] }[] }>(accountPath(owner, '/instances/options'));
-			const managed = options.groups.find((g) => g.permissions?.includes('*') || g.permissions?.includes('group-roles-manage'));
+			const managed = options.groups.find((g) => hasPermission(g.permissions, 'group-roles-manage'));
 			if (managed) {
 				const list = await api.get<Permission[]>(accountPath(owner, `/groups/${encodeURIComponent(managed.id)}/permissions`));
 				permissions = list.map((p) => ({ ...p, allowedToAdd: false }));
@@ -171,6 +174,10 @@
 		if (owner && groupId) open();
 	});
 
+	$effect(() => {
+		if (owner) groupLimits(owner).then((limits) => (maxRoles = limits.maxRoles), toastError);
+	});
+
 	function formOf(role: GroupRole): Form {
 		return {
 			mode: 'edit',
@@ -187,7 +194,6 @@
 		};
 	}
 
-	const hasPermission = (name: string) => form.permissions.includes('*') || form.permissions.includes(name);
 	function togglePermission(name: string, checked: boolean) {
 		if (checked) {
 			if (!form.permissions.includes(name)) form.permissions.push(name);
@@ -232,8 +238,7 @@
 
 	function deleteRole(role: GroupRole) {
 		confirming = {
-			get title() { return m.confirm_title(); },
-			description: `Delete role "${role.name}"? This cannot be undone.`,
+			get description() { return m.dialog_group_roles_delete_confirm({ name: role.name }); },
 			destructive: true,
 			run: async () => {
 				confirming = undefined;
@@ -312,7 +317,7 @@
 			<span class="text-sm font-medium">{label}</span>
 			<div class="grid grid-cols-1 gap-x-2 gap-y-0.5 xl:grid-cols-2">
 				{#each list as permission (permission.name)}
-					{@render flag(permission.displayName || permission.name, permission.help ?? '', hasPermission(permission.name), isPermissionsReadOnly || !permission.allowedToAdd, (v) => togglePermission(permission.name, v))}
+					{@render flag(permission.displayName || permission.name, permission.help ?? '', hasPermission(form.permissions, permission.name), isPermissionsReadOnly || !permission.allowedToAdd, (v) => togglePermission(permission.name, v))}
 				{/each}
 			</div>
 		</div>
@@ -324,7 +329,7 @@
 	<div class="mt-2 flex min-h-0 flex-1 gap-4">
 		<div class="flex min-h-0 w-80 shrink-0 flex-col border-r pr-4">
 			<div class="mb-2 flex items-center gap-2">
-				<Button size="sm" disabled={!canManage || loading} onclick={() => (form = { ...blank(), mode: 'create' })}><Plus /> {m.dialog_group_roles_new_role()}</Button>
+				<Button size="sm" disabled={!canManage || loading || roles.length >= maxRoles} onclick={() => (form = { ...blank(), mode: 'create' })}><Plus /> {m.dialog_group_roles_new_role()}</Button>
 				<Button class="ml-auto" variant="ghost" size="icon-sm" aria-label={m.dialog_group_actions_refresh()} disabled={loading} onclick={loadRoles}><RefreshCw class={loading ? 'animate-spin' : ''} /></Button>
 			</div>
 			<div class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">

@@ -71,6 +71,22 @@ public static class VrcxEnums
         _ => UserState.Offline,
     };
 
+    /// <summary>The state as the pages, the MCP tools and Postgres name it.</summary>
+    public static string Name(UserState state) => state switch
+    {
+        UserState.Online => "online",
+        UserState.Active => "active",
+        _ => "offline",
+    };
+
+    /// <summary>Where a visit came from, as the pages, the MCP tools and Postgres name it.</summary>
+    public static string Name(VisitSource source) => source switch
+    {
+        VisitSource.GameLog => "game_log",
+        VisitSource.Api => "api",
+        _ => "pipeline",
+    };
+
     public static FavoriteType? TryParseFavoriteType(string? value) => value switch
     {
         "friend" => FavoriteType.Friend,

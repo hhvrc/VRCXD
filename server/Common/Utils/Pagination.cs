@@ -41,6 +41,31 @@ public sealed class PaginationQuery
     }
 }
 
+/// <summary>
+/// A page of one of VRChat's lists as the group endpoints pass it on: <c>?n=</c> rows (default 100)
+/// from <c>?offset=</c>. Out of range values are clamped, never refused, to what VRChat takes: 1 to
+/// 100 rows from offset 0 on. Bind with <c>[FromQuery] VrchatPageQuery page</c>.
+/// </summary>
+public sealed class VrchatPageQuery
+{
+    private int _n = 100;
+    private int _offset;
+
+    [FromQuery(Name = "n")]
+    public int N
+    {
+        get => _n;
+        set => _n = Math.Clamp(value, 1, 100);
+    }
+
+    [FromQuery(Name = "offset")]
+    public int Offset
+    {
+        get => _offset;
+        set => _offset = Math.Max(value, 0);
+    }
+}
+
 public static class QueryableExtensions
 {
     /// <summary>

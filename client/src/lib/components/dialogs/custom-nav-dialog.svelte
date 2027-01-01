@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -258,11 +259,11 @@
 	>
 		<GripVertical class="size-4 shrink-0 text-muted-foreground opacity-50 group-hover:opacity-100" />
 		{#if isFolder}
-			<button type="button" class={['flex size-4 shrink-0 cursor-pointer items-center justify-center rounded transition-transform', isOpen && 'rotate-90']} aria-label="Expand" onclick={() => toggle(opts.folder!.id)}><ChevronRight class="size-3.5" /></button>
+			<button type="button" class={['flex size-4 shrink-0 cursor-pointer items-center justify-center rounded transition-transform', isOpen && 'rotate-90']} aria-label={label} aria-expanded={isOpen} onclick={() => toggle(opts.folder!.id)}><ChevronRight class="size-3.5" /></button>
 		{:else}
 			<span class="size-4 shrink-0"></span>
 		{/if}
-		{#if icon}<i class={['text-base', icon]}></i>{/if}
+		{#if icon}<Icon name={icon} class="text-base" />{/if}
 		<span class="flex-1 truncate text-sm">{label}</span>
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger>
@@ -281,7 +282,7 @@
 					<DropdownMenu.Item class="text-destructive" onSelect={() => deleteDashboard(key)}>{m.nav_menu_custom_nav_delete_dashboard()}</DropdownMenu.Item>
 				{:else if opts.key}
 					{@const key = opts.key}
-					<DropdownMenu.Item onSelect={() => hide(key)}>{isToolNavKey(key) ? 'Delete' : 'Hide'}</DropdownMenu.Item>
+					<DropdownMenu.Item onSelect={() => hide(key)}>{isToolNavKey(key) ? m.dialog_world_actions_delete() : m.nav_menu_custom_nav_hide()}</DropdownMenu.Item>
 				{/if}
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
@@ -291,20 +292,20 @@
 <Dialog.Root bind:open={() => navLayout.editing, (v) => !v && close()}>
 	<Dialog.Content class="sm:min-w-180">
 		<Dialog.Header>
-			<Dialog.Title>Custom Nav</Dialog.Title>
+			<Dialog.Title>{m.nav_menu_custom_nav_dialog_title()}</Dialog.Title>
 		</Dialog.Header>
 		<div class="max-h-[60vh] min-h-[40vh] overflow-y-auto" role="list">
 			<div class="flex flex-col gap-0.5 pr-3">
 				{#each layout as entry, index (entry.type === 'folder' ? entry.id : entry.key)}
 					{#if entry.type === 'folder'}
-						{@render row(entry.name.trim() || 'Folder name', entry.icon || DEFAULT_FOLDER_ICON, 0, { folder: entry, parentId: null, index })}
+						{@render row(entry.name.trim() || m.nav_menu_custom_nav_folder_name_placeholder(), entry.icon || DEFAULT_FOLDER_ICON, 0, { folder: entry, parentId: null, index })}
 						{#if expanded.includes(entry.id)}
 							{#each entry.items as key, childIndex (key)}
 								{@render row(def(key)?.label ?? key, def(key)?.icon ?? '', 1, { key, parentId: entry.id, index: childIndex })}
 							{/each}
 							{#if lineBefore(entry.id, entry.items.length) && entry.items.length}<div class="ml-6 h-0.5 rounded bg-primary"></div>{/if}
 							{#if !entry.items.length}
-								<div role="listitem" class={['mt-1 ml-6 rounded-md border border-dashed border-muted-foreground/25 p-1.5 text-sm text-muted-foreground/50', intoFolder === entry.id && 'border-primary bg-primary/10']} ondragover={(e) => overEmptyFolder(e, entry.id)} ondrop={drop}>Drop items here</div>
+								<div role="listitem" class={['mt-1 ml-6 rounded-md border border-dashed border-muted-foreground/25 p-1.5 text-sm text-muted-foreground/50', intoFolder === entry.id && 'border-primary bg-primary/10']} ondragover={(e) => overEmptyFolder(e, entry.id)} ondrop={drop}>{m.nav_menu_custom_nav_folder_drop_here()}</div>
 							{/if}
 						{/if}
 					{:else}
@@ -316,7 +317,7 @@
 			{#if hiddenItems.length}
 				<div class="my-3 flex items-center gap-2 pr-3">
 					<Separator class="flex-1" />
-					<span class="text-xs text-muted-foreground">{m.dialog_group_tags_hidden()}</span>
+					<span class="text-xs text-muted-foreground">{m.nav_menu_custom_nav_hidden_items()}</span>
 					<Separator class="flex-1" />
 				</div>
 				<div class="flex flex-col gap-0.5 pr-3">
@@ -324,7 +325,7 @@
 						<button type="button" class="group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted/50" onclick={() => show(item.key)}>
 							<span class="size-4 shrink-0"></span>
 							<span class="size-4 shrink-0"></span>
-							{#if item.icon}<i class={['text-base', item.icon]}></i>{/if}
+							{#if item.icon}<Icon name={item.icon} class="text-base" />{/if}
 							<span class="flex-1 truncate">{item.label}</span>
 							<Minus class="ml-auto size-3.5 shrink-0 opacity-0 group-hover:opacity-100" />
 						</button>
@@ -333,7 +334,7 @@
 			{/if}
 		</div>
 		<Dialog.Footer>
-			<div class="flex w-full items-center justify-between">
+			<div class="flex w-full flex-wrap items-center justify-between gap-2">
 				<div class="flex gap-2">
 					<Button variant="outline" onclick={addFolder}>{m.nav_menu_custom_nav_new_folder()}</Button>
 					<Button variant="outline" onclick={addDashboard}>{m.dashboard_new_dashboard()}</Button>
@@ -351,16 +352,16 @@
 <Dialog.Root bind:open={editor.open}>
 	<Dialog.Content class="sm:max-w-100">
 		<Dialog.Header>
-			<Dialog.Title>{editor.type === 'dashboard' ? 'Edit Dashboard' : 'Edit Folder'}</Dialog.Title>
+			<Dialog.Title>{editor.type === 'dashboard' ? m.nav_menu_custom_nav_edit_dashboard() : m.nav_menu_custom_nav_edit_folder()}</Dialog.Title>
 		</Dialog.Header>
 		<div class="flex flex-col gap-3">
 			<Input bind:value={editor.name} placeholder={m.nav_menu_custom_nav_folder_name_placeholder()} />
 			<div class="relative">
-				<Input bind:value={editor.icon} placeholder="Icon class name (optional)" class="pr-9" />
+				<Input bind:value={editor.icon} placeholder={m.nav_menu_custom_nav_folder_icon_placeholder()} class="pr-9" />
 				<HoverCard.Root>
-					<HoverCard.Trigger class="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground" aria-label="Icon class name (optional)"><LinkIcon class="size-3.5" /></HoverCard.Trigger>
+					<HoverCard.Trigger class="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground" aria-label={m.nav_menu_custom_nav_folder_icon_placeholder()}><LinkIcon class="size-3.5" /></HoverCard.Trigger>
 					<HoverCard.Content side="bottom" align="end" class="w-80 text-sm leading-snug">
-						<div>Find the icon you want on this site and paste its class name here, e.g. <span class="font-mono">ri-arrow-left-up-line</span></div>
+						<div>{m.nav_menu_custom_nav_folder_icon_placeholder()}</div>
 						<div class="mt-2"><a class="text-blue-600" href="https://remixicon.com/" target="_blank" rel="noopener noreferrer">https://remixicon.com/</a></div>
 					</HoverCard.Content>
 				</HoverCard.Root>

@@ -3,14 +3,22 @@ import { appearance } from '#lib/settings/appearance.svelte.js';
 // Formatting helpers ported from the original's dateCoordinator.js, format.js and string.js, so
 // the tables read the same way they did.
 
-function padZero(n: number): string {
+/** Two digits, as the original's dayjs formats write hours, minutes and days. */
+export function padZero(n: number): string {
 	return String(n).padStart(2, '0');
+}
+
+/** The local day as YYYY-MM-DD, the key the activity charts and the calendar group by. */
+export function localDayKey(date: Date): string {
+	return `${date.getFullYear()}-${padZero(date.getMonth() + 1)}-${padZero(date.getDate())}`;
 }
 
 /**
  * The original's formatDateFilter: "short" is MM/DD HH:mm, "long" adds the year and seconds,
  * both in the browser's locale unless the ISO setting is on. Hour12 and ISO are the same
- * settings keys the original persisted (VRCX_dtHour12, VRCX_dtIsoFormat).
+ * settings keys the original persisted (VRCX_dtHour12, VRCX_dtIsoFormat). The original's ISO
+ * setting covered only "long" and left "short" as the British day/month; here the short date and
+ * the date alone are ISO's order too (upstream issue 1126).
  */
 export function formatDateFilter(dateStr: string | number | undefined | null, format: 'long' | 'short' | 'time' | 'date'): string {
 	if (!dateStr) return '-';
@@ -23,8 +31,11 @@ export function formatDateFilter(dateStr: string | number | undefined | null, fo
 	if (dateFormat.length > 4 && dateFormat[4] === '_') dateFormat = dateFormat.slice(0, 4);
 	const hourCycle = hour12 ? 'h12' : 'h23';
 
-	if (isoFormat && format === 'long') {
-		return `${dt.getFullYear()}-${padZero(dt.getMonth() + 1)}-${padZero(dt.getDate())} ${padZero(dt.getHours())}:${padZero(dt.getMinutes())}:${padZero(dt.getSeconds())}`;
+	if (isoFormat && format !== 'time') {
+		const day = localDayKey(dt);
+		const minute = `${padZero(dt.getHours())}:${padZero(dt.getMinutes())}`;
+		if (format === 'long') return `${day} ${minute}:${padZero(dt.getSeconds())}`;
+		return format === 'short' ? `${padZero(dt.getMonth() + 1)}-${padZero(dt.getDate())} ${minute}` : day;
 	}
 	if (format === 'long') {
 		return dt.toLocaleDateString(dateFormat, { month: '2-digit', day: '2-digit', year: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle });
@@ -40,16 +51,15 @@ export function formatDateFilter(dateStr: string | number | undefined | null, fo
 	return dt.toLocaleDateString(dateFormat, { month: '2-digit', day: '2-digit', year: 'numeric' });
 }
 
-/** The original's timeToText: milliseconds to "1d 2h 3m" (seconds only when nothing bigger, rounded to 5). */
 /** The original's formatSeconds: mm:ss, or hh:mm:ss from an hour. */
 export function formatSeconds(duration: number): string {
 	const time = Math.max(0, Math.floor(Number(duration) || 0));
-	const pad = (n: number) => String(n).padStart(2, '0');
 	const hours = Math.floor(time / 3600);
 	const minutes = Math.floor(time / 60) % 60;
-	return `${hours > 0 ? `${pad(hours)}:` : ''}${pad(minutes)}:${pad(time % 60)}`;
+	return `${hours > 0 ? `${padZero(hours)}:` : ''}${padZero(minutes)}:${padZero(time % 60)}`;
 }
 
+/** The original's timeToText: milliseconds to "1d 2h 3m" (seconds only when nothing bigger, rounded to 5). */
 export function timeToText(ms: number | string | undefined | null, needSeconds = false): string {
 	let n = Number(ms);
 	if (isNaN(n)) return String(ms ?? '');
@@ -93,6 +103,13 @@ export function replaceBioSymbols(text: unknown): string {
 	return out.replace(/ {1,}/g, ' ').trimEnd();
 }
 
+/** The original's commaNumber (string.js): a whole number with commas between thousands, 0 for none. */
+export function commaNumber(value: number | string | undefined | null): string {
+	const number = Number(value);
+	if (!value || Number.isNaN(number)) return '0';
+	return String(number).replace(/(\d)(?=(\d{3})+(?!\d))/g, '$1,');
+}
+
 /** The original's sanitizeEntityJson: a copy with each set field passed through replaceBioSymbols. */
 export function sanitizeEntity<T extends object>(json: T, fields: (keyof T)[]): T {
 	const out = { ...json };
@@ -110,7 +127,8 @@ export function getFaviconUrl(resource: string): string {
 	}
 }
 
-function escapeHtml(s: string): string {
+/** Text made safe to put into HTML. */
+export function escapeHtml(s: string): string {
 	return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#039;');
 }
 
@@ -187,22 +205,6 @@ export function formatDifference(
 		.replace(/<br> /g, '<br>');
 }
 
-/** The original's statusClass: the dot colour for a VRChat status ("active" is the plain online green). */
-export function statusClass(status: string | undefined | null): string {
-	switch (status) {
-		case 'active':
-			return 'online';
-		case 'join me':
-			return 'joinme';
-		case 'ask me':
-			return 'askme';
-		case 'busy':
-			return 'busy';
-		default:
-			return '';
-	}
-}
-
 /** How long ago, as the original's dialogs show it: the two largest units, like "2 years, 3 months". */
 export function timeAgo(datetime: string | undefined | null, now = Date.now()): string {
 	if (!datetime) return '-';
@@ -263,18 +265,13 @@ export function formatFileSize(bytes: number): string {
 
 export const NONE = '–';
 
+/**
+ * A full date and time for a title or a log row: {@link formatDateFilter}'s "long", so it follows
+ * the ISO and 12-hour settings like every other date, but nothing (rather than a dash) when there
+ * is no date, so an empty title shows no tooltip.
+ */
 export function formatDate(iso: string | undefined | null): string {
-	return iso ? new Date(iso).toLocaleString() : '';
-}
-
-export function formatSince(iso: string | undefined | null): string {
-	if (!iso) return NONE;
-	const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
-	if (minutes < 1) return 'just now';
-	if (minutes < 60) return `${minutes}m`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 48) return `${hours}h ${minutes % 60}m`;
-	return `${Math.floor(hours / 24)}d`;
+	return iso ? formatDateFilter(iso, 'long') : '';
 }
 
 export function formatDuration(from: string, to: string | undefined | null): string {

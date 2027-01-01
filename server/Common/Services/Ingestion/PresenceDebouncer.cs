@@ -1,6 +1,8 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Presence;
 using VRCX.Common.VrcxDb;
@@ -12,11 +14,17 @@ namespace VRCX.Common.Services.Ingestion;
 /// believed for 170 seconds, because VRChat flaps presence while a client reconnects. A
 /// friend-online or friend-location inside that window cancels it; otherwise the transition
 /// is applied when it expires, with the time they left measured then. The waiting transitions
-/// are in Redis, so a restart inside the window does not forget them.
+/// are in Redis, or in the local database in local mode, so a restart inside the window does
+/// not forget them.
 /// </summary>
-public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, IPendingPresenceQueue queue, ILiveEventBus bus, ILogger<PresenceDebouncer> logger)
+public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, VrchatStore store, IPendingPresenceQueue queue, ILiveEventBus bus, FriendWriter friends, ILogger<PresenceDebouncer> logger, PresenceLocks presenceLocks)
 {
+    private readonly PresenceLocks _presenceLocks = presenceLocks;
+
     public static readonly TimeSpan Delay = TimeSpan.FromMilliseconds(170_000);
+
+    /// <summary>The queue's store failed: Redis, or in local mode the database (busy, disk full, an I/O error).</summary>
+    internal static bool IsStoreFailure(Exception ex) => ex is RedisException or TimeoutException or SqliteException;
 
     /// <summary>False when the queue could not take it, so the caller applies the transition right away instead of losing it.</summary>
     public async Task<bool> ScheduleAsync(string userId, PresenceKind kind, string? platform, DateTimeOffset now, CancellationToken ct)
@@ -24,11 +32,14 @@ public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, 
         try
         {
             await queue.ScheduleAsync(userId, new PendingPresence(kind, platform, now), ct);
+            // The friend list shows them online with the offline pending (the original's pendingOffline),
+            // which nothing else announces: the friends topic sends their row again.
+            friends.PresencePendingChanged(userId);
             return true;
         }
-        catch (RedisException ex)
+        catch (Exception ex) when (IsStoreFailure(ex))
         {
-            logger.LogWarning(ex, "Redis is unavailable, applying the {Kind} for {User} without waiting", kind, userId);
+            logger.LogWarning(ex, "The pending presence store is unavailable, applying the {Kind} for {User} without waiting", kind, userId);
             return false;
         }
     }
@@ -38,10 +49,11 @@ public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, 
         try
         {
             await queue.CancelAsync(userId, ct);
+            friends.PresencePendingChanged(userId);
         }
-        catch (RedisException ex)
+        catch (Exception ex) when (IsStoreFailure(ex))
         {
-            logger.LogWarning(ex, "Redis is unavailable, could not cancel the pending change for {User}", userId);
+            logger.LogWarning(ex, "The pending presence store is unavailable, could not cancel the pending change for {User}", userId);
         }
     }
 
@@ -53,12 +65,20 @@ public sealed class PresenceDebouncer(IDbContextFactory<VrcxContext> dbFactory, 
         {
             try
             {
+                // A pipeline event for them may be under way for some account: one at a time.
+                using var presenceHeld = await _presenceLocks.AcquireAsync([userId], ct);
+                if (!await queue.StillPendingAsync(userId, pending, ct)) continue;
                 await using var db = await dbFactory.CreateDbContextAsync(ct);
                 var user = await db.Users.FindAsync([userId], ct);
-                if (user is null || (await store.GetPresenceAsync(db, userId, ct)).State != UserState.Online) continue;
+                if (user is null || (await store.GetPresenceAsync(db, userId, ct)).State != UserState.Online)
+                {
+                    await queue.CompleteAsync(userId, pending, ct);
+                    continue;
+                }
                 var presence = await store.ApplyPresenceAsync(db, user, pending.Kind, null, null, pending.Platform, now, ct);
                 await db.SaveChangesAsync(ct);
                 if (presence is not null) bus.Publish(LiveEvents.Presence(user, presence));
+                await queue.CompleteAsync(userId, pending, ct);
                 applied++;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -82,10 +102,11 @@ public sealed class PendingPresenceService(PresenceDebouncer debouncer, ILogger<
             {
                 await debouncer.SweepAsync(DateTimeOffset.UtcNow, stoppingToken);
             }
-            catch (RedisException ex)
+            catch (Exception ex) when (PresenceDebouncer.IsStoreFailure(ex))
             {
-                // Still queued in Redis, so the next tick after it returns picks them up.
-                logger.LogWarning(ex, "Redis is unavailable, pending presence changes are waiting");
+                // Still queued in the store, so the next tick after it returns picks them up. Uncaught,
+                // the failure would stop the whole host.
+                logger.LogWarning(ex, "The pending presence store is unavailable, pending presence changes are waiting");
             }
         }
     }

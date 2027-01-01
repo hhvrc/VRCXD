@@ -21,10 +21,13 @@ public sealed class McpTests
 
     private static readonly string[] ToolNames =
     [
-        "find_user", "get_avatar", "get_current_instance", "get_favorites", "get_friend_log", "get_game_log", "get_game_sessions",
-        "get_group", "get_hot_worlds", "get_instance_players", "get_moderations", "get_mutual_friends", "get_notifications",
-        "get_online_friends", "get_previous_instances", "get_user", "get_user_history", "get_world", "list_accounts", "search_feed",
-        "set_avatar_memo", "set_user_memo", "set_world_memo",
+        "find_user", "get_activity_streaks", "get_activity_timeline", "get_avatar", "get_avatar_controls", "get_best_time_to_play", "get_companions_of",
+        "get_copresence_summary", "get_current_instance", "get_fading_friends", "get_favorites", "get_friend_activity_pattern",
+        "get_friend_changes", "get_friend_circles", "get_friend_log", "get_game_log", "get_game_sessions", "get_group", "get_hot_worlds",
+        "get_instance_players", "get_invite_history", "get_moderations", "get_mutual_friends", "get_my_activity", "get_my_avatars", "get_notifications",
+        "get_online_friends", "get_previous_instances", "get_social_context", "get_user", "get_user_history", "get_voice_context", "get_world",
+        "list_accounts", "recall_encounter",
+        "search_feed", "set_avatar_memo", "set_user_memo", "set_world_memo", "summarize_social_period",
     ];
 
     private static readonly string[] WriteTools = ["set_avatar_memo", "set_user_memo", "set_world_memo"];
@@ -41,14 +44,14 @@ public sealed class McpTests
         return request;
     }
 
-    private static async Task<JsonElement> CallAsync(McpClient mcp, string tool, Dictionary<string, object?>? arguments = null)
+    internal static async Task<JsonElement> CallAsync(McpClient mcp, string tool, Dictionary<string, object?>? arguments = null)
     {
         var result = await mcp.CallToolAsync(tool, arguments);
         if (result.IsError == true) throw new InvalidOperationException($"{tool} failed: {Text(result)}");
         return JsonSerializer.SerializeToElement(result.StructuredContent);
     }
 
-    private static async Task<string> CallFailingAsync(McpClient mcp, string tool, Dictionary<string, object?>? arguments = null)
+    internal static async Task<string> CallFailingAsync(McpClient mcp, string tool, Dictionary<string, object?>? arguments = null)
     {
         var result = await mcp.CallToolAsync(tool, arguments);
         if (result.IsError != true) throw new InvalidOperationException($"{tool} should have failed but answered {JsonSerializer.Serialize(result.StructuredContent)}");
@@ -57,7 +60,7 @@ public sealed class McpTests
 
     private static string Text(CallToolResult result) => string.Join("\n", result.Content.OfType<TextContentBlock>().Select(t => t.Text));
 
-    private static List<string> Strings(JsonElement items, string property) => items.EnumerateArray().Select(i => i.GetProperty(property).GetString()!).ToList();
+    internal static List<string> Strings(JsonElement items, string property) => items.EnumerateArray().Select(i => i.GetProperty(property).GetString()!).ToList();
 
     [Test]
     public async Task The_endpoint_is_not_there_unless_enabled()
@@ -110,6 +113,79 @@ public sealed class McpTests
             await Assert.That(tool.Description ?? "").IsNotEmpty().Because(tool.Name);
         }
         await Assert.That(mcp.ServerInstructions ?? "").Contains("Not observed is not the same as");
+        // The guidance that keeps a caller from looping a lookup tool over a ranking, and what the aggregates' two extra fields are.
+        await Assert.That(mcp.ServerInstructions ?? "").Contains("Prefer an aggregate tool over looping a lookup tool").And.Contains("`summary` is the answer").And.Contains("`caveats` lists");
+    }
+
+    // What a result is bucketed by when it depends on the caller's clock.
+    private static readonly string[] LocalBuckets = ["hour", "weekday", "byHour", "byWeekday", "byHourOfWeek", "sharedDays", "activeDays", "longestStreak"];
+
+    private static void PropertyNames(JsonElement schema, HashSet<string> into)
+    {
+        if (schema.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in schema.EnumerateArray()) PropertyNames(item, into);
+            return;
+        }
+        if (schema.ValueKind != JsonValueKind.Object) return;
+        foreach (var member in schema.EnumerateObject())
+        {
+            if (member.NameEquals("properties") && member.Value.ValueKind == JsonValueKind.Object)
+                foreach (var property in member.Value.EnumerateObject()) into.Add(property.Name);
+            PropertyNames(member.Value, into);
+        }
+    }
+
+    [Test]
+    public async Task Every_tool_that_takes_a_period_or_buckets_by_local_time_takes_utcOffsetMinutes()
+    {
+        // Hours, weekdays, days and calendar periods are the user's, not UTC's: a tool that
+        // answers in them without asking for the offset answers for the wrong day near midnight.
+        await using var app = await VrcxScenario.StartAsync(Enabled);
+        await using var mcp = await app.ConnectMcpAsync();
+
+        var tools = await mcp.ListToolsAsync();
+
+        var checkedTools = 0;
+        foreach (var tool in tools.Select(t => t.ProtocolTool))
+        {
+            var input = new HashSet<string>();
+            PropertyNames(tool.InputSchema, input);
+            var output = new HashSet<string>();
+            if (tool.OutputSchema is { } schema) PropertyNames(schema, output);
+            var local = input.Contains("timeWindow") || LocalBuckets.Any(output.Contains);
+            if (!local) continue;
+            checkedTools++;
+            await Assert.That(input.Contains("utcOffsetMinutes")).IsTrue().Because($"{tool.Name} takes a period or answers in local hours, weekdays or days");
+        }
+        // The twelve aggregates with a period, and search_feed, get_game_sessions, get_hot_worlds and get_social_context.
+        await Assert.That(checkedTools).IsEqualTo(16);
+        // Anything that takes from/to takes the named period too.
+        foreach (var tool in tools.Select(t => t.ProtocolTool))
+        {
+            var input = new HashSet<string>();
+            PropertyNames(tool.InputSchema, input);
+            if (input.Contains("from") || input.Contains("days")) await Assert.That(input.Contains("timeWindow")).IsTrue().Because(tool.Name);
+        }
+    }
+
+    // The account and paging arguments most tools share publish McpArgs' texts, one wording for all.
+    [Test]
+    public async Task The_shared_account_and_paging_arguments_publish_one_text()
+    {
+        await using var app = await VrcxScenario.StartAsync(Enabled);
+        await using var mcp = await app.ConnectMcpAsync();
+
+        var tools = await mcp.ListToolsAsync();
+
+        int Publishing(string argument, string text) => tools.Count(t =>
+            t.ProtocolTool.InputSchema.TryGetProperty("properties", out var properties)
+            && properties.TryGetProperty(argument, out var property)
+            && property.TryGetProperty("description", out var description)
+            && description.GetString() == text);
+        await Assert.That(Publishing("account", McpArgs.Account)).IsGreaterThanOrEqualTo(14);
+        await Assert.That(Publishing("limit", McpArgs.Limit)).IsGreaterThanOrEqualTo(11);
+        await Assert.That(Publishing("offset", McpArgs.Offset)).IsGreaterThanOrEqualTo(9);
     }
 
     [Test]
@@ -207,7 +283,7 @@ public sealed class McpTests
         var found = await CallAsync(mcp, "find_user", new() { ["query"] = "ali" });
         var user = await CallAsync(mcp, "get_user", new() { ["userId"] = alice.Id });
         var history = await CallAsync(mcp, "get_user_history", new() { ["userId"] = alice.Id, ["kinds"] = "presence" });
-        var feed = await CallAsync(mcp, "search_feed", new() { ["types"] = "GPS" });
+        var feed = await CallAsync(mcp, "search_feed", new() { ["types"] = "GPS", ["timeWindow"] = "7d" });
         var log = await CallAsync(mcp, "get_friend_log");
         var hot = await CallAsync(mcp, "get_hot_worlds");
         var mutuals = await CallAsync(mcp, "get_mutual_friends", new() { ["userId"] = alice.Id });
@@ -387,7 +463,8 @@ public sealed class McpTests
         await Assert.That(restWorld.GetProperty("memo").GetString()).IsEqualTo("Good mirrors");
         await Assert.That(restAvatar.GetProperty("memo").GetString()).IsEqualTo("Quest ok");
         await Assert.That(cleared.GetProperty("removed").GetBoolean()).IsTrue();
-        await Assert.That(restCleared.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That(restCleared.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await restCleared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("memo").GetString()).IsEqualTo("");
         await Assert.That(unseen).Contains("never seen");
         // Memos are VRCXD's own: nothing goes to VRChat.
         await Assert.That(app.Vrchat.Calls).IsEmpty();

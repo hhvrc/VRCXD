@@ -2,6 +2,7 @@
 	import { gameLogEventMatters } from '#lib/people/sidebar-events.js';
 	import { COUNT_BADGE } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { copyText } from '#lib/helpers/feedback.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { lookupUser } from '#lib/people/user-lookup.js';
@@ -29,38 +30,30 @@
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import FavoritesOnlyToggle from '#lib/components/common/favorites-only-toggle.svelte';
 	import LocationMenu from '#lib/components/instance/location-menu.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
 	import { userHref } from '#lib/api/links.js';
 	import { formatDateFilter, timeToText } from '#lib/helpers/format.js';
-	import { buildGameLogSessions, isGroup, searchSessions, type GameLogRow, type GroupMember, type SessionEvent, type SessionSegment } from '#lib/activity/game-log-sessions.js';
-	import { desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { buildGameLogSessions, isGroup, searchSessions, type GameLogRow, type SessionMember, type SessionEvent, type SessionSegment } from '#lib/activity/game-log-sessions.js';
+	import { SessionPages } from '#lib/activity/session-pages.svelte.js';
+	import { gameLogRowFromEntry } from '#lib/live/topics/game-log.js';
+	import { removedKeys } from '#lib/activity/sessions-merge.js';
+	import { gameLogTopic } from '#lib/live/topics/game-log.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
+	import { horizontalScroll } from '#lib/helpers/horizontal-scroll.js';
 	import { watchLive } from '#lib/api/live.svelte.js';
-	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
+	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's GameLogSessions: stays with what happened in them, loading more on scroll.
 	let { leading, onpreviousinstances }: { leading: Snippet; onpreviousinstances: (location: string) => void } = $props();
-
-	type SessionsPage = { locations: GameLogRow[]; events: GameLogRow[]; hasMore: boolean };
 
 	const FILTER_TYPES = [
 		{ value: 'OnPlayerJoined', get label() { return m.view_game_log_filters_OnPlayerJoined(); } },
 		{ value: 'OnPlayerLeft', get label() { return m.view_game_log_filters_OnPlayerLeft(); } },
 		{ value: 'VideoPlay', get label() { return m.view_game_log_filters_VideoPlay(); } }
 	];
-	const FIRST_BATCH = 10;
-	const NEXT_BATCH = 5;
-	const SEARCH_BATCH = 50;
-	const SEARCH_ATTEMPTS = 3;
 	const SEARCH_LIMIT = 5000;
 	const RANGE_MAX_DAYS = 7;
 
-	let rawLocations = $state.raw<GameLogRow[]>([]);
-	let rawEvents = $state.raw<GameLogRow[]>([]);
-	let cursor: number | null = null;
-	let hasMore = $state(true);
-	let loading = $state(false);
-	let resolved = $state(false);
-	let loadError = $state('');
+	const pages = new SessionPages();
 	let vip = $state(false);
 	let filters = $state<string[]>([]);
 	let typed = $state('');
@@ -71,106 +64,23 @@
 	let dateOpen = $state(false);
 	let collapsed = $state<Record<number, boolean>>({});
 	let expanded = $state<Record<string, boolean>>({});
-	let generation = 0;
 	const todayDate = today(getLocalTimeZone());
 
 	const selection = $derived(filters.length === 0 ? ['All'] : filters);
 	const hasDateFilter = $derived(!!dateFrom || !!dateTo);
 
 	const segments = $derived.by(() => {
-		let events = rawEvents;
+		let events = pages.rows.events;
 		if (vip) events = events.filter((event) => event.type === 'VideoPlay' || event.isFavorite);
 		if (filters.length > 0) events = events.filter((event) => filters.includes(event.type));
-		return searchSessions(buildGameLogSessions(rawLocations, events), search, SEARCH_LIMIT);
+		return searchSessions(buildGameLogSessions(pages.rows.locations, events), search, SEARCH_LIMIT);
 	});
 
-	async function fetchPage(limit: number, beforeId: number | null = cursor): Promise<SessionsPage> {
-		const params: Record<string, string | number> = { limit };
-		if (beforeId !== null) params.beforeId = beforeId;
-		if (dateFrom) params.from = dateFrom;
-		if (dateTo) params.to = dateTo;
-		return api.get<SessionsPage>(ownPath('/game-log/sessions'), params);
-	}
+	const countSegments = () => segments.length;
 
-	function take(page: SessionsPage) {
-		rawLocations = [...rawLocations, ...page.locations];
-		rawEvents = [...rawEvents, ...page.events];
-		if (page.locations.length > 0) cursor = page.locations[page.locations.length - 1].id;
-		hasMore = page.hasMore;
-	}
-
-	async function reload() {
-		const mine = ++generation;
-		loading = true;
-		cursor = null;
-		rawLocations = [];
-		rawEvents = [];
-		hasMore = true;
-		try {
-			const searching = !!search.trim() && !hasDateFilter;
-			let attempts = 0;
-			do {
-				const page = await fetchPage(searching ? SEARCH_BATCH : FIRST_BATCH);
-				if (mine !== generation) return;
-				take(page);
-				attempts++;
-			} while (searching && hasMore && segments.length === 0 && attempts < SEARCH_ATTEMPTS);
-			loadError = '';
-		} catch (err) {
-			if (mine === generation) loadError = ApiError.from(err).message;
-		} finally {
-			if (mine === generation) {
-				loading = false;
-				resolved = true;
-			}
-		}
-	}
-
-	/**
-	 * A new visit or log line: fetch the newest sessions and merge them over what is loaded, so the
-	 * pages already scrolled in stay (the original appends live rows the same way).
-	 */
-	async function refreshNewest() {
-		if (loading) return;
-		const mine = generation;
-		try {
-			const page = await fetchPage(FIRST_BATCH, null);
-			if (mine !== generation) return;
-			const byKey = <T extends { key: string }>(fresh: T[], old: T[]) => {
-				const keys = new Set(fresh.map((row) => row.key));
-				return [...fresh, ...old.filter((row) => !keys.has(row.key))];
-			};
-			const newestFirst = (a: GameLogRow, b: GameLogRow) => b.createdAt.localeCompare(a.createdAt) || (b.id ?? 0) - (a.id ?? 0);
-			rawLocations = byKey(page.locations, rawLocations).sort(newestFirst);
-			rawEvents = byKey(page.events, rawEvents);
-			if (cursor === null && page.locations.length > 0) {
-				cursor = page.locations[page.locations.length - 1].id;
-				hasMore = page.hasMore;
-			}
-		} catch {
-			// The next event or a scroll tries again.
-		}
-	}
-
-	async function loadMore() {
-		if (loading || !hasMore) return;
-		const mine = generation;
-		loading = true;
-		try {
-			const searching = !!search.trim() && !hasDateFilter;
-			const before = segments.length;
-			let attempts = 0;
-			do {
-				const page = await fetchPage(searching ? SEARCH_BATCH : NEXT_BATCH);
-				if (mine !== generation) return;
-				take(page);
-				attempts++;
-			} while (searching && hasMore && segments.length === before && attempts < SEARCH_ATTEMPTS);
-		} catch (err) {
-			if (mine === generation) loadError = ApiError.from(err).message;
-		} finally {
-			if (mine === generation) loading = false;
-		}
+	function reload() {
+		const account = vrchatAuth.ownerUserId;
+		if (account) void pages.reload({ account, search, from: dateFrom, to: dateTo }, countSegments);
 	}
 
 	function setFilters(value: string[]) {
@@ -229,13 +139,13 @@
 
 	function onScroll(event: Event) {
 		const box = event.currentTarget as HTMLElement;
-		if (box.scrollHeight - box.scrollTop - box.clientHeight <= 320) loadMore();
+		if (box.scrollHeight - box.scrollTop - box.clientHeight <= 320) void pages.more(countSegments);
 	}
 
 	// A short page has nothing to scroll: keep filling until the sentinel is off screen.
 	function sentinel(node: HTMLElement) {
 		const observer = new IntersectionObserver((entries) => {
-			if (entries.some((entry) => entry.isIntersecting)) loadMore();
+			if (entries.some((entry) => entry.isIntersecting)) void pages.more(countSegments);
 		}, { rootMargin: '200px' });
 		observer.observe(node);
 		return { destroy: () => observer.disconnect() };
@@ -245,15 +155,44 @@
 	const openLink = (url: string) => openExternalLink(url);
 
 	$effect(() => {
-		if (!vrchatAuth.ownerUserId) return;
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
 		untrack(reload);
-		return watchLive((event) => gameLogEventMatters(event, vrchatAuth.ownerUserId), () => {
-			if (!search.trim() && !hasDateFilter) void refreshNewest();
-		}, 1000);
+		const topic = gameLogTopic(account);
+		let previous: GameLogRow[] | undefined;
+		let live = false;
+		let fallback: (() => void) | undefined;
+		untrack(() => topic.listen((state, status) => {
+			if (status === 'closed' && !fallback) {
+				fallback = watchLive((event) => gameLogEventMatters(event, account), () => pages.refresh(), 1000);
+			}
+			if (status === 'live' && state) {
+				fallback?.();
+				fallback = undefined;
+				if (!live) {
+					// Reconnects can span more than the topic's newest 500 rows.
+					if (previous) void pages.refresh();
+					else pages.upsert(state.rows);
+				}
+				if (previous) pages.remove(removedKeys(previous, state.rows));
+				previous = state.rows;
+			}
+			live = status === 'live';
+		}));
+		topic.onDelta((payload, _before, after) => {
+			if (payload.case !== 'gameLog') return;
+			pages.remove(payload.value.removedKeys);
+			pages.upsert(payload.value.upserts.map(gameLogRowFromEntry), after.rows);
+		});
+		return () => {
+			fallback?.();
+			topic.release();
+			pages.reset();
+		};
 	});
 </script>
 
-{#snippet friendMark(member: GroupMember)}
+{#snippet friendMark(member: SessionMember)}
 	{#if member.isFriend}<span class="ml-1">{member.isFavorite ? '⭐' : '💚'}</span>{/if}
 {/snippet}
 
@@ -265,14 +204,14 @@
 	<div class="min-w-28 shrink-0"><Badge variant="outline" class="justify-center text-muted-foreground">{label}</Badge></div>
 {/snippet}
 
-{#snippet userName(member: GroupMember)}
+{#snippet userName(member: SessionMember)}
 	{#if member.userId}<a class="cursor-pointer" href={userHref(member.userId)}>{member.displayName}</a>{:else}<button type="button" class="cursor-pointer" onclick={() => lookupUser(member)}>{member.displayName}</button>{/if}
 {/snippet}
 
 {#snippet singlePlayer(event: SessionEvent, joined: boolean)}
 	<div class={['flex min-h-7 items-center gap-1.5 rounded px-2 py-0.5 text-[0.8125rem] hover:bg-muted/50', !joined && 'text-muted-foreground']}>
 		{@render time(event.createdAt)}
-		{@render kind(joined ? 'Player joined' : 'Player left')}
+		{@render kind(joined ? m.view_game_log_filters_OnPlayerJoined() : m.view_game_log_filters_OnPlayerLeft())}
 		<span class="flex min-w-0 flex-1 items-center gap-1 truncate">
 			{#if joined}<LogIn class="size-3 shrink-0" />{:else}<LogOut class="size-3 shrink-0" />{/if}
 			{@render userName(event)}{@render friendMark(event)}
@@ -307,14 +246,15 @@
 				<ContextMenu.Item onclick={() => openLink(event.videoUrl!)}><ExternalLink class="size-4" />{m.common_actions_open_link()}</ContextMenu.Item>
 				<ContextMenu.Separator />
 			{/if}
-			<ContextMenu.Item onclick={() => navigator.clipboard.writeText(event.videoUrl || event.videoName || '')}><Copy class="size-4" />{m.view_favorite_copy()}</ContextMenu.Item>
+			<ContextMenu.Item onclick={() => copyText(event.videoUrl || event.videoName || '')}><Copy class="size-4" />{m.view_favorite_copy()}</ContextMenu.Item>
 		</ContextMenu.Content>
 	</ContextMenu.Root>
 {/snippet}
 
 <div class="flex h-full min-h-0 flex-col overflow-hidden">
 	<div class="flex shrink-0 items-center gap-2 border-b border-border pb-4">
-		<div class="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap">
+		<!-- Upstream abf9e821: the wheel scrolls the filters sideways and the hidden side fades. -->
+		<div use:horizontalScroll class="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
 			{@render leading()}
 			<FavoritesOnlyToggle class="shrink-0" pressed={vip} onPressedChange={(value) => (vip = value)} />
 			<Popover.Root bind:open={dateOpen}>
@@ -354,10 +294,10 @@
 			}}
 		/>
 	</div>
-	{#if loadError}<p class="mt-2 text-sm text-destructive">Couldn't load game log: {loadError}</p>{/if}
+	{#if pages.error}<p class="mt-2 text-sm text-destructive">Couldn't load game log: {pages.error}</p>{/if}
 
 	<div class="flex-1 overflow-y-auto" onscroll={onScroll}>
-		{#if loading && !resolved}
+		{#if pages.loading && !pages.resolved}
 			<div class="flex flex-col gap-4 p-4">
 				{#each [1, 2, 3] as i (i)}
 					<div class="space-y-2">
@@ -371,7 +311,7 @@
 					</div>
 				{/each}
 			</div>
-		{:else if segments.length === 0 && !loading}
+		{:else if segments.length === 0 && !pages.loading}
 			<p class="m-4 text-center text-sm text-muted-foreground">{m.view_game_log_sessions_no_data()}</p>
 		{:else}
 			{#each segments as segment, index (segment.id)}
@@ -418,7 +358,7 @@
 											onclick={() => (expanded[event.key] = !expanded[event.key])}
 										>
 											{@render time(event.createdAt)}
-											{@render kind(joined ? 'Player joined' : 'Player left')}
+											{@render kind(joined ? m.view_game_log_filters_OnPlayerJoined() : m.view_game_log_filters_OnPlayerLeft())}
 											<span class="flex-1 font-medium">{event.count} players {joined ? 'joined' : 'left'}</span>
 											<ChevronRight class={['size-3.5 shrink-0 text-muted-foreground transition-transform duration-150', expanded[event.key] && 'rotate-90']} />
 										</button>
@@ -445,9 +385,9 @@
 				</div>
 			{/each}
 			<div use:sentinel class="flex items-center justify-center py-4 pb-6 text-[0.8125rem] text-muted-foreground">
-				{#if loading}
+				{#if pages.loading}
 					<Spinner class="mr-2" />Load more...
-				{:else if !hasMore}
+				{:else if !pages.hasMore}
 					<span>{m.common_no_more()}</span>
 				{/if}
 			</div>

@@ -70,6 +70,13 @@ public sealed class PresenceUnitOfWork
     /// <summary>The instance this unit of work moved the user out of, and whether it changed them at all.</summary>
     public bool TryGetPreviousInstance(string userId, out string? previous) => _changed.TryGetValue(userId, out previous);
 
+    /// <summary>Who this unit of work changed presence for and has not flushed yet (FriendWriter reads it before the save).</summary>
+    public IReadOnlyCollection<string> ChangedUserIds => _changed.Keys;
+
+    /// <summary>The instances those users were in before and are in now: where someone's presence came or went.</summary>
+    public IReadOnlyCollection<string> ChangedInstanceLocations =>
+        [.. _changed.Values.Concat(_changed.Keys.Select(id => _seen.GetValueOrDefault(id)?.CurrentInstanceLocation)).OfType<string>().Distinct(StringComparer.Ordinal)];
+
     public IReadOnlyList<PresenceWrite> TakeChanges()
     {
         if (_changed.Count == 0) return [];
@@ -93,7 +100,9 @@ public interface IPendingPresenceQueue
     /// <summary>Keeps the first start time when the user is already waiting.</summary>
     Task ScheduleAsync(string userId, PendingPresence pending, CancellationToken ct);
     Task CancelAsync(string userId, CancellationToken ct);
-    /// <summary>Removes and returns everything started at or before the cutoff.</summary>
+    Task<bool> StillPendingAsync(string userId, PendingPresence pending, CancellationToken ct);
+    Task CompleteAsync(string userId, PendingPresence pending, CancellationToken ct);
+    /// <summary>Claims transitions started at or before the cutoff until completed or the lease expires.</summary>
     Task<IReadOnlyList<(string UserId, PendingPresence Pending)>> TakeDueAsync(DateTimeOffset cutoff, CancellationToken ct);
     /// <summary>Which of these users are waiting to go offline (the original's pendingOffline).</summary>
     Task<IReadOnlySet<string>> PendingAsync(IReadOnlyCollection<string> userIds, CancellationToken ct);

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { FORM_FIELD } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
@@ -12,11 +13,11 @@
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import CountedInput from '#lib/components/group/counted-input.svelte';
-	import { languageOptions } from '#lib/groups/group-dialog.svelte.js';
+	import { hasPermission, languageOptions } from '#lib/groups/group-dialog.svelte.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import { TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER } from '#lib/details.js';
-	import { buildLegacyInstanceTag, canOpenInGame, createInstance, getShortNames, instanceCatalog, instanceDialogs, launchUrl, loadInstanceCategoriesAndVibes, openInGame, loadInstanceChoices, REGIONS, saveInstanceChoices, selfInvite, type CreatedInstance } from '#lib/instances/instance-launch.svelte.js';
-	import { INSTANCE_CATEGORY_ICONS, MAX_INSTANCE_TAGS } from '#lib/instances/instance-create.js';
+	import { buildLegacyInstanceTag, canOpenInGame, copyNewInstanceUrl, createInstance, instanceCatalog, instanceDialogs, launchUrl, loadInstanceCategoriesAndVibes, openInGame, loadInstanceChoices, REGIONS, saveInstanceChoices, selfInvite, type CreatedInstance } from '#lib/instances/instance-launch.svelte.js';
+	import { INSTANCE_CATEGORY_ICONS, legacyInstanceName, MAX_INSTANCE_TAGS } from '#lib/instances/instance-create.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -24,7 +25,14 @@
 
 	// The original's NewInstanceDialog and useNewInstanceBuilder.
 	const ACCESS = [['public', 'Public'], ['group', 'Group'], ['friends+', 'Friends+'], ['friends', 'Friends'], ['invite+', 'Invite+'], ['invite', 'Invite']];
-	const PERFORMANCE = ['None', 'Poor', 'Medium', 'Good'];
+	// Stored and sent under these values; shown in the original's words for them.
+	const PERFORMANCE = [
+		['None', m.dialog_avatar_tags_performanceRating_None],
+		['Poor', m.dialog_avatar_tags_performanceRating_Poor],
+		['Medium', m.dialog_avatar_tags_performanceRating_Medium],
+		['Good', m.dialog_avatar_tags_performanceRating_Good]
+	] as const;
+	const performanceLabel = (level: string) => PERFORMANCE.find(([value]) => value === level)?.[1]() ?? level;
 	const LABEL = 'text-sm leading-snug font-medium';
 
 	type OptionGroup = { id: string; name: string; iconUrl?: string | null; privacy?: string | null; permissions: string[]; canCreateInstance: boolean };
@@ -50,10 +58,10 @@
 
 	const owner = $derived(vrchatAuth.ownerUserId);
 	const group = $derived(options?.groups.find((g) => g.id === saved.groupId));
-	const can = (permission: string) => !!group && (group.permissions.includes('*') || group.permissions.includes(permission));
+	const can = (permission: string) => hasPermission(group?.permissions, permission);
 	const isGroup = $derived(saved.accessType === 'group');
-	// Group instances need the group's permission; any other one an 18+ verified creator.
-	const canAgeGate = $derived(isGroup ? can('group-instance-age-gated-create') : !!options?.ageVerified);
+	// Only a group instance can be age gated, with the group's permission, as the original's canAgeGate.
+	const canAgeGate = $derived(isGroup && can('group-instance-age-gated-create'));
 	const languageList = $derived(Object.entries(languageNames).map(([value, label]) => ({ value, label })));
 	const vibeList = $derived(instanceCatalog.vibes.map((v) => ({ value: v.id, label: v.title })));
 	const categoryName = $derived(instanceCatalog.categories.find((c) => c.id === saved.categoryId)?.name);
@@ -97,7 +105,7 @@
 		shortName = '';
 		error = '';
 		notice = '';
-		saved.instanceName = saved.instanceName.replace(/[^A-Za-z0-9]/g, '');
+		saved.instanceName = legacyInstanceName(saved.instanceName);
 		const name = saved.instanceName || String(Math.floor(99999 * Math.random() + 1)).padStart(5, '0');
 		legacyTag = buildLegacyInstanceTag({
 			instanceName: name,
@@ -149,16 +157,9 @@
 
 	async function copyUrl() {
 		error = '';
-		const L = parseLocation(shownLocation);
-		const names = await getShortNames(shownLocation).catch(() => ({ shortName: '' }));
-		shortName = names.shortName ?? '';
-		try {
-			await navigator.clipboard.writeText(launchUrl({ worldId: L.worldId, instanceId: L.instanceId, shortName }));
-			toast.success('Copied successfully!');
-		} catch {
-			error = 'Copy failed';
-			toast.error(error);
-		}
+		const copy = await copyNewInstanceUrl(shownLocation);
+		shortName = copy.shortName;
+		if (!copy.copied) error = m.message_copy_failed();
 	}
 
 	async function sendSelfInvite() {
@@ -265,37 +266,42 @@
 					<span class={LABEL}>{m.dialog_new_instance_description()}</span>
 					<CountedInput bind:value={saved.description} maxlength={256} rows={3} />
 				</div>
-				<div class={FORM_FIELD}>
-					<span class={LABEL}>{m.dialog_new_instance_category()}</span>
-					<Select.Root type="single" value={saved.categoryId || 'none'} onValueChange={(v) => { saved.categoryId = v === 'none' ? '' : v; changed(); }}>
-						<Select.Trigger size="sm" class="w-full"><span class="truncate">{categoryName || m.dialog_new_instance_none()}</span></Select.Trigger>
-						<Select.Content>
-							<Select.Item value="none">{m.dialog_new_instance_none()}</Select.Item>
-							{#each instanceCatalog.categories as category (category.id)}
-								<Select.Item value={category.id} label={category.name}>
-									{#if category.iconUrl && INSTANCE_CATEGORY_ICONS[category.iconUrl]}<i class={INSTANCE_CATEGORY_ICONS[category.iconUrl]}></i>{/if}
-									{category.name}
-								</Select.Item>
-							{/each}
-						</Select.Content>
-					</Select.Root>
+				<!-- Two fields to a row, as the original's dialog lays them out. -->
+				<div class="grid grid-cols-2 gap-4 [&>*]:min-w-0">
+					<div class={FORM_FIELD}>
+						<span class={LABEL}>{m.dialog_new_instance_category()}</span>
+						<Select.Root type="single" value={saved.categoryId || 'none'} onValueChange={(v) => { saved.categoryId = v === 'none' ? '' : v; changed(); }}>
+							<Select.Trigger size="sm" class="w-full"><span class="truncate">{categoryName || m.dialog_new_instance_none()}</span></Select.Trigger>
+							<Select.Content>
+								<Select.Item value="none">{m.dialog_new_instance_none()}</Select.Item>
+								{#each instanceCatalog.categories as category (category.id)}
+									<Select.Item value={category.id} label={category.name}>
+										{#if category.iconUrl && INSTANCE_CATEGORY_ICONS[category.iconUrl]}<Icon name={INSTANCE_CATEGORY_ICONS[category.iconUrl]} />{/if}
+										{category.name}
+									</Select.Item>
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
+					<div class={FORM_FIELD}>
+						<span class={LABEL}>{m.dialog_new_instance_vibes()}</span>
+						<MultiSelect values={saved.vibeIds} options={vibeList} placeholder={m.dialog_new_instance_none()} class="h-8 w-full" onchange={(values) => { saved.vibeIds = values.slice(0, MAX_INSTANCE_TAGS); changed(); }} />
+					</div>
 				</div>
-				<div class={FORM_FIELD}>
-					<span class={LABEL}>{m.dialog_new_instance_vibes()}</span>
-					<MultiSelect values={saved.vibeIds} options={vibeList} placeholder={m.dialog_new_instance_none()} class="h-8 w-full" onchange={(values) => { saved.vibeIds = values.slice(0, MAX_INSTANCE_TAGS); changed(); }} />
-				</div>
-				<div class={FORM_FIELD}>
-					<span class={LABEL}>{m.dialog_new_instance_languages()}</span>
-					<MultiSelect values={saved.languages} options={languageList} placeholder={m.dialog_group_edit_no_language()} class="h-8 w-full" onchange={(values) => { saved.languages = values.slice(0, MAX_INSTANCE_TAGS); changed(); }} />
-				</div>
-				<div class={FORM_FIELD}>
-					<span class={LABEL}>{m.dialog_new_instance_minimum_avatar_performance()}</span>
-					<Select.Root type="single" value={saved.minimumAvatarPerformance || 'None'} onValueChange={(v) => { saved.minimumAvatarPerformance = v; changed(); }}>
-						<Select.Trigger size="sm" class="w-full"><span>{saved.minimumAvatarPerformance || 'None'}</span></Select.Trigger>
-						<Select.Content>
-							{#each PERFORMANCE as level (level)}<Select.Item value={level}>{level}</Select.Item>{/each}
-						</Select.Content>
-					</Select.Root>
+				<div class="grid grid-cols-2 gap-4 [&>*]:min-w-0">
+					<div class={FORM_FIELD}>
+						<span class={LABEL}>{m.dialog_new_instance_languages()}</span>
+						<MultiSelect values={saved.languages} options={languageList} placeholder={m.dialog_group_edit_no_language()} class="h-8 w-full" onchange={(values) => { saved.languages = values.slice(0, MAX_INSTANCE_TAGS); changed(); }} />
+					</div>
+					<div class={FORM_FIELD}>
+						<span class={LABEL}>{m.dialog_new_instance_minimum_avatar_performance()}</span>
+						<Select.Root type="single" value={saved.minimumAvatarPerformance || 'None'} onValueChange={(v) => { saved.minimumAvatarPerformance = v; changed(); }}>
+							<Select.Trigger size="sm" class="w-full"><span>{performanceLabel(saved.minimumAvatarPerformance || 'None')}</span></Select.Trigger>
+							<Select.Content>
+								{#each PERFORMANCE as [value, label] (value)}<Select.Item {value}>{label()}</Select.Item>{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
 				</div>
 				{#if isGroup}
 					{@render groupPicker(groupOptions)}

@@ -1,34 +1,40 @@
 <script lang="ts">
+	import LoadFallback from '#lib/components/details/load-fallback.svelte';
+	import { openItem } from '#lib/helpers/open-item.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
-	import LocationWorld from '#lib/components/instance/location-world.svelte';
+	import InstanceCategory from '#lib/components/instance/instance-category.svelte';
+	import InstanceCreator from '#lib/components/instance/instance-creator.svelte';
+	import InstanceGroup from '#lib/components/instance/instance-group.svelte';
+	import InstanceName from '#lib/components/instance/instance-name.svelte';
+	import InstanceUserList from '#lib/components/instance/instance-user-list.svelte';
+	import { isInstanceCreator } from '#lib/instances/instance-name.js';
 	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
-	import { loadFileAnalysis, type FileAnalysis } from '#lib/content/file-analysis.js';
-	import CopyId from '#lib/components/common/copy-id.svelte';
+	import { WorldDetails } from '#lib/worlds/world-details.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { onItemChanged } from '#lib/api/live.svelte.js';
+	import PreviousInstanceInfo from '#lib/components/instance/previous-instance-info.svelte';
 	import PreviousInstancesDialog from '#lib/components/instance/previous-instances-dialog.svelte';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
-	import { desktop } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { Tabs as TabsPrimitive } from 'bits-ui';
-	import Apple from '@lucide/svelte/icons/apple';
+	import { sortRooms } from '#lib/instances/room-order.js';
+	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import Eye from '@lucide/svelte/icons/eye';
 	import Flag from '@lucide/svelte/icons/flag';
 	import InstanceActions from '#lib/components/instance/instance-actions.svelte';
 	import InstanceInfo from '#lib/components/instance/instance-info.svelte';
 	import MessageSquare from '@lucide/svelte/icons/message-square';
-	import { canOpenInGame, createAndSelfInvite, instanceDialogs, closedInstances, instanceCreator } from '#lib/instances/instance-launch.svelte.js';
+	import { canOpenInGame, instanceDialogs, closedInstances, instanceCreator } from '#lib/instances/instance-launch.svelte.js';
 	import Globe2 from '@lucide/svelte/icons/globe';
 	import Home from '@lucide/svelte/icons/house';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import LineChart from '@lucide/svelte/icons/chart-line';
 	import LockKeyhole from '@lucide/svelte/icons/lock-keyhole';
-	import Monitor from '@lucide/svelte/icons/monitor';
 	import MoreHorizontal from '@lucide/svelte/icons/ellipsis';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import WorldRating from '#lib/components/details/world-rating.svelte';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Upload from '@lucide/svelte/icons/upload';
@@ -41,18 +47,15 @@
 	import SectionCard from '#lib/components/details/section-card.svelte';
 	import ShareMenu from '#lib/components/details/share-menu.svelte';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
-	import { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
 	import { appearance, sortInstanceUsers } from '#lib/settings/appearance.svelte.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { toastError } from '#lib/helpers/feedback.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
-	import { formatDate, sanitizeEntity, timeAgo, timeToText } from '#lib/helpers/format.js';
+	import { accountPath } from '#lib/api/client.js';
+	import { commaNumber, formatDate, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { userHref, vrchatUrl } from '#lib/api/links.js';
-	import type { Friend, World } from '#lib/api/types.js';
+	import type { Friend } from '#lib/api/types.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { sdkUnityVersion } from '#lib/content/sdk-unity-version.svelte.js';
 	import { authorTagsText, availablePlatforms, contentLabel, contentTagsOf, NONE, openPackage, platformCreatedAt, platformText, TAB_CONTENT, TAB_LIST, TAB_LIST_WRAP, TAB_TRIGGER, INFO_ROW, SECTION, CARD, PANEL, HEADER_CARD, RAIL, TITLE_BUTTON } from '#lib/details.js';
@@ -61,9 +64,7 @@
 	import WorldAllowedDomainsDialog from '#lib/components/details/world-allowed-domains-dialog.svelte';
 	import WorldStoreTab from '#lib/components/details/world-store-tab.svelte';
 	import Download from '@lucide/svelte/icons/download';
-	import { parseLocation, resolveRegion } from '#lib/instances/location.js';
-	import { userNames } from '#lib/people/names.svelte.js';
-	import { userDialog } from '#lib/people/user-dialog.svelte.js';
+	import { parseLocation } from '#lib/instances/location.js';
 	import PersonRow from '#lib/components/details/person-row.svelte';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -72,49 +73,24 @@
 	let { worldId, location, shortName }: { worldId: string; location?: string; shortName?: string } = $props();
 
 
-	type LiveWorld = {
-		id: string;
-		name: string;
-		description?: string;
-		authorId?: string;
-		authorName?: string;
-		capacity?: number;
-		recommendedCapacity?: number;
-		imageUrl?: string;
-		thumbnailImageUrl?: string;
-		releaseStatus?: string;
-		tags?: string[];
-		version?: number;
-		visits?: number;
-		favorites?: number;
-		heat?: number;
-		popularity?: number;
-		publicOccupants?: number;
-		privateOccupants?: number;
-		previewYoutubeId?: string;
-		labsPublicationDate?: string;
-		publicationDate?: string;
-		created_at?: string;
-		updated_at?: string;
-		instances?: [string, number][];
-		unityPackages?: { platform?: string; unityVersion?: string; unitySortNumber?: number; variant?: string; created_at?: string; assetUrl?: string }[];
-		assetUrl?: string;
-		urlList?: string[] | null;
-		disabledPropAbilities?: string[] | null;
-		storeId?: string | null;
-		unityPackageUrl?: string | null;
-	};
-	type Stats = { visitCount: number; lastVisit?: string; timeSpentMs: number };
+
 	type Room = { location: string; occupants: number; friends: Friend[]; shortName?: string };
 
-	let world = $state<LiveWorld | undefined>();
-	let stats = $state<Stats | undefined>();
-	let friends = $state<Friend[]>([]);
-	let homeLocation = $state('');
-	let hasPersistData = $state(false);
-	let loadError = $state('');
+	const owner = $derived(vrchatAuth.ownerUserId);
+	const details = new WorldDetails(() => owner);
+	const actions = details.actions;
+	const world = $derived(details.world);
+	const stats = $derived(details.stats);
+	const friends = $derived(details.friends);
+	const hasPersistData = $derived(details.hasPersistData);
+	const loadError = $derived(details.loadError);
+	const fileAnalysis = $derived(details.fileAnalysis);
+	const base = $derived(details.base);
+	const isAuthor = $derived(details.isAuthor);
+	const isHome = $derived(details.isHome);
 	let refreshing = $state(false);
 	let previousOpen = $state(false);
+	let historyLocation = $state<string>();
 	let imageError = $state(false);
 	let activeTab = $state('instances');
 	let tagsOpen = $state(false);
@@ -123,11 +99,6 @@
 	// The original's Timer beside each friend in an instance: time there, every 15 seconds.
 	const now = $derived(clock(15_000).now);
 
-	const actions = new DetailActions(() => load(worldId));
-	const owner = $derived(vrchatAuth.ownerUserId);
-	const base = $derived(`${accountPath(owner)}/worlds/${encodeURIComponent(worldId)}`);
-	const isAuthor = $derived(!!world && world.authorId === owner);
-	const isHome = $derived(homeLocation === worldId);
 	const tags = $derived(world?.tags ?? []);
 	const isLabs = $derived(tags.includes('system_labs'));
 	const isPublished = $derived(tags.includes('system_approved') || isLabs);
@@ -158,13 +129,6 @@
 		if (location && !listed.has(location)) byLocation.set(location, { ...(byLocation.get(location) ?? { location, occupants: 0, friends: [] }), shortName });
 		// The original's room order: the instance this was opened from, then the game's own instance, then
 		// by friends there (by players when neither has friends), and the instance id to keep it stable (upstream PR 1419).
-		const opened = (room: Room) => (room.location === location ? 2 : room.location === sidebarData.currentLocation ? 1 : 0);
-		const compareRooms = (a: Room, b: Room) => {
-			if (opened(a) !== opened(b)) return opened(b) - opened(a);
-			if (a.friends.length === 0 && b.friends.length === 0 && a.occupants !== b.occupants) return b.occupants - a.occupants;
-			if (a.friends.length !== b.friends.length) return b.friends.length - a.friends.length;
-			return a.location.localeCompare(b.location);
-		};
 		// The original's isRoomVisible: age-gated and closed instances follow their Display settings.
 		const visible = (room: Room) => {
 			if (!appearance.isAgeGatedInstancesVisible.value && room.location.includes('~ageGate')) return false;
@@ -172,14 +136,25 @@
 			return true;
 		};
 		for (const room of byLocation.values()) room.friends = sortInstanceUsers(room.friends);
-		return [...byLocation.values()].filter(visible).sort(compareRooms);
+		return sortRooms([...byLocation.values()].filter(visible), location, sidebarData.currentLocation);
 	});
 
-	const commaNumber = (value: number | undefined | null) => (value ?? 0).toLocaleString('en-US');
-	const hasDate = (value: string | undefined) => !!value && value !== 'none';
+	// A read that failed is said, not shown as nothing there.
+	const failedParts = $derived.by((): [string, string][] => {
+		const notes: Record<string, (error: string) => string> = {
+			live: (error) => m.dialog_world_live_failed({ error }),
+			stats: (error) => m.dialog_world_stats_failed({ error }),
+			friends: (error) => m.dialog_world_friends_failed({ error }),
+			home: (error) => m.dialog_world_home_failed({ error }),
+			persist: (error) => m.dialog_world_persist_failed({ error }),
+			files: (error) => m.dialog_world_files_failed({ error })
+		};
+		return Object.entries(notes)
+			.filter(([part]) => details.parts[part as keyof typeof details.parts] === 'failed')
+			.map(([part, note]) => [part, note(details.errors[part as keyof typeof details.errors] ?? '')]);
+	});
 
-	// The original's fileAnalysis: each platform's bundle size, shown on its badge.
-	let fileAnalysis = $state<Record<string, FileAnalysis>>({});
+	const hasDate = (value: string | undefined) => !!value && value !== 'none';
 
 	// The original's world cache row: VRChat's cached bundle on the PC.
 	const bundle = new BundleCache();
@@ -189,105 +164,28 @@
 		bundle.refresh(ref, sdk);
 	});
 
-	async function load(id: string) {
-		if (!owner || !id) return;
-		loadError = '';
-		try {
-			// The stored row is what the memo hangs off, so make sure there is one.
-			const stored = await api.get<World>(`/1/worlds/${encodeURIComponent(id)}`).catch((err) => {
-				if (ApiError.from(err).status === 404) return api.get<World>(`/1/worlds/${encodeURIComponent(id)}`, { refresh: true, account: owner });
-				throw err;
-			});
-			const path = `${accountPath(owner)}/worlds/${encodeURIComponent(id)}`;
-			const [live, nextStats, nextFriends, accounts, persist] = await Promise.all([
-				api.get<LiveWorld | null>(`${path}/live`).catch(() => null),
-				api.get<Stats>(`${path}/stats`).catch(() => undefined),
-				api.get<Friend[]>(accountPath(owner, '/friends')).catch(() => []),
-				api.get<{ userId: string; homeLocation?: string }[]>('/1/accounts').catch(() => []),
-				api.get<boolean>(`${path}/persist`).catch(() => false)
-			]);
-			if (id !== worldId) return;
-			// The original's sanitizeEntityJson on a world it applies; the stored row is clean already.
-			world = live ? sanitizeEntity(live, ['name', 'description']) : ({ ...stored, created_at: stored.createdAt, updated_at: stored.updatedAt } as unknown as LiveWorld);
-			stats = nextStats;
-			friends = nextFriends;
-						homeLocation = accounts.find((a) => a.userId === owner)?.homeLocation ?? '';
-			hasPersistData = persist;
-			userDialog.setLabel(id, world.name);
-			loadFileAnalysis(owner, 'worlds', id).then((found) => id === worldId && (fileAnalysis = found));
-		} catch (err) {
-			if (id === worldId) loadError = ApiError.from(err).message;
-		}
-	}
-
 	async function refresh() {
 		refreshing = true;
-		await load(worldId);
+		await details.load(worldId);
 		refreshing = false;
 	}
 
-	$effect(() => {
-		const id = worldId;
-		if (owner && id) {
-			world = undefined;
-			stats = undefined;
-			fileAnalysis = {};
-			actions.reset();
+	openItem(
+		() => owner,
+		() => worldId,
+		(id) => {
+			historyLocation = undefined;
+			details.open(id);
 			activeTab = 'instances';
 			imageError = false;
-			load(id);
 		}
-	});
+	);
 
-
-	function promptSave(title: string, description: string, errorMessage: string, field: string, value: string, done: string, options: { multiline?: boolean; numeric?: boolean } = {}) {
-		actions.prompting = {
-			title,
-			description,
-			errorMessage,
-			value,
-			...options,
-			run: (text) => actions.act(() => api.put(base, { [field]: options.numeric ? Number(text) : text }), done)
-		};
-	}
-
-	function promptYoutube() {
-		actions.prompting = {
-			get title() { return m.prompt_change_world_preview_header(); },
-			get description() { return m.prompt_change_world_preview_description(); },
-			errorMessage: 'Valid YouTube URL is required',
-			allowEmpty: true,
-			value: world?.previewYoutubeId ? `https://www.youtube.com/watch?v=${world.previewYoutubeId}` : '',
-			run: async (raw) => {
-				// An empty value removes the preview, as the original does since upstream 5fc0b0c3.
-				const text = raw.trim();
-				const current = world?.previewYoutubeId ?? '';
-				const id = text.length <= 11 ? text : /(?:youtu\.be\/|[?&]v=|\/embed\/)([\w-]{11})/.exec(text)?.[1];
-				if (id === current) {
-					actions.prompting = undefined;
-					return;
-				}
-				if (id === undefined) {
-					actions.error = 'Invalid YouTube URL';
-					actions.prompting = undefined;
-					return;
-				}
-				await actions.act(() => api.put(base, { previewYoutubeId: id }), 'World YouTube preview changed');
-			}
-		};
-	}
-
-	$effect(() => onItemChanged('world', () => worldId, () => load(worldId)));
+	$effect(() => onItemChanged('world', () => worldId, () => details.load(worldId)));
 </script>
 
-{#if loadError && !world}
-	<div class="flex flex-col items-start gap-2 p-1.5">
-		<p class="text-sm text-destructive">{loadError}</p>
-		<CopyId id={worldId} />
-		<Button variant="outline" size="sm" disabled={refreshing} onclick={refresh}>{m.dialog_world_actions_refresh()}</Button>
-	</div>
-{:else if !world}
-	<div class="flex h-40 items-center justify-center"><Spinner /></div>
+{#if !world}
+	<LoadFallback error={loadError} id={worldId} {refreshing} label={m.dialog_world_actions_refresh()} onrefresh={refresh} />
 {:else}
 	<div class="flex min-h-0 min-w-0 flex-1 flex-row" data-slot="world-details">
 		<div class={RAIL}>
@@ -302,7 +200,7 @@
 				<div class="flex flex-col p-3">
 					<div class="flex justify-between gap-2">
 						<div class="min-w-0 flex-1">
-							<button type="button" class={TITLE_BUTTON} title={world.name || worldId} onclick={() => actions.copy(world?.name ?? '', 'World name copied to clipboard')}>
+							<button type="button" class={TITLE_BUTTON} title={world.name || worldId} onclick={() => details.copyName()}>
 								{#if isHome}<Home class="mr-1 inline-block size-4" />{/if}{world.name || worldId}
 							</button>
 							{#if world.authorId}
@@ -324,22 +222,22 @@
 								<ShareMenu kind="world" url={vrchatUrl('world', worldId)} name={world.name} id={worldId} {actions} />
 								<DropdownMenu.Separator />
 								<DropdownMenu.Item onSelect={() => (instanceDialogs.newInstance = { worldId })}><Flag class="size-4" /> {m.dialog_world_actions_new_instance()}</DropdownMenu.Item>
-								<DropdownMenu.Item onSelect={() => actions.act(() => createAndSelfInvite(worldId), canOpenInGame() ? 'Opened in VRChat' : 'Self invite sent', false)}><MessageSquare class="size-4" /> {canOpenInGame() ? 'New Instance and Open In-game' : 'New Instance and Self Invite'}</DropdownMenu.Item>
+								<DropdownMenu.Item onSelect={() => details.newInstanceAndInvite()}><MessageSquare class="size-4" /> {canOpenInGame() ? m.dialog_world_actions_new_instance_and_open_ingame() : m.dialog_world_actions_new_instance_and_self_invite()}</DropdownMenu.Item>
 								<DropdownMenu.Item onSelect={() => (previousOpen = true)}><LineChart class="size-4" /> {m.dialog_world_actions_show_previous_instances()}</DropdownMenu.Item>
 								<DropdownMenu.Separator />
 								{#if isHome}
-									<DropdownMenu.Item onSelect={() => (actions.confirming = { command: 'Reset Home', run: () => actions.act(() => api.delete(accountPath(owner, '/home')), 'Home reset') })}><Wand2 class="size-4" /> {m.dialog_world_actions_reset_home()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.resetHome()}><Wand2 class="size-4" /> {m.dialog_world_actions_reset_home()}</DropdownMenu.Item>
 								{:else}
-									<DropdownMenu.Item onSelect={() => (actions.confirming = { command: 'Make Home', run: () => actions.act(() => api.put(accountPath(owner, `/home/${encodeURIComponent(worldId)}`)), 'Home updated') })}><Home class="size-4" /> {m.dialog_world_actions_make_home()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.makeHome()}><Home class="size-4" /> {m.dialog_world_actions_make_home()}</DropdownMenu.Item>
 								{/if}
 								{#if !isAuthor}
-									<DropdownMenu.Item disabled={!hasPersistData} onSelect={() => (actions.confirming = { command: 'Delete Persistent Data', run: () => actions.act(() => api.delete(`${base}/persist`), 'Persistent data deleted') })}><Upload class="size-4" /> {m.dialog_world_actions_delete_persistent_data()}</DropdownMenu.Item>
+									<DropdownMenu.Item disabled={!hasPersistData} onSelect={() => details.deletePersistentData()}><Upload class="size-4" /> {m.dialog_world_actions_delete_persistent_data()}</DropdownMenu.Item>
 								{:else}
-									<DropdownMenu.Item onSelect={() => promptSave('Rename World', 'Enter world name', 'Valid name is required', 'name', world?.name ?? '', 'World renamed')}><Pencil class="size-4" /> {m.dialog_world_actions_rename()}</DropdownMenu.Item>
-									<DropdownMenu.Item onSelect={() => promptSave('Change Description', 'Enter world description', 'Valid description is required', 'description', world?.description ?? '', 'World description changed', { multiline: true })}><Pencil class="size-4" /> {m.dialog_world_actions_change_description()}</DropdownMenu.Item>
-									<DropdownMenu.Item onSelect={() => promptSave('Change Capacity', 'Enter world maximum capacity (hard cap), Max: 80', 'Valid number is required', 'capacity', String(world?.capacity ?? ''), 'World capacity changed', { numeric: true })}><Pencil class="size-4" /> {m.dialog_world_actions_change_capacity()}</DropdownMenu.Item>
-									<DropdownMenu.Item onSelect={() => promptSave('Change Recommended Capacity', 'Enter world recommended capacity (soft cap)', 'Valid number is required', 'recommendedCapacity', String(world?.recommendedCapacity ?? ''), 'World recommended capacity changed', { numeric: true })}><Pencil class="size-4" /> {m.dialog_world_actions_change_recommended_capacity()}</DropdownMenu.Item>
-									<DropdownMenu.Item onSelect={promptYoutube}><Pencil class="size-4" /> {m.dialog_world_actions_change_preview()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.rename()}><Pencil class="size-4" /> {m.dialog_world_actions_rename()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.changeDescription()}><Pencil class="size-4" /> {m.dialog_world_actions_change_description()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.changeCapacity()}><Pencil class="size-4" /> {m.dialog_world_actions_change_capacity()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.changeRecommendedCapacity()}><Pencil class="size-4" /> {m.dialog_world_actions_change_recommended_capacity()}</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => details.changePreview()}><Pencil class="size-4" /> {m.dialog_world_actions_change_preview()}</DropdownMenu.Item>
 									<DropdownMenu.Item onSelect={() => (tagsOpen = true)}><Pencil class="size-4" /> {m.dialog_world_actions_change_warnings_settings_tags()}</DropdownMenu.Item>
 									<DropdownMenu.Item onSelect={() => (domainsOpen = true)}><Pencil class="size-4" /> {m.dialog_world_actions_change_allowed_video_player_domains()}</DropdownMenu.Item>
 									<DropdownMenu.Item onSelect={() => imageUpload?.pick()}><ImageIcon class="size-4" /> {m.dialog_world_actions_change_image()}</DropdownMenu.Item>
@@ -348,37 +246,27 @@
 									{/if}
 									<DropdownMenu.Separator />
 									{#if isPublished}
-										<DropdownMenu.Item onSelect={() => (actions.confirming = { command: 'Unpublish', run: () => actions.act(() => api.delete(`${base}/publish`), 'World unpublished') })}><Eye class="size-4" /> {m.dialog_world_actions_unpublish()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.unpublish()}><Eye class="size-4" /> {m.dialog_world_actions_unpublish()}</DropdownMenu.Item>
 									{:else}
-										<DropdownMenu.Item onSelect={() => (actions.confirming = { command: 'Publish To Labs', run: () => actions.act(() => api.put(`${base}/publish`), 'World published') })}><Eye class="size-4" /> {m.dialog_world_actions_publish_to_labs()}</DropdownMenu.Item>
+										<DropdownMenu.Item onSelect={() => details.publish()}><Eye class="size-4" /> {m.dialog_world_actions_publish_to_labs()}</DropdownMenu.Item>
 									{/if}
-									<DropdownMenu.Item disabled={!hasPersistData} onSelect={() => (actions.confirming = { command: 'Delete Persistent Data', run: () => actions.act(() => api.delete(`${base}/persist`), 'Persistent data deleted') })}><Upload class="size-4" /> {m.dialog_world_actions_delete_persistent_data()}</DropdownMenu.Item>
-									<DropdownMenu.Item
-										variant="destructive"
-										onSelect={() =>
-											(actions.confirming = {
-												command: 'Delete',
-												run: async () => {
-													await actions.act(() => api.delete(base), 'World deleted', false);
-													if (!actions.error) userDialog.back();
-												}
-											})}><Trash2 class="size-4" /> {m.dialog_world_actions_delete()}</DropdownMenu.Item
-									>
+									<DropdownMenu.Item disabled={!hasPersistData} onSelect={() => details.deletePersistentData()}><Upload class="size-4" /> {m.dialog_world_actions_delete_persistent_data()}</DropdownMenu.Item>
+									<DropdownMenu.Item variant="destructive" onSelect={() => details.remove()}><Trash2 class="size-4" /> {m.dialog_world_actions_delete()}</DropdownMenu.Item>
 								{/if}
 							</DropdownMenu.Content>
 						</DropdownMenu.Root>
 					</div>
 
 					<div class="mt-2 flex flex-wrap items-center gap-1">
-						<Badge variant="outline">{isLabs ? 'Labs' : world.releaseStatus === 'public' ? 'Public' : 'Private'}</Badge>
+						<Badge variant="outline">{isLabs ? m.dialog_world_tags_labs() : world.releaseStatus === 'public' ? m.dialog_world_tags_public() : m.dialog_world_tags_private()}</Badge>
 						{#if platforms.has('standalonewindows')}
-							<Badge variant="outline" class="text-platform-pc border-platform-pc!" title="PC"><Monitor class="text-platform-pc h-4 w-4" />{#if fileAnalysis.standalonewindows?._fileSize}<span class="text-platform-pc ml-1.5 border-l-[0.8px] border-solid pl-1.5">{fileAnalysis.standalonewindows._fileSize}</span>{/if}</Badge>
+							<PlatformBadge platform="standalonewindows" notes={[fileAnalysis.standalonewindows?._fileSize]} />
 						{/if}
 						{#if platforms.has('android')}
-							<Badge variant="outline" class="text-platform-quest border-platform-quest!" title="Quest"><Smartphone class="text-platform-quest h-4 w-4" />{#if fileAnalysis.android?._fileSize}<span class="text-platform-quest ml-1.5 border-l-[0.8px] border-solid pl-1.5">{fileAnalysis.android._fileSize}</span>{/if}</Badge>
+							<PlatformBadge platform="android" notes={[fileAnalysis.android?._fileSize]} />
 						{/if}
 						{#if platforms.has('ios')}
-							<Badge variant="outline" class="text-platform-ios border-platform-ios!" title={m.dialog_group_event_edit_platform_values_ios()}><Apple class="text-platform-ios h-4 w-4" />{#if fileAnalysis.ios?._fileSize}<span class="text-platform-ios ml-1.5 border-l-[0.8px] border-solid pl-1.5">{fileAnalysis.ios._fileSize}</span>{/if}</Badge>
+							<PlatformBadge platform="ios" notes={[fileAnalysis.ios?._fileSize]} />
 						{/if}
 						{#if tags.includes('feature_avatar_scaling_disabled')}<Badge variant="outline">{m.dialog_world_tags_avatar_scaling_disabled()}</Badge>{/if}
 						{#if tags.includes('feature_focus_view_disabled')}<Badge variant="outline">{m.dialog_world_tags_focus_view_disabled()}</Badge>{/if}
@@ -395,6 +283,9 @@
 					{#if actions.error}
 						<p class="mt-2 text-xs text-destructive">{actions.error}</p>
 					{/if}
+					{#each failedParts as [part, text] (part)}
+						<p class="mt-2 text-xs text-destructive">{text}</p>
+					{/each}
 				</div>
 			</div>
 
@@ -449,7 +340,7 @@
 							<InfoRow
 								label={m.dialog_world_info_publication_date()}
 								value={timeAgo(world.publicationDate)}
-								title={hasDate(world.labsPublicationDate) ? `${formatDate(world.publicationDate)}\nTime In Labs: ${timeToText(new Date(world.publicationDate!).getTime() - new Date(world.labsPublicationDate!).getTime())}` : formatDate(world.publicationDate)}
+								title={hasDate(world.labsPublicationDate) ? `${formatDate(world.publicationDate)}\n${m.dialog_world_info_time_in_labs()} ${timeToText(new Date(world.publicationDate!).getTime() - new Date(world.labsPublicationDate!).getTime())}` : formatDate(world.publicationDate)}
 								truncate
 							/>
 						{/if}
@@ -457,7 +348,7 @@
 						<InfoRow label={m.dialog_world_info_popularity()} value={commaNumber(world.popularity)} truncate />
 						<InfoRow label={m.dialog_world_info_version()} value={String(world.version ?? NONE)} truncate />
 						<InfoRow label={m.dialog_world_info_platform()} value={platformLines ? platformLines.split('\n')[0] : NONE} title={platformLines} truncate />
-						<CopyIdRow label={m.dialog_world_info_id()} oncopy={() => actions.copy(worldId, 'World ID copied to clipboard')} />
+						<CopyIdRow label={m.dialog_world_info_id()} oncopy={() => details.copyId()} />
 					</div>
 				</SectionCard>
 			</div>
@@ -479,41 +370,48 @@
 						<div class="mb-2 flex items-start justify-between border-b border-border pb-2">
 							<div class={SECTION}>{m.dialog_world_instances_header()}</div>
 							<div class="flex items-center gap-1 text-[12px] text-muted-foreground">
-								<span class="inline-flex items-center gap-1 leading-none"><Globe2 class="size-3" /> Public {world.publicOccupants ?? 0}</span>
-								<span class="ml-2 inline-flex items-center gap-1 leading-none"><LockKeyhole class="size-3" /> Private {world.privateOccupants ?? 0}</span>
+								<span class="inline-flex items-center gap-1 leading-none"><Globe2 class="size-3" /> {m.dialog_world_instances_public_count({ count: world.publicOccupants ?? 0 })}</span>
+								<span class="ml-2 inline-flex items-center gap-1 leading-none"><LockKeyhole class="size-3" /> {m.dialog_world_instances_private_count({ count: world.privateOccupants ?? 0 })}</span>
 							</div>
 						</div>
-						{#each rooms as room (room.location)}
-							{@const L = parseLocation(room.location)}
-							{@const region = resolveRegion(L)}
-							{@const creatorId = instanceCreator(room.location, L.userId)}
-							<div style="margin: 6px 0">
-								<div class="flex flex-wrap items-center gap-2 overflow-hidden text-sm text-ellipsis whitespace-nowrap">
-									<LocationWorld class="w-fit max-w-full" location={room.location} shortName={room.shortName} worldDialogShortName={shortName} currentUserId={vrchatAuth.ownerUserId} bold={room.location === location} />
-									{#if room.occupants}<span class="text-muted-foreground">({room.occupants})</span>{/if}
-									<InstanceActions location={room.location} shortName={room.shortName} friendIds={new Set(friends.map((f) => f.userId))} />
-									<InstanceInfo location={room.location} friendCount={room.friends.length} />
-								</div>
-								{#if creatorId || room.friends.length}
-									<div class="flex flex-wrap items-start" style="margin: 8px 0">
-										{#if creatorId}
-											{@const creator = friends.find((f) => f.userId === creatorId)}
-											<PersonRow userId={creatorId} name={creator?.displayName ?? userNames.get(creatorId) ?? creatorId} image={creator?.thumbnailImageUrl} friend={creator} detail="Instance Creator" />
-										{/if}
-										{#each room.friends as friend (friend.userId)}
-											<PersonRow userId={friend.userId} name={friend.displayName} image={friend.thumbnailImageUrl} {friend} detail={friend.locationSince ? undefined : NONE} timed />
-										{/each}
+						<!-- The original's instance rows (upstream c81158dc): the name with its creator or group on the
+						     left, the info and then the buttons on the right, and the friends there in a grid under
+						     it. The info is drawn before the buttons whichever the markup's order (-order-1). -->
+						<div class="flex flex-col">
+							{#each rooms as room (room.location)}
+								{@const L = parseLocation(room.location)}
+								{@const creatorId = instanceCreator(room.location, L.userId)}
+								<div class="py-1 first:pt-0 last:pb-0">
+									<div class="flex items-center gap-2 text-sm">
+										<div class="-order-2 flex min-w-0 flex-1 items-center gap-2">
+											<InstanceCategory location={room.location} />
+											<InstanceName location={room.location} shortName={room.shortName} worldDialogShortName={shortName} currentUserId={vrchatAuth.ownerUserId} bold={room.location === location} />
+											{#if creatorId}
+												<InstanceCreator userId={creatorId} />
+											{:else if L.groupId}
+												<InstanceGroup groupId={L.groupId} />
+											{/if}
+										</div>
+										<InstanceActions location={room.location} shortName={room.shortName} friendIds={new Set(friends.map((f) => f.userId))} />
+										<InstanceInfo class="-order-1 shrink-0 flex-row-reverse" location={room.location} friendCount={room.friends.length} listedOccupants={room.occupants} showRefresh onhistory={(at) => (historyLocation = at)} />
 									</div>
-								{/if}
-							</div>
-						{:else}
-							<p class="text-xs text-muted-foreground">{NONE}</p>
-						{/each}
+									{#if room.friends.length}
+										<InstanceUserList class="mt-0.5">
+											{#each room.friends as friend (friend.userId)}
+												<PersonRow fill userId={friend.userId} name={friend.displayName} image={friend.thumbnailImageUrl} {friend} detail={friend.locationSince ? undefined : NONE} timed creator={isInstanceCreator(friend.userId, creatorId)} />
+											{/each}
+										</InstanceUserList>
+									{/if}
+								</div>
+							{:else}
+								<p class="text-xs text-muted-foreground">{NONE}</p>
+							{/each}
+						</div>
 					</div>
 					{#if world.description && world.name !== world.description}
 						<div class={CARD}>
 							<div class="flex justify-between border-b border-border pb-2"><div class={SECTION}>{m.dialog_world_info_description()}</div></div>
-							<div class="flex items-start"><span class="flex-1 py-2 wrap-break-word whitespace-pre-wrap">{world.description}</span></div>
+							<div class="flex items-start"><span class="min-w-0 flex-1 py-2 wrap-anywhere whitespace-pre-wrap">{world.description}</span></div>
 						</div>
 					{/if}
 					<MemoCard path={`/1/worlds/${encodeURIComponent(worldId)}/memo`} />
@@ -521,7 +419,7 @@
 
 				{#if world.storeId}
 					<TabsPrimitive.Content value="store" class={TAB_CONTENT}>
-						<WorldStoreTab path={base} storeId={world.storeId} />
+						<WorldStoreTab path={base} storeId={world.storeId} accountPath={accountPath(owner)} buyerId={owner} />
 					</TabsPrimitive.Content>
 				{/if}
 
@@ -533,10 +431,11 @@
 	</div>
 
 	{#if isAuthor}
-		<SetWorldTagsDialog bind:open={tagsOpen} path={base} oldTags={world.tags ?? []} oldDisabledPropAbilities={world.disabledPropAbilities ?? []} onsaved={refresh} />
+		<SetWorldTagsDialog bind:open={tagsOpen} path={base} oldTags={world.tags ?? []} oldDisabledPropAbilities={world.disabledPropAbilities ?? []} oldAiDisclosure={world.aiDisclosure ?? ''} onsaved={refresh} />
 		<WorldAllowedDomainsDialog bind:open={domainsOpen} path={base} urlList={world.urlList ?? []} onsaved={refresh} />
 		<ContentImageUpload bind:this={imageUpload} path={base} imageUrl={world.imageUrl ?? ''} title={m.dialog_change_content_image_world()} onuploaded={refresh} />
 	{/if}
+	<PreviousInstanceInfo bind:location={historyLocation} worldName={world?.name} />
 	<PreviousInstancesDialog bind:open={previousOpen} kind="world" id={worldId} name={world?.name} />
 	<ActionDialogs bind:confirming={actions.confirming} bind:prompting={actions.prompting} busy={actions.busy} />
 

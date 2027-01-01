@@ -1,10 +1,11 @@
 <script lang="ts">
+	import LanguageFlag from '#lib/components/common/language-flag.svelte';
 	import { PERSON_NAME, PERSON_SUBTEXT } from '#lib/details.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import LocationWorld from '#lib/components/instance/location-world.svelte';
-	import { untrack } from 'svelte';
 	import Apple from '@lucide/svelte/icons/apple';
+	import PlatformBadge from '#lib/components/common/platform-badge.svelte';
 	import Home from '@lucide/svelte/icons/house';
 	import IdCard from '@lucide/svelte/icons/id-card';
 	import ImageIcon from '@lucide/svelte/icons/image';
@@ -13,75 +14,53 @@
 	import UserIcon from '@lucide/svelte/icons/user';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { externalLinkClick } from '#lib/nav/external-link.svelte.js';
+	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc, userHref, worldHref } from '#lib/api/links.js';
-	import { formatDateFilter, getFaviconUrl, statusClass, timeToText } from '#lib/helpers/format.js';
+	import { formatDateFilter, getFaviconUrl, timeToText } from '#lib/helpers/format.js';
+	import { statusClass } from '#lib/people/user-status.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
-	import { watchLive } from '#lib/api/live.svelte.js';
-	import { languageClass, languagesOf, trustInfo } from '#lib/people/user-display.js';
+	import { CurrentInstanceView } from '#lib/live/topics/current-instance.svelte.js';
+	import { playersByGroup, type CurrentInstancePlayer } from '#lib/live/topics/current-instance.js';
+	import { languagesOf, trustInfo } from '#lib/people/user-display.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { BundleCache } from '#lib/agent/bundle-cache.svelte.js';
 	import { sdkUnityVersion } from '#lib/content/sdk-unity-version.svelte.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import type { CacheRef } from '#lib/agent/cache.js';
 	import type { AccountSettings } from '#lib/api/types.js';
-	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
+	import { accountSettings } from '#lib/settings/account-settings.svelte.js';
+	import { toast } from 'svelte-sonner';
 	import PhotonEventTable from '#lib/components/photon/photon-event-table.svelte';
 	import ChatboxBlacklistDialog from '#lib/components/photon/chatbox-blacklist-dialog.svelte';
 	import { PhotonLobby, photonMarks, type PhotonMarks } from '#lib/photon/photon.svelte.js';
 
-	// The original's PlayerList over GET /1/accounts/{id}/player-list: the current world and who the
-	// game log says is in the instance, with the Photon lobby (master, moderators, timeouts, Photon
-	// ids and the event table) when the PC runs the Photon logger.
-	type Player = {
-		userId: string;
-		displayName: string;
-		joinedAt: string;
-		trustLevel: string;
-		tags: string[];
-		developerType: string;
-		status: string;
-		statusDescription?: string | null;
-		thumbnailImageUrl?: string | null;
-		bioLinks: string[];
-		note?: string | null;
-		memo?: string | null;
-		platform?: string | null;
-		isFriend: boolean;
-		isBlocked: boolean;
-		isMuted: boolean;
-		isAvatarInteractionDisabled: boolean;
-		ageVerified: boolean;
-	};
-	type World = {
-		id: string;
-		name: string;
-		description?: string | null;
-		authorId?: string | null;
-		authorName?: string | null;
-		imageUrl?: string | null;
-		thumbnailImageUrl?: string | null;
-		releaseStatus?: string | null;
-		tags: string[];
-		platforms: string[];
-		capacity?: number | null;
-		recommendedCapacity?: number | null;
-		createdAt?: string | null;
-		updatedAt?: string | null;
-		isHome: boolean;
-	};
-	type PlayerList = { location?: string | null; joinedAt?: string | null; world?: World | null; players: Player[] };
+	// The original's PlayerList over the "current_instance" topic: the current world and who the
+	// game log says is in the instance, kept current by the server's deltas, with the Photon lobby
+	// (master, moderators, timeouts, Photon ids and the event table) when the PC runs the Photon
+	// logger.
+	type Player = CurrentInstancePlayer;
 
-	let data = $state.raw<PlayerList>({ players: [] });
-	let loading = $state(false);
-	let loadError = $state('');
-	let imageFailed = $state(false);
 	const now = $derived(clock(1000).now);
 
 	const account = $derived(vrchatAuth.ownerUserId);
+
+	const view = new CurrentInstanceView();
+	$effect(() => {
+		if (!account) return;
+		return view.follow(account);
+	});
+	const data = $derived(view.instance);
+
+	// A world image that failed is tried again when the instance has another one.
+	let imageFailed = $state(false);
+	$effect(() => {
+		void data.world?.thumbnailImageUrl;
+		imageFailed = false;
+	});
 
 	// The original's currentInstanceWorld cache badge: the live world's bundle on the PC.
 	const bundle = new BundleCache();
@@ -97,6 +76,18 @@
 			})
 			.catch(() => bundle.reset());
 	});
+	let selectedGroup = $state('');
+	const room = $derived(data.location);
+	const shared = $derived(playersByGroup(data.players, selectedGroup));
+	$effect(() => {
+		// Switching rooms or accounts must not leave an invisible filter active.
+		void room;
+		void account;
+		selectedGroup = '';
+	});
+	$effect(() => {
+		if (!shared.groupId) selectedGroup = '';
+	});
 	const friendCount = $derived(data.players.filter((player) => player.isFriend).length);
 
 	const lobby = new PhotonLobby();
@@ -109,14 +100,14 @@
 	const markOf = (player: Player) => marks.get(player.userId);
 
 	// The Photon options kept with the account's settings (VRCX_chatboxUserBlacklist and the rest).
-	let settings = $state<AccountSettings | undefined>();
+	const settings = $derived(accountSettings.settings ?? undefined);
 	$effect(() => {
 		if (!account) return;
-		api.get<AccountSettings>(ownPath('/settings')).then((s) => (settings = s)).catch(() => {});
+		void accountSettings.load();
 	});
 	async function saveSettings(patch: Partial<AccountSettings>) {
-		if (!settings) return;
-		settings = await api.put<AccountSettings>(ownPath('/settings'), { ...settings, ...patch });
+		await accountSettings.save(patch);
+		if (accountSettings.error) toast.error(accountSettings.error);
 	}
 	const chatboxUsers = $derived(settings?.chatboxUserBlacklist ?? {});
 	function blockChatbox(player: Player) {
@@ -141,27 +132,6 @@
 		if (player.ageVerified) value += 5;
 		return value;
 	}
-
-	async function load() {
-		if (!account) return;
-		loading = true;
-		try {
-			data = await api.get<PlayerList>(accountPath(account, '/player-list'));
-			imageFailed = false;
-			loadError = '';
-		} catch (err) {
-			loadError = ApiError.from(err).message;
-		} finally {
-			loading = false;
-		}
-	}
-
-	$effect(() => {
-		if (!account) return;
-		untrack(load);
-		// Their own presence moving is the game changing instance.
-		return watchLive((event) => event.event.case === 'visit' || (event.event.case === 'presence' && event.event.value.userId === account), load, 150);
-	});
 
 	const elapsed = (from: string | null | undefined) => (from ? timeToText(Math.max(0, now - Date.parse(from)), true) : '');
 
@@ -266,12 +236,7 @@
 
 {#snippet languageCell(row: Player)}
 	<div class="flex items-center gap-0.5">
-		{#each languagesOf(row.tags) as item (item.key)}
-			<Tooltip.Root>
-				<Tooltip.Trigger><span class={['flags mr-1 inline-block', languageClass(item.key)]}></span></Tooltip.Trigger>
-				<Tooltip.Content side="top">{item.value} ({item.key})</Tooltip.Content>
-			</Tooltip.Root>
-		{/each}
+		{#each languagesOf(row.tags) as item (item.key)}<LanguageFlag language={item} />{/each}
 	</div>
 {/snippet}
 
@@ -286,10 +251,7 @@
 							type="button"
 							class="cursor-pointer"
 							aria-label={link}
-							onclick={(event) => {
-								event.stopPropagation();
-								window.open(link, '_blank', 'noopener,noreferrer');
-							}}
+							onclick={externalLinkClick(link)}
 						>
 							<img src={getFaviconUrl(link)} alt="" class="mr-1 h-4 w-4 align-middle" loading="lazy" />
 						</button>
@@ -324,14 +286,10 @@
 
 <Tooltip.Provider>
 	{#if !account}
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Log in to VRChat to see who is in your instance.</Card.Description>
-			</Card.Header>
-		</Card.Root>
+		<LoginRequired>{m.view_player_list_login()}</LoginRequired>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col overflow-x-hidden overflow-y-auto">
-			{#if loadError}<p class="mb-2 text-sm text-destructive">Couldn't load the player list: {loadError}</p>{/if}
+			{#if view.waiting}<p class="mb-2 text-sm text-muted-foreground">{m.player_list_waiting_for_live()}</p>{/if}
 			{#if data.world}
 				{@const world = data.world}
 				<div class="mb-7 flex min-h-30">
@@ -356,9 +314,9 @@
 							{#if world.tags.includes('system_labs')}<Badge class="mr-1.5" variant="outline">{m.dialog_world_tags_labs()}</Badge>
 							{:else if world.releaseStatus === 'public'}<Badge class="mr-1.5" variant="outline">{m.dialog_world_tags_public()}</Badge>
 							{:else if world.releaseStatus === 'private'}<Badge class="mr-1.5" variant="outline">{m.view_favorite_private()}</Badge>{/if}
-							{#if world.platforms.includes('standalonewindows')}<Badge class="mr-1.5 border-platform-pc! text-platform-pc" variant="outline" title="PC"><Monitor class="h-4 w-4" /></Badge>{/if}
-							{#if world.platforms.includes('android')}<Badge class="mr-1.5 border-platform-quest! text-platform-quest" variant="outline" title={m.dialog_group_event_edit_platform_values_android()}><Smartphone class="h-4 w-4" /></Badge>{/if}
-							{#if world.platforms.includes('ios')}<Badge class="mr-1.5 border-platform-ios text-platform-ios" variant="outline" title={m.dialog_group_event_edit_platform_values_ios()}><Apple class="h-4 w-4" /></Badge>{/if}
+							{#if world.platforms.includes('standalonewindows')}<PlatformBadge platform="standalonewindows" class="mr-1.5" />{/if}
+							{#if world.platforms.includes('android')}<PlatformBadge platform="android" class="mr-1.5" />{/if}
+							{#if world.platforms.includes('ios')}<PlatformBadge platform="ios" class="mr-1.5" />{/if}
 							{#if world.tags.includes('feature_avatar_scaling_disabled')}<Badge class="mt-1.5 mr-1.5" variant="outline">{m.dialog_world_tags_avatar_scaling_disabled()}</Badge>{/if}
 							{#if bundle.inCache}<Badge class="mr-1.5" variant="outline"><span>{bundle.size} {m.dialog_world_tags_cache()}</span></Badge>{/if}
 						</div>
@@ -382,7 +340,11 @@
 					</div>
 				</div>
 			{/if}
-			{#if photon.enabled}
+			{#if lobby.status === 'closed'}
+				<p class="mb-2 text-sm text-muted-foreground">{m.player_list_photon_unavailable()}</p>
+			{:else if lobby.status === 'connecting' && !view.waiting}
+				<p class="mb-2 text-sm text-muted-foreground">{m.player_list_photon_waiting()}</p>
+			{:else if photon.enabled}
 				<div class="mb-2">
 					<PhotonEventTable
 						events={photon.events}
@@ -393,12 +355,24 @@
 					/>
 				</div>
 			{/if}
+			{#if shared.groups.length}
+				<label class="flex flex-wrap items-center gap-2 px-2 py-1 text-xs">
+					{m.dialog_user_groups_mutual_groups()}
+					<select class="max-w-64 rounded-md border bg-background px-2 py-1" bind:value={selectedGroup}>
+						<option value="">{m.view_player_list_all_players()}</option>
+						{#each shared.groups as [id, name] (id)}
+							<option value={id}>{name}</option>
+						{/each}
+					</select>
+					<span class="text-muted-foreground">{m.view_player_list_known_members()}</span>
+				</label>
+			{/if}
 			<div class="flex min-h-0 min-w-0 flex-1">
 				<DataTable
 					class="[&_td]:px-2.5! [&_td]:py-0.75! [&_th]:px-2.5! [&_th]:py-0.75! [&_tr]:h-7!"
-					rows={data.players}
+					rows={shared.rows}
 					{columns}
-					{loading}
+					loading={!view.loaded && !view.waiting}
 					paged={false}
 					rowKey={(row) => row.userId}
 					persistKey="playerList"

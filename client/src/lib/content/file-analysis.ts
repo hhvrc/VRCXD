@@ -13,10 +13,10 @@ export type FileAnalysis = {
 
 /**
  * The original's getBundleDateSize: per platform, the analysis of the newest bundle the SDK can open,
- * so the platform badges can show the download size. Empty when VRChat can't be asked.
+ * so the platform badges can show the download size.
  */
-export async function loadFileAnalysis(account: string, kind: 'worlds' | 'avatars', id: string): Promise<Record<string, FileAnalysis>> {
-	const found = await api.get<Record<string, FileAnalysis>>(accountPath(account, `/${kind}/${encodeURIComponent(id)}/file-analysis`)).catch(() => ({}) as Record<string, FileAnalysis>);
+export async function readFileAnalysis(account: string, kind: 'worlds' | 'avatars', id: string): Promise<Record<string, FileAnalysis>> {
+	const found = await api.get<Record<string, FileAnalysis>>(accountPath(account, `/${kind}/${encodeURIComponent(id)}/file-analysis`));
 	for (const json of Object.values(found)) {
 		if (typeof json.fileSize === 'number') json._fileSize = formatFileSize(json.fileSize);
 		if (typeof json.uncompressedSize === 'number') json._uncompressedSize = formatFileSize(json.uncompressedSize);

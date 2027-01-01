@@ -1,9 +1,9 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';
 	import Bell from '@lucide/svelte/icons/bell';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Search from '@lucide/svelte/icons/search';
 	import Settings from '@lucide/svelte/icons/settings';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
@@ -12,12 +12,13 @@
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
 	import { quickSearch } from '#lib/nav/quick-search.svelte.js';
+	import { shortcutCaps } from '#lib/nav/shortcuts.js';
+	import { isMac, keyboardShortcuts } from '#lib/nav/shortcuts.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { SORT_OPTIONS, sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
 	import FriendsPanel from './friends-panel.svelte';
@@ -28,7 +29,6 @@
 	// The original's Sidebar: search, refresh, notifications and display options above the Friends
 	// and Groups tabs.
 	const NONE = '__none__';
-	const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 	let settingsOpen = $state(false);
 	let advancedOpen = $state(false);
 	let orderOpen = $state(false);
@@ -54,7 +54,7 @@
 {#snippet sortSelect(index: 0 | 1 | 2, disabled: boolean)}
 	{@const value = sidebarSettings.sortMethods[index] ?? ''}
 	<Select.Root type="single" value={value || (index ? NONE : '')} {disabled} onValueChange={(v) => sidebarSettings.setSort(index, v === NONE ? '' : v)}>
-		<Select.Trigger size="sm" class="w-full">{value ? sortLabel(value) : index ? 'None' : m.view_settings_appearance_side_panel_sorting_placeholder()}</Select.Trigger>
+		<Select.Trigger size="sm" class="w-full">{value ? sortLabel(value) : index ? m.dialog_gallery_select_none() : m.view_settings_appearance_side_panel_sorting_placeholder()}</Select.Trigger>
 		<Select.Content>
 			{#if index}<Select.Item value={NONE} label={m.dialog_gallery_select_none()} />{/if}
 			{#each SORT_OPTIONS as option (option.value)}
@@ -64,20 +64,21 @@
 	</Select.Root>
 {/snippet}
 
-<div class="flex h-full min-h-0 flex-col bg-sidebar pl-2">
-	<div class="flex items-baseline">
-		<div class="flex-1 p-2 pl-0">
+<div class="@container flex h-full min-h-0 flex-col bg-sidebar pl-2">
+	<div class="flex flex-col @min-[16rem]:flex-row @min-[16rem]:items-baseline">
+		<div class="min-w-0 flex-1 p-2 pl-0">
 			<button type="button" class="flex h-9 w-full cursor-pointer items-center gap-2 overflow-hidden rounded-md border border-input bg-transparent px-3 shadow-xs hover:border-ring dark:bg-input/30" onclick={() => quickSearch.show()}>
 				<Search class="size-4 shrink-0 opacity-50" />
 				<span class="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground">{m.side_panel_search_placeholder()}</span>
-				<kbd class="pointer-events-none inline-flex h-5 shrink-0 items-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none">{isMac ? '⌘' : 'Ctrl'}</kbd>
-				<kbd class="pointer-events-none inline-flex h-5 shrink-0 items-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none">K</kbd>
+				{#if keyboardShortcuts.enabled}
+					{#each shortcutCaps('quick-search', isMac) as cap (cap)}
+						<kbd class="pointer-events-none hidden @min-[21rem]:inline-flex h-5 shrink-0 items-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground select-none">{cap}</kbd>
+					{/each}
+				{/if}
 			</button>
 		</div>
-		<div class="mx-1 flex items-center gap-1">
-			<Button class="rounded-full" variant="ghost" size="icon-sm" title={m.side_panel_refresh_tooltip()} aria-label={m.side_panel_refresh_tooltip()} disabled={sidebarData.refreshing} onclick={() => sidebarData.refresh()}>
-				{#if sidebarData.refreshing}<Spinner />{:else}<RefreshCw />{/if}
-			</Button>
+		<div class="mx-1 flex flex-wrap items-center justify-evenly gap-1">
+			<RefreshButton label={m.side_panel_refresh_tooltip()} hint="title" loading={sidebarData.refreshing} onclick={() => sidebarData.refresh()} />
 			<ContextMenu.Root>
 				<ContextMenu.Trigger>
 					{#snippet child({ props })}
@@ -103,7 +104,7 @@
 					{/snippet}
 				</ContextMenu.Trigger>
 				<ContextMenu.Content>
-					<ContextMenu.Item onSelect={() => notificationCenter.markAllSeen()}>Mark All Read</ContextMenu.Item>
+					<ContextMenu.Item onSelect={() => notificationCenter.markAllSeen()}>{m.nav_menu_mark_all_read()}</ContextMenu.Item>
 				</ContextMenu.Content>
 			</ContextMenu.Root>
 			<Popover.Root bind:open={settingsOpen}>
@@ -158,7 +159,7 @@
 		</div>
 	</div>
 	<Tabs.Root bind:value={tab} class="mt-1.5 min-h-0 flex-1 gap-0">
-		<Tabs.List variant="line" class="w-full">
+		<Tabs.List variant="line" class="w-full justify-start overflow-x-auto">
 			<Tabs.Trigger value="friends">{m.dialog_group_tags_friends()} <span class="text-muted-foreground">({sidebarData.onlineCount}/{sidebarData.friends.length})</span></Tabs.Trigger>
 			<Tabs.Trigger value="groups">{m.dialog_user_groups_header()} <span class="text-muted-foreground">({sidebarData.groupInstances.length})</span></Tabs.Trigger>
 		</Tabs.List>

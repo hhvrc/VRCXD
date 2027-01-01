@@ -1,9 +1,10 @@
 <script lang="ts">
+	import BioLink from '#lib/components/common/bio-link.svelte';
+	import LanguageFlag from '#lib/components/common/language-flag.svelte';
 	import { SMALL_DIALOG } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
-	import X from '@lucide/svelte/icons/x';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import UserMinus from '@lucide/svelte/icons/user-minus';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
@@ -12,23 +13,28 @@
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
+	import { loadFriendDetails, loadFriendProfile, unfriend as unfriendOnVrchat } from '#lib/people/friends-api.js';
 	import { imageSrc } from '#lib/api/links.js';
 	import type { FriendDetail, FriendDetails } from '#lib/api/types.js';
 	import removeConfusables, { removeWhitespace } from '#lib/people/confusables.js';
-	import { formatDateFilter, getFaviconUrl, replaceBioSymbols, statusClass, timeToText } from '#lib/helpers/format.js';
-	import { watchLive } from '#lib/api/live.svelte.js';
+	import { formatDateFilter, replaceBioSymbols, timeToText } from '#lib/helpers/format.js';
+	import { statusClass } from '#lib/people/user-status.js';
+	import { connectLive, onReconnect } from '#lib/api/live.svelte.js';
+	import { debounce } from '#lib/helpers/debounce.js';
+	import { friendSetChanged } from '#lib/people/friend-set-change.js';
+	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
-	import { hueToHex, languageClass, languagesOf, sortStatus, trustInfo } from '#lib/people/user-display.js';
-	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
+	import { hueToHex, languagesOf, sortStatus, trustInfo } from '#lib/people/user-display.js';
+	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 
 	// The original's Friend List over GET /1/accounts/{id}/friends/details. Mutuals load on the
@@ -97,7 +103,7 @@
 		if (!account) return;
 		loading = true;
 		try {
-			const data = await api.get<FriendDetails>(accountPath(account, '/friends/details'));
+			const data = await loadFriendDetails<FriendDetails>(account);
 			friends = data.friends;
 			mutualOptOut = data.mutualOptOut;
 			error = '';
@@ -109,7 +115,7 @@
 	}
 
 	async function unfriend(id: string) {
-		await api.delete(ownPath(`/friends/${encodeURIComponent(id)}`));
+		await unfriendOnVrchat(id);
 		friends = friends.filter((f) => f.userId !== id);
 	}
 
@@ -172,7 +178,7 @@
 			if (loadCancelled) break;
 			loadCurrent += 1;
 			try {
-				await api.post(ownPath(`/friends/${encodeURIComponent(friend.userId)}/load`));
+				await loadFriendProfile(friend.userId);
 			} catch (err) {
 				console.error(err);
 			}
@@ -182,10 +188,31 @@
 		if (!loadCancelled) notice = 'Missing entries loaded';
 	}
 
+	// The details are read again after a reconnect, as the events between were missed, and when
+	// someone is added or removed (below).
+	const refresh = debounce(load, { wait: 750 });
+
 	$effect(() => {
 		if (!vrchatAuth.ownerUserId) return;
 		untrack(load);
-		return watchLive(['friendship'], load, 750);
+		sidebarData.start();
+		const disconnect = connectLive();
+		const unsubscribe = onReconnect(refresh);
+		return () => {
+			refresh.cancel();
+			unsubscribe();
+			disconnect();
+		};
+	});
+
+	// The friends topic's list says who was added or removed, as the original's friendship event
+	// did; a friend only moving or changing status does not touch the details.
+	let friendsBefore: typeof sidebarData.friends | undefined;
+	$effect(() => {
+		const after = sidebarData.friends;
+		const loaded = sidebarData.friendsLoaded;
+		if (loaded && friendSetChanged(friendsBefore, after)) refresh();
+		friendsBefore = loaded ? after : undefined;
 	});
 
 	function byNumber(a: FriendDetail, b: FriendDetail) {
@@ -267,33 +294,13 @@
 
 {#snippet languageCell(row: FriendDetail)}
 	<div class="flex items-center">
-		{#each languagesOf(row.tags) as language (language.key)}
-			<Tooltip.Root>
-				<Tooltip.Trigger>
-					{#snippet child({ props })}
-						<span {...props} class="flags mr-1 inline-block {languageClass(language.key)}"></span>
-					{/snippet}
-				</Tooltip.Trigger>
-				<Tooltip.Content side="top">{language.value} ({language.key})</Tooltip.Content>
-			</Tooltip.Root>
-		{/each}
+		{#each languagesOf(row.tags) as language (language.key)}<LanguageFlag {language} />{/each}
 	</div>
 {/snippet}
 
 {#snippet bioCell(row: FriendDetail)}
 	<div class="flex items-center">
-		{#each row.bioLinks.filter(Boolean) as link, index (index)}
-			<Tooltip.Root>
-				<Tooltip.Trigger>
-					{#snippet child({ props })}
-						<a {...props} href={link} target="_blank" rel="noopener noreferrer" onclick={(event) => event.stopPropagation()}>
-							<img src={getFaviconUrl(link)} alt="" class="mr-1 size-4 cursor-pointer align-middle" loading="lazy" />
-						</a>
-					{/snippet}
-				</Tooltip.Trigger>
-				<Tooltip.Content>{link}</Tooltip.Content>
-			</Tooltip.Root>
-		{/each}
+		{#each row.bioLinks.filter(Boolean) as link, index (index)}<BioLink {link} tooltip class="mr-1" />{/each}
 	</div>
 {/snippet}
 
@@ -360,11 +367,7 @@
 <Tooltip.Provider>
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !vrchatAuth.ownerUserId}
-			<Card.Root>
-				<Card.Header>
-					<Card.Description>Log in to VRChat to see your friends.</Card.Description>
-				</Card.Header>
-			</Card.Root>
+			<LoginRequired>{m.view_friend_list_login()}</LoginRequired>
 		{:else}
 			<DataTable
 				rows={shown}
@@ -383,14 +386,7 @@
 						<div class="mr-2 flex flex-none items-center">
 							<FavoritesOnlyToggle pressed={vipOnly} onPressedChange={(value) => (vipOnly = value)} />
 							<MultiSelect class="mx-2 w-37.5" values={filters} options={FILTERS} placeholder={m.view_my_avatars_filter()} onchange={(value) => (filters = value)} />
-							<div class="relative w-62.5">
-								<Input class="h-8 pr-8" placeholder={m.view_favorite_worlds_search()} bind:value={search} oninput={scheduleSearch} onkeydown={(event: KeyboardEvent) => event.key === 'Enter' && applySearch()} />
-								{#if search}
-									<button type="button" aria-label={m.view_favorite_clear()} class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground" onclick={() => { search = ''; applySearch(); }}>
-										<X class="size-4" />
-									</button>
-								{/if}
-							</div>
+							<ClearableInput class="w-62.5" placeholder={m.view_favorite_worlds_search()} bind:value={search} oninput={scheduleSearch} onclear={applySearch} onenter={applySearch} />
 						</div>
 						<div class="flex items-center">
 							{#if notice}<span class="mr-2 text-xs text-muted-foreground">{notice}</span>{/if}

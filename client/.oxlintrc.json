@@ -1,0 +1,23 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	// Correctness only: the rules that find code that is wrong, as errors. There is no style or
+	// formatting rule here on purpose, so the gate never asks for a mass diff. In .svelte files
+	// oxlint reads the <script> blocks only; the markup is svelte-check's.
+	"categories": {
+		"correctness": "error"
+	},
+	"ignorePatterns": ["build/**", ".svelte-kit/**", "src/lib/gen/**", "src/lib/paraglide/**", "playwright-report/**", "test-results/**"],
+	"rules": {
+		// `({ normalized: _, ...rest })` is how a property is left out of a copy, and a parameter
+		// named `_x` says it is unused.
+		"no-unused-vars": ["error", { "ignoreRestSiblings": true, "argsIgnorePattern": "^_" }],
+		// `for (...) (a += x, b += y);` is this code's one-line loop body, not a forgotten call.
+		"no-unused-expressions": "off",
+		// `new Array(n).fill(0)` is meant as a length; no call here passes an element.
+		"unicorn/no-new-array": "off",
+		// Style, not bugs: `...(x ?? {})`, `[...new Set(a)]` handed to an iterator, `Promise.all` of one.
+		"unicorn/no-useless-fallback-in-spread": "off",
+		"unicorn/no-useless-spread": "off",
+		"unicorn/no-single-promise-in-promise-methods": "off"
+	}
+}

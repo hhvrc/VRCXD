@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Presence;
+using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
 using VRCX.Vrchat;
 using VRCX.Vrchat.Models;
@@ -18,7 +19,8 @@ public class StoreTests
     public required PostgresFixture Postgres { get; init; }
 
     private readonly InMemoryPresenceCache Presence = new();
-    private VrchatStore Store => field ??= new(NullLogger<VrchatStore>.Instance, Presence, new FakeAvatarImages());
+    private VrchatStore Store => field ??= new(NullLogger<VrchatStore>.Instance, Presence, new FakeAvatarImages(), new CurrentUserCache(TimeProvider.System));
+    private readonly PresenceLocks Locks = new();
 
     /// <summary>Every image is an avatar image published by usr_author and named after its URL.</summary>
     private sealed class FakeAvatarImages : IAvatarImageResolver
@@ -46,6 +48,129 @@ public class StoreTests
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
         return account;
+    }
+
+    [Test]
+    public async Task Favorite_order_tracks_each_full_list_even_when_the_first_seen_times_match()
+    {
+        var dbs = await Postgres.NewDatabaseAsync(Presence);
+        var favorites = Enumerable.Range(0, 102).Select(i => new Vrchat.Models.Favorite
+        {
+            Id = $"fvrt_{i}", Type = "world", FavoriteId = $"wrld_{i}", Tags = ["worlds1"]
+        }).ToList();
+        await using (var db = dbs.CreateDbContext())
+        {
+            await NewAccountAsync(db);
+            await Store.SyncFavoritesAsync(db, "usr_me", [], favorites, T0, CancellationToken.None);
+            await db.SaveChangesAsync();
+        }
+        await using (var db = dbs.CreateDbContext())
+        {
+            await Assert.That((await db.Favorites.SingleAsync(f => f.TargetId == "wrld_100")).SortOrder).IsEqualTo(100);
+            favorites.Reverse();
+            await Store.SyncFavoritesAsync(db, "usr_me", [], favorites, T0.AddHours(1), CancellationToken.None);
+            await Store.UpsertFavoriteAsync(db, "usr_me", favorites[0] with { Id = "fvrt_added", FavoriteId = "wrld_added" }, T0.AddHours(2), CancellationToken.None);
+            await db.SaveChangesAsync();
+        }
+        await using var check = dbs.CreateDbContext();
+        var rows = await check.Favorites.ToDictionaryAsync(f => f.TargetId);
+        await Assert.That(rows["wrld_100"].SortOrder).IsEqualTo(1);
+        await Assert.That(rows["wrld_100"].FirstSeenAt).IsEqualTo(T0);
+        await Assert.That(rows["wrld_0"].SortOrder).IsEqualTo(101);
+        await Assert.That(rows["wrld_added"].SortOrder).IsNull();
+    }
+
+    // Every field of the user row, in one line, so a field that went missing or moved shows.
+    private static string Row(VrcxDb.User u) => string.Join(" | ",
+        u.DisplayName, u.Bio, string.Join(",", u.BioLinks), u.Pronouns, u.Status, u.StatusDescription, string.Join(",", u.Tags), u.TrustLevel,
+        u.DeveloperType, u.CurrentAvatarImageUrl, u.CurrentAvatarThumbnailImageUrl, string.Join(",", u.CurrentAvatarTags), u.ProfilePicOverride,
+        u.UserIcon, u.IconUrl, u.BannerUrl, u.BannerType, u.IconFrame, u.NameplateEffect, u.ProfileEffect, u.DiscordId, u.LastPlatform,
+        u.LastLogin?.ToString("O"), u.LastActivity?.ToString("O"), u.LastMobile?.ToString("O"), u.DateJoined?.ToString("O"),
+        u.AgeVerificationStatus, u.AgeVerified, u.AllowAvatarCopying, u.LastFullFetchAt is not null, u.IsStub);
+
+    // The four shapes VRChat describes a user in (GET users/{id}, auth/user, auth/user/friends and
+    // users?search=), each as VRChat sends it, read and stored field by field.
+    [Test]
+    public async Task Each_shape_of_a_user_is_stored_field_by_field()
+    {
+        var dbs = await Postgres.NewDatabaseAsync(Presence);
+        const string common = """
+            "status":"join me","statusDescription":"hi there","tags":["system_trust_known","language_eng"],"developerType":"none",
+            "profilePicOverride":"https://pic/override","userIcon":"https://pic/icon","iconUrl":"https://pic/shown",
+            "bannerUrl":"https://pic/banner","bannerType":"color","iconFrame":"frame_1","nameplateEffect":"np_1","profileEffect":"pe_1",
+            "last_platform":"standalonewindows"
+            """;
+        const string full = common + """
+            ,"bio":"my bio","bioLinks":["https://link/1"],"pronouns":"they/them",
+            "currentAvatarImageUrl":"https://av/img","currentAvatarThumbnailImageUrl":"https://av/thumb","currentAvatarTags":["content_sex"],
+            "profilePicOverrideThumbnail":"https://pic/override/thumb","discordId":"1234","location":"offline","state":"offline",
+            "last_login":"2026-10-01T10:00:00.000Z","last_activity":"2026-10-02T11:00:00.000Z","last_mobile":"2026-10-03T12:00:00.000Z",
+            "date_joined":"2019-05-04","ageVerificationStatus":"18+","ageVerified":true,"allowAvatarCopying":true,"isFriend":true,"badges":[]
+            """;
+        var user = VrchatJson.Deserialize<Vrchat.Models.User>("""{"id":"usr_full","username":"full_public","displayName":"Full",""" + full + ""","platform":"android","friendRequestStatus":"completed","note":""}""")!;
+        var me = VrchatJson.Deserialize<CurrentUser>("""{"id":"usr_self","username":"private_login","displayName":"Self",""" + full + ""","platform":"android","friends":["usr_full"],"onlineFriends":[]}""")!;
+        var friend = VrchatJson.Deserialize<LimitedUserFriend>("""{"id":"usr_friend","username":"friend_public","displayName":"Friend",""" + common + """
+            ,"currentAvatarImageUrl":"https://av/img","currentAvatarThumbnailImageUrl":"https://av/thumb","currentAvatarTags":["content_sex"],
+            "profilePicOverrideThumbnail":"https://pic/override/thumb","location":"private","platform":"android",
+            "last_login":"2026-10-01T10:00:00.000Z","last_activity":"2026-10-02T11:00:00.000Z","last_mobile":"2026-10-03T12:00:00.000Z","isFriend":true}
+            """)!;
+        var found = VrchatJson.Deserialize<LimitedUserSearch>("""{"id":"usr_found","displayName":"Found",""" + common + """
+            ,"bio":"search bio","bioLinks":["https://link/2"],"pronouns":"she/her",
+            "currentAvatarImageUrl":"https://av/img","currentAvatarThumbnailImageUrl":"https://av/thumb","isFriend":false}
+            """)!;
+
+        await using (var db = dbs.CreateDbContext())
+        {
+            await Store.UpsertUserAsync(db, user, T0, CancellationToken.None);
+            await Store.UpsertCurrentUserAsync(db, me, T0, CancellationToken.None);
+            await Store.UpsertFriendAsync(db, friend, T0, CancellationToken.None);
+            await Store.UpsertSearchResultAsync(db, found, T0, CancellationToken.None);
+            await db.SaveChangesAsync();
+        }
+
+        await using var check = dbs.CreateDbContext();
+        var rows = await check.Users.ToDictionaryAsync(u => u.Id);
+        await Assert.That(rows["usr_full"].Username).IsEqualTo("full_public");
+        await Assert.That(rows["usr_friend"].Username).IsEqualTo("friend_public");
+        await Assert.That(rows["usr_self"].Username).IsNull();
+        const string shared = "join me | hi there | system_trust_known,language_eng | User | none";
+        const string images = "https://pic/override | https://pic/icon | https://pic/shown | https://pic/banner | color | frame_1 | np_1 | pe_1";
+        const string times = "2026-10-01T10:00:00.0000000+00:00 | 2026-10-02T11:00:00.0000000+00:00 | 2026-10-03T12:00:00.0000000+00:00";
+        await Assert.That(Row(rows["usr_full"])).IsEqualTo($"Full | my bio | https://link/1 | they/them | {shared} | https://av/img | https://av/thumb | content_sex | {images} | 1234 | standalonewindows | {times} | 2019-05-04 | 18+ | True | True | True | False");
+        await Assert.That(Row(rows["usr_self"])).IsEqualTo($"Self | my bio | https://link/1 | they/them | {shared} | https://av/img | https://av/thumb | content_sex | {images} | 1234 | standalonewindows | {times} | 2019-05-04 | 18+ | True | True | True | False");
+        await Assert.That(Row(rows["usr_friend"])).IsEqualTo($"Friend |  |  |  | {shared} | https://av/img | https://av/thumb | content_sex | {images} |  | standalonewindows | {times} |  |  | False | False | False | False");
+        await Assert.That(Row(rows["usr_found"])).IsEqualTo($"Found | search bio | https://link/2 | she/her | {shared} | https://av/img | https://av/thumb |  | {images} |  | standalonewindows |  |  |  |  |  | False | False | False | False");
+        // The platform is presence: the user and the friend shapes say it, auth/user's is not taken.
+        await Assert.That((await Presence.GetAsync("usr_full", CancellationToken.None)).Platform).IsEqualTo("android");
+        await Assert.That((await Presence.GetAsync("usr_friend", CancellationToken.None)).Platform).IsEqualTo("android");
+        await Assert.That((await Presence.GetAsync("usr_self", CancellationToken.None)).Platform).IsNull();
+    }
+
+    [Test]
+    public async Task A_changed_avatar_banner_wins_over_the_icon_but_an_unchanged_omitted_or_cleared_banner_does_not()
+    {
+        var dbs = await Postgres.NewDatabaseAsync(Presence);
+        await using var db = dbs.CreateDbContext();
+        var initial = ApiUser("usr_a", "Alice") with { BannerType = "avatarBanner", BannerUrl = "" };
+        var both = initial with { BannerUrl = "https://img/banner", IconUrl = "https://img/2" };
+        await Store.UpsertUserAsync(db, initial, T0, CancellationToken.None);
+        await db.SaveChangesAsync();
+        await Store.UpsertUserAsync(db, both, T0.AddMinutes(1), CancellationToken.None);
+        await Store.UpsertUserAsync(db, both with { IconUrl = "https://img/3" }, T0.AddMinutes(2), CancellationToken.None);
+        await Store.UpsertUserAsync(db, both with { BannerType = null, BannerUrl = null, IconUrl = "https://img/4" }, T0.AddMinutes(3), CancellationToken.None);
+        await Store.UpsertUserAsync(db, both with { BannerUrl = "", IconUrl = "https://img/5" }, T0.AddMinutes(4), CancellationToken.None);
+        await db.SaveChangesAsync();
+
+        var rows = await db.UserAvatarChanges.OrderBy(x => x.ChangedAt).ToListAsync();
+        await Assert.That(rows.Count).IsEqualTo(4);
+        await Assert.That(rows[0].ImageUrl).IsEqualTo("https://img/banner");
+        await Assert.That(rows[0].PreviousImageUrl).IsNull();
+        await Assert.That(rows[0].PreviousAvatarName).IsNull();
+        for (var i = 1; i < rows.Count; i++)
+        {
+            await Assert.That(rows[i].PreviousImageUrl).IsEqualTo($"https://img/{i + 1}");
+            await Assert.That(rows[i].ImageUrl).IsEqualTo($"https://img/{i + 2}");
+        }
     }
 
     [Test]
@@ -109,11 +234,20 @@ public class StoreTests
         await Assert.That(user.BioLinks).IsEquivalentTo(new[] { "https://a" });
         await Assert.That(await db.UserBioChanges.CountAsync()).IsEqualTo(0);
 
+        // A partial response can carry the new links without the bio. The profile still
+        // needs the old links to recognize the transition.
+        await Store.UpsertUserAsync(db, ApiUser("usr_p", "Pat", bio: "") with { BioLinks = ["https://b"] }, T0.AddMinutes(2), CancellationToken.None);
+        await Store.ApplyProfileAsync(db, "usr_p", new Vrchat.Models.PublicProfile { Id = "usr_p", Bio = "dc: pat", BioLinks = ["https://b"] }, T0.AddMinutes(2), CancellationToken.None);
+        await db.SaveChangesAsync();
+        var links = await db.UserBioChanges.SingleAsync();
+        await Assert.That(links.PreviousBioLinks).IsEquivalentTo(new[] { "https://a" });
+        await Assert.That(links.BioLinks).IsEquivalentTo(new[] { "https://b" });
+
         // A later difference on the profile is a change, including clearing it.
         await Store.ApplyProfileAsync(db, "usr_p", new Vrchat.Models.PublicProfile { Id = "usr_p", Bio = "", BioLinks = [] }, T0.AddMinutes(3), CancellationToken.None);
         await db.SaveChangesAsync();
         await Assert.That(user.Bio).IsEqualTo("");
-        var change = await db.UserBioChanges.SingleAsync();
+        var change = await db.UserBioChanges.SingleAsync(c => c.Bio == "");
         await Assert.That(change.PreviousBio).IsEqualTo("dc: pat");
     }
 
@@ -209,13 +343,16 @@ public class StoreTests
         await using (var db = dbs.CreateDbContext())
         {
             await NewAccountAsync(db);
-            await Store.SyncFriendsAsync(db, "usr_me", Me("usr_a"), [Friend("usr_a", "Alice", "wrld_x:1~region(eu)"), Friend("usr_b", "Bob")], new HashSet<string>(), T0, CancellationToken.None);
+            // Bob only appeared on the pages, so he comes after the ids from the account.
+            await Store.SyncFriendsAsync(db, "usr_me", Me("usr_a") with { Friends = ["usr_a"] },
+                [Friend("usr_b", "Bob"), Friend("usr_a", "Alice", "wrld_x:1~region(eu)")], new HashSet<string>(), T0, CancellationToken.None, firstSync: true);
             await db.SaveChangesAsync();
         }
         await using (var db = dbs.CreateDbContext())
         {
-            // Bob is gone, Carol is new.
-            var result = await Store.SyncFriendsAsync(db, "usr_me", Me(), [Friend("usr_a", "Alice"), Friend("usr_c", "Carol")], new HashSet<string>(), T0.AddHours(1), CancellationToken.None);
+            // Even a first sync after importing that history must append Carol and keep Alice's number.
+            var result = await Store.SyncFriendsAsync(db, "usr_me", Me() with { Friends = ["usr_c", "usr_a"] },
+                [Friend("usr_a", "Alice"), Friend("usr_c", "Carol")], new HashSet<string>(), T0.AddHours(1), CancellationToken.None, firstSync: true);
             await db.SaveChangesAsync();
             await Assert.That(result.Added).IsEquivalentTo(new[] { "usr_c" });
             await Assert.That(result.Removed).IsEquivalentTo(new[] { "usr_b" });
@@ -274,8 +411,13 @@ public class StoreTests
     {
         var dbs = await Postgres.NewDatabaseAsync(Presence);
         await using (var db = dbs.CreateDbContext()) await NewAccountAsync(db);
-        var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance);
-        var ingestor = new PipelineIngestor(dbs, Store, bus, new PresenceDebouncer(dbs, Store, new InMemoryPendingPresenceQueue(), bus, NullLogger<PresenceDebouncer>.Instance), NullLogger<PipelineIngestor>.Instance);
+        var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance, TimeProvider.System);
+        var pending = new InMemoryPendingPresenceQueue();
+        var friends = new VRCX.Common.Features.Friends.FriendWriter(Store,
+            new(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendsTopic>.Instance),
+            new(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendLogTopic>.Instance));
+        var debouncer = new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance, Locks);
+        var ingestor = new PipelineIngestor(dbs, Store, bus, debouncer, friends, NullLogger<PipelineIngestor>.Instance, TimeProvider.System, new DesktopClients(bus), new InstanceQueues(), new CurrentUserCache(TimeProvider.System), Locks);
 
         async Task Send(string frame) => await ingestor.HandleAsync("usr_me", PipelineEvent.Parse(frame), CancellationToken.None);
 
@@ -285,6 +427,8 @@ public class StoreTests
         await Send("""{"type":"notification","content":"{\"id\":\"not_1\",\"type\":\"invite\",\"senderUserId\":\"usr_a\",\"senderUsername\":\"alice\",\"message\":\"come\",\"details\":\"{\\\"worldId\\\":\\\"wrld_x:1~region(eu)\\\",\\\"worldName\\\":\\\"X\\\"}\",\"created_at\":\"2026-10-31T12:00:00.000Z\"}"}""");
         await Send("""{"type":"see-notification","content":"not_1"}""");
         await Send("""{"type":"friend-offline","content":"{\"userId\":\"usr_a\",\"platform\":\"android\"}"}""");
+        // An online friend's offline is held for the pending-offline delay before it is written.
+        await Assert.That(await debouncer.SweepAsync(DateTimeOffset.UtcNow + PresenceDebouncer.Delay + TimeSpan.FromSeconds(1), CancellationToken.None)).IsEqualTo(1);
         await Send("""{"type":"friend-delete","content":"{\"userId\":\"usr_a\"}"}""");
 
         await using var check = dbs.CreateDbContext();
@@ -334,8 +478,12 @@ public class StoreTests
             await Store.EnsureWorldAsync(seed, "wrld_q", "Queue World", T0, CancellationToken.None);
             await seed.SaveChangesAsync();
         }
-        var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance);
-        var ingestor = new PipelineIngestor(dbs, Store, bus, new PresenceDebouncer(dbs, Store, new InMemoryPendingPresenceQueue(), bus, NullLogger<PresenceDebouncer>.Instance), NullLogger<PipelineIngestor>.Instance);
+        var bus = new LiveEventBus(NullLogger<LiveEventBus>.Instance, TimeProvider.System);
+        var pending = new InMemoryPendingPresenceQueue();
+        var friends = new VRCX.Common.Features.Friends.FriendWriter(Store,
+            new(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendsTopic>.Instance),
+            new(dbs, Presence, pending, NullLogger<VRCX.Common.Features.Friends.FriendLogTopic>.Instance));
+        var ingestor = new PipelineIngestor(dbs, Store, bus, new PresenceDebouncer(dbs, Store, pending, bus, friends, NullLogger<PresenceDebouncer>.Instance, Locks), friends, NullLogger<PipelineIngestor>.Instance, TimeProvider.System, new DesktopClients(bus), new InstanceQueues(), new CurrentUserCache(TimeProvider.System), Locks);
 
         await ingestor.HandleAsync("usr_me", PipelineEvent.Parse("""{"type":"instance-queue-ready","content":"{\"instanceLocation\":\"wrld_q:123~group(grp_q)~groupAccessType(public)\"}"}"""), CancellationToken.None);
         await ingestor.HandleAsync("usr_me", PipelineEvent.Parse("""{"type":"instance-closed","content":"{\"instanceLocation\":\"wrld_q:123\"}"}"""), CancellationToken.None);
@@ -343,7 +491,8 @@ public class StoreTests
         await using var check = dbs.CreateDbContext();
         var rows = await check.Notifications.Where(n => n.OwnerUserId == "usr_me").OrderBy(n => n.Type).ToListAsync();
         await Assert.That(rows.Select(n => n.Type)).IsEquivalentTo(["group.queueReady", "instance.closed"]);
-        await Assert.That(rows[0].Message).StartsWith("Instance ready to join Queue World");
+        // The access is named as the original's displayLocation names it, not by its label.
+        await Assert.That(rows[0].Message).IsEqualTo("Instance ready to join Queue World groupPublic");
         await Assert.That(rows[0].Link).IsEqualTo("group:grp_q");
         await Assert.That(rows[1].Message).IsEqualTo("Instance Closed");
     }

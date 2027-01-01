@@ -1,8 +1,9 @@
 using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
-using VRCX.Common.Services.Queries;
-using VRCX.Common.VrcxDb;
+using VRCX.Common.Features.Activity;
+using VRCX.Common.Features.Locations;
+using VRCX.Common.Features.GameLog;
 
 namespace VRCX.API.Mcp;
 
@@ -28,7 +29,7 @@ public sealed record McpPreviousInstance(McpLocation Location, string? OwnerUser
 public sealed record McpPreviousPlayer(string UserId, string DisplayName, DateTimeOffset FirstJoinedAt, long TimeMs, int Stays, bool IsFriend, bool IsFavorite);
 
 [McpServerToolType]
-public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gameLog, PreviousInstanceQueries previous, VrcxContext db)
+public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gameLog, PreviousInstanceQueries previous, LocationQueries locations, ActivityQueries activity)
 {
     private const int SessionPlayerCap = 50;
 
@@ -43,11 +44,11 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         the account did not play.
         """)]
     public async Task<McpPage<McpGameLogRow>> GetGameLog(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only these types, comma separated: Location, OnPlayerJoined, OnPlayerLeft, VideoPlay, PortalSpawn, Event, External, StringLoad, ImageLoad. Default all.")] string? types = null,
         [Description("Text to search for (case-insensitive).")] string? search = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
@@ -55,7 +56,7 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         limit = McpPaging.Limit(limit);
         var rows = await gameLog.ListAsync(who.Id, types, search, vip: false, offset + limit + 1, cancellationToken);
         var page = McpPaging.Page(who, rows, offset, limit);
-        var name = await McpLocations.NamerAsync(db, page.Items.Select(r => r.Location), cancellationToken);
+        var name = await McpLocations.NamerAsync(locations, page.Items.Select(r => r.Location), cancellationToken);
         return new McpPage<McpGameLogRow>(who, page.Items.Select(r => new McpGameLogRow(
             r.Type, r.CreatedAt, name(r.Location) is { } l ? l with { WorldName = r.Type == "Location" ? r.WorldName ?? l.WorldName : l.WorldName } : null,
             r.UserId, r.DisplayName, r.IsFriend, r.TimeMs, r.VideoUrl, r.VideoName,
@@ -69,19 +70,23 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         (timeMs null while still there), who the game log saw there (players, friends marked) and how
         many videos played. Answers "what did I do yesterday", "who was I with in X". For more, call
         again with beforeSessionId = nextBeforeSessionId. Only covers sessions the agent logged on
-        the account's PC.
+        the account's PC. For totals over a period (time with each person, playtime, top worlds)
+        use get_copresence_summary or get_my_activity instead of adding these up.
         """)]
     public async Task<McpGameSessions> GetGameSessions(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only sessions that started at or after this instant (ISO 8601).")] DateTimeOffset? from = null,
         [Description("Only sessions that started at or before this instant (ISO 8601).")] DateTimeOffset? to = null,
         [Description("Continue after this session, from a previous result's nextBeforeSessionId.")] long? beforeSessionId = null,
         [Description("Sessions to return, 1-50 (default 10).")] int limit = 10,
+        [Description(McpArgs.TimeWindow)] string? timeWindow = null,
+        [Description(McpArgs.UtcOffset)] int utcOffsetMinutes = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
+        if (McpArgs.GivenWindow(activity, timeWindow, from, to, utcOffsetMinutes) is { } window) (from, to) = (from ?? window.From, window.To);
         var result = await gameLog.SessionsAsync(who.Id, beforeSessionId, from, to, Math.Clamp(limit, 1, 50), cancellationToken);
-        var name = await McpLocations.NamerAsync(db, result.Locations.Select(l => l.Location), cancellationToken);
+        var name = await McpLocations.NamerAsync(locations, result.Locations.Select(l => l.Location), cancellationToken);
         var sessions = result.Locations.Select(s =>
         {
             var end = s.TimeMs is { } ms ? s.CreatedAt.AddMilliseconds(ms) : DateTimeOffset.MaxValue;
@@ -107,14 +112,14 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         whether the account blocked or muted them.
         """)]
     public async Task<McpCurrentInstance> GetCurrentInstance(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Players to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
         [Description("Players to skip, from a previous result's nextOffset.")] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var list = await gameLog.PlayerListAsync(who.Id, cancellationToken);
-        var name = await McpLocations.NamerAsync(db, [list.Location], cancellationToken);
+        var name = await McpLocations.NamerAsync(locations, [list.Location], cancellationToken);
         var location = name(list.Location);
         if (location is not null && list.World is not null) location = location with { WorldName = list.World.Name };
         var players = list.Players.Select(p => new McpInstancePlayer(p.UserId, p.DisplayName, p.JoinedAt, p.IsFriend,
@@ -133,16 +138,16 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         [Description("usr_ id of a user.")] string? userId = null,
         [Description("wrld_ id of a world.")] string? worldId = null,
         [Description("grp_ id of a group.")] string? groupId = null,
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Account)] string? account = null,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         if (new[] { userId, worldId, groupId }.Count(v => !string.IsNullOrWhiteSpace(v)) != 1)
             throw new McpException("Give exactly one of userId, worldId or groupId.");
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var rows = await previous.ListAsync(who.Id, NullIfBlank(userId), NullIfBlank(worldId), NullIfBlank(groupId), cancellationToken);
-        var name = await McpLocations.NamerAsync(db, rows.Select(r => r.Location), cancellationToken);
+        var name = await McpLocations.NamerAsync(locations, rows.Select(r => r.Location), cancellationToken);
         return McpPaging.Page(who, rows.Select(r =>
         {
             var location = name(r.Location)!;
@@ -159,9 +164,9 @@ public sealed class GameLogTools(McpAccountResolver accounts, GameLogQueries gam
         """)]
     public async Task<McpPage<McpPreviousPlayer>> GetInstancePlayers(
         [Description("The instance's full location tag.")] string location,
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Account)] string? account = null,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var tag = McpLocations.RequireId(location, "wrld_", "location", "Pass a full location tag from get_game_sessions or get_previous_instances.");

@@ -4,12 +4,16 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Info from '@lucide/svelte/icons/info';
+	import Settings from '@lucide/svelte/icons/settings';
+	import LaunchOptionsDialog from '#lib/components/tools/launch-options-dialog.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
-	import { canInvite, canOpenInGame, checkClosed, desktop, gameLaunchLink, getShortNames, instanceDialogs, launchGame, launchUrl, loadLaunchAsDesktop, openInGame, refreshDesktop, saveLaunchAsDesktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { copyOrSayFailed } from '#lib/helpers/feedback.js';
+	import { canInvite, canOpenInGame, checkClosed, gameLaunchLink, getShortNames, instanceDialogs, launchGame, launchUrl, loadLaunchAsDesktop, openInGame, saveLaunchAsDesktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -25,6 +29,8 @@
 	let currentLocation = $state<string | null>(null);
 	let launchAsDesktop = $state(loadLaunchAsDesktop());
 	let secondCopy = $state<boolean | undefined>();
+	// The original's showLaunchOptions, from the button at the left of the footer.
+	let launchOptionsOpen = $state(false);
 	let busy = $state(false);
 	let notice = $state('');
 	let error = $state('');
@@ -37,7 +43,6 @@
 		notice = '';
 		error = '';
 		if (!opened) return;
-		refreshDesktop();
 		const L = parseLocation(opened.location);
 		const given = opened.shortName ?? '';
 		shortName = given;
@@ -67,19 +72,14 @@
 	});
 
 	async function copy(text: string) {
-		try {
-			await navigator.clipboard.writeText(text);
-			notice = 'Instance copied to clipboard';
-		} catch {
-			error = 'Instance copied failed';
-		}
+		if (await copyOrSayFailed(text)) notice = 'Instance copied to clipboard';
 	}
 
 	async function sendSelfInvite() {
 		error = '';
 		try {
 			await selfInvite(location, shortName);
-			notice = 'Self invite sent';
+			notice = m.message_invite_self_sent();
 		} catch (err) {
 			error = ApiError.from(err).message;
 		}
@@ -150,7 +150,10 @@
 			{@render copyRow('Location', location)}
 		</div>
 		{#if error}<p class="text-xs text-destructive">{error}</p>{:else if notice}<p class="text-xs text-muted-foreground">{notice}</p>{/if}
-		<Dialog.Footer>
+		<!-- Wraps, and a label too long for the row breaks: in Russian the buttons reached past the dialog and
+			the menu that switches between VR and desktop could not be seen (upstream issue 1985). -->
+		<Dialog.Footer class="sm:flex-wrap">
+			<Button class="mr-auto" size="icon" variant="outline" title={m.dialog_launch_launch_options()} aria-label={m.dialog_launch_launch_options()} onclick={() => (launchOptionsOpen = true)}><Settings class="size-4" /></Button>
 			<Button class="mr-1.5" variant="outline" disabled={!canSendInvite} onclick={showInvite}>{m.dialog_launch_invite()}</Button>
 			{#if canOpenInGame()}
 				<Button variant="outline" disabled={!secureOrShortName || busy} onclick={openHere}>{m.dialog_launch_open_ingame()}</Button>
@@ -158,16 +161,16 @@
 				<Button class="mr-1.25" variant="outline" disabled={!secureOrShortName} onclick={sendSelfInvite}>{m.dialog_launch_self_invite()}</Button>
 			{/if}
 			{#if desktop.connected}
-				<div class="flex w-fit items-stretch [&>*:first-child]:rounded-r-none [&>*:last-child]:rounded-l-none [&>*:last-child]:border-l-0">
-					<Button disabled={!secureOrShortName || busy} onclick={() => launch(launchAsDesktop)}>{launchAsDesktop ? 'Launch (Desktop)' : 'Launch (VR)'}</Button>
+				<div class="flex w-fit max-w-full items-stretch [&>*:first-child]:rounded-r-none [&>*:last-child]:rounded-l-none [&>*:last-child]:border-l-0">
+					<Button class="h-auto min-h-8 min-w-0 shrink whitespace-normal" disabled={!secureOrShortName || busy} onclick={() => launch(launchAsDesktop)}>{launchAsDesktop ? m.dialog_launch_start_as_desktop() : m.dialog_launch_launch()}</Button>
 					<DropdownMenu.Root>
 						<DropdownMenu.Trigger disabled={!secureOrShortName || busy}>
 							{#snippet child({ props })}
-								<Button {...props} size="icon" aria-label={m.dialog_launch_header()}><Ellipsis class="size-4" /></Button>
+								<Button {...props} class="h-auto min-h-8" size="icon" aria-label={m.dialog_launch_header()}><Ellipsis class="size-4" /></Button>
 							{/snippet}
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Content align="end">
-							<DropdownMenu.Item onSelect={launchOtherMode}>{launchAsDesktop ? 'Launch (VR)' : 'Launch (Desktop)'}</DropdownMenu.Item>
+							<DropdownMenu.Item onSelect={launchOtherMode}>{launchAsDesktop ? m.dialog_launch_launch() : m.dialog_launch_start_as_desktop()}</DropdownMenu.Item>
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
 				</div>
@@ -177,6 +180,8 @@
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
+
+<LaunchOptionsDialog bind:open={launchOptionsOpen} />
 
 <Dialog.Root bind:open={() => secondCopy !== undefined, (open) => { if (!open) secondCopy = undefined; }}>
 	<Dialog.Content class="bg-background sm:max-w-md">

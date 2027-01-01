@@ -1,3 +1,5 @@
+using Hangfire;
+using Hangfire.Redis.StackExchange;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -7,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Serilog;
 using Serilog.Events;
+using StackExchange.Redis;
 using VRCX.Common.Services.Sessions;
 using VRCX.Common.Services.Sync;
 using VRCX.Testing.FakeVrchat;
@@ -26,7 +29,13 @@ internal sealed record ScenarioHostSettings(
     Action<IServiceCollection>? ConfigureServices,
     SyncTracker Syncs,
     bool EnableMcp,
-    SqlCommandCounter Sql);
+    SqlCommandCounter Sql,
+    FakeWebhookReceiver Webhooks,
+    bool Migrate,
+    bool SingleInstanceGuard,
+    TimeSpan SingleInstanceWait,
+    TimeSpan SingleInstanceCheck,
+    bool Local = false);
 
 /// <summary>
 /// The real API (its Program) on a TestServer, or on Kestrel for the browser tests. VRChat is the
@@ -36,9 +45,10 @@ internal sealed record ScenarioHostSettings(
 /// </summary>
 internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicationFactory<Program>
 {
-    // The API reads its configuration from environment variables under integration tests (see
-    // VrcxApplication), and those are process-wide: hosts are built one at a time.
-    private static readonly SemaphoreSlim BuildLock = new(1, 1);
+    // Not for correctness (each host reads its own configuration): building a host costs seconds of
+    // CPU, and a burst of dozens at the start of a run starves the tests already running into their
+    // own timeouts (Redis' five seconds, a sync's thirty).
+    private static readonly SemaphoreSlim Builds = new(Math.Max(2, Environment.ProcessorCount / 4));
 
     private static string? FindApiDirectory()
     {
@@ -53,19 +63,27 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
     public static async Task<ScenarioHost> StartAsync(ScenarioHostSettings settings)
     {
         var host = new ScenarioHost(settings);
-        await BuildLock.WaitAsync();
+        await Builds.WaitAsync();
         try
         {
-            Environment.SetEnvironmentVariable("ASPNETCORE_UNDER_INTEGRATION_TEST", "1");
-            Environment.SetEnvironmentVariable("VRCX__DB__CONN", settings.DatabaseConnection);
-            Environment.SetEnvironmentVariable("VRCX__DB__SKIPMIGRATION", "true");
-            Environment.SetEnvironmentVariable("VRCX__DB__DEBUG", "false");
-            Environment.SetEnvironmentVariable("VRCX__REDIS__CONN", settings.RedisConnection);
-            Environment.SetEnvironmentVariable("VRCX__AUTH__TOKEN", settings.ApiToken);
-            Environment.SetEnvironmentVariable("VRCX__IMAGES__DIR", settings.ImageDirectory);
-            Environment.SetEnvironmentVariable("VRCX__KEYS__DIR", Path.Combine(settings.ImageDirectory, "keys"));
-            // Set or cleared every time: the variable is process-wide and the previous host may have set it.
-            Environment.SetEnvironmentVariable("VRCX__MCP__ENABLED", settings.EnableMcp ? "true" : null);
+            VRCX.Common.VrcxApplication.TestConfiguration.Value = new Dictionary<string, string?>
+            {
+                ["VRCX:Local:Port"] = settings.KestrelPort?.ToString(),
+                ["VRCX:Local:Enabled"] = settings.Local.ToString(),
+                ["VRCX:Local:Directory"] = settings.ImageDirectory,
+                ["VRCX:DB:Conn"] = settings.DatabaseConnection,
+                ["VRCX:DB:SkipMigration"] = settings.Migrate ? "false" : "true",
+                ["VRCX:DB:Debug"] = "false",
+                ["VRCX:Redis:Conn"] = settings.RedisConnection,
+                ["VRCX:Auth:Token"] = settings.ApiToken,
+                ["VRCX:Images:Dir"] = settings.ImageDirectory,
+                ["VRCX:Keys:Dir"] = Path.Combine(settings.ImageDirectory, "keys"),
+                ["VRCX:LegacyImport:Dir"] = Path.Combine(settings.ImageDirectory, "legacy-import"),
+                ["VRCX:SingleInstance:Enabled"] = settings.SingleInstanceGuard ? "true" : "false",
+                ["VRCX:SingleInstance:Wait"] = settings.SingleInstanceWait.ToString("c"),
+                ["VRCX:SingleInstance:Check"] = settings.SingleInstanceCheck.ToString("c"),
+                ["VRCX:Mcp:Enabled"] = settings.EnableMcp ? "true" : "false",
+            };
             // A test project gets its content root from the attribute Mvc.Testing generates into
             // it; a plain app using the harness (Testing.E2EHost) has none, so point it at API/.
             const string contentRootVariable = "ASPNETCORE_TEST_CONTENTROOT_VRCX_API";
@@ -88,7 +106,8 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
         }
         finally
         {
-            BuildLock.Release();
+            Builds.Release();
+            VRCX.Common.VrcxApplication.TestConfiguration.Value = null;
         }
         return host;
     }
@@ -97,23 +116,46 @@ internal sealed class ScenarioHost(ScenarioHostSettings settings) : WebApplicati
     {
         builder.ConfigureServices(services =>
         {
+            // The static logger stays out of it. Left to its default, Serilog makes this host's logger
+            // the process-wide Log.Logger and has every category logger pick up whichever one is
+            // there when it is first used: with scenarios side by side that is another scenario's, or,
+            // once any host has stopped and closed it, none.
             services.AddSerilog(configuration => configuration
                 .MinimumLevel.Information()
                 .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
                 .MinimumLevel.Override("System", LogEventLevel.Warning)
                 .MinimumLevel.Override("Hangfire", LogEventLevel.Warning)
-                .WriteTo.Sink(settings.Logs));
+                .WriteTo.Sink(settings.Logs), preserveStaticLogger: true);
         });
 
         builder.ConfigureTestServices(services =>
         {
             services.Replace(ServiceDescriptor.Singleton<IVrchatClientFactory>(settings.Vrchat));
             services.Replace(ServiceDescriptor.Singleton<VRCX.Common.Services.Images.IImageFetcher>(settings.Vrchat.Images));
+            services.AddSingleton(_ => new FakeVrchatStatus());
+            services.AddHttpClient(VRCX.Common.Services.VrchatStatus.ClientName)
+                .ConfigurePrimaryHttpMessageHandler(sp => sp.GetRequiredService<FakeVrchatStatus>());
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(settings.Time));
             services.Replace(ServiceDescriptor.Singleton(settings.Time));
             services.ConfigureDbContext<VRCX.Common.VrcxDb.VrcxContext>((_, options) => options.AddInterceptors(settings.Sql));
+            // The owner's webhooks end at the scenario's receiver, and their host names are not looked up.
+            services.Replace(ServiceDescriptor.Singleton<VRCX.Common.Features.Notifications.Webhooks.IWebhookHostResolver>(settings.Webhooks));
+            services.AddHttpClient(VRCX.Common.Features.Notifications.Webhooks.WebhookSender.ClientName).ConfigurePrimaryHttpMessageHandler(() => settings.Webhooks);
+            // IHttpClientFactory starts a timer for the lifetime of each handler it makes, and the runtime
+            // holds a timer until it fires: two minutes in which a stopped host, and all it held, could
+            // not be collected. A scenario lives for one test, so its handlers never need renewing.
+            services.ConfigureHttpClientDefaults(client => client.SetHandlerLifetime(Timeout.InfiniteTimeSpan));
             services.AddSingleton<AccountSyncService>();
             services.Replace(ServiceDescriptor.Singleton<IAccountSyncService>(sp => new TrackedAccountSyncService(sp.GetRequiredService<AccountSyncService>(), settings.Syncs)));
+
+            // Hangfire normally resolves JobStorage.Current, which another host can replace and
+            // dispose while this one registers its jobs. Its Redis storage also defaults to database
+            // zero, so even separate connections would contend for the same recurring job locks.
+            if (!settings.Local) services.Replace(ServiceDescriptor.Singleton<JobStorage>(sp =>
+            {
+                var redis = sp.GetRequiredService<IConnectionMultiplexer>();
+                return new RedisStorage(redis, new RedisStorageOptions { Prefix = "vrcx:hangfire:", Db = redis.GetDatabase().Database });
+            }));
 
             // The server's own loops and Hangfire's workers stay off; the web host (Kestrel or
             // the TestServer) must stay.

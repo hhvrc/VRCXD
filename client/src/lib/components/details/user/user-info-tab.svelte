@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import BioLink from '#lib/components/common/bio-link.svelte';
 	import type { FriendLogDate } from '#lib/people/user-display.js';
 
 	/** GET .../users/{id}/together */
@@ -10,33 +11,35 @@
 	import PersonRow from '#lib/components/details/person-row.svelte';
 	import CopyIdRow from '#lib/components/details/copy-id-row.svelte';
 	import InfoRow from '#lib/components/details/info-row.svelte';
-	import LocationWorld from '#lib/components/instance/location-world.svelte';
+	import InstanceCategory from '#lib/components/instance/instance-category.svelte';
+	import InstanceCreator from '#lib/components/instance/instance-creator.svelte';
+	import InstanceGroup from '#lib/components/instance/instance-group.svelte';
+	import InstanceName from '#lib/components/instance/instance-name.svelte';
+	import InstanceUserList from '#lib/components/instance/instance-user-list.svelte';
+	import { isInstanceCreator } from '#lib/instances/instance-name.js';
 	import InstanceActions from '#lib/components/instance/instance-actions.svelte';
 	import InstanceInfo from '#lib/components/instance/instance-info.svelte';
 	import { instanceCreator } from '#lib/instances/instance-launch.svelte.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { cosmetics } from '#lib/settings/cosmetics.svelte.js';
-	import { userNames, worldNames } from '#lib/people/names.svelte.js';
+	import { worldNames } from '#lib/people/names.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { translation } from '#lib/settings/translation.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { editProfile } from '#lib/content/edit-profile.svelte.js';
 	import { credits, refreshCredits } from '#lib/content/credits.svelte.js';
-	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
 	import { INFO_ROW, NONE, PANEL, PROFILE_SECTION, SECTION_ROW } from '#lib/details.js';
 	import type { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
-	import { accountPath, api } from '#lib/api/client.js';
-	import { imageSrc } from '#lib/api/links.js';
+		import { imageSrc } from '#lib/api/links.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
-	import { formatDate, formatDateFilter, getFaviconUrl, replaceBioSymbols, timeAgo, timeToText } from '#lib/helpers/format.js';
+	import { formatDate, formatDateFilter, replaceBioSymbols, timeAgo, timeToText } from '#lib/helpers/format.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import { friendedInfo, userOnlineFor } from '#lib/people/user-display.js';
 	import { tableSettings } from '#lib/settings/table-settings.svelte.js';
 	import type { Friend, Instance, User } from '#lib/api/types.js';
 	import Info from '@lucide/svelte/icons/info';
 	import Languages from '@lucide/svelte/icons/languages';
-	import LinkIcon from '@lucide/svelte/icons/link';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -58,7 +61,9 @@
 		actions,
 		iconStyle,
 		tabs,
-		oneditnote
+		onprevious,
+		oneditnote,
+		onresethome
 	}: {
 		user: User;
 		userId: string;
@@ -72,11 +77,14 @@
 		actions: DetailActions;
 		iconStyle: string;
 		tabs: UserTabs;
+		onprevious: () => void;
 		oneditnote: () => void;
+		onresethome: () => void;
 	} = $props();
 
 	const where = $derived(parseLocation(user?.location ?? ''));
 	const isRealLocation = $derived(where.isRealInstance);
+	const creatorId = $derived(instanceCreator(user?.location ?? '', where.userId));
 	const showInstance = $derived(user?.state === 'online' || isSelf);
 	// Online For / Offline For: from the friend list for a friend, else from the user's presence, ticking live.
 	const onlineFor = $derived(userOnlineFor(user?.state, friend?.onlineFor ?? user?.stateSince));
@@ -86,21 +94,6 @@
 	const friendedTitle = $derived(
 		friended.entries.length === 1 ? formatDateFilter(friended.at, 'long') : friended.entries.length > 1 ? friended.entries.map((e) => `${e.type}: ${formatDateFilter(e.createdAt, 'long')}`).join('\n') : undefined
 	);
-
-	// The original's resetHome: clears the account's home world after a confirm.
-	function resetHome() {
-		const ownerUserId = vrchatAuth.ownerUserId;
-		if (!ownerUserId) return;
-		actions.confirming = {
-			command: m.dialog_user_actions_reset_home(),
-			get title() { return m.dialog_user_note_memo_confirm(); },
-			run: () =>
-				actions.act(async () => {
-					await api.delete(accountPath(ownerUserId, '/home'));
-					await sidebarData.loadMe();
-				}, m.message_user_home_reset())
-		};
-	}
 </script>
 
 {#snippet sectionTitle(label: string)}
@@ -110,8 +103,16 @@
 {#if showInstance}
 	<div class="mb-2.5 flex flex-col gap-2.5">
 		<div class={PANEL}>
+			<!-- The original's header (upstream c81158dc): the instance's info and then its buttons, at the
+			     right of the section title. The info is drawn first whichever the markup's order (-order-1). -->
 			<div class="mb-2 flex items-center justify-between border-b border-muted-foreground/20 pb-1">
 				{@render sectionTitle(m.dialog_user_info_current_instance())}
+				{#if isRealLocation && instance}
+					<span class="flex items-center gap-2">
+						<InstanceActions location={user?.location ?? ''} />
+						<InstanceInfo class="-order-1 flex-row-reverse" location={user?.location ?? ''} showRefresh friendCount={new Set(instance.present.map((p) => p.userId).filter((id) => sidebarData.friends.some((f) => f.userId === id))).size} />
+					</span>
+				{/if}
 			</div>
 			{#if !user.location || where.isOffline}
 				<span class="text-sm text-muted-foreground">{m.dialog_user_status_offline()}</span>
@@ -124,10 +125,14 @@
 					<div class="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
 						<button type="button" class="block cursor-pointer truncate text-left text-foreground" title={instance?.worldName} onclick={() => user?.location && userDialog.openWorld(user.location)}>{instance?.worldName ?? worldNames.get(user.location?.split(':')[0]) ?? user.location}</button>
 						{#if instance}
-							<div class="flex min-w-0 flex-wrap items-start gap-1.5">
-								<LocationWorld class="w-fit max-w-full text-sm" location={user?.location ?? ''} currentUserId={vrchatAuth.ownerUserId} displayName={instance.name} />
-								<InstanceActions location={user?.location ?? ''} />
-								<InstanceInfo location={user?.location ?? ''} showRefresh friendCount={new Set(instance.present.map((p) => p.userId).filter((id) => sidebarData.friends.some((f) => f.userId === id))).size} />
+							<div class="flex min-w-0 items-center gap-2">
+								<InstanceCategory location={user?.location ?? ''} />
+								<InstanceName class="text-sm" location={user?.location ?? ''} currentUserId={vrchatAuth.ownerUserId} displayName={instance.name} />
+								{#if creatorId}
+									<InstanceCreator userId={creatorId} />
+								{:else if where.groupId}
+									<InstanceGroup groupId={where.groupId} />
+								{/if}
 							</div>
 						{/if}
 					</div>
@@ -135,20 +140,13 @@
 						<img src={imageSrc(worldThumbnail)} alt="" style="width: 80px; height: 60px; border-radius: var(--radius-xl)" loading="lazy" />
 					{/if}
 				</div>
-				{@const creatorId = instanceCreator(user?.location ?? '', where.userId)}
-				{#if creatorId}
-					{@const creator = sidebarData.friends.find((f) => f.userId === creatorId)}
-					<div class="flex flex-wrap items-start">
-						<PersonRow userId={creatorId} name={creator?.displayName ?? userNames.get(creatorId) ?? creatorId} image={creator?.thumbnailImageUrl} friend={creator} detail={m.dialog_user_info_instance_creator()} />
-					</div>
-				{/if}
 				{#if instance?.present.length}
-					<div class="flex flex-wrap items-start" style="flex: 1; max-height: 150px; overflow: auto">
+					<InstanceUserList class="mt-1.5 max-h-37.5 overflow-auto">
 						{#each instance.present as person, index (`${person.userId}:${index}`)}
 							{@const known = sidebarData.friends.find((f) => f.userId === person.userId)}
-							<PersonRow userId={person.userId} name={person.displayName} image={known?.thumbnailImageUrl} friend={known} since={person.joinedAt} />
+							<PersonRow fill userId={person.userId} name={person.displayName} image={known?.thumbnailImageUrl} friend={known} since={person.joinedAt} creator={isInstanceCreator(person.userId, creatorId)} />
 						{/each}
-					</div>
+					</InstanceUserList>
 				{/if}
 			{/if}
 		</div>
@@ -162,7 +160,7 @@
 				<div class={SECTION_ROW}>
 					{@render sectionTitle('Bio')}
 					<div class="flex items-center gap-1">
-						{#if translation.enabled && user.bio}
+						{#if translation.enabled.value && user.bio}
 							<Button class="h-5 w-5" size="icon-sm" variant="ghost" aria-label="Translate" onclick={() => tabs.translateBio(user?.bio ?? '')}>
 								{#if tabs.translating}<Spinner class="size-3" />{:else}<Languages class="h-3 w-3 text-(--profile-icon)" />{/if}
 							</Button>
@@ -176,13 +174,7 @@
 				{#if user.bioLinks.length > 0}
 					<div class="mt-2 flex flex-wrap items-center gap-1.5">
 						{#each user.bioLinks as link (link)}
-							<a href={link} target="_blank" rel="noreferrer" title={link} onclick={(event) => { event.preventDefault(); event.stopPropagation(); openExternalLink(link); }}>
-								{#if getFaviconUrl(link) && !tabs.brokenFavicons.has(link)}
-									<img src={getFaviconUrl(link)} alt="" style="width: 16px; height: 16px; vertical-align: middle; cursor: pointer" loading="lazy" onerror={() => (tabs.brokenFavicons = new Set(tabs.brokenFavicons).add(link))} />
-								{:else}
-									<LinkIcon class="size-4" />
-								{/if}
-							</a>
+							<BioLink {link} fallback />
 						{/each}
 					</div>
 				{/if}
@@ -226,8 +218,11 @@
 						<InfoRow label={m.dialog_user_info_last_seen()} value={timeAgo(together?.lastSeen)} title={together?.lastSeen ? formatDateFilter(together.lastSeen, 'long') : undefined} />
 						<InfoRow label={friended.unfriended ? m.dialog_user_info_unfriended() : m.dialog_user_info_friended()} value={timeAgo(friended.at)} title={friendedTitle} />
 						<InfoRow label={m.dialog_user_info_time_together()} value={together?.timeTogetherMs ? timeToText(together.timeTogetherMs) : NONE} title={together?.timeTogetherMs ? timeToText(together.timeTogetherMs, true) : undefined} />
-						<InfoRow label={m.dialog_user_info_join_count()} value={together?.joinCount ? String(together.joinCount) : NONE} />
 					{/if}
+					<button type="button" class="{INFO_ROW} w-full cursor-pointer text-left hover:text-foreground" title={m.dialog_user_info_open_previous_instance()} onclick={onprevious}>
+						<span class="shrink-0 text-muted-foreground">{isSelf ? m.dialog_user_info_play_time() : m.dialog_user_info_join_count()}</span>
+						<span class="text-right text-muted-foreground">{isSelf ? timeToText(together?.timeTogetherMs) || NONE : together?.joinCount || NONE}</span>
+					</button>
 				</div>
 			</div>
 			<div class={PANEL}>
@@ -250,6 +245,8 @@
 							{ get label() { return m.dialog_user_info_booping(); }, on: me.isBoopingEnabled, save: (on: boolean) => sidebarData.saveOptions({ isBoopingEnabled: on }) },
 							{ get label() { return m.dialog_user_info_show_mutual_friends(); }, on: !me.hasSharedConnectionsOptOut, save: (on: boolean) => sidebarData.saveOptions({ hasSharedConnectionsOptOut: !on }) },
 							{ get label() { return m.dialog_user_info_show_discord_connections(); }, on: !me.hasDiscordFriendsOptOut, save: (on: boolean) => sidebarData.saveOptions({ hasDiscordFriendsOptOut: !on }) },
+							// Only an account VRChat has verified can choose whether others see it.
+							...(me.ageVerified ? [{ get label() { return m.dialog_user_info_display_age_verification(); }, on: me.ageVerificationStatus !== 'hidden', save: (on: boolean) => sidebarData.saveOptions({ ageVerificationStatus: on ? '18+' : 'hidden' }) }] : []),
 							{ get label() { return m.dialog_user_info_reduced_profile_animations(); }, on: cosmetics.reduceAnimations, save: (on: boolean) => cosmetics.setReduceAnimations(userId, on) }
 						]}
 						<div class="mt-0.5 flex flex-col gap-1.5 border-t border-muted-foreground/20 pt-1.5">
@@ -275,7 +272,7 @@
 					<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 					<div class="flex cursor-pointer items-center justify-between gap-2 text-xs" onclick={() => userDialog.openWorld(home)}>
 						<span class="truncate">{worldNames.get(home.split(':')[0]) ?? home}</span>
-						<Button class="size-5 flex-none rounded-full" size="icon-sm" variant="ghost" aria-label={m.dialog_user_actions_reset_home()} onclick={(e) => { e.stopPropagation(); resetHome(); }}>
+						<Button class="size-5 flex-none rounded-full" size="icon-sm" variant="ghost" aria-label={m.dialog_user_actions_reset_home()} onclick={(e) => { e.stopPropagation(); onresethome(); }}>
 							<Trash2 class="size-3" style={iconStyle} />
 						</Button>
 					</div>

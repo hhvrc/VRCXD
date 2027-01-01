@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { readText, storeText } from '#lib/settings/settings-storage.js';
 	import { TAB_PANE } from '#lib/details.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -6,9 +7,7 @@
 	import * as echarts from 'echarts';
 	import { toast } from 'svelte-sonner';
 	import ImageIcon from '@lucide/svelte/icons/image';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
@@ -16,8 +15,10 @@
 	import { imageSrc, worldHref } from '#lib/api/links.js';
 	import { activityNormalizeConfig, buildDailySummary, buildSessionsFromEvents, buildSessionsFromGamelog, computeActivityView, computeOverlapView, overlapNormalizeConfig, type PresenceRow, type Session, type VisitRow } from '#lib/activity/activity-engine.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { isDarkMode } from '#lib/activity/charts.js';
-	import { timeToText } from '#lib/helpers/format.js';
+	import { activityPeriod } from '#lib/activity/activity-period.svelte.js';
+	import { HEATMAP_GREEN, HEATMAP_PURPLE, HOUR_LABELS, heatmapOption, isDarkMode } from '#lib/activity/charts.js';
+	import { mountChart } from '#lib/activity/echarts-mount.js';
+	import { activityDays, activityRows, playtimeLabels } from '#lib/activity/user-activity-labels.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
@@ -29,11 +30,8 @@
 	type TopWorld = { worldId: string; worldName: string; thumbnailImageUrl?: string | null; visitCount: number; totalTime: number };
 	type HeatmapView = { rawBuckets: number[]; normalizedBuckets: number[] };
 
-	const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-	// Settings > Interface > Week Starts On; the heatmaps redraw when it changes.
-	const WEEK_STARTS_ON = $derived(appearance.weekStartsOn.value);
-	const DISPLAY_DAY_LABELS = $derived(Array.from({ length: 7 }, (_, index) => DAY_LABELS[(WEEK_STARTS_ON + index) % 7]));
-	const HOUR_LABELS = Array.from({ length: 24 }, (_, index) => `${String(index).padStart(2, '0')}:00`);
+	const dayLabels = $derived(activityDays());
+	const playtime = $derived(playtimeLabels());
 	const PERIODS = [
 		{ value: '0', get label() { return m.dialog_user_activity_period_all(); } },
 		{ value: '365', get label() { return m.dialog_user_activity_period_365(); } },
@@ -48,7 +46,7 @@
 	const EXCLUDE_START_KEY = 'VRCX_overlapExcludeStart';
 	const EXCLUDE_END_KEY = 'VRCX_overlapExcludeEnd';
 
-	let period = $state('30');
+	const period = $derived(activityPeriod.days);
 	let loading = $state(false);
 	let error = $state('');
 	let loadedFor = $state('');
@@ -80,7 +78,7 @@
 		return first ? Math.max(1, Math.ceil((Date.now() - first) / 86400000)) : 1;
 	});
 	const view = $derived(
-		computeActivityView({ sessions: isSelf ? selfSessions : targetSessions, dayLabels: DAY_LABELS, rangeDays, normalizeConfig: activityNormalizeConfig(rangeDays) })
+		computeActivityView({ sessions: isSelf ? selfSessions : targetSessions, dayLabels, rangeDays, normalizeConfig: activityNormalizeConfig(rangeDays) })
 	);
 	const overlap = $derived(
 		isSelf
@@ -88,7 +86,7 @@
 			: computeOverlapView({
 					selfSessions,
 					targetSessions,
-					dayLabels: DAY_LABELS,
+					dayLabels,
 					rangeDays,
 					excludeHours: excludeHours ? { startHour: Number(excludeStart), endHour: Number(excludeEnd) } : null,
 					normalizeConfig: overlapNormalizeConfig(rangeDays)
@@ -136,78 +134,23 @@
 		}
 	}
 
-	// The original's buildHeatmapOption.
-	function heatmapOption(heatmap: HeatmapView, dark: boolean, scaleColors: string[], unitLabel: string): echarts.EChartsOption {
-		const data: [number, number, number][] = [];
-		for (let day = 0; day < 7; day++) for (let hour = 0; hour < 24; hour++) data.push([hour, (day - WEEK_STARTS_ON + 7) % 7, heatmap.normalizedBuckets[day * 24 + hour]]);
-		return {
-			tooltip: {
-				confine: true,
-				position: 'top',
-				formatter: (params) => {
-					const [hour, dayIndex] = (params as echarts.DefaultLabelFormatterCallbackParams).data as [number, number, number];
-					const slot = ((dayIndex + WEEK_STARTS_ON) % 7) * 24 + hour;
-					return `${DISPLAY_DAY_LABELS[dayIndex]} ${HOUR_LABELS[hour]}<br/><b>${Math.round(heatmap.rawBuckets[slot] || 0)}</b> ${unitLabel}`;
-				}
-			},
-			grid: { top: 6, left: 42, right: 16, bottom: 32 },
-			xAxis: { type: 'category', data: HOUR_LABELS, splitArea: { show: false }, axisLine: { show: false }, axisLabel: { interval: 2, fontSize: 10 }, axisTick: { show: false } },
-			yAxis: { type: 'category', data: DISPLAY_DAY_LABELS, inverse: true, splitArea: { show: false }, axisLabel: { fontSize: 11 }, axisTick: { show: false } },
-			visualMap: {
-				min: 0,
-				max: 1,
-				calculable: false,
-				show: false,
-				type: 'piecewise',
-				dimension: 2,
-				pieces: [
-					{ min: 0, max: 0, color: dark ? 'hsl(220, 15%, 12%)' : 'hsl(210, 30%, 95%)' },
-					{ gt: 0, lte: 0.2, color: scaleColors[0] },
-					{ gt: 0.2, lte: 0.4, color: scaleColors[1] },
-					{ gt: 0.4, lte: 0.6, color: scaleColors[2] },
-					{ gt: 0.6, lte: 0.8, color: scaleColors[3] },
-					{ gt: 0.8, lte: 1, color: scaleColors[4] }
-				]
-			},
-			series: [
-				{
-					type: 'heatmap',
-					data,
-					emphasis: { itemStyle: { borderColor: dark ? 'hsl(220, 15%, 18%)' : 'hsl(210, 18%, 78%)', borderWidth: 1.5, opacity: 0.92 } },
-					itemStyle: { borderWidth: 1.5, borderColor: dark ? 'hsl(220, 15%, 8%)' : 'hsl(0, 0%, 100%)', borderRadius: 2 }
-				}
-			],
-			backgroundColor: 'transparent'
-		};
-	}
-
-	const GREEN_DARK = ['hsl(160, 40%, 24%)', 'hsl(150, 48%, 32%)', 'hsl(142, 55%, 38%)', 'hsl(142, 65%, 46%)', 'hsl(142, 80%, 55%)'];
-	const GREEN_LIGHT = ['hsl(160, 40%, 82%)', 'hsl(155, 45%, 68%)', 'hsl(142, 55%, 55%)', 'hsl(142, 65%, 40%)', 'hsl(142, 76%, 30%)'];
-	const PURPLE_DARK = ['hsl(260, 30%, 26%)', 'hsl(260, 42%, 36%)', 'hsl(260, 50%, 45%)', 'hsl(260, 60%, 54%)', 'hsl(260, 70%, 62%)'];
-	const PURPLE_LIGHT = ['hsl(260, 35%, 85%)', 'hsl(260, 42%, 70%)', 'hsl(260, 48%, 58%)', 'hsl(260, 55%, 48%)', 'hsl(260, 60%, 38%)'];
-
-	// Each chart lives with its element and is resized with it, as in the original.
-	function chartOn(el: HTMLDivElement, option: echarts.EChartsOption, height: number) {
-		const chart = echarts.init(el, isDarkMode() ? 'dark' : undefined, { height });
-		chart.setOption(option);
-		const observer = new ResizeObserver((entries) => {
-			for (const entry of entries) chart.resize({ width: entry.contentRect.width });
+	// The original's buildHeatmapOption over a HeatmapView: its buckets run from Sunday, the rows from the week's first day.
+	function heatmap(heatmap: HeatmapView, scale: typeof HEATMAP_GREEN, unitLabel: string): echarts.EChartsOption {
+		return heatmapOption({
+			dark: isDarkMode(),
+			scale,
+			...activityRows(heatmap, dayLabels, appearance.weekStartsOn.value, unitLabel)
 		});
-		observer.observe(el);
-		return () => {
-			observer.disconnect();
-			chart.dispose();
-		};
 	}
 
 	$effect(() => {
 		if (!activityEl || !view.filteredEventCount) return;
-		return chartOn(activityEl, heatmapOption(view, isDarkMode(), isDarkMode() ? GREEN_DARK : GREEN_LIGHT, 'min online'), 240);
+		return mountChart(activityEl, heatmap(view, HEATMAP_GREEN, m.dialog_user_activity_minutes_online()), 240);
 	});
 
 	$effect(() => {
 		if (!overlapEl || !overlap || !hasOverlap) return;
-		return chartOn(overlapEl, heatmapOption(overlap, isDarkMode(), isDarkMode() ? PURPLE_DARK : PURPLE_LIGHT, 'min overlap'), 240);
+		return mountChart(overlapEl, heatmap(overlap, HEATMAP_PURPLE, m.dialog_user_activity_overlap_minutes_overlap()), 240);
 	});
 
 	// The original's DailyPlaytime line chart.
@@ -215,7 +158,7 @@
 		if (!playtimeEl || !daily.length) return;
 		const dates = daily.map((d) => d.date);
 		const hours = daily.map((d) => +(d.totalMs / 3600000).toFixed(2));
-		return chartOn(
+		return mountChart(
 			playtimeEl,
 			{
 				tooltip: {
@@ -224,15 +167,14 @@
 						// On a category axis the point's name is its date.
 						const p = (params as echarts.DefaultLabelFormatterCallbackParams[])[0];
 						const value = Number(p.value);
-						const hrs = Math.floor(value);
-						return `<strong>${p.name}</strong><br/>${hrs}h ${Math.round((value - hrs) * 60)}m`;
+						return `<strong>${p.name}</strong><br/>${playtime.point(value)}`;
 					}
 				},
 				grid: { top: 20, left: 45, right: 15, bottom: dates.length > 60 ? 55 : 25 },
 				xAxis: { type: 'category', data: dates, axisLabel: { rotate: 0, hideOverlap: true, fontSize: 10 }, boundaryGap: false },
-				yAxis: { type: 'value', max: 24, interval: 6, axisLabel: { formatter: (v: number) => `${v}h`, fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
+				yAxis: { type: 'value', max: 24, interval: 6, axisLabel: { formatter: playtime.hours, fontSize: 10 }, splitLine: { lineStyle: { type: 'dashed' } } },
 				dataZoom: dates.length > 60 ? [{ type: 'slider', start: 0, end: 100, height: 20, bottom: 5 }, { type: 'inside', start: 0, end: 100 }] : undefined,
-				series: [{ name: 'Playtime', type: 'line', data: hours, smooth: true, symbol: 'none', lineStyle: { width: 2 }, areaStyle: { opacity: 0.3 }, emphasis: { focus: 'series' } }],
+				series: [{ name: m.view_charts_playtime_trend_header(), type: 'line', data: hours, smooth: true, symbol: 'none', lineStyle: { width: 2 }, areaStyle: { opacity: 0.3 }, emphasis: { focus: 'series' } }],
 				backgroundColor: 'transparent'
 			},
 			200
@@ -256,11 +198,6 @@
 		});
 	});
 
-	function formatHours(ms: number): string {
-		const hours = ms / 3600000;
-		return hours < 1 ? `${Math.round(ms / 60000)}m` : `${hours.toFixed(1)}h`;
-	}
-
 	function onChartRightClick(event: MouseEvent) {
 		event.preventDefault();
 		toast(m.dialog_user_activity_chart_hint(), { position: 'bottom-center' });
@@ -270,7 +207,7 @@
 
 	function onOverlapRightClick(event: MouseEvent) {
 		event.preventDefault();
-		if (hintTimer) toast("You can't farm this.", { position: 'bottom-center' });
+		if (hintTimer) toast(m.dialog_user_activity_chart_hint_reply(), { position: 'bottom-center' });
 	}
 
 	onDestroy(() => {
@@ -288,16 +225,14 @@
 <div class="min-w-0 overflow-hidden {TAB_PANE}">
 	<div class="flex items-center justify-between">
 		<div class="flex items-center">
-			<Button class="rounded-full" variant="ghost" size="icon-sm" disabled={loading} title={m.dialog_user_activity_refresh_hint()} aria-label={m.dialog_user_activity_refresh_hint()} onclick={() => load(true)}>
-				{#if loading}<Spinner />{:else}<RefreshCw />{/if}
-			</Button>
+			<RefreshButton label={m.dialog_user_activity_refresh_hint()} hint="title" {loading} onclick={() => load(true)} />
 			{#if view.filteredEventCount > 0}
-				<span class="ml-1 text-sm text-accent-foreground">{view.filteredEventCount} online events</span>
+				<span class="ml-1 text-sm text-accent-foreground">{m.dialog_user_activity_total_events({ count: view.filteredEventCount })}</span>
 			{/if}
 		</div>
 		<div class="flex items-center gap-2">
 			<span class="text-sm text-muted-foreground">{m.dialog_user_activity_period()}</span>
-			<Select.Root type="single" bind:value={period} disabled={loading}>
+			<Select.Root type="single" bind:value={activityPeriod.days} disabled={loading}>
 				<Select.Trigger size="sm" class="w-40">{PERIODS.find((p) => p.value === period)?.label}</Select.Trigger>
 				<Select.Content>
 					{#each PERIODS as option (option.value)}
@@ -326,14 +261,14 @@
 			<div class="my-8 flex flex-1 items-center justify-center"><span class="text-sm text-muted-foreground">{m.dialog_user_activity_no_data_in_period()}</span></div>
 		{/if}
 		{#if view.filteredEventCount > 0}
-			<div bind:this={activityEl} class="min-w-0" style="width: 100%; height: 240px" role="img" aria-label="Online activity heatmap" oncontextmenu={onChartRightClick}></div>
+			<div bind:this={activityEl} class="min-w-0" style="width: 100%; height: 240px" role="img" aria-label={m.dialog_user_activity_heatmap_aria()} oncontextmenu={onChartRightClick}></div>
 		{/if}
 
 		{#if isSelf && daily.length}
 			<div class="mt-4 border-t border-border pt-3">
 				<div class="mb-2 flex items-center justify-between">
 					<span class="text-sm font-medium">{m.view_charts_playtime_trend_header()}</span>
-					<span class="text-sm text-muted-foreground">Daily Average: <strong class="text-foreground">{formatHours(dailyAverage)}</strong></span>
+					<span class="text-sm text-muted-foreground">{m.view_charts_playtime_trend_daily_avg()} <strong class="text-foreground">{playtime.average(dailyAverage)}</strong></span>
 				</div>
 				<div bind:this={playtimeEl} style="width: 100%; height: 200px"></div>
 			</div>
@@ -373,7 +308,7 @@
 							<div class="text-sm"><span class="text-muted-foreground">{m.dialog_user_activity_overlap_peak_overlap()}</span><span class="ml-1 font-medium">{overlap.bestOverlapTime}</span></div>
 						{/if}
 					</div>
-					<div bind:this={overlapEl} class="min-w-0" style="width: 100%; height: 240px" role="img" aria-label="Online overlap heatmap" oncontextmenu={onOverlapRightClick}></div>
+					<div bind:this={overlapEl} class="min-w-0" style="width: 100%; height: 240px" role="img" aria-label={m.dialog_user_activity_overlap_heatmap_aria()} oncontextmenu={onOverlapRightClick}></div>
 				{:else if !loading}
 					<div class="my-8 flex items-center justify-center text-sm text-muted-foreground">{m.dialog_user_activity_overlap_no_data()}</div>
 				{/if}
@@ -426,7 +361,7 @@
 									<div class="flex items-baseline justify-between gap-2">
 										<span class="truncate text-sm font-medium">{world.worldName}</span>
 										<span class="shrink-0 text-xs text-muted-foreground tabular-nums">
-											{topWorldsSortBy === 'time' ? (world.totalTime > 0 ? timeToText(world.totalTime) : '0m') : `${world.visitCount} visits`}
+											{topWorldsSortBy === 'time' ? playtime.total(world.totalTime) : m.dialog_user_activity_most_visited_worlds_visit_count_label({ count: world.visitCount })}
 										</span>
 									</div>
 									<div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-black/6 dark:bg-white/8">

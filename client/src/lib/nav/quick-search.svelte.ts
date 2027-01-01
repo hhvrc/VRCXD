@@ -1,3 +1,4 @@
+import type { ServerEvent } from '#lib/gen/vrcx_live_pb.js';
 import { accountPath, api } from '#lib/api/client.js';
 import removeConfusables, { removeWhitespace } from '#lib/people/confusables.js';
 import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -19,6 +20,10 @@ export type Results = {
 };
 
 const LIMIT = 10;
+// The original's HISTORY_LIMIT. Its history lives in memory only, as it does here.
+const HISTORY_LIMIT = 10;
+export type HistoryKind = 'friend' | 'avatar' | 'world' | 'group';
+export type HistoryEntry = { id: string; type: HistoryKind; name: string; imageUrl: string };
 const EMPTY: Results = { friends: [], ownAvatars: [], favAvatars: [], ownWorlds: [], favWorlds: [], ownGroups: [], joinedGroups: [] };
 
 function localeIncludes(text: string, search: string, comparer: Intl.Collator): boolean {
@@ -48,17 +53,32 @@ function sortAndLimit<T extends { name: string }>(results: T[], cleanQuery: stri
 	return results.slice(0, LIMIT);
 }
 
+export function affectsQuickSearch({ event }: ServerEvent): boolean {
+	switch (event.case) {
+		case 'friendship': return event.value.ownerUserId === vrchatAuth.ownerUserId;
+		case 'user': return event.value.changed.some((field) => !['status', 'trust', 'bio'].includes(field));
+		case 'content': return true;
+		default: return false;
+	}
+}
+
 class QuickSearch {
+	#request = 0;
 	open = $state(false);
 	query = $state('');
 	#index: { friends: Normalized<QuickFriend>[]; ownAvatars: Normalized<QuickItem>[]; favAvatars: Normalized<QuickItem>[]; ownWorlds: Normalized<QuickItem>[]; favWorlds: Normalized<QuickItem>[]; groups: Normalized<QuickItem>[] } | null = $state.raw(null);
 
 	async load() {
+		const request = ++this.#request;
 		const account = vrchatAuth.ownerUserId;
 		if (!account) return;
 		const index = await api.get<Index>(accountPath(account, '/quick-search')).catch(() => null);
 		// Dropped when the account changed while it was loading.
-		if (!index || account !== vrchatAuth.ownerUserId) return;
+		if (request !== this.#request || account !== vrchatAuth.ownerUserId) return;
+		if (!index) {
+			this.#index = null;
+			return;
+		}
 		this.#index = {
 			friends: normalize(index.friends),
 			ownAvatars: normalize(index.ownAvatars),
@@ -69,15 +89,36 @@ class QuickSearch {
 		};
 	}
 
+	history: HistoryEntry[] = $state.raw([]);
+
+	/** The original's `addToHistory`: newest first, one entry per id, at most ten. */
+	addToHistory(item: { id: string; type: HistoryKind; name: string; imageUrl?: string | null }) {
+		const entry: HistoryEntry = { id: item.id, type: item.type, name: item.name, imageUrl: item.imageUrl || '' };
+		this.history = [entry, ...this.history.filter((h) => h.id !== item.id)].slice(0, HISTORY_LIMIT);
+	}
+
+	removeFromHistory(id: string) {
+		this.history = this.history.filter((h) => h.id !== id);
+	}
+
+	clearHistory() {
+		this.history = [];
+	}
+
 	show() {
 		this.open = true;
 		this.load();
 	}
 
-	/** Another account's index is no use: forget it, as the original's worker restarts. */
+	/**
+	 * Another account's index is no use: forget it, as the original's worker restarts. Its history
+	 * goes too, since what one account opened is not the next account's to see.
+	 */
 	clear() {
+		this.#request++;
 		this.#index = null;
 		this.query = '';
+		this.history = [];
 	}
 
 	results: Results = $derived.by(() => {

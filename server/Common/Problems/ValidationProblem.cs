@@ -1,10 +1,9 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
-using OpenShock.Internal.Common.Problems;
 
 namespace VRCX.Common.Problems;
 
-public sealed class ValidationProblem : OpenShockProblem
+public sealed class ValidationProblem : VrcxProblem
 {
     public ValidationProblem(ModelStateDictionary state) : base("Validation.Error",
         "One or more validation errors occurred", HttpStatusCode.BadRequest, null)
@@ -16,7 +15,7 @@ public sealed class ValidationProblem : OpenShockProblem
 
     private static Dictionary<string, string[]> CreateErrorDictionary(ModelStateDictionary modelState)
     {
-        var errorDictionary = new Dictionary<string, string[]>(modelState.Count, StringComparer.Ordinal);
+        Dictionary<string, string[]> errorDictionary = [with(modelState.Count, StringComparer.Ordinal)];
         foreach (var (key, value) in modelState)
         {
             var errors = value.Errors;

@@ -6,7 +6,7 @@ using VRCX.Testing.Live;
 namespace VRCX.Testing.Desktop;
 
 /// <summary>
-/// The desktop app on a gaming PC (desktop/src/log_service.cpp), as the server sees it: it says
+/// The desktop app on a PC that runs VRChat (desktop/src/log_service.cpp), as the server sees it: it says
 /// hello with its client id, ships parsed VRChat log lines in batches and waits for the ack,
 /// reports whether the game runs, and carries out the actions the server sends (launch,
 /// screenshot metadata, the quit fix). It says hello as the agent (agent/) does, declaring every
@@ -37,11 +37,11 @@ public sealed class FakeDesktop : LiveSocket
         UgcPhotos = "C:/Users/me/Pictures/VRChat", CrashDumps = "C:/Users/me/AppData/Local/Temp/VRChat/VRChat/Crashes",
     };
 
-    internal static async Task<FakeDesktop> ConnectAsync(WebSocket socket, string clientId, TimeProvider time, bool muteEvents, IEnumerable<Capability>? capabilities = null)
+    internal static async Task<FakeDesktop> ConnectAsync(WebSocket socket, string clientId, TimeProvider time, bool muteEvents, IEnumerable<Capability>? capabilities = null, string os = "windows", string preferredGameAccount = "", bool secondaryGameToasts = false)
     {
         var desktop = new FakeDesktop(socket, clientId, time);
         await desktop.NextAsync(m => m.MessageCase == ServerMessage.MessageOneofCase.Hello, what: "server hello");
-        var hello = new ClientHello { ClientId = clientId, ClientName = "vrcxd-agent/test", ProtocolVersion = 1, MuteEvents = muteEvents, Os = "windows", Folders = TestFolders };
+        var hello = new ClientHello { ClientId = clientId, ClientName = "vrcxd-agent/test", ProtocolVersion = 1, MuteEvents = muteEvents, Os = os, Folders = TestFolders, PreferredGameAccount = preferredGameAccount, SecondaryGameToasts = secondaryGameToasts };
         hello.Capabilities.AddRange(capabilities ?? System.Enum.GetValues<Capability>().Where(c => c != Capability.Unspecified));
         await desktop.SendAsync(new ClientMessage { Hello = hello });
         desktop.Resume = (await desktop.NextAsync(m => m.MessageCase == ServerMessage.MessageOneofCase.GameLogResume, what: "game log resume")).GameLogResume;
@@ -69,7 +69,7 @@ public sealed class FakeDesktop : LiveSocket
         // Actions for a batch are sent right behind its ack; a ping flushes them.
         await PingAsync();
         var actions = Received.Skip(before).Where(IsAction).Select(m => m.Action).ToList();
-        return new LogBatchResult(ack.GameLogAck.Accepted, actions);
+        return new LogBatchResult((int)ack.GameLogAck.Accepted, actions);
     }
 
     /// <summary>Tells the server VRChat started or stopped on this PC.</summary>
@@ -79,10 +79,18 @@ public sealed class FakeDesktop : LiveSocket
         await PingAsync();
     }
 
-    /// <summary>Reports the game state as the agent does: SteamVR too, and on a stop whether VRChat quit on its own.</summary>
-    public async Task GameStateAsync(bool running, bool steamVrRunning = false, bool? closedGracefully = null)
+    /// <summary>
+    /// Reports the game state as the agent does: SteamVR too, on a stop whether VRChat quit on its own, and
+    /// what the game's process was started with (<paramref name="launchArguments"/>; --no-vr among them is
+    /// reported as the agent reports it).
+    /// </summary>
+    public async Task GameStateAsync(bool running, bool steamVrRunning = false, bool? closedGracefully = null, string launchArguments = "")
     {
-        var state = new GameState { Running = running, SteamvrRunning = steamVrRunning };
+        var state = new GameState
+        {
+            Running = running, SteamvrRunning = steamVrRunning, LaunchArguments = launchArguments,
+            NoVr = running && launchArguments.Split(' ').Contains("--no-vr"),
+        };
         if (closedGracefully is { } graceful) state.ClosedGracefully = graceful;
         await SendAsync(new ClientMessage { GameState = state });
         await PingAsync();
@@ -102,6 +110,15 @@ public sealed class FakeDesktop : LiveSocket
     private static bool IsAction(ServerMessage m) =>
         m.MessageCase == ServerMessage.MessageOneofCase.Action
         && m.Action.ActionCase is not (ClientAction.ActionOneofCase.SendIpc or ClientAction.ActionOneofCase.ApplyAgentSettings);
+
+    /// <summary>The next notification the server decided this PC shows (the router's desktop and overlay channels).</summary>
+    public async Task<ShowNotification> NextNotificationAsync(Func<ShowNotification, bool>? match = null, TimeSpan? timeout = null) =>
+        (await NextAsync(m => m.MessageCase == ServerMessage.MessageOneofCase.Action && m.Action.ActionCase == ClientAction.ActionOneofCase.ShowNotification
+            && (match?.Invoke(m.Action.ShowNotification) ?? true), timeout, "notification")).Action.ShowNotification;
+
+    /// <summary>The next wrist feed the server sent this PC.</summary>
+    public async Task<WristFeed> NextWristFeedAsync(TimeSpan? timeout = null) =>
+        (await NextAsync(m => m.MessageCase == ServerMessage.MessageOneofCase.Action && m.Action.ActionCase == ClientAction.ActionOneofCase.UpdateWristFeed, timeout, "wrist feed")).Action.UpdateWristFeed;
 
     /// <summary>The next settings push (on connect, or after the account's settings were saved).</summary>
     public async Task<AgentSettings> NextAgentSettingsAsync(TimeSpan? timeout = null) =>
@@ -165,6 +182,8 @@ public static class GameLog
     public static LogEntry AvatarChange(string displayName, string avatarName) => new() { AvatarChange = new LogAvatarChange { DisplayName = displayName, AvatarName = avatarName } };
     public static LogEntry UdonException(string text) => new() { UdonException = new LogText { Text = text } };
     public static LogEntry Quit() => new() { VrcQuit = new LogNoData() };
+    /// <summary>The agent's word that the client writing this log is gone without a quit line.</summary>
+    public static LogEntry Closed() => new() { LogClosed = new LogNoData() };
     public static LogEntry OpenVrInit() => new() { OpenvrInit = new LogNoData() };
     public static LogEntry DesktopMode() => new() { DesktopMode = new LogNoData() };
     public static LogEntry Screenshot(string path) => new() { Screenshot = new LogText { Text = path } };
@@ -193,7 +212,7 @@ public static class Ipc
     }
 
     public static IpcPacket Ping() => new() { Ping = new LogNoData() };
-    public static IpcPacket MsgPing(int version) => new() { MsgPing = new IpcMsgPing { Version = version } };
+    public static IpcPacket MsgPing(uint version) => new() { MsgPing = new IpcMsgPing { Version = version } };
 }
 
 public static class GameLogExtensions

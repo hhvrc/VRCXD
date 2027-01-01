@@ -60,7 +60,12 @@ export type Group = {
 	iconId?: string;
 	bannerUrl?: string;
 	bannerId?: string;
+	nameplateId?: string | null;
+	nameplateUrl?: string | null;
+	nameplateAnchor?: NameplateAnchor | null;
 	ownerId?: string;
+	/** Who the owner has asked to take the group over, while that is pending. */
+	transferTargetId?: string | null;
 	privacy?: string;
 	joinState?: string;
 	links?: string[];
@@ -97,6 +102,7 @@ export type GroupMemberUser = {
 	displayName: string;
 	thumbnailUrl?: string | null;
 	iconUrl?: string | null;
+	userIcon?: string | null;
 	profilePicOverride?: string | null;
 	currentAvatarThumbnailImageUrl?: string | null;
 	currentAvatarImageUrl?: string | null;
@@ -136,21 +142,30 @@ export type Recurrence = {
 	end?: { type: string; count?: number; date?: string } | null;
 };
 
+/** The original's hasGroupPermission over a permission list (a group's myMember.permissions): it holds the permission, or all of them. */
+export function hasPermission(permissions: readonly string[] | null | undefined, permission: string): boolean {
+	return !!permissions && (permissions.includes('*') || permissions.includes(permission));
+}
+
 /** The original's hasGroupPermission: the account holds the permission in the group, or all of them. */
 export function hasGroupPermission(group: { myMember?: { permissions?: string[] } | null } | null | undefined, permission: string): boolean {
-	const held = group?.myMember?.permissions;
-	return !!held && (held.includes('*') || held.includes(permission));
+	return hasPermission(group?.myMember?.permissions, permission);
 }
 
 export function isSoleGroupOwner(group: Group | undefined, userId: string): boolean {
 	return group?.ownerId === userId && typeof group.memberCount === 'number' && group.memberCount <= 1;
 }
 
+/** Cancel Group Transfer is the owner's, and only while a transfer waits for its target's answer, as the original's menu. */
+export function canCancelGroupTransfer(group: Group | undefined, userId: string): boolean {
+	return !!group && !!userId && group.ownerId === userId && !!group.transferTargetId;
+}
+
 /**
  * The original's mergeGroupMemberSearchResults: VRChat's search index lags behind recent joins, so
  * loaded members whose name matches are added to its results.
  */
-export function mergeGroupMemberSearchResults(results: GroupMember[], members: GroupMember[], search: string): GroupMember[] {
+export function mergeGroupMemberSearchResults<T extends { userId: string; user?: { displayName: string } | null }>(results: T[], members: T[], search: string): T[] {
 	const merged = [...results];
 	const seen = new Set(merged.map((item) => item.userId));
 	const query = search.toLowerCase();
@@ -183,20 +198,6 @@ export function splitCalendar<T extends { startsAt: string; endsAt: string; seri
 	return { upcoming: pick((end) => end >= now), past: pick((end) => end < now) };
 }
 
-/** The original's downloadAndSaveJson. */
-export function downloadJson(fileName: string, data: unknown): void {
-	if (!fileName || !data) return;
-	try {
-		const link = document.createElement('a');
-		link.href = `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(data, null, 2))}`;
-		link.download = `${fileName}.json`;
-		document.body.appendChild(link);
-		link.click();
-		link.remove();
-	} catch {
-		toast.error('Failed to download JSON.');
-	}
-}
 
 let languages: Promise<Record<string, string>> | undefined;
 let languagesFor = '';
@@ -224,6 +225,28 @@ export function notifyGroupChanged(groupId: string): void {
 	groupChanges.revision++;
 }
 
+/** Where VRChat places the nameplate banner: centred, or anchored to the bottom left. */
+export type NameplateAnchor = 'centered' | 'anchored';
+/** What POST groups/{id}/nameplate answers: VRChat's GroupNameplate. */
+export type GroupNameplate = { nameplateId?: string | null; nameplateUrl?: string | null; nameplateAnchor?: NameplateAnchor | null };
+
+/** The aspect ratio VRChat's nameplate banner is cropped to, 2048 by 472 as in the original. */
+export const NAMEPLATE_ASPECT = 2048 / 472;
+/** The original's nameplateTemplates: a template picture for each anchor. */
+export const NAMEPLATE_TEMPLATES: Record<NameplateAnchor, string> = {
+	centered: 'https://dtuitjyhwcl5y.cloudfront.net/393c8ed7f8a44bd1-2048w.png',
+	anchored: 'https://dtuitjyhwcl5y.cloudfront.net/37b3db8842abb3b0-2048w.png'
+};
+
+/**
+ * Edit Group after a nameplate upload, as the original's onNameplateCropConfirm reads the group
+ * VRChat answered with (upstream 8895f06b): the new picture, and the anchor VRChat kept.
+ */
+export function applyNameplate(form: GroupEditForm, nameplate: GroupNameplate): void {
+	form.nameplateUrl = nameplate.nameplateUrl ?? '';
+	form.nameplateAnchor = nameplate.nameplateAnchor ?? form.nameplateAnchor;
+}
+
 export type GroupEditForm = {
 	mode: 'create' | 'edit';
 	groupId: string;
@@ -240,6 +263,8 @@ export type GroupEditForm = {
 	bannerUrl: string;
 	iconId: string;
 	iconUrl: string;
+	nameplateUrl: string;
+	nameplateAnchor: NameplateAnchor;
 	allowGroupJoinPrompt: boolean;
 };
 
@@ -260,6 +285,8 @@ function blankGroupEdit(): GroupEditForm {
 		bannerUrl: '',
 		iconId: '',
 		iconUrl: '',
+		nameplateUrl: '',
+		nameplateAnchor: 'centered',
 		allowGroupJoinPrompt: false
 	};
 }
@@ -293,6 +320,8 @@ class GroupEditState {
 			bannerUrl: group.bannerUrl ?? '',
 			iconId: group.iconId ?? '',
 			iconUrl: group.iconUrl ?? '',
+			nameplateUrl: group.nameplateUrl ?? '',
+			nameplateAnchor: group.nameplateAnchor ?? 'centered',
 			allowGroupJoinPrompt: !!group.allowGroupJoinPrompt
 		};
 		this.open = true;

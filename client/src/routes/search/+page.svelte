@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { avatarSearchError } from '#lib/content/avatar-search-error.js';
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
 	import IconFrame from '#lib/components/cosmetics/icon-frame.svelte';
 	import { toast } from 'svelte-sonner';
@@ -17,13 +18,13 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import Users from '@lucide/svelte/icons/users';
-	import X from '@lucide/svelte/icons/x';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
@@ -31,7 +32,7 @@
 	import { accountPath, api } from '#lib/api/client.js';
 	import { avatarHref, groupHref, imageSrc, worldHref } from '#lib/api/links.js';
 	import { replaceBioSymbols } from '#lib/helpers/format.js';
-	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { languageClass, languagesOf, trustInfo } from '#lib/people/user-display.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
@@ -85,6 +86,7 @@
 	let marketOffset = $state(kept.has('marketOffset') ? (kept.get('marketOffset') as never) : 0);
 	let marketQuery = $state(kept.has('marketQuery') ? (kept.get('marketQuery') as never) : '');
 	let marketHasNext = $state(kept.has('marketHasNext') ? (kept.get('marketHasNext') as never) : false);
+	let marketplaceAutoSearched = false;
 
 	const account = $derived(vrchatAuth.ownerUserId);
 	const path = (rest: string) => accountPath(account, `/search${rest}`);
@@ -188,11 +190,18 @@
 
 	async function loadAvatars() {
 		const query = text;
-		const found = await run(async () =>
-			query.length >= 3 && provider ? api.get<Json[]>(path('/avatars'), { provider, search: query }) : ([] as Json[])
-		);
-		if (!found) toast.error(`Avatar search failed for ${query} with ${provider}`);
-		const rows = (found ?? []).map((avatar) => ({ authorName: '', name: '', imageUrl: '', thumbnailImageUrl: '', ...avatar, id: avatar.id ?? avatar.Id }));
+		const asked = provider;
+		let found: Json[] = [];
+		loading = true;
+		try {
+			if (query.length >= 3 && asked) found = await api.get<Json[]>(path('/avatars'), { provider: asked, search: query });
+		} catch (err) {
+			// One toast that says why, not run()'s bare error beside it.
+			toast.error(avatarSearchError(err, query, asked));
+		} finally {
+			loading = false;
+		}
+		const rows = found.map((avatar) => ({ authorName: '', name: '', imageUrl: '', thumbnailImageUrl: '', ...avatar, id: avatar.id ?? avatar.Id }));
 		avatarPage = 0;
 		avatars = dedupe(rows);
 	}
@@ -241,6 +250,17 @@
 				break;
 		}
 	}
+
+	$effect(() => {
+		if (tab !== 'marketplace') {
+			marketplaceAutoSearched = false;
+		} else if (!marketplaceAutoSearched && !text && !market.length && !loading) {
+			marketplaceAutoSearched = true;
+			marketQuery = '';
+			marketOffset = 0;
+			loadMarket();
+		}
+	});
 
 	function clearAll() {
 		users = [];
@@ -382,9 +402,7 @@
 
 <Tooltip.Provider>
 	{#if !account}
-		<Card.Root>
-			<Card.Header><Card.Description>Log in to VRChat to search.</Card.Description></Card.Header>
-		</Card.Root>
+		<LoginRequired>{m.view_search_login()}</LoginRequired>
 	{:else}
 		<Tabs.Root bind:value={tab} class="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
 			<div class="mx-0 mt-0 mb-2 flex items-center gap-5">
@@ -396,19 +414,7 @@
 					<Tabs.Trigger value="marketplace">{m.view_search_marketplace_header()}</Tabs.Trigger>
 				</Tabs.List>
 				<div class="flex min-w-0 flex-1 items-center">
-					<div class="relative flex-1">
-						<Input
-							bind:value={text}
-							placeholder={tab === 'avatar' ? 'Type at least 3 characters' : 'Search'}
-							class="pr-8"
-							onkeyup={(event: KeyboardEvent) => event.key === 'Enter' && search()}
-						/>
-						{#if text}
-							<button type="button" aria-label={m.view_favorite_clear()} class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground" onclick={() => (text = '')}>
-								<X class="size-4" />
-							</button>
-						{/if}
-					</div>
+					<ClearableInput class="flex-1" bind:value={text} placeholder={tab === 'avatar' ? 'Type at least 3 characters' : 'Search'} onenter={search} />
 					<Tooltip.Root>
 						<Tooltip.Trigger>
 							{#snippet child({ props })}

@@ -21,6 +21,7 @@
 	import PrimaryPasswordDialogs from '#lib/components/dialogs/primary-password-dialogs.svelte';
 	import QuickSearchDialog from '#lib/components/dialogs/quick-search-dialog.svelte';
 	import DirectAccessDialog from '#lib/components/dialogs/direct-access-dialog.svelte';
+	import ShortcutsDialog from '#lib/components/dialogs/shortcuts-dialog.svelte';
 	import StoreCheckDialogs from '#lib/components/dialogs/store-check-dialogs.svelte';
 	import ExternalLinkDialog from '#lib/components/dialogs/external-link-dialog.svelte';
 	import YouTubeBotErrorPrompt from '#lib/components/dialogs/youtube-bot-error-prompt.svelte';
@@ -33,9 +34,14 @@
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
-	import { desktop, loadInstanceCategoriesAndVibes, refreshDesktop } from '#lib/instances/instance-launch.svelte.js';
-	import { connectLive, live, onLiveEvent } from '#lib/api/live.svelte.js';
+	import { loadInstanceCategoriesAndVibes } from '#lib/instances/instance-launch.svelte.js';
+	import { followDesktop } from '#lib/agent/desktop.svelte.js';
+	import { connectLive, live, onReconnect } from '#lib/api/live.svelte.js';
+	import { accountSettings, statusPresets } from '#lib/settings/account-settings.svelte.js';
+	import { navNotify } from '#lib/nav/nav-notify.svelte.js';
 	import { startNoty } from '#lib/notifications/noty.svelte.js';
+	import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
+	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { startSidebarLive } from '#lib/people/sidebar-live.js';
 	import { page } from '$app/state';
 	import { getServerToken } from '#lib/api/client.js';
@@ -47,23 +53,35 @@
 	let { children } = $props();
 
 	// The original hides the friends sidebar on pages that already list friends or need the width.
-	const HIDE_ASIDE = ['/friend-list', '/charts-instance', '/charts-mutual', '/charts-hot-worlds'];
+	const HIDE_ASIDE = ['/friend-list', '/charts-instance', '/charts-mutual', '/charts-hot-worlds', '/charts-activity'];
 	const showAside = $derived(!!vrchatAuth.ownerUserId && !HIDE_ASIDE.some((p) => page.url.pathname.startsWith(p)));
 
 	// Whether the game can be reached is shown across the app, so it stays current for the whole session.
 	$effect(() => {
-		if (!vrchatAuth.ownerUserId || !getServerToken()) return;
+		accountSettings.reset(vrchatAuth.ownerUserId ?? '');
+		sidebarSettings.start(vrchatAuth.ownerUserId ?? '');
+		if (!vrchatAuth.ownerUserId) {
+			// Release the previous account even when nobody signs in next.
+			untrack(() => {
+				sidebarData.start();
+				notificationCenter.start();
+			});
+			return;
+		}
+		if (!getServerToken()) return;
 		const disconnect = connectLive();
 		// Before the notifications: they and the wrist overlay tell friends and favorites by this list.
 		untrack(startSidebarLive);
 		startNoty();
 		// The original's login flow loads the instance categories and vibes the instance tooltip names.
 		void loadInstanceCategoriesAndVibes();
-		const unsubscribe = onLiveEvent((event) => {
-			if (event.event.case === 'desktop') refreshDesktop();
-		});
+		const stopPresets = statusPresets.start(vrchatAuth.ownerUserId);
+		const refresh = () => statusPresets.refresh().catch((error) => console.error('Failed to load status presets', error));
+		void refresh();
+		const stopReconnect = onReconnect(refresh);
 		return () => {
-			unsubscribe();
+			stopReconnect();
+			stopPresets();
 			disconnect();
 		};
 	});
@@ -72,7 +90,7 @@
 	// a red dot while there are unseen notifications.
 	let faviconHref = $state(favicon);
 	$effect(() => {
-		if (!appearance.notificationIconDot.value || !notificationCenter.hasUnseen) {
+		if (!appearance.notificationIconDot.value || !navNotify.hasActivity) {
 			faviconHref = favicon;
 			return;
 		}
@@ -153,9 +171,8 @@
 	}
 
 	$effect(() => {
-		// Events missed while the socket was down are not replayed.
-		if (live.connected && vrchatAuth.ownerUserId) refreshDesktop();
-		else if (!live.connected) desktop.connected = false;
+		const owner = vrchatAuth.ownerUserId;
+		if (live.connected && owner) return untrack(() => followDesktop(owner, () => sidebarData.gameChanged()));
 	});
 </script>
 
@@ -167,7 +184,7 @@
 <div class="flex min-h-0 min-w-0 flex-col overflow-hidden" style="height: calc(100dvh / var(--app-zoom, 1))">
 	<Sidebar.Provider
 		class="relative min-h-0 flex-1"
-		style="--sidebar-width: {appearance.navWidth.value}px; --sidebar-width-icon: 48px"
+		style="--sidebar-width: {appearance.navWidth.value}px; --sidebar-width-icon: 44px"
 		open={sidebarOpen}
 		onOpenChange={(open) => (appearance.isNavCollapsed.value = !open)}
 	>
@@ -187,7 +204,8 @@
 				<Sidebar.Trigger />
 			</header>
 			<Resizable.PaneGroup bind:ref={asideGroup} direction="horizontal" autoSaveId="vrcx-main-layout-right-sidebar" class="min-h-0 flex-1" onLayoutChange={onAsideLayout}>
-				<Resizable.Pane defaultSize={75} order={1}>
+				<!-- A saved sidebar width can exceed the space left beside the navigation on a narrower screen. -->
+				<Resizable.Pane defaultSize={75} minSize={25} order={1}>
 					<main class="h-full min-h-0 overflow-auto p-3">
 						{@render children()}
 					</main>
@@ -222,6 +240,7 @@
 	<InviteDialog />
 	<QuickSearchDialog />
 	<DirectAccessDialog />
+	<ShortcutsDialog />
 	<StoreCheckDialogs />
 	<ExternalLinkDialog />
 	<YouTubeBotErrorPrompt />

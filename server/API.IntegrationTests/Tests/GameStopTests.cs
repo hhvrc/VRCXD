@@ -45,12 +45,11 @@ public sealed class GameStopTests
         await using (var db = app.CreateDbContext())
             await Assert.That(await db.InstanceVisits.AnyAsync(v => v.UserId == "usr_catch_second" && v.InstanceLocation == Here)).IsTrue();
         // Once reading is quiet, everything open ends with the last line read.
-        for (var i = 0; i < 50; i++)
+        await VrcxScenario.EventuallyAsync(async () =>
         {
             await using var db = app.CreateDbContext();
-            if (!await db.InstanceVisits.AnyAsync(v => v.InstanceLocation == Here && v.LeftAt == null)) break;
-            await Task.Delay(100);
-        }
+            return !await db.InstanceVisits.AnyAsync(v => v.InstanceLocation == Here && v.LeftAt == null);
+        }, TimeSpan.FromSeconds(5));
         await using (var db = app.CreateDbContext())
         {
             // It ends with the last line read; the test desktop's own sign-in line counts too, so not later than now.

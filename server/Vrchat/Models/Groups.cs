@@ -12,7 +12,14 @@ public sealed record Group
     public string? IconId { get; init; }
     public string? BannerUrl { get; init; }
     public string? BannerId { get; init; }
+    /// <summary>The nameplate banner, which Edit Group uploads (upstream 8ed59151).</summary>
+    public string? NameplateId { get; init; }
+    public string? NameplateUrl { get; init; }
+    /// <summary>centered or anchored (to the bottom left).</summary>
+    public string? NameplateAnchor { get; init; }
     public string? OwnerId { get; init; }
+    /// <summary>Who the owner has asked to take the group over, while that request is pending.</summary>
+    public string? TransferTargetId { get; init; }
     public string Privacy { get; init; } = "default";
     public string JoinState { get; init; } = "open";
     public string? Rules { get; init; }
@@ -35,6 +42,14 @@ public sealed record Group
     public DateTimeOffset? LastPostCreatedAt { get; init; }
     public DateTimeOffset? CreatedAt { get; init; }
     public DateTimeOffset? UpdatedAt { get; init; }
+}
+
+/// <summary>POST groups/{id}/nameplate/image: the group's nameplate after the upload (VRChat's GroupNameplate).</summary>
+public sealed record GroupNameplate
+{
+    public string? NameplateId { get; init; }
+    public string? NameplateUrl { get; init; }
+    public string? NameplateAnchor { get; init; }
 }
 
 public sealed record GroupRole
@@ -64,6 +79,10 @@ public sealed record GroupMyMember
     public IReadOnlyList<string> RoleIds { get; init; } = [];
     public IReadOnlyList<string> MRoleIds { get; init; } = [];
     public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    /// <summary>The original's hasGroupPermission: the account holds the permission, or all of them ("*").</summary>
+    public bool Holds(string permission) => Permissions.Contains("*") || Permissions.Contains(permission);
+
     public string? MembershipStatus { get; init; }
     public string? Visibility { get; init; }
     public bool IsRepresenting { get; init; }

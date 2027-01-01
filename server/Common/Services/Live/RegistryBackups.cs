@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.VrcxDb;
 
@@ -53,7 +54,7 @@ public sealed class RegistryBackups(
     {
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
-            var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+            var settings = await db.SettingsOfAsync(accountId, ct);
             if (settings is not { VrcRegistryAutoBackup: true }) return;
             var now = time.GetUtcNow();
             var last = await LastAutoBackupAsync(db, accountId, ct);
@@ -72,7 +73,7 @@ public sealed class RegistryBackups(
     public async Task<bool> CheckAsync(string accountId, DesktopClient desktop, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+        var settings = await db.SettingsOfAsync(accountId, ct);
         if (settings is not { VrcRegistryAutoBackup: true, VrcRegistryAskRestore: true }) return false;
 
         var read = await ReadAsync(desktop, ct);
@@ -95,7 +96,7 @@ public sealed class RegistryBackups(
             if (accountId is null || desktops.Get(clientId) is not { } desktop || !desktop.Can(Capability.Registry)) return;
             await using (var db = await dbFactory.CreateDbContextAsync(ct))
             {
-                var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+                var settings = await db.SettingsOfAsync(accountId, ct);
                 // As the original: no backups while asking to restore is off either.
                 if (settings is not { VrcRegistryAskRestore: true }) return;
             }

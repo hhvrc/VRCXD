@@ -1,8 +1,10 @@
 import { browser } from '$app/env';
 import { toast } from 'svelte-sonner';
+import { MediaQuery } from 'svelte/reactivity';
 import { isLanguageCode, type LanguageCode } from '#lib/settings/languages.js';
 import { defineCustomClientStrategy } from '#lib/paraglide/runtime.js';
-import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+import { readSetting } from '#lib/settings/settings-storage.js';
+import { Setting } from '#lib/settings/setting.svelte.js';
 import { THEME_COLORS, THEME_CONFIG, type ThemeColor, type ThemeMode } from '#lib/settings/themes.js';
 import {
 	APP_CJK_FONT_PACK_CONFIG,
@@ -15,34 +17,6 @@ import {
 // it to the page: theme mode and colour, font, zoom, status indicators, trust colours, and the
 // display options the rest of the client reads. Everything is per browser, under the original's
 // storage names, and takes effect as soon as it changes.
-
-class Setting<T> {
-	#value: T = $state() as T;
-	readonly key: string;
-	readonly #normalize: (value: unknown) => T;
-	readonly #fallback: T;
-
-	constructor(key: string, fallback: T, normalize: (value: unknown) => T = (value) => value as T) {
-		this.key = key;
-		this.#normalize = normalize;
-		this.#fallback = fallback;
-		this.#value = normalize(readSetting<unknown>(key, fallback));
-	}
-
-	get value(): T {
-		return this.#value;
-	}
-
-	set value(next: T) {
-		this.#value = this.#normalize(next);
-		storeSetting(this.key, this.#value);
-	}
-
-	/** Reads the stored value again, for a change made in another tab. */
-	reload() {
-		this.#value = this.#normalize(readSetting<unknown>(this.key, this.#fallback));
-	}
-}
 
 const oneOf =
 	<T>(allowed: readonly T[], fallback: T) =>
@@ -98,17 +72,21 @@ function normalizeTrustColors(value: unknown): TrustColors {
 }
 
 const THEME_MODE_KEYS = Object.keys(THEME_CONFIG) as ThemeMode[];
-export const TABLE_DENSITIES = ['standard', 'comfortable', 'compact'] as const;
+export const TABLE_DENSITIES = ['standard', 'comfortable', 'compact', 'dense'] as const;
 export type TableDensity = (typeof TABLE_DENSITIES)[number];
 const THEME_COLOR_KEYS = THEME_COLORS.map((c) => c.key) as ThemeColor[];
 const DARK_THEMES = THEME_MODE_KEYS.filter((mode) => THEME_CONFIG[mode].isDark === true);
+// The system's light or dark preference, for the System theme; it follows a change while the page is open.
+const prefersDark = browser ? new MediaQuery('(prefers-color-scheme: dark)') : undefined;
 
 class Appearance {
 	// Theme (the nav menu's Theme submenu).
 	readonly themeMode = new Setting<ThemeMode>('VRCX_ThemeMode', 'system', oneOf(THEME_MODE_KEYS, 'system'));
 	readonly themeColor = new Setting<ThemeColor>('VRCX_themeColor', 'default', oneOf(THEME_COLOR_KEYS, 'default'));
 	readonly lastDarkTheme = new Setting<ThemeMode>('VRCX_lastDarkTheme', 'dark', oneOf(DARK_THEMES, 'dark'));
-	systemIsDark = $state(browser ? window.matchMedia('(prefers-color-scheme: dark)').matches : false);
+	get systemIsDark(): boolean {
+		return prefersDark?.current ?? false;
+	}
 
 	// Appearance.
 	// The UI language, one of the original's 14 locales (it also orders the CJK fonts by lang).
@@ -124,7 +102,7 @@ class Appearance {
 	readonly cjkFontPack = new Setting<string>('VRCX_cjkFontPack', APP_CJK_FONT_PACK_DEFAULT_KEY, (v) =>
 		typeof v === 'string' && APP_CJK_FONT_PACK_CONFIG[v] ? v : APP_CJK_FONT_PACK_DEFAULT_KEY
 	);
-	/** The original's table density: standard, comfortable (a little tighter) or compact. */
+	/** The original's table density: standard, comfortable (a little tighter) or compact, and the port's own dense, without any row padding (upstream issue 1833). */
 	readonly tableDensity = new Setting<TableDensity>('VRCX_tableDensity', 'standard', oneOf(TABLE_DENSITIES, 'standard'));
 	readonly zoomLevel = new Setting<number>('VRCX_zoomLevel', 100, clampInt(30, 500, 100));
 	readonly notificationIconDot = new Setting('VRCX_notificationIconDot', true, bool(true));
@@ -245,6 +223,13 @@ export function applyCustomCss(css: string) {
 	document.head.appendChild(style);
 }
 
+/** The original's Alt+Shift+R (lib/nav/shortcuts.ts): re-apply the custom CSS, here read again from storage. */
+export function refreshCustomCss() {
+	appearance.customCss.reload();
+	applyCustomCss(appearance.customCss.value);
+	toast.success('Custom CSS refreshed');
+}
+
 function applyCjkFontPack(key: string) {
 	const config = APP_CJK_FONT_PACK_CONFIG[key] ?? APP_CJK_FONT_PACK_CONFIG[APP_CJK_FONT_PACK_DEFAULT_KEY];
 	const root = document.documentElement;
@@ -269,17 +254,6 @@ function applyTrustColorClasses(colors: TrustColors) {
 }
 
 if (browser) {
-	const media = window.matchMedia('(prefers-color-scheme: dark)');
-	media.addEventListener('change', () => (appearance.systemIsDark = media.matches));
-	// The original's Alt+Shift+R: re-apply the custom CSS (here read again from storage).
-	window.addEventListener('keydown', (event) => {
-		if (!event.altKey || !event.shiftKey || event.ctrlKey || event.code !== 'KeyR') return;
-		event.preventDefault();
-		appearance.customCss.reload();
-		applyCustomCss(appearance.customCss.value);
-		toast.success('Custom CSS refreshed');
-	});
-
 	$effect.root(() => {
 		$effect(() => {
 			const root = document.documentElement;
@@ -301,6 +275,7 @@ if (browser) {
 			const classList = document.documentElement.classList;
 			classList.toggle('is-compact-table', appearance.tableDensity.value === 'compact');
 			classList.toggle('is-comfortable-table', appearance.tableDensity.value === 'comfortable');
+			classList.toggle('is-dense-table', appearance.tableDensity.value === 'dense');
 		});
 		$effect(() => {
 			// Page zoom, which the original asked its browser host for. 100 is the browser's own size.

@@ -5,6 +5,10 @@ syntax = "proto3";
 // (never renumber, never reuse a number); the hellos carry a protocol version so either side
 // can tell what the other speaks. Game-log batches and server events are the first two kinds
 // of traffic, not the only ones. Request/response-shaped calls stay REST.
+//
+// Compatibility is by capability, not by version number: a side that does not know a field or a
+// case ignores it. So a field number is never changed and never reused (a deleted field's number
+// and name are reserved), and CI checks it with `buf breaking` (WIRE rules, buf.yaml here).
 package vrcx.live;
 
 option csharp_namespace = "VRCX.Common.Live";
@@ -22,7 +26,45 @@ message ClientMessage {
         ActionResult action_result = 4;
         GameState game_state = 5;
         IpcPacket ipc = 6;
+        Subscribe subscribe = 7;
+        Unsubscribe unsubscribe = 8;
+        BrowserDelivery browser_delivery = 9;
+        // Windows agents report actual pipe ownership separately from IPC support.
+        bool ipc_listening = 10;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Topics (docs/live-topics.md)
+//
+// A topic is one piece of server state a client keeps a copy of (an account's friend list, ...).
+// Each subscription is its own stream: one TopicSnapshot with the whole state, then TopicDeltas that
+// each turn the state after the previous message into the state now. The stream replaces asking
+// over REST after a notify-style ServerEvent; the server says which topics it has in ServerHello.
+//
+// - rev is per subscription: the snapshot carries some rev N and every delta after it N+1, N+2, ...
+//   A client that sees a delta whose rev is not last+1 has missed something: it drops that delta and
+//   subscribes again (with a new sub_id), and keeps showing what it has until the new snapshot comes.
+// - A snapshot replaces whatever the client held for that subscription; it is never merged.
+// - Subscriptions live and die with the connection. After a reconnect the client subscribes again
+//   and gets a fresh snapshot: nothing is resumed, so nothing missed while away can be lost.
+// - The server ends a subscription with TopicClosed. For OVERFLOW and ERROR the client subscribes
+//   again (after a short wait); the other reasons are not retried on the same connection.
+
+// Starts a subscription. sub_id is the client's choice, unique among its open subscriptions on this
+// connection; a fresh one for every Subscribe (a resubscribe too) lets the client tell the old
+// stream's stragglers from the new one. Subscribing with an id already open replaces that stream.
+message Subscribe {
+    uint32 sub_id = 1;
+    // One of ServerHello.topics, e.g. "friends".
+    string topic = 2;
+    // The VRChat account (usr_...) the topic is about, for account-scoped topics.
+    string account_id = 3;
+}
+
+// Ends a subscription; nothing more is sent for it (not even a TopicClosed). Unknown ids are ignored.
+message Unsubscribe {
+    uint32 sub_id = 1;
 }
 
 // A packet another program wrote to the VRCX named pipe on this PC (the original's Dotnet/IPC and
@@ -66,7 +108,7 @@ message IpcExternal {
 }
 
 message IpcMsgPing {
-    int32 version = 1;
+    uint32 version = 1;
 }
 
 // What became of a ClientAction that carried a request_id.
@@ -103,6 +145,15 @@ message GameState {
     // The headset's proximity sensor says nobody wears it (the original's IsHmdAfk), while the
     // agent's OpenVR is active.
     bool hmd_afk = 4;
+    // The running VRChat was started with --no-vr, read from its process. Desktop mode, as the
+    // log's desktop-mode entry says it: the original's AppendDesktopMode, for when the agent
+    // started after the "VR Disabled" line. False says nothing about the mode.
+    bool no_vr = 5;
+    // What the running VRChat, or else the one that ran last, was started with, read from its
+    // process: its arguments without the executable, the vrchat:// link and --startup-begin-ts
+    // (the original's GetVRChatLaunchArguments). Empty when not known. For the launch options to
+    // show; the server never sends an argument line to a PC (LaunchVrchat).
+    string launch_arguments = 6;
 }
 
 message ClientHello {
@@ -124,6 +175,10 @@ message ClientHello {
     AgentFolders folders = 7;
     // The PC's offset from UTC in minutes, for the local dates the original puts in saved file names.
     sint32 utc_offset_minutes = 8;
+    // A preference among accounts identified by running game logs, never proof of login.
+    string preferred_game_account = 9;
+    // Allow toasts from other games running on this PC, never their headset or audio.
+    bool secondary_game_toasts = 10;
 }
 
 message AgentFolders {
@@ -170,6 +225,28 @@ enum Capability {
     CAPABILITY_SETTINGS = 15;
     // the agent runs OpenVR (HMD AFK; the VR overlays) when the settings ask for it
     CAPABILITY_OPENVR = 16;
+    CAPABILITY_SPEECH = 17;
+    CAPABILITY_CHIME = 18;
+    CAPABILITY_TRAY = 19;
+    CAPABILITY_PHOTO_LIBRARY = 20;
+    // launch_vrchat with a profile. Apart from CAPABILITY_LAUNCH because an older agent would ignore
+    // the field and start VRChat in another profile, so signed in to another account.
+    CAPABILITY_LAUNCH_PROFILE = 21;
+    // The agent follows the logs of several VRChat clients at once, says when one is closed
+    // (log_closed), and sends their entries in the order of their times (upstream #1989).
+    CAPABILITY_CONCURRENT_LOGS = 22;
+}
+
+// The open tab owns playback until it relinquishes it or disconnects.
+message BrowserDelivery {
+    string account_id = 1;
+    bool audio = 2;
+    bool tray_dot = 3;
+    optional bool tray_enabled = 4;
+    bool notifications_open = 5;
+    bool friends_open = 6;
+    bool mark_all_read = 7;
+    repeated string notification_filters = 8;
 }
 
 message Ping {}
@@ -215,6 +292,9 @@ message LogEntry {
         LogPlayer user_authenticated = 30;
         // A ProTV "nowplaying {json}" line (https://protv.dev/guides/nowplaying): the JSON.
         LogText now_playing = 31;
+        // The VRChat that wrote file_name is gone without logging its quit (it crashed or was
+        // ended) while another may still run. No line of the log: the agent found it out.
+        LogNoData log_closed = 32;
     }
 }
 
@@ -265,7 +345,550 @@ message ServerMessage {
         ClientAction action = 4;
         Pong pong = 5;
         GameLogResume game_log_resume = 6;
+        TopicSnapshot topic_snapshot = 7;
+        TopicDelta topic_delta = 8;
+        TopicClosed topic_closed = 9;
     }
+}
+
+// The whole state of a subscription's topic, the first message of every subscription.
+message TopicSnapshot {
+    uint32 sub_id = 1;
+    uint64 rev = 2;
+    // The case matches the subscription's topic.
+    oneof payload {
+        FriendsSnapshot friends = 10;
+        NotificationsSnapshot notifications = 11;
+        LegacyImportUpdate legacy_import = 12;
+        CurrentInstanceSnapshot current_instance = 13;
+        GameLogSnapshot game_log = 14;
+        FeedSnapshot feed = 15;
+        FriendLogSnapshot friend_log = 16;
+        PhotonLobbySnapshot photon = 17;
+        DesktopState desktop = 18;
+    }
+}
+
+// One change to a subscription's state: rev is exactly one more than the message before it.
+message TopicDelta {
+    uint32 sub_id = 1;
+    uint64 rev = 2;
+    oneof payload {
+        FriendsDelta friends = 10;
+        NotificationsDelta notifications = 11;
+        LegacyImportUpdate legacy_import = 12;
+        CurrentInstanceDelta current_instance = 13;
+        GameLogDelta game_log = 14;
+        FeedDelta feed = 15;
+        FriendLogDelta friend_log = 16;
+        PhotonLobbyDelta photon = 17;
+        DesktopState desktop = 18;
+    }
+}
+
+// The PC selected for this account, as in GET desktop. Deltas replace
+// the entire row so fields omitted after a disconnect are cleared.
+message DesktopState {
+    bool connected = 1;
+    optional string client_id = 2;
+    optional string client_name = 3;
+    bool game_running = 4;
+    optional string game_started_at = 5;
+    optional string last_game_started_at = 6;
+    optional string last_game_stopped_at = 7;
+    bool game_no_vr = 8;
+    bool steam_vr_running = 9;
+    bool hmd_afk = 10;
+    string last_launch_arguments = 11;
+    repeated string capabilities = 12;
+    optional string os = 13;
+    AgentFolders folders = 14;
+}
+
+// The Photon logger's lobby on the account's PC. Each event list is newest first.
+message PhotonLobbySnapshot {
+    LobbyState state = 1;
+    repeated LobbyEvent events = 2;
+    repeated LobbyEvent previous_events = 3;
+}
+
+message LobbyState {
+    bool enabled = 1;
+    optional string location = 2;
+    int32 master = 3;
+    int32 current_user = 4;
+    repeated LobbyPlayer players = 5;
+    repeated LobbyTimeout timeouts = 6;
+}
+
+// Absent fields are unchanged. A patch prepends new rows to the first
+// 'keep' rows of the old list, so an eviction never needs the full history.
+message PhotonLobbyDelta {
+    LobbyState state = 1;
+    LobbyPatch events = 2;
+    LobbyPatch previous_events = 3;
+}
+
+message LobbyPatch {
+    int32 keep = 1;
+    repeated LobbyEvent prepend = 2;
+}
+
+message LobbyJoin {
+    optional string join_time = 1;
+    bool has_instantiated = 2;
+    optional bool in_vr_mode = 3;
+    optional double avatar_eye_height = 4;
+    optional bool can_moderate_instance = 5;
+    optional string group_on_nameplate = 6;
+    optional bool show_group_badge_to_others = 7;
+    optional bool show_social_rank = 8;
+    optional bool use_impostor_as_fallback = 9;
+    optional string platform = 10;
+}
+
+message LobbyAvatar {
+    optional string id = 1;
+    optional string name = 2;
+    optional string description = 3;
+    optional string author_id = 4;
+    optional string author_name = 5;
+    optional string release_status = 6;
+    optional string image_url = 7;
+    optional string thumbnail_image_url = 8;
+}
+
+message LobbyEvent {
+    string created_at = 1;
+    string type = 2;
+    optional string text = 3;
+    optional string color = 4;
+    optional int32 photon_id = 5;
+    string display_name = 6;
+    string user_id = 7;
+    bool is_master = 8;
+    optional bool is_moderator = 9;
+    LobbyAvatar avatar = 10;
+    optional string platform = 11;
+    optional string status = 12;
+    optional string previous_status = 13;
+    optional string status_description = 14;
+    optional string previous_status_description = 15;
+    optional string group_id = 16;
+    optional string group_name = 17;
+    optional string previous_group_id = 18;
+    optional string previous_group_name = 19;
+    optional string short_name = 20;
+    optional string location = 21;
+    optional string world_name = 22;
+    optional string image_url = 23;
+    optional string file_id = 24;
+}
+
+message LobbyPlayer {
+    int32 photon_id = 1;
+    optional string user_id = 2;
+    optional string display_name = 3;
+    bool is_master = 4;
+    LobbyJoin join = 5;
+}
+
+message LobbyTimeout {
+    string user_id = 1;
+    string display_name = 2;
+    int32 time = 3;
+    double raw_time = 4;
+}
+
+// One user's history is replaced together. A name change can also change
+// the names shown on older rows, even after the friendship ended.
+message FriendLogSnapshot {
+    repeated FriendLogHistory histories = 1;
+}
+
+message FriendLogDelta {
+    repeated FriendLogHistory upserts = 1;
+    repeated string removed_user_ids = 2;
+}
+
+message FriendLogHistory {
+    string user_id = 1;
+    repeated FriendLogRow rows = 2;
+}
+
+message FriendLogRow {
+    string key = 1;
+    string type = 2;
+    google.protobuf.Timestamp created_at = 3;
+    string display_name = 4;
+    optional string previous_display_name = 5;
+    optional string trust_level = 6;
+    optional string previous_trust_level = 7;
+    optional int32 friend_number = 8;
+}
+
+enum TopicCloseReason {
+    TOPIC_CLOSE_REASON_UNSPECIFIED = 0;
+    // No such topic on this server: the client falls back to what it did before topics.
+    TOPIC_CLOSE_REASON_UNKNOWN_TOPIC = 1;
+    // The account is not logged in to this server (what REST answers 404 for).
+    TOPIC_CLOSE_REASON_UNKNOWN_ACCOUNT = 2;
+    // This connection fell too far behind reading: the deltas were dropped, so subscribe again.
+    TOPIC_CLOSE_REASON_OVERFLOW = 3;
+    // The server could not read the state; subscribe again.
+    TOPIC_CLOSE_REASON_ERROR = 4;
+    // A Subscribe without what the topic needs (an account id).
+    TOPIC_CLOSE_REASON_BAD_REQUEST = 5;
+}
+
+message TopicClosed {
+    uint32 sub_id = 1;
+    TopicCloseReason reason = 2;
+    // For logs only.
+    string detail = 3;
+}
+
+// ---- topic "notifications": an account's newest notifications, as GET /1/accounts/{id}/notifications
+// lists them with includeHidden ----
+
+message NotificationsSnapshot {
+    // Newest first, at most the server's cap (500): the first page REST returns. Older ones are
+    // only on REST.
+    repeated NotificationEntry notifications = 1;
+}
+
+// The account's game log as GET game-log lists it with every type and no filter: the newest rows of
+// the server's cap (500), newest first. Older rows are only on REST.
+message GameLogSnapshot {
+    repeated GameLogRow rows = 1;
+    // The video Now Playing shows: the newest Location or VideoPlay row of the account's game log
+    // (the rows GET game-log?types=Location,VideoPlay&limit=1 returns), when that is a VideoPlay;
+    // unset when it is a Location (the account moved on) or there is neither. It can be older than
+    // the rows above, which end at the server's cap.
+    GameLogRow current_video_play = 2;
+}
+
+// Whole rows: an upsert replaces the row with its key (or adds it: a line the agent sent, a stay
+// that ended), a removal drops it (hidden from the view). Upserts newest first.
+message GameLogDelta {
+    repeated GameLogRow upserts = 1;
+    repeated string removed_keys = 2;
+    // Set when current_video_play of the snapshot changed: its new value.
+    GameLogCurrentVideoPlay current_video_play = 3;
+}
+
+// The new value of the snapshot's current_video_play; the row is unset when there is none now.
+message GameLogCurrentVideoPlay {
+    GameLogRow row = 1;
+}
+
+// One row of GET game-log. Which fields are set depends on type; strings are empty and the optional
+// numbers unset when the row has none.
+message GameLogRow {
+    // Type and id, "OnPlayerJoined:42": what a delete takes.
+    string key = 1;
+    int64 id = 2;
+    // Location, OnPlayerJoined, OnPlayerLeft, PortalSpawn, VideoPlay, Event, External, StringLoad or ImageLoad.
+    string type = 3;
+    google.protobuf.Timestamp created_at = 4;
+    string location = 5;
+    string world_id = 6;
+    string world_name = 7;
+    string group_name = 8;
+    string user_id = 9;
+    string display_name = 10;
+    // How long a stay lasted, for Location and OnPlayerLeft.
+    optional int64 time_ms = 11;
+    string video_url = 12;
+    string video_name = 13;
+    string video_id = 14;
+    // A VideoPlay's position when logged and its length, in seconds.
+    optional double video_pos = 15;
+    optional double video_length = 16;
+    string resource_url = 17;
+    string data = 18;
+    string message = 19;
+    // Where a portal leads.
+    string instance_id = 20;
+    bool is_friend = 21;
+    bool is_favorite = 22;
+}
+
+// The account's feed as GET feed lists it with no filter: the newest rows of the server's cap (500),
+// newest first. Older rows and the types, search, date range and excluded users views are read over
+// REST; the page applies them to these rows itself (every field they look at is on the row).
+message FeedSnapshot {
+    repeated FeedRow rows = 1;
+}
+
+// Whole rows: an upsert replaces the row with its key (or adds it: a new event or change, or a name
+// or favorite the row shows that changed), a removal drops it (avatar rows purged, or a row that left
+// the window when the account's rows were read again). Upserts newest first.
+message FeedDelta {
+    repeated FeedRow upserts = 1;
+    repeated string removed_keys = 2;
+}
+
+// One row of GET feed. Which fields are set depends on type; strings are empty and the optional
+// numbers unset when the row has none.
+message FeedRow {
+    // Type and row id, "GPS:812". Ids are per source table, so the key is the identity.
+    string key = 1;
+    // GPS, Online, Offline, Status, Avatar or Bio.
+    string type = 2;
+    int64 row_id = 3;
+    google.protobuf.Timestamp created_at = 4;
+    string user_id = 5;
+    string display_name = 6;
+    // GPS, Online, Offline (an Offline row's location is where the user was).
+    string location = 7;
+    string world_name = 8;
+    string group_name = 9;
+    string previous_location = 10;
+    string previous_world_name = 11;
+    // Milliseconds at the previous location (GPS) or at location (Offline).
+    optional int64 time_ms = 12;
+    // Status.
+    string status = 13;
+    string status_description = 14;
+    string previous_status = 15;
+    string previous_status_description = 16;
+    // Bio.
+    string bio = 17;
+    string previous_bio = 18;
+    repeated string bio_links = 19;
+    repeated string previous_bio_links = 20;
+    // Avatar.
+    string owner_id = 21;
+    string previous_owner_id = 22;
+    string avatar_name = 23;
+    string previous_avatar_name = 24;
+    string current_avatar_image_url = 25;
+    string current_avatar_thumbnail_image_url = 26;
+    string previous_current_avatar_image_url = 27;
+    string previous_current_avatar_thumbnail_image_url = 28;
+    // The user is one of the account's favorite friends now (what the vip filter keeps).
+    bool is_favorite = 29;
+}
+
+// Whole rows: an upsert replaces the notification's row (or adds it), a removal drops it (taken off
+// the page, or a friend request that was answered).
+message NotificationsDelta {
+    repeated NotificationEntry upserts = 1;
+    repeated string removed_ids = 2;
+    // The ids among upserts that arrived as new notifications: what VRChat's pipeline delivered
+    // (a notification, or an instance notice the server makes of its events), the ones the
+    // `notification` server event announced and the nav dot lights for. The rows a sync, the
+    // Notifications page's actions or a group change notice wrote are upserts without it.
+    repeated string received_ids = 3;
+}
+
+// One notification as stored. Strings are empty and timestamps unset when unknown.
+message NotificationEntry {
+    string id = 1;
+    // 1 for VRChat's first notification feed, 2 for its second.
+    uint32 version = 2;
+    // VRChat's type: friendRequest, invite, requestInvite, boop, group.announcement, ...
+    string type = 3;
+    string sender_user_id = 4;
+    string sender_display_name = 5;
+    string title = 6;
+    string message = 7;
+    string image_url = 8;
+    string link = 9;
+    string link_text = 10;
+    // v1 details or v2 data as VRChat sent it, as JSON text. Empty when there is none.
+    string details_json = 11;
+    // The answers VRChat offers on a v2 notification, as JSON text. Empty when there are none.
+    string responses_json = 12;
+    bool seen = 13;
+    // Answered, declined or expired on VRChat's side; kept for the Notifications page.
+    bool hidden = 14;
+    google.protobuf.Timestamp created_at = 15;
+    google.protobuf.Timestamp expires_at = 16;
+}
+
+// ---- topic "friends": an account's current friends, as GET /1/accounts/{id}/friends lists them ----
+
+message FriendsSnapshot {
+    // In friend-number order.
+    repeated FriendEntry friends = 1;
+}
+
+// Whole rows: an upsert replaces the friend's row (or adds it), a removal drops it (unfriended).
+message FriendsDelta {
+    repeated FriendEntry upserts = 1;
+    repeated string removed_user_ids = 2;
+    // The user ids among upserts whose friendship was found by the account's first friend sync,
+    // not a friendship that began just now (the `initial` of the friendship server event).
+    repeated string initial_user_ids = 3;
+}
+
+// One friend: their profile as stored, their presence from Redis, the account's memo on them.
+// Strings are empty and timestamps unset when unknown.
+message FriendEntry {
+    string user_id = 1;
+    uint32 friend_number = 2;
+    google.protobuf.Timestamp friends_since = 3;
+    string display_name = 4;
+    string trust_level = 5;
+    // online, active, offline.
+    string state = 6;
+    string status = 7;
+    string status_description = 8;
+    string location = 9;
+    string traveling_to_location = 10;
+    // When they arrived at location.
+    google.protobuf.Timestamp location_since = 11;
+    // When they last came online, went active or went offline (the original's $online_for / $offline_for).
+    google.protobuf.Timestamp online_for = 12;
+    google.protobuf.Timestamp last_activity = 13;
+    google.protobuf.Timestamp last_login = 14;
+    string thumbnail_image_url = 15;
+    repeated string tags = 16;
+    string developer_type = 17;
+    // The original's computeUserPlatform.
+    string platform = 18;
+    // The first line of VRCXD's memo on them.
+    string nickname = 19;
+    // Reported offline or active but inside the original's 170 s grace period, so still listed online.
+    bool pending_offline = 20;
+    uint32 name_hue = 21;
+    string icon_frame = 22;
+    string profile_effect = 23;
+}
+
+// ---- topic "current_instance": the instance the account's game is in and everyone in it, as
+// GET /1/accounts/{id}/player-list returns it (the original's currentInstanceWorld and
+// currentInstanceUsersData) ----
+
+message CurrentInstanceSnapshot {
+    CurrentInstance instance = 1;
+    // In the order they joined, then by user id.
+    repeated CurrentInstancePlayer players = 2;
+}
+
+// What changed since the message before. The account entering another instance, or leaving the
+// game, is a delta like any other: the new instance, the players who are not in it removed and the
+// ones who are upserted.
+message CurrentInstanceDelta {
+    // The instance as it is now, whole, when anything about it changed (another instance, none, or
+    // the same one with its world's record or the account's home changed). Unset: as before.
+    CurrentInstance instance = 1;
+    // Whole rows: an upsert replaces the player's row (or adds it), a removal drops it (they left).
+    repeated CurrentInstancePlayer upserts = 2;
+    repeated string removed_user_ids = 3;
+}
+
+// Where the account is. Strings are empty and timestamps unset when unknown.
+message CurrentInstance {
+    // The instance's location tag; empty when the account is not in an instance.
+    string location = 1;
+    // When the account entered it.
+    google.protobuf.Timestamp joined_at = 2;
+    // The world's record as stored; unset when the server has none or the account is in no instance.
+    CurrentInstanceWorld world = 3;
+    // A connected PC of the account reports its game running, and the location is the stay its game
+    // log has open: the game's own instance, with the players its log names (the account itself
+    // among them). False when the location is the account's own from VRChat, or a stay that no PC
+    // game keeps open (VRChat's location also starts a stay when no PC game runs), where the
+    // player list is the account alone. GET game/instance answers the same: a location only when
+    // true.
+    bool pc_game = 4;
+}
+
+message CurrentInstanceWorld {
+    string id = 1;
+    string name = 2;
+    string description = 3;
+    string author_id = 4;
+    string author_name = 5;
+    string image_url = 6;
+    string thumbnail_image_url = 7;
+    string release_status = 8;
+    repeated string tags = 9;
+    repeated string platforms = 10;
+    optional uint32 capacity = 11;
+    optional uint32 recommended_capacity = 12;
+    google.protobuf.Timestamp created_at = 13;
+    google.protobuf.Timestamp updated_at = 14;
+    // The account's home world.
+    bool is_home = 15;
+}
+
+// One player in the instance: their profile as stored, their platform from Redis, and what the
+// account keeps on them. Strings are empty when unknown.
+message CurrentInstanceSharedGroup {
+    string id = 1;
+    string name = 2;
+}
+
+message CurrentInstancePlayer {
+    string user_id = 1;
+    string display_name = 2;
+    // When they joined the instance.
+    google.protobuf.Timestamp joined_at = 3;
+    string trust_level = 4;
+    repeated string tags = 5;
+    string developer_type = 6;
+    string status = 7;
+    string status_description = 8;
+    string thumbnail_image_url = 9;
+    repeated string bio_links = 10;
+    // The account's VRChat note on them.
+    string note = 11;
+    // VRCXD's memo on them.
+    string memo = 12;
+    string platform = 13;
+    bool is_friend = 14;
+    bool is_blocked = 15;
+    bool is_muted = 16;
+    bool is_avatar_interaction_disabled = 17;
+    bool age_verified = 18;
+    repeated CurrentInstanceSharedGroup shared_groups = 19;
+}
+
+// ---- topic "legacy_import": the original VRCX database uploaded on the Settings page, as
+// GET /1/legacy-import reports it. Not an account's: subscribe with no account_id. The snapshot is
+// the status, and so is every delta: the whole status again, after each part received, each step
+// of a check or an import, and its end. ----
+
+message LegacyImportUpdate {
+    // Empty when there is no upload.
+    string upload_id = 1;
+    // none, uploading, uploaded, checking, checked, importing, imported, failed.
+    string state = 2;
+    uint64 size = 3;
+    uint64 received = 4;
+    // The step of the check or import that is running or ran last; step 0 before the first.
+    uint32 step = 5;
+    uint32 steps = 6;
+    string step_name = 7;
+    // The last check's or import's report; unset until one finished.
+    LegacyImportReport report = 8;
+    // Why the last run failed; empty otherwise.
+    string error = 9;
+    google.protobuf.Timestamp finished_at = 10;
+}
+
+message LegacyImportReport {
+    bool dry_run = 1;
+    repeated LegacyImportTable tables = 2;
+    repeated string notes = 3;
+    double elapsed_seconds = 4;
+}
+
+// What happened to one table of the file.
+message LegacyImportTable {
+    string source = 1;
+    string target = 2;
+    uint64 read = 3;
+    uint64 candidates = 4;
+    // Unset in a dry run, which does not look at the database.
+    optional uint64 inserted = 5;
+    uint64 updated = 6;
+    // Rows left out, by why.
+    map<string, uint64> skipped = 7;
 }
 
 // Answer to a ClientHello with a client_id: how far this client's log was ingested, so it
@@ -274,6 +897,11 @@ message GameLogResume {
     google.protobuf.Timestamp last_entry_at = 1;
     string account_id = 2;
     string current_instance_location = 3;
+    // The server keeps the state of each log apart by its file name, so an agent with
+    // CAPABILITY_CONCURRENT_LOGS may send several at once.
+    bool concurrent_logs = 4;
+    // The logs whose VRChat the server believes still runs.
+    repeated string open_logs = 5;
 }
 
 message ServerHello {
@@ -282,15 +910,20 @@ message ServerHello {
     string server_version = 1;
     // Accounts with a live VRChat session right now.
     repeated string account_ids = 2;
+    // The topics this server streams (Subscribe.topic). Empty from a server older than topics.
+    repeated string topics = 4;
+    // How long the server process has been running, as the original's status bar shows its own
+    // uptime. A duration, not a start time, so the page's clock need not agree with the server's.
+    uint64 uptime_ms = 5;
 }
 
 message Pong {}
 
 message GameLogAck {
-    int32 accepted = 1;
+    uint32 accepted = 1;
 }
 
-// A local action the server asks the gaming PC to perform - decided server-side,
+// A local action the server asks the PC that runs VRChat to perform - decided server-side,
 // since it needs session state and settings the server owns.
 message ClientAction {
     oneof action {
@@ -325,9 +958,22 @@ message ClientAction {
         WristFeed update_wrist_feed = 30;
         HudFeed update_hud = 31;
         NowPlayingPie update_now_playing_pie = 32;
+        bool tray_dot = 33;
+        bool stop_alarm = 34;
+        ReadPhotos read_photos = 35;
     }
     // Set when the server wants an ActionResult back.
     string request_id = 5;
+}
+
+// Empty relative_path lists PNGs after a relative name. Otherwise read a
+// bounded slice of one photo, checking its modification time across chunks.
+message ReadPhotos {
+    string after = 1;
+    string relative_path = 2;
+    uint64 offset = 3;
+    uint64 modified_ms = 4;
+    bool metadata_only = 5;
 }
 
 message ProcessScreenshot {
@@ -341,15 +987,22 @@ message ProcessScreenshot {
 message QuitVrchat {}
 
 // Starts VRChat on this PC. How to start it (custom path, launch arguments) is this PC's own
-// setting, never sent by the server, so a server can only ever start the game.
+// setting, never sent by the server, so a server can only ever start the game. The one exception
+// is the number of the VRChat profile.
 message LaunchVrchat {
     string launch_url = 1;
     bool desktop_mode = 2;
     bool allow_second_instance = 3;
-    // A relaunch after VRChat crashed on this PC. The agent starts it in the VRChat profile
-    // (--profile) the crashed game was started with, which it read from that game's process, so
-    // the relaunch does not open another account. Still only a flag: the server sends no arguments.
+    // A relaunch after VRChat crashed on this PC. The agent starts it with the arguments the
+    // crashed game was started with, which it read from that game's process and kept on the PC
+    // (the original's GetRelaunchArguments), in place of its launch arguments and of desktop_mode:
+    // so the relaunch comes back in the same VRChat profile (--profile) and does not open another
+    // account. Still only a flag: the server sends no arguments.
     bool after_crash = 4;
+    // The VRChat profile to start in, as --profile=N in place of any --profile among this PC's launch
+    // arguments (upstream PR #1986). Absent: the launch arguments as they are. Not used with
+    // after_crash. Only sent to an agent with CAPABILITY_LAUNCH_PROFILE.
+    optional uint32 profile = 5;
 }
 
 // Writes one packet to every program connected to this PC's VRCX named pipe (the original's
@@ -452,9 +1105,9 @@ message SetLocalModeration {
 // {"size": n, "location": "..."}; sweep_cache answers the removed folders as a JSON list.
 message CacheEntry {
     string id = 1;
-    int32 version = 2;
+    uint32 version = 2;
     string variant = 3;
-    int32 variant_version = 4;
+    uint32 variant_version = 4;
 }
 
 // DeleteScreenshotMetadata (one picture inside the screenshots folder) or, with all and confirm,
@@ -491,6 +1144,7 @@ message CropPrints {
 }
 
 // A notification on the PC: the desktop toast (DesktopNotification), XSOverlay and OVR Toolkit.
+// The server's notification router decides it and sends it with no request_id.
 message ShowNotification {
     string title = 1;
     string body = 2;
@@ -501,7 +1155,7 @@ message ShowNotification {
     bool ovrtoolkit_hud = 6;
     bool ovrtoolkit_wrist = 7;
     // Seconds, for XSOverlay and OVR Toolkit.
-    int32 timeout = 8;
+    uint32 timeout = 8;
     double opacity = 9;
     // The image's bytes; empty shows VRCX's icon on the overlays and none on the toast.
     bytes image = 10;
@@ -512,6 +1166,14 @@ message ShowNotification {
     bool steamvr_overlay = 12;
     string position = 13;
     bool dark = 14;
+    // Only when the account has no browser playing its notification audio.
+    string speech = 15;
+    bool chime = 16;
+    uint32 alarm_volume = 17;
+    string voice = 18;
+    bool repeat_alarm = 19;
+    // Signed little-endian 16-bit mono at 16 kHz, at most one minute.
+    bytes alarm_pcm = 20;
 }
 
 // Discord Rich Presence (Discord.SetAssets); active false clears it.
@@ -524,20 +1186,20 @@ message DiscordPresence {
     string small_image_key = 6;
     string small_image_text = 7;
     // Unix milliseconds; 0 leaves them out.
-    int64 start_time = 8;
-    int64 end_time = 9;
+    uint64 start_time = 8;
+    uint64 end_time = 9;
     string party_id = 10;
-    int32 party_size = 11;
-    int32 party_max = 12;
+    uint32 party_size = 11;
+    uint32 party_max = 12;
     string button_text = 13;
     string button_url = 14;
     string app_id = 15;
     // The world's page, linked from the details line; empty for none.
     string details_url = 16;
     // Discord's activity type: 0 playing, 2 listening, 3 watching, 5 competing.
-    int32 activity_type = 17;
+    uint32 activity_type = 17;
     // Which line Discord shows as the status: 0 the app's name, 1 state, 2 details.
-    int32 status_display_type = 18;
+    uint32 status_display_type = 18;
 }
 
 // Opens an .ics with the PC's calendar app (OpenCalendarFile).
@@ -564,7 +1226,10 @@ message AgentSettings {
     // The wrist overlay shows while this controller button is held: menu, else grip (A/X on Oculus).
     bool overlay_menu_button = 10;
     // 0 either hand, 1 left, 2 right.
-    int32 overlay_hand = 11;
+    uint32 overlay_hand = 11;
+    // When game logging is off, the agent still reports sign-ins and exits so the server
+    // can switch accounts on a shared PC. It omits the rest of that game's log.
+    bool game_log_disabled = 12;
 }
 
 // What plays in the game's instance (the original's nowPlayingUpdate): the wrist overlay's now
@@ -590,7 +1255,7 @@ message NowPlayingPie {
 message HudFeed {
     repeated HudEntry added = 1;
     // How long an event line stays (photonOverlayMessageTimeout).
-    int32 message_timeout_ms = 2;
+    uint32 message_timeout_ms = 2;
     bool timeouts_set = 3;
     repeated HudTimeout timeouts = 4;
 }
@@ -607,16 +1272,28 @@ message HudEntry {
     bool favorite = 7;
     // The name's custom tag colour, or empty.
     string colour = 8;
+    // ChangeStatus rows retain text as a fallback for older agents.
+    string status = 9;
+    string previous_status = 10;
+    string status_description = 11;
+    // ChangeAvatar: public or private, or empty when unknown. text still ends in "(Public)" or "(Private)".
+    string release_status = 12;
+    // PortalSpawn: the region of the instance it leads to and whether that instance is strict, as
+    // WristRow's; location is the part of text that names the place.
+    string region = 13;
+    bool strict = 14;
+    string location = 15;
 }
 
 message HudTimeout {
     string display_name = 1;
     // Seconds since the player was last heard from.
-    int32 seconds = 2;
+    uint32 seconds = 2;
 }
 
 // The wrist overlay's feed (the original's wristFeedUpdate): the newest rows first, already passed
-// through the wrist feed filters, with how the overlay is drawn.
+// through the wrist feed filters, with how the overlay is drawn. The server's notification router
+// keeps it and sends it whenever a row or the bottom bar changes, with no request_id.
 message WristFeed {
     repeated WristRow rows = 1;
     // VRCX_vrBackgroundEnabled: a dark panel behind the feed.
@@ -627,15 +1304,15 @@ message WristFeed {
     string status = 4;
     // When the game joined this instance and when it started (0 when unknown or hidden by
     // hideUptimeFromFeed), for the bottom bar's timers; Unix milliseconds.
-    int64 location_since_ms = 5;
-    int64 online_since_ms = 6;
+    uint64 location_since_ms = 5;
+    uint64 online_since_ms = 6;
     // pcUptimeOnFeed and vrOverlayCpuUsage: the agent adds its own PC's uptime and CPU load.
     bool pc_uptime = 7;
     bool cpu_usage = 8;
     // minimalFeed: the bottom bar without its labels.
     bool minimal = 9;
-    int32 online_friends = 10;
-    // The bottom bar's labels in the page's language: Timer, Players, CPU, Online.
+    uint32 online_friends = 10;
+    // The bottom bar's labels: Timer, Players, CPU, Online.
     string timer_label = 11;
     string players_label = 12;
     string cpu_label = 13;
@@ -645,7 +1322,7 @@ message WristFeed {
 }
 
 message WristRow {
-    // HH:MM, in the browser's locale.
+    // HH:MM in the PC's own time zone (ClientHello.utc_offset_minutes), or hh:MM AM/PM with hour12.
     string time = 1;
     string name = 2;
     string text = 3;
@@ -653,6 +1330,24 @@ message WristRow {
     bool favorite = 5;
     // The name's custom tag colour, or empty.
     string colour = 6;
+    // Older agents render name and text. New agents can draw icons without parsing a sentence.
+    string kind = 7;
+    string status = 8;
+    // A previous dot replaces the description when only the status changed.
+    string previous_status = 9;
+    string short_name = 10;
+    string short_text = 11;
+    bool traveling = 12;
+    // The place the row names, for VrLocation's flag before it and lock after it: the instance's
+    // region (us when its tag has none; empty when there is no instance to show) and whether it is
+    // strict. location is the part of text, and of short_text, that names the place.
+    string region = 13;
+    bool strict = 14;
+    string location = 15;
+    // AvatarChange: public or private, or empty when unknown (the game log does not say).
+    string release_status = 16;
+    // TrustLevel: the level before, or empty when it is not on record.
+    string previous_trust_level = 17;
 }
 
 // Hands an instance to the VRChat already running on this PC.
@@ -683,10 +1378,38 @@ message ServerEvent {
         AgentAlert agent_alert = 25;
         PhotonUpdated photon = 26;
         NowPlayingSpec now_playing_spec = 27;
+        BrowserNotification browser_notification = 28;
     }
 }
 
-// The PC's Photon lobby changed: pages showing it fetch it again. Notys carries what the original
+// A notification the server decided the account's open pages show, speak or sound the alarm for:
+// the browser, text-to-speech and alarm channels of the notification router. The page renders it
+// and decides nothing.
+message BrowserNotification {
+    string account_id = 1;
+    // The original's entry type (OnPlayerJoined, invite, group.queueReady, ...).
+    string kind = 2;
+    string title = 3;
+    string body = 4;
+    // The picture to show with the toast, or empty.
+    string image_url = 5;
+    // Show the title and body as a toast.
+    bool toast = 6;
+    // Not empty: speak this line.
+    string speech = 7;
+    // Play the notification alarm (the original's playNotyAlarm, once the queue ready chime only).
+    bool chime = 8;
+    // With chime: how loud, 0 to 100.
+    uint32 alarm_volume = 9;
+    // With chime: the name of the sound the account chose, which the page plays when its browser
+    // keeps a file for it. Empty, or no such file: the default chime.
+    string alarm_sound = 10;
+    // With chime: the account's Repeat Alarm is on, so a page that is not focused plays the alarm
+    // again until it is, for at most a minute (the original's playNotificationAlarm({ repeat: true })).
+    bool alarm_repeat = 11;
+}
+
+// Older pages refetch the lobby. The notification router uses what the original
 // notified about without storing it (ChatBoxMessage, AvatarChange, Blocked, Muted and the rest),
 // as a JSON array of { type, created_at, userId, displayName, text, ... }.
 message PhotonUpdated {
@@ -778,8 +1501,8 @@ message CreditsChanged {
 message InstanceQueueChanged {
     string account_id = 1;
     string location = 2;
-    int32 position = 3;
-    int32 queue_size = 4;
+    uint32 position = 3;
+    uint32 queue_size = 4;
     string world_name = 5;
     string group_name = 6;
     // Out of the queue; removed_by_move when it was dropped because the account went to another instance.
@@ -794,6 +1517,9 @@ message GameLogStored {
     string instance_location = 2;
     // video, event, portal, sticker, resource
     repeated string kinds = 3;
+    // The External rows of this change that ask for a notification. The rows themselves do not say:
+    // one that asks for none is stored like any other.
+    repeated int64 notifying_external_ids = 4;
 }
 
 // A world, group or avatar row was created or updated, from any path: the pipeline, a sync, a
@@ -844,13 +1570,16 @@ message FriendshipChanged {
     string display_name = 3;
     // true = friendship opened, false = ended.
     bool is_friend = 4;
-    int32 friend_number = 5;
+    uint32 friend_number = 5;
+    // The account's friend list as it was first read: a friend the server had not listed yet, not
+    // a friendship that just began. Not announced as a new friend.
+    bool initial = 6;
 }
 
 message NotificationReceived {
     string owner_user_id = 1;
     string notification_id = 2;
-    int32 version = 3;
+    uint32 version = 3;
     string type = 4;
     string sender_user_id = 5;
     string sender_display_name = 6;
@@ -867,6 +1596,9 @@ message InstanceVisitChanged {
     bool joined = 5;
     // pipeline, game_log, api
     string source = 6;
+    // For a game_log visit: the account whose game logged it. Empty when the PC's log has not
+    // named an account yet.
+    string account_id = 7;
 }
 
 // An account logged in, was resumed, or lost its session.

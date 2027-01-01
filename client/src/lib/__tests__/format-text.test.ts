@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { getFaviconUrl, replaceBioSymbols, timeToText } from '../helpers/format.js';
+import { commaNumber, getFaviconUrl, replaceBioSymbols, timeToText } from '../helpers/format.js';
 
 describe('timeToText', () => {
 	test('milliseconds read as the largest units, seconds only when nothing bigger', () => {
@@ -54,7 +54,7 @@ describe('replaceBioSymbols', () => {
 });
 
 describe('getFaviconUrl', () => {
-	test('a link gets the favicon of its host', () => {
+	test('upstream #179 #214 only the host of a bio link goes to DuckDuckGo for its favicon', () => {
 		expect(getFaviconUrl('https://example.com')).toBe('https://icons.duckduckgo.com/ip2/example.com.ico');
 		expect(getFaviconUrl('https://sub.example.com:8080/path?q=1#x')).toBe('https://icons.duckduckgo.com/ip2/sub.example.com:8080.ico');
 	});
@@ -62,5 +62,21 @@ describe('getFaviconUrl', () => {
 	test('an empty or invalid link has no favicon', () => {
 		expect(getFaviconUrl('')).toBe('');
 		expect(getFaviconUrl('not a url')).toBe('');
+	});
+});
+
+// The original's commaNumber (string.js) and its tests.
+describe('commaNumber', () => {
+	test('commas between thousands', () => {
+		expect(commaNumber(1000)).toBe('1,000');
+		expect(commaNumber(1234567)).toBe('1,234,567');
+		expect(commaNumber(999)).toBe('999');
+	});
+
+	test('nothing or not a number reads as 0', () => {
+		expect(commaNumber(0)).toBe('0');
+		expect(commaNumber(null)).toBe('0');
+		expect(commaNumber(undefined)).toBe('0');
+		expect(commaNumber('abc')).toBe('0');
 	});
 });

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Sessions;
@@ -37,14 +38,23 @@ public sealed class PhotonService(
     ILiveEventBus bus,
     ILogger<PhotonService> logger,
     DesktopClients desktops,
-    TimeProvider? time = null)
+    TimeProvider time)
 {
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly TimeProvider _time = time;
 
     private sealed class Pc
     {
         public PhotonLobby Lobby { get; } = new();
-        public string? AccountId { get; set; }
+        public string? AccountId
+        {
+            get;
+            set
+            {
+                // The settings kept below are those of the account that had the PC before.
+                if (field != value) Settings = null;
+                field = value;
+            }
+        }
         public bool Enabled { get; set; }
         public int LastTimeouts { get; set; }
         public (AccountSettings Settings, DateTimeOffset At)? Settings { get; set; }
@@ -88,10 +98,10 @@ public sealed class PhotonService(
     }
 
     /// <summary>The account's PC with a lobby, for the page.</summary>
-    public PhotonSnapshot? Snapshot(string accountId)
+    public PhotonSnapshot Snapshot(string accountId)
     {
         var pc = _pcs.Values.FirstOrDefault(p => p.AccountId == accountId && p.Enabled) ?? _pcs.Values.FirstOrDefault(p => p.AccountId == accountId);
-        if (pc is null) return null;
+        if (pc is null) return new PhotonSnapshot(false, null, 0, 0, [], [], [], []);
         var threshold = pc.Settings?.Settings.PhotonLobbyTimeoutThreshold ?? 6000;
         lock (pc.Lobby)
         {
@@ -121,13 +131,14 @@ public sealed class PhotonService(
         var photonSettings = new PhotonSettings(settings.ChatboxUserBlacklist, settings.ChatboxBlacklist);
         var now = _time.GetUtcNow();
         List<PhotonEffect> effects;
-        int before, timeouts;
+        long before;
+        int timeouts;
         PhotonFeedEntry? head;
         List<PhotonTimeout>? timeoutList;
         lock (pc.Lobby)
         {
             if (pc.Lobby.Location != session.CurrentInstanceLocation) pc.Lobby.Reset(session.CurrentInstanceLocation);
-            before = pc.Lobby.Events.Count + pc.Lobby.Current.Count * 1000 + pc.Lobby.Master * 7;
+            before = pc.Lobby.Version;
             head = pc.Lobby.Events.FirstOrDefault();
             effects = pc.Lobby.Apply(packet, photonSettings, now);
             timeoutList = type == "Event7List" ? pc.Lobby.Timeouts(now, settings.PhotonLobbyTimeoutThreshold, pc.Lobby.Current.Count) : null;
@@ -135,7 +146,8 @@ public sealed class PhotonService(
         }
 
         var notys = new List<Dictionary<string, object?>>();
-        foreach (var effect in effects)
+        await StoreSeenAsync(session, effects.Where(e => e is PhotonUserSeen or PhotonAvatarSeen).ToList(), now, ct);
+        foreach (var effect in effects.Where(e => e is not (PhotonUserSeen or PhotonAvatarSeen)))
         {
             try { await ApplyAsync(session, pc, accountId, effect, notys, now, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -144,11 +156,11 @@ public sealed class PhotonService(
             }
         }
 
-        int after;
+        long after;
         List<PhotonFeedEntry> added;
         lock (pc.Lobby)
         {
-            after = pc.Lobby.Events.Count + pc.Lobby.Current.Count * 1000 + pc.Lobby.Master * 7;
+            after = pc.Lobby.Version;
             // Newest first; the original's HUD keeps ten.
             added = [.. pc.Lobby.Events.TakeWhile(e => !ReferenceEquals(e, head)).Take(10)];
         }
@@ -181,7 +193,7 @@ public sealed class PhotonService(
             colours = await db.CustomUserTags.AsNoTracking().Where(t => t.OwnerUserId == accountId && ids.Contains(t.UserId)).ToDictionaryAsync(t => t.UserId, t => t.Colour, ct);
         }
 
-        var feed = new HudFeed { MessageTimeoutMs = settings.PhotonOverlayMessageTimeout, TimeoutsSet = sendTimeouts };
+        var feed = new HudFeed { MessageTimeoutMs = Unsigned.Of(settings.PhotonOverlayMessageTimeout), TimeoutsSet = sendTimeouts };
         foreach (var e in events)
         {
             bool friend = friends.Contains(e.UserId), favorite = favorites.Contains(e.UserId);
@@ -190,7 +202,7 @@ public sealed class PhotonService(
         if (sendTimeouts)
             feed.Timeouts.AddRange(timeouts!
                 .Where(t => PhotonHud.Passes(settings.TimeoutHudOverlayFilter, t.UserId, friends.Contains(t.UserId), favorites.Contains(t.UserId)))
-                .Select(t => new HudTimeout { DisplayName = t.DisplayName, Seconds = t.Time }));
+                .Select(t => new HudTimeout { DisplayName = t.DisplayName, Seconds = Unsigned.Of(t.Time) }));
         if (feed.Added.Count == 0 && !sendTimeouts) return;
         await desktops.PostAsync(clientId, new ClientAction { UpdateHud = feed }, ct);
     }
@@ -199,7 +211,7 @@ public sealed class PhotonService(
     {
         if (pc.Settings is { } cached && _time.GetUtcNow() - cached.At < TimeSpan.FromSeconds(30)) return cached.Settings;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct) ?? new AccountSettings();
+        var settings = await db.SettingsOfAsync(accountId, ct) ?? new AccountSettings();
         pc.Settings = (settings, _time.GetUtcNow());
         return settings;
     }
@@ -235,7 +247,7 @@ public sealed class PhotonService(
                     break;
                 }
             case PhotonNoty n:
-                notys.Add(new() { ["type"] = n.Type, ["created_at"] = n.At, ["userId"] = n.UserId, ["displayName"] = n.DisplayName, ["text"] = n.Text });
+                notys.Add(Noty(n.Type, n.At, n.UserId, n.DisplayName, withText: true, n.Text));
                 break;
             case PhotonPortalSpawn p:
                 await PortalSpawnAsync(session, pc, accountId, p, now, ct);
@@ -256,25 +268,70 @@ public sealed class PhotonService(
             case PhotonModeration m:
                 await ModerationAsync(pc, accountId, m, notys, now, ct);
                 break;
-            case PhotonAvatarSeen a:
-                {
-                    if (a.Avatar.Deserialize<Vrc.Avatar>(VrchatJson.Options) is not { } avatar) break;
-                    await using var db = await dbFactory.CreateDbContextAsync(ct);
-                    await store.UpsertAvatarAsync(db, avatar, now, ct);
-                    await db.SaveChangesAsync(ct);
-                    break;
-                }
-            case PhotonUserSeen u:
-                {
-                    // applyUser with the stream's avatar images, while the stream is live.
-                    if (u.At.AddMinutes(1) <= now || u.User.Id is not { } userId || string.IsNullOrEmpty(u.User.CurrentAvatarImageUrl)) break;
-                    await using var db = await dbFactory.CreateDbContextAsync(ct);
-                    await db.Users.Where(x => x.Id == userId && x.CurrentAvatarImageUrl != u.User.CurrentAvatarImageUrl)
-                        .ExecuteUpdateAsync(s => s
-                            .SetProperty(x => x.CurrentAvatarImageUrl, u.User.CurrentAvatarImageUrl)
-                            .SetProperty(x => x.CurrentAvatarThumbnailImageUrl, u.User.CurrentAvatarThumbnailImageUrl), ct);
-                    break;
-                }
+        }
+    }
+
+    /// <summary>
+    /// The players and avatars a packet shows: joining an instance names every player in it, with
+    /// up to two avatars each. They are stored in one unit of work whose rows are read up front, not
+    /// a context and a save per player. Should that save fail, each is stored on its own, so one
+    /// bad row does not lose the rest.
+    /// </summary>
+    private async Task StoreSeenAsync(GameLogSession session, List<PhotonEffect> seen, DateTimeOffset now, CancellationToken ct)
+    {
+        // applyUser with the stream's avatar images, while the stream is live.
+        var users = seen.OfType<PhotonUserSeen>()
+            .Where(u => u.At.AddMinutes(1) > now && u.User.Id is not null && !string.IsNullOrEmpty(u.User.CurrentAvatarImageUrl)).ToList();
+        var avatars = new List<Vrc.Avatar>();
+        foreach (var a in seen.OfType<PhotonAvatarSeen>())
+        {
+            try
+            {
+                if (a.Avatar.Deserialize<Vrc.Avatar>(VrchatJson.Options) is { } avatar) avatars.Add(avatar);
+            }
+            catch (JsonException ex)
+            {
+                logger.LogWarning(ex, "A Photon avatar from {Client} could not be read", session.ClientId);
+            }
+        }
+        if (users.Count == 0 && avatars.Count == 0) return;
+
+        try
+        {
+            await StoreAsync(avatars, users);
+            return;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "The players and avatars of a Photon packet from {Client} could not be stored together; storing them one by one", session.ClientId);
+        }
+        foreach (var avatar in avatars) await OneAsync(() => StoreAsync([avatar], []), "avatar");
+        foreach (var user in users) await OneAsync(() => StoreAsync([], [user]), "player");
+
+        async Task OneAsync(Func<Task> apply, string what)
+        {
+            try { await apply(); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "A Photon {What} from {Client} could not be stored", what, session.ClientId);
+            }
+        }
+
+        async Task StoreAsync(IReadOnlyList<Vrc.Avatar> avatarsToStore, IReadOnlyList<PhotonUserSeen> usersToStore)
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            await VrchatStore.PreloadAvatarsAsync(db, avatarsToStore.Select(a => a.Id), ct);
+            await VrchatStore.PreloadUsersAsync(db, usersToStore.Select(u => u.User.Id).Concat(avatarsToStore.Select(a => a.AuthorId)), ct);
+            foreach (var avatar in avatarsToStore) await store.UpsertAvatarAsync(db, avatar, now, ct);
+            foreach (var u in usersToStore)
+            {
+                // A tracked row and a save, not one UPDATE statement: a friend row and a Player List
+                // row both show the image, and the save is what tells every topic that shows a user.
+                if (db.Users.Local.FindEntry(u.User.Id!)?.Entity is not { } row || row.CurrentAvatarImageUrl == u.User.CurrentAvatarImageUrl) continue;
+                row.CurrentAvatarImageUrl = u.User.CurrentAvatarImageUrl;
+                row.CurrentAvatarThumbnailImageUrl = u.User.CurrentAvatarThumbnailImageUrl;
+            }
+            await db.SaveChangesAsync(ct);
         }
     }
 
@@ -324,6 +381,18 @@ public sealed class PhotonService(
         bus.Publish(LiveEvents.GameLog(accountId, session.CurrentInstanceLocation, ["portal"]));
     }
 
+    /// <summary>The table's row for a moderation of the account, in the original's yellow.</summary>
+    private static PhotonFeedEntry ModerationEntry(PhotonModeration m, string text) =>
+        new() { PhotonId = m.PhotonId, Text = $"Moderation {text}", Type = "Moderation", Color = "yellow", CreatedAt = m.At };
+
+    /// <summary>One noty for the pages, with the keys the original's noty rows have; a moderation's has no text.</summary>
+    private static Dictionary<string, object?> Noty(string type, DateTimeOffset at, string? userId, string? displayName, bool withText = false, string? text = null)
+    {
+        var noty = new Dictionary<string, object?> { ["type"] = type, ["created_at"] = at, ["userId"] = userId, ["displayName"] = displayName };
+        if (withText) noty["text"] = text;
+        return noty;
+    }
+
     /// <summary>photonModerationUpdate against the stored row.</summary>
     private async Task ModerationAsync(Pc pc, string accountId, PhotonModeration m, List<Dictionary<string, object?>> notys, DateTimeOffset now, CancellationToken ct)
     {
@@ -340,8 +409,7 @@ public sealed class PhotonService(
             {
                 lock (pc.Lobby)
                 {
-                    if (type.Length > 0 && type != lastType)
-                        pc.Lobby.Add(new PhotonFeedEntry { PhotonId = m.PhotonId, Text = $"Moderation {text}", Type = "Moderation", Color = "yellow", CreatedAt = m.At });
+                    if (type.Length > 0 && type != lastType) pc.Lobby.Add(ModerationEntry(m, text));
                     pc.Lobby.LastModeration[m.PhotonId] = type;
                 }
                 return;
@@ -350,9 +418,9 @@ public sealed class PhotonService(
         lock (pc.Lobby)
         {
             pc.Lobby.LastModeration[m.PhotonId] = type;
-            if (type.Length > 0) pc.Lobby.Add(new PhotonFeedEntry { PhotonId = m.PhotonId, Text = $"Moderation {text}", Type = "Moderation", Color = "yellow", CreatedAt = m.At });
+            if (type.Length > 0) pc.Lobby.Add(ModerationEntry(m, text));
         }
-        if (type.Length > 0) notys.Add(new() { ["type"] = type, ["created_at"] = now, ["userId"] = m.UserId, ["displayName"] = m.DisplayName });
+        if (type.Length > 0) notys.Add(Noty(type, now, m.UserId, m.DisplayName));
         if (m.Block || m.Mute)
         {
             await store.EnsureUserAsync(db, m.UserId, m.DisplayName, now, ct);
@@ -372,6 +440,8 @@ public sealed class PhotonService(
         }
         await db.SaveChangesAsync(ct);
     }
+
+    public event Action<string>? Changed;
 
     private void Publish(string accountId, List<Dictionary<string, object?>> notys)
     {
@@ -393,6 +463,7 @@ public sealed class PhotonService(
                 list = _pending[accountId];
                 _pending.Remove(accountId);
             }
+            Changed?.Invoke(accountId);
             bus.Publish(LiveEvents.PhotonUpdated(accountId, list.Count > 0 ? JsonSerializer.Serialize(list, JsonSerializerOptions.Web) : ""));
         });
     }

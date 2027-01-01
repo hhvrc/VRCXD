@@ -1,11 +1,51 @@
 // What the original's desktop app did to an image before sending it to VRChat
 // (Dotnet/AppApi/Common/ImageSaving.cs), done in the browser so any client can upload.
 
+import { toast } from 'svelte-sonner';
 import { m } from '#lib/paraglide/messages.js';
 
 const MAX_SIDE = 2000;
 const MAX_BYTES = 10_000_000;
 export const MAX_INPUT_BYTES = 20_000_000;
+/** The group gallery's picker takes up to 100 MB, as the original's GallerySelectDialog. */
+export const MAX_GALLERY_SELECT_BYTES = 100_000_000;
+
+/** The original's image type check (handleImageUploadInput's acceptPattern). */
+export function isImageType(type: string): boolean {
+	return /image.*/.test(type);
+}
+
+/**
+ * The original's handleImageUploadInput: why a chosen file can't be uploaded, or null when it can.
+ * Too large is MAX_INPUT_BYTES or more unless the picker allows another limit.
+ */
+export function imageFileProblem(file: { size: number; type: string }, maxBytes = MAX_INPUT_BYTES): string | null {
+	if (file.size >= maxBytes) return m.message_file_too_large();
+	if (!isImageType(file.type)) return m.message_file_not_image();
+	return null;
+}
+
+/**
+ * The image a file input just chose, or null when none was or it can't be uploaded (then
+ * `onProblem` is told why, a toast unless the caller shows it elsewhere). The input is emptied so
+ * choosing the same file again fires again.
+ */
+export function chosenImage(e: Event, onProblem: (problem: string) => void = toastProblem, maxBytes = MAX_INPUT_BYTES): File | null {
+	const input = e.currentTarget as HTMLInputElement;
+	const file = input.files?.[0];
+	input.value = '';
+	if (!file) return null;
+	const problem = imageFileProblem(file, maxBytes);
+	if (problem) {
+		onProblem(problem);
+		return null;
+	}
+	return file;
+}
+
+function toastProblem(problem: string): void {
+	toast.error(problem);
+}
 
 function loadBitmap(blob: Blob): Promise<HTMLImageElement> {
 	return new Promise((resolve, reject) => {
@@ -41,11 +81,11 @@ export async function fitImage(blob: Blob, matchingDimensions: boolean): Promise
 	let width = image.naturalWidth;
 	let height = image.naturalHeight;
 	if (width > MAX_SIDE) {
-		height = Math.round(height / (width / MAX_SIDE));
+		height = Math.max(1, Math.round(height / (width / MAX_SIDE)));
 		width = MAX_SIDE;
 	}
 	if (height > MAX_SIDE) {
-		width = Math.round(width / (height / MAX_SIDE));
+		width = Math.max(1, Math.round(width / (height / MAX_SIDE)));
 		height = MAX_SIDE;
 	}
 	let canvas = drawn(image, width, height, 0, 0, width, height);

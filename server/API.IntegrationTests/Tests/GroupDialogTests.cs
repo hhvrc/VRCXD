@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
@@ -114,6 +116,79 @@ public sealed class GroupDialogTests
         await Assert.That(app.Vrchat.Bodies.ContainsKey($"PUT groups/{Group}")).IsFalse();
     }
 
+    // Upstream 0eff8ee2: links and languages are held to the config's MAX_LINKS and MAX_LANGUAGES,
+    // three when it has none. Only an edit past three reads the config.
+    [Test]
+    public async Task Edit_group_reads_the_config_only_for_more_than_three_links_or_languages()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat
+            .Json("PUT", $"groups/{Group}", $$"""{"id":"{{Group}}","name":"Edited"}""")
+            .Json("GET", "config", """{"constants":{"GROUPS":{"MAX_LINKS":5}}}""");
+        object Edit(int links, int languages) => new
+        {
+            name = "Edited", shortCode = "EDIT", joinState = "open",
+            links = Enumerable.Range(0, links).Select(i => $"https://example.com/{i}").ToArray(),
+            languages = new[] { "eng", "jpn", "kor", "fra" }.Take(languages).ToArray(),
+        };
+
+        var ordinary = await app.Api.PutAsJsonAsync(app.AccountPath($"groups/{Group}"), Edit(3, 3));
+        await Assert.That(ordinary.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        app.Vrchat.AssertNotCalled("GET", "config");
+
+        var allowed = await app.Api.PutAsJsonAsync(app.AccountPath($"groups/{Group}"), Edit(5, 3));
+        await Assert.That(allowed.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.CountOf("GET", "config")).IsEqualTo(1);
+        await Assert.That(app.Vrchat.CountOf("PUT", $"groups/{Group}")).IsEqualTo(2);
+
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.PutAsJsonAsync(app.AccountPath($"groups/{Group}"), Edit(6, 3)))).IsEqualTo((HttpStatusCode.BadRequest, "Group.OverLimits"));
+        await Assert.That(await VrcxScenario.ProblemAsync(app.Api.PutAsJsonAsync(app.AccountPath($"groups/{Group}"), Edit(1, 4)))).IsEqualTo((HttpStatusCode.BadRequest, "Group.OverLimits"));
+        await Assert.That(app.Vrchat.CountOf("PUT", $"groups/{Group}")).IsEqualTo(2);
+    }
+
+    // Upstream 8ed59151 and 8895f06b: Edit Group uploads the nameplate banner as the original's
+    // uploadImage request, the anchor as a form field and then the picture, and answers with the
+    // group's new nameplate.
+    [Test]
+    public async Task The_nameplate_banner_is_uploaded_with_its_anchor()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Json("POST", $"groups/{Group}/nameplate/image", """{"nameplateAnchor":"anchored","nameplateId":"file_np","nameplateUrl":"https://api.vrchat.cloud/api/1/file/file_np/1/file"}""");
+        var form = new MultipartFormDataContent();
+        var image = new ByteArrayContent([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2]);
+        image.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        form.Add(image, "file", "blob");
+        form.Add(new StringContent("anchored"), "nameplateAnchor");
+
+        var response = await app.Api.PostAsync(app.AccountPath($"groups/{Group}/nameplate"), form);
+
+        await VrcxScenario.EnsureSuccessAsync(response, "nameplate upload");
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        await Assert.That(json.GetProperty("nameplateId").GetString()).IsEqualTo("file_np");
+        await Assert.That(json.GetProperty("nameplateUrl").GetString()).IsEqualTo("https://api.vrchat.cloud/api/1/file/file_np/1/file");
+        await Assert.That(json.GetProperty("nameplateAnchor").GetString()).IsEqualTo("anchored");
+        var body = app.Vrchat.Bodies[$"POST groups/{Group}/nameplate/image"];
+        var anchor = body.IndexOf("name=nameplateAnchor", StringComparison.Ordinal);
+        await Assert.That(anchor).IsGreaterThan(-1);
+        await Assert.That(body.IndexOf("filename=blob", StringComparison.Ordinal)).IsGreaterThan(anchor);
+    }
+
+    [Test]
+    public async Task A_nameplate_with_an_unknown_anchor_is_refused_without_calling_VRChat()
+    {
+        await using var app = await StartAsync();
+        var form = new MultipartFormDataContent();
+        var image = new ByteArrayContent([0x89, 0x50, 0x4E, 0x47]);
+        image.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+        form.Add(image, "file", "blob");
+        form.Add(new StringContent("stretched"), "nameplateAnchor");
+
+        var response = await app.Api.PostAsync(app.AccountPath($"groups/{Group}/nameplate"), form);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        app.Vrchat.AssertNotCalled("POST", $"groups/{Group}/nameplate/image");
+    }
+
     [Test]
     public async Task Posts_are_created_edited_and_deleted_with_the_original_bodies()
     {
@@ -136,6 +211,22 @@ public sealed class GroupDialogTests
         await Assert.That(app.Vrchat.CountOf("DELETE", $"groups/{Group}/posts/gpos_1")).IsEqualTo(1);
     }
 
+    // The post dialog's "send notification" switch was never sent, so members were not told of a post. Off is sent as off too.
+    [Test, Regressions.Pr(895)]
+    public async Task Pr_895_a_group_post_says_to_vrchat_whether_to_notify_the_members()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Json("POST", $"groups/{Group}/posts", $$"""{"id":"gpos_2","groupId":"{{Group}}","title":"Quiet","text":"Body"}""");
+
+        var quiet = await app.Api.PostAsJsonAsync(app.AccountPath($"groups/{Group}/posts"), new { title = "Quiet", text = "Body", roleIds = Array.Empty<string>(), visibility = "public", sendNotification = false, imageId = (string?)null });
+        await Assert.That(quiet.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.Bodies[$"POST groups/{Group}/posts"]).Contains("\"sendNotification\":false");
+
+        var loud = await app.Api.PostAsJsonAsync(app.AccountPath($"groups/{Group}/posts"), new { title = "Loud", text = "Body", roleIds = Array.Empty<string>(), visibility = "public", sendNotification = true, imageId = (string?)null });
+        await Assert.That(loud.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.Bodies[$"POST groups/{Group}/posts"]).Contains("\"sendNotification\":true");
+    }
+
     [Test]
     public async Task Transfer_checks_the_target_then_sends_the_request()
     {
@@ -152,8 +243,30 @@ public sealed class GroupDialogTests
         await Assert.That(app.Vrchat.Bodies[$"POST groups/{Group}/transfer"]).IsEqualTo("""{"transferTargetId":"usr_target"}""");
     }
 
-    [Test]
-    public async Task Roles_send_only_the_fields_the_role_lets_you_change()
+    // An owner who had asked someone to take the group over could not take that back from VRCX. The
+    // group says who the pending transfer is for, and cancelling it is one DELETE.
+    [Test, Regressions.Pr(1963)]
+    public async Task Pr_1963_A_pending_transfer_shows_on_the_group_and_can_be_cancelled()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Group(Group, "Dialog", g => g.Set("ownerId", "usr_me").Set("transferTargetId", "usr_target"));
+        app.Vrchat.Json("GET", $"users/usr_me/instances/groups/{Group}", """{"instances":[]}""");
+
+        var before = await app.GetJsonAsync(app.AccountPath($"groups/{Group}/details"));
+        await Assert.That(before.GetProperty("group").GetProperty("transferTargetId").GetString()).IsEqualTo("usr_target");
+
+        var response = await app.Api.DeleteAsync(app.AccountPath($"groups/{Group}/transfer"));
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        var call = app.Vrchat.AssertCalled("DELETE", $"groups/{Group}/transfer");
+        await Assert.That(call.Body ?? "").IsEqualTo("");
+        await Assert.That(app.Vrchat.CountOf("DELETE", $"groups/{Group}/transfer")).IsEqualTo(1);
+        var after = await app.GetJsonAsync(app.AccountPath($"groups/{Group}/details"));
+        await Assert.That(after.GetProperty("group").TryGetProperty("transferTargetId", out var target) && target.ValueKind == System.Text.Json.JsonValueKind.String).IsFalse();
+    }
+
+    [Test, Regressions.Issue(1247)]
+    public async Task Issue_1247_roles_send_only_the_fields_the_role_lets_you_change()
     {
         await using var app = await StartAsync();
         app.Vrchat
@@ -251,8 +364,8 @@ public sealed class GroupDialogTests
         await Assert.That(app.Vrchat.CountOf("POST", $"calendar/{Group}/event")).IsEqualTo(0);
     }
 
-    [Test]
-    public async Task Galleries_and_their_images_send_the_original_bodies()
+    [Test, Regressions.Issue(1247)]
+    public async Task Issue_1247_galleries_and_their_images_send_the_original_bodies()
     {
         await using var app = await StartAsync();
         app.Vrchat
@@ -307,5 +420,22 @@ public sealed class GroupDialogTests
         var visibility = await app.Api.PutAsJsonAsync(app.AccountPath($"groups/{Group}/members/usr_me"), new { visibility = "friends" });
         await Assert.That(visibility.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(app.Vrchat.Bodies[$"PUT groups/{Group}/members/usr_me"]).IsEqualTo("""{"visibility":"friends"}""");
+    }
+
+    // Creating a public group was refused by VRChat: the form sent "public" for what VRChat calls
+    // "default". The two values VRChat knows go through, and the wrong one never reaches it.
+    [Test, Regressions.Issue(1933)]
+    public async Task Issue_1933_a_public_group_is_created_as_vrchat_names_it()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Json("POST", "groups", """{"id":"grp_public","name":"Open"}""");
+
+        var wrong = await app.Api.PostAsJsonAsync(app.AccountPath("groups"), new { name = "Open", shortCode = "OPEN1", joinState = "open", privacy = "public", roleTemplate = "default" });
+        await Assert.That(wrong.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        app.Vrchat.AssertNotCalled("POST", "groups");
+
+        var created = await app.Api.PostAsJsonAsync(app.AccountPath("groups"), new { name = "Open", shortCode = "OPEN1", joinState = "open", privacy = "default", roleTemplate = "default" });
+        await Assert.That(created.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.Bodies["POST groups"]).Contains("\"privacy\":\"default\"");
     }
 }

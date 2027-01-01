@@ -3,6 +3,9 @@
 //! packets read here are relayed to the server as `IpcPacket`s, `SendIpc` actions are written to
 //! every connected program, and a `LaunchCommand` opens the web client's launch page.
 
+// Packets are read on the Windows pipe only, so the reading half has no caller elsewhere.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use serde_json::Value;
 
 use crate::proto::ipc_packet::Packet;
@@ -17,7 +20,6 @@ pub enum Incoming {
     LaunchCommand(String),
 }
 
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 fn string(v: &Value, key: &str) -> String {
     match v.get(key) {
         Some(Value::String(s)) => s.clone(),
@@ -28,7 +30,6 @@ fn string(v: &Value, key: &str) -> String {
 
 /// Maps one packet's JSON (keys case-sensitive, as the original read them). The Photon stream goes
 /// on as it was read; packets with no case (`VRCXLaunch`, anything else) give `None`.
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 pub fn parse_packet(json: &[u8]) -> Option<Incoming> {
     let v: Value = serde_json::from_slice(json).ok()?;
     let packet = match v.get("type")?.as_str()? {
@@ -50,7 +51,7 @@ pub fn parse_packet(json: &[u8]) -> Option<Incoming> {
         },
         "Ping" => Packet::Ping(LogNoData {}),
         "MsgPing" => Packet::MsgPing(IpcMsgPing {
-            version: v.get("version").and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok()).unwrap_or_default(),
+            version: v.get("version").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or_default(),
         }),
         "LaunchCommand" => return Some(Incoming::LaunchCommand(string(&v, "command"))),
         // OnOperationRequest only ever reached the original's debug log.
@@ -78,17 +79,14 @@ pub fn frame(packet: &SendIpc) -> Vec<u8> {
 
 /// Splits what a program writes into packets: each one ends at a 0x00 byte, a read may hold part
 /// of one or several, and empty pieces are skipped.
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 #[derive(Default)]
 pub struct Framer {
     buffer: Vec<u8>,
 }
 
 /// More than this without a separator is not a packet; the buffer is dropped.
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 const MAX_PACKET: usize = 1 << 20;
 
-#[cfg_attr(not(windows), allow(dead_code))] // Read on the Windows pipe only.
 impl Framer {
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         let mut packets = Vec::new();
@@ -111,6 +109,10 @@ impl Framer {
 pub use server::serve;
 
 #[cfg(windows)]
+pub static LISTENING: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(false).0);
+
+#[cfg(windows)]
 mod server {
     use std::time::Duration;
 
@@ -123,12 +125,18 @@ mod server {
 
     /// Accepts programs on the pipe for as long as the agent runs. While another program (the
     /// original VRCX) owns the name, tries again every minute.
-    pub async fn serve(name: String, incoming: mpsc::Sender<Incoming>, outgoing: broadcast::Sender<Vec<u8>>) {
+    pub async fn serve(
+        name: String,
+        incoming: mpsc::Sender<Incoming>,
+        outgoing: broadcast::Sender<Vec<u8>>,
+        listening: tokio::sync::watch::Sender<bool>,
+    ) {
         let mut first = true;
         loop {
             let server = match ServerOptions::new().first_pipe_instance(first).create(&name) {
                 Ok(server) => server,
                 Err(e) => {
+                    listening.send_replace(false);
                     if first {
                         warn!("could not open the VRCX pipe {name} (is the original VRCX running?): {e}");
                     } else {
@@ -138,6 +146,9 @@ mod server {
                     continue;
                 }
             };
+            if !*listening.borrow() {
+                listening.send_replace(true);
+            }
             if first {
                 info!("VRCX pipe open at {name}");
             }
@@ -205,13 +216,15 @@ mod server {
             let name = format!(r"\\.\pipe\vrcxd-agent-ipc-test-{}", std::process::id());
             let (in_tx, mut in_rx) = mpsc::channel(8);
             let (out_tx, _) = broadcast::channel(8);
-            tokio::spawn(serve(name.clone(), in_tx, out_tx.clone()));
+            let (ready, listening) = tokio::sync::watch::channel(false);
+            tokio::spawn(serve(name.clone(), in_tx, out_tx.clone(), ready));
             let mut program = loop {
                 match ClientOptions::new().open(&name) {
                     Ok(p) => break p,
                     Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
                 }
             };
+            assert!(*listening.borrow());
             // Two packets in one write, the second split across writes.
             program.write_all(b"{\"type\":\"Ping\"}\0{\"type\":\"VrcxMessage\",\"MsgType\":\"Noty\",").await.unwrap();
             program.write_all(b"\"Data\":\"hi\"}\0").await.unwrap();

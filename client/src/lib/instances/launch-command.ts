@@ -15,7 +15,7 @@ export type LaunchCommand =
 	| { kind: 'invalid'; message: string }
 	| { kind: 'unknown' };
 
-const AVATAR_ID = /^avtr_[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$/;
+export const AVATAR_ID = /^avtr_[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$/;
 
 /** "vrcx://world/wrld_..." or "world/wrld_...", as the desktop passes it on. */
 export function parseLaunchCommand(raw: string): LaunchCommand {
@@ -53,4 +53,20 @@ export function parseLaunchCommand(raw: string): LaunchCommand {
 		default:
 			return { kind: 'unknown' };
 	}
+}
+
+/** Do not resubmit a launch link while VRChat is answering. A failure allows a retry. */
+export function switchOnce(select: () => Promise<boolean>, busy: (value: boolean) => void, close: () => void) {
+	let submitted = false;
+	return async () => {
+		if (submitted) return;
+		submitted = true;
+		busy(true);
+		try {
+			if (await select()) close();
+			else submitted = false;
+		} finally {
+			busy(false);
+		}
+	};
 }

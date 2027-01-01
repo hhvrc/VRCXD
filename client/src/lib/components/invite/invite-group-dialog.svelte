@@ -8,6 +8,7 @@
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { hasPermission } from '#lib/groups/group-dialog.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
@@ -65,11 +66,11 @@
 			groupIds = [];
 			loading = true;
 			const account = vrchatAuth.ownerUserId;
-			api.get<Friend[]>(accountPath(account, '/friends')).then((data) => (friends = data), () => (friends = []));
+			sidebarData.ensureFriends().then((data) => (friends = data), () => (friends = []));
 			api
 				.get<{ groups: OptionGroup[] }>(accountPath(account, '/instances/options'))
 				.then((data) => {
-					groups = data.groups.filter((g) => g.permissions.includes('*') || g.permissions.includes(INVITE_PERMISSION));
+					groups = data.groups.filter((g) => hasPermission(g.permissions, INVITE_PERMISSION));
 					const wanted = groupId || lastGroup();
 					if (wanted && groups.some((g) => g.id === wanted)) groupIds = [wanted];
 				})
@@ -127,7 +128,7 @@
 		<Dialog.Footer>
 			<Button
 				disabled={loading || !userIds.length || !groupIds[0]}
-				onclick={() => (confirming = { command: 'Invite', get title() { return m.dialog_invite_message_confirm(); }, get description() { return m.confirm_invite_group(); }, run: invite })}
+				onclick={() => (confirming = { command: m.dialog_invite_invite(), get title() { return m.dialog_invite_message_confirm(); }, get description() { return m.confirm_invite_group(); }, run: invite })}
 			>
 				{m.dialog_invite_invite()}
 			</Button>

@@ -32,9 +32,11 @@ public sealed class GameLogResendTests
     }
 
     [Test]
-    public async Task A_resent_batch_stores_no_event_or_spawn_twice()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_resent_batch_stores_no_event_or_spawn_twice(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await using var pc = await app.ConnectDesktopAsync("pc-resend");
         var at = DateTimeOffset.UtcNow.AddMinutes(-10);
@@ -154,12 +156,11 @@ public sealed class GameLogResendTests
 
         await using (var db = app.CreateDbContext())
             await Assert.That(await db.InstanceVisits.AnyAsync(v => v.UserId == "usr_backlog_later" && v.InstanceLocation == Here)).IsTrue();
-        for (var i = 0; i < 50; i++)
+        await VrcxScenario.EventuallyAsync(async () =>
         {
             await using var db = app.CreateDbContext();
-            if (!await db.InstanceVisits.AnyAsync(v => v.InstanceLocation == Here && v.LeftAt == null)) break;
-            await Task.Delay(100);
-        }
+            return !await db.InstanceVisits.AnyAsync(v => v.InstanceLocation == Here && v.LeftAt == null);
+        }, TimeSpan.FromSeconds(5));
         // Once the backlog is read, the stay ends when VRChat stopped.
         await using (var db = app.CreateDbContext())
         {

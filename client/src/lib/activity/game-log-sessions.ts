@@ -25,9 +25,9 @@ export type GameLogRow = {
 	isFavorite: boolean;
 };
 
-export type GroupMember = Pick<GameLogRow, 'displayName' | 'userId' | 'createdAt' | 'isFriend' | 'isFavorite'>;
+export type SessionMember = Pick<GameLogRow, 'displayName' | 'userId' | 'createdAt' | 'isFriend' | 'isFavorite'>;
 export type SessionEvent = GameLogRow & { playCount?: number };
-export type SessionGroup = { type: 'JoinGroup' | 'LeftGroup'; key: string; createdAt: string; count: number; members: GroupMember[] };
+export type SessionGroup = { type: 'JoinGroup' | 'LeftGroup'; key: string; createdAt: string; count: number; members: SessionMember[] };
 export type SessionItem = SessionEvent | SessionGroup;
 export type SessionSegment = {
 	id: number;
@@ -190,7 +190,7 @@ export function buildGameLogSessions(locations: GameLogRow[], flatEvents: GameLo
 	return segments.reverse().map(({ epoch: _epoch, ...rest }) => rest);
 }
 
-function memberMatches(member: GroupMember, term: string): boolean {
+function memberMatches(member: SessionMember, term: string): boolean {
 	return (member.displayName ?? '').toUpperCase().includes(term);
 }
 

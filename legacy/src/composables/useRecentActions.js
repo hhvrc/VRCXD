@@ -1,24 +1,22 @@
-import { useLocalStorage } from '@vueuse/core';
-import * as workerTimers from 'worker-timers';
+import { ref } from 'vue';
 
 import { useGeneralSettingsStore } from '../stores/settings/general';
 
 /**
- * Persisted Map tracking recent invite/request actions.
  * Key: `${userId}:${actionType}`, Value: timestamp (ms).
- * Stored in localStorage via @vueuse/core.
  */
-const recentActions = useLocalStorage('VRCX_recentActions', {});
+const recentActions = ref({});
 
-const TRACKED_ACTIONS = new Set([
-    'Send Friend Request',
+export const INVITE_ACTIONS = [
     'Invite',
     'Invite Photo',
     'Invite Message',
     'Request Invite',
     'Request Invite Photo',
     'Request Invite Message'
-]);
+];
+
+const TRACKED_ACTIONS = new Set(INVITE_ACTIONS);
 
 const RECENT_ACTIONS_PURGE_MS = 30000;
 let recentActionsPurgeTimer = null;
@@ -37,7 +35,7 @@ function ensureRecentActionsPurge() {
     if (recentActionsPurgeTimer !== null) {
         return;
     }
-    recentActionsPurgeTimer = workerTimers.setInterval(purgeExpiredRecentActions, RECENT_ACTIONS_PURGE_MS);
+    recentActionsPurgeTimer = setInterval(purgeExpiredRecentActions, RECENT_ACTIONS_PURGE_MS);
 }
 
 /**
@@ -63,18 +61,21 @@ export function isActionRecent(userId, actionType) {
         return false;
     }
     ensureRecentActionsPurge();
-    const key = `${userId}:${actionType}`;
-    const ts = recentActions.value[key];
+    const ts = recentActions.value[`${userId}:${actionType}`];
     if (!ts) {
         return false;
     }
     const cooldownMs = generalSettings.recentActionCooldownMinutes * 60 * 1000;
-    if (Date.now() - ts < cooldownMs) {
-        return true;
-    }
-    // Expired, clean up
-    delete recentActions.value[key];
-    return false;
+    return Date.now() - ts < cooldownMs;
+}
+
+/**
+ * @param {string} userId
+ * @param {string[]} actionTypes
+ * @returns {boolean}
+ */
+export function isAnyActionRecent(userId, actionTypes) {
+    return actionTypes.some((actionType) => isActionRecent(userId, actionType));
 }
 
 export function clearRecentActions() {

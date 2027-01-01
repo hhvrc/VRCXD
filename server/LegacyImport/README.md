@@ -1,14 +1,48 @@
 # LegacyImport
 
-Carries an original VRCX database (`%APPDATA%\VRCX\VRCX.sqlite3`) into this server's Postgres.
+Carries an original VRCX database (`%APPDATA%\VRCX\VRCX.sqlite3`) into this server's database, or
+compares the two. The importer is `Common/Features/LegacyImport/`; there are two ways to run it:
 
-## Running it
+| | PostgreSQL server | [Local mode](../../docs/local.md) (SQLite) |
+| --- | --- | --- |
+| Settings page | Yes | Yes |
+| Command line tool | Yes | No |
 
-It runs on the PC that holds the file, not on the server. The file is large, it is in use while
-VRCX runs, and it is read once from start to finish. A console tool reads it in place and needs
-only a Postgres connection to wherever the server's database is, so nothing has to be uploaded
-through the API. The server has to have started once against that database, so its migrations
-are applied. The tool checks this and stops if they are not.
+## From the Settings page
+
+Settings, Advanced, Import from VRCX. Pick the file, and the page uploads it to the server in
+parts of 16 MiB: the files are often larger than 700 MB, and a proxy in front of the server
+(Cloudflare's refuses bodies over 100 MB) need not take it in one piece. Check runs a dry run
+and shows what the file holds. Compare with this server shows, per table, what matches, differs or
+is only on one side, and where it is safe lets you skip a table or overwrite chosen fields. Either
+one unlocks Import, which brings the file in. The import uses only this server's database, makes no
+VRChat call, and takes about a minute on a large file with Postgres. The file waits in
+`VRCX__LEGACYIMPORT__DIR` (`imports` in the profile in local mode) and is deleted once it has been
+imported. Close VRCX before picking the file: while it runs, its
+latest writes are in `VRCX.sqlite3-wal` beside it, and only `VRCX.sqlite3` is uploaded.
+
+The endpoints, under the API token like everything else:
+
+| Request | Does |
+| --- | --- |
+| `GET /1/legacy-import` | The upload, the step running and the last report. The page follows the same status on the live socket's `legacy_import` topic (`docs/live-topics.md`) |
+| `POST /1/legacy-import` `{"size": n}` | Starts an upload, replacing the last one |
+| `PUT /1/legacy-import/{uploadId}?offset=n` | One part as the raw body, at most 64 MiB, starting where the file ends. A 409 says where that is |
+| `POST /1/legacy-import/{uploadId}/dry-run` | Accepts the same optional choices as import and previews the selected tables in the background |
+| `POST /1/legacy-import/{uploadId}/compare` | Compares the file with this server in the background and writes nothing |
+| `GET /1/legacy-import/comparison`, `/comparison.md` | The last comparison as JSON or Markdown. Both hold real names and ids |
+| `POST /1/legacy-import/{uploadId}/import` | Imports in the background and deletes the file |
+| `...?replaceHistory=true` on the dry run or the import | First deletes this server's history of the kinds the file holds; see below. The check only lists what would go |
+| `DELETE /1/legacy-import` | Forgets the upload and deletes the file |
+
+## From the command line
+
+The tool works with a PostgreSQL server only. For a local profile use the Settings page.
+
+On the PC that holds the file. A console tool reads it in place, even while VRCX runs, and needs
+only a Postgres connection to wherever the server's database is. The server has to have started
+once against that database, so its migrations are applied. The tool checks this and stops if
+they are not.
 
 ```
 cd server
@@ -19,15 +53,43 @@ dotnet run --project LegacyImport -- --connection "Host=...;Database=vrcx;Userna
 | Option | Meaning |
 | --- | --- |
 | `--sqlite PATH` | The file. Defaults to `%APPDATA%\VRCX\VRCX.sqlite3`. |
+| `--compare` | Compare the file's feeds, history and saved state with what this server holds and print, per table, how many rows match, differ in a field, or are only on one side, the window compared and the clock offset between the two apps. Writes nothing; needs Postgres. Rows are paired one to one by user, kind and time within `--match-window-seconds`. Remaining bio changes can match by identical before and after text and links. Status and avatar changes can also match by identical transition within one hour. File-only samples prioritize times when the server was running. These pairs do not contribute to the clock offset or change overwrite behavior. The window runs from the server's first row to ten minutes before the older of the two newest rows. Avatar usage and tags, mutual graph links and metadata, the latest user profiles and imported settings are compared by key without a time window. These checks offer no overwrite. Settings report equality only and skip saved credentials. |
+| `--report-dir DIR` | With `--compare`, also write `compare.json` (every number and kept sample) and `compare.md` (summary and samples) there. They hold real names and ids; use `import-reports/` at the repository root, which git ignores. |
+| `--skip-table NAME` | Leave a table alone whatever the file holds. Use the comparison target name, including qualifiers like `stored_instance_visits (source game_log)`. Skipped targets are also excluded from replacement. |
+| `--overwrite-table NAME:COLS` | Replace this server's value with the file's in the named comma-separated columns, where both hold a value and they differ (for example `user_status_changes:status_description`). Off unless given, never for every column, and the old values are printed so they can be put back; back the database up first. Columns the server refills from VRChat (names) will be changed back by the next sync. Not for `duration` or `bio_links`. |
 | `--dry-run` | Read the file only and print what would be imported. Postgres is not contacted. |
+| `--replace-history` | First delete this server's history of the kinds the file holds; see below. |
 | `--connection CONN` | Npgsql connection string. `VRCX__DB__CONN` works as well. |
 | `--game-log-account ID` | Owner of game log stays that the log cannot attribute. Defaults to the account with most stays. |
 | `--match-window-seconds N` | How close a feed row and one this server recorded must be to count as the same event. Defaults to 120. |
 
+When several avatar switches fit the match window, comparison and overwrite pair identical
+previous and current images first, then pair the remaining rows by time. A zero friend number
+in VRCX means unknown and cannot replace a server number. The friend log treats multiple
+friendships starting at an account's earliest timestamp as its initial list. Comparison still
+checks matching file entries but omits unmatched server starts from that initial list.
+
+The JSON and Markdown downloads include a separate live comparison (`liveComparisons`) for
+notifications, presence, status, bio and avatar changes. VRCX has no run log. The estimate covers recorded
+server uptime within the match tolerance of any VRCX friend feed observation across the
+accounts in the file. Quiet periods are excluded, and the last ten minutes of observations
+are left to settle. Without usable overlap the live list is empty and the report explains why.
+The live presence counts follow the feed's transition rules. The history comparison keeps
+the raw rows for import review. Both show counts by presence kind. Samples prioritize distinct users
+and draw from the full time range, filling spare slots with additional events.
+
+Both reports break notifications down by type. They omit the v1 events VRCX leaves out
+of SQLite (friend requests, ignored requests, dotted types and self-sent messages).
+VRChat IDs pair within an account. Local group changes instead pair once by group and
+normalized message within the match tolerance. An inferred match cannot overwrite a row.
+The comparison accounts for VRChat punctuation and the emoji name VRCX adds to a boop.
+The live estimate uses friend feed activity, since a notification can arrive long after
+its creation time.
+
 How the tool treats the source file and the database:
 
 - **The source file is never written.** SQLite opens it with `Mode=ReadOnly` and `PRAGMA query_only`, inside one read transaction. That works while VRCX has the file open and is writing to it, and the whole import sees one consistent snapshot.
-- **Each table is its own transaction.** Rows go in by binary `COPY` into a temporary staging table, then set-based `INSERT ... SELECT` statements add the rows that are missing. No row costs a round trip of its own.
+- **Each table is its own transaction.** Local mode uses a prepared statement to fill a temporary SQLite table. Comparisons roll back the temporary data and leave the main database available to writers. On PostgreSQL rows go in by binary `COPY` into a temporary staging table, then set-based `INSERT ... SELECT` statements add the rows that are missing. No row costs a round trip of its own.
 - **Safe to run again or resume.** Rows already present are matched by their natural key, so a run that failed halfway is simply run again.
 - **Speed.** A dry run over a 776 MB file takes about 20 seconds.
 
@@ -35,12 +97,39 @@ How the tool treats the source file and the database:
 
 The original and this server may both have watched the same things.
 
-- **Game log visits.** A stay (or a player's visit) with the same user, instance, `game_log` source and a join time within 2 seconds is the same row. If this server's copy was left open, it takes the original's leave time.
+- **Game log visits.** A stay (or a player's visit) with the same user, instance, `game_log` source and a join time within 2 seconds is the same row. If this server's copy was left open, it takes the original's leave time. For the account's own completed stays only, a later server join also matches if it is at most 30 seconds late, the server leave is at most 10 seconds earlier, and each side has just one candidate. The server keeps its recorded times.
 - **Feed rows.** A presence event, status, bio or avatar change for the same user and the same value within the match window is the same event.
-- **Friendships.** Friend sync records a friendship as starting at this server's first sync. If the original knew of it earlier, it now starts then, and it takes the original's friend number.
+- **Friendships.** Friend sync records a friendship as starting at this server's first sync. If the original knew of it earlier, it now starts then, and it takes the original's friend number. Overlapping friendships with nearby end times are matched once per person. If the file shows an unfriend and a later friendship inside an open interval, the import splits that interval.
 - **Everything else** has a real key: notification ids, avatar and world ids, (owner, target) pairs, and (at, url) for video plays and resource loads.
 
+### Replacing this server's history
+
+What the two apps logged as they watched has no key, and two apps log the same moment differently:
+seconds apart, or not at all when one missed it. The match above can then keep both copies. The
+switch "Replace this server's history" on the Settings page (or `--replace-history`) first deletes
+this server's rows of those kinds, each between its first and last timestamps in the file, so the file's
+copy is the only one:
+
+| Deleted here | Time range taken from |
+| --- | --- |
+| `presence_events` | `P_feed_gps`, `P_feed_online_offline` (every account) |
+| `user_status_changes`, `user_bio_changes`, `user_avatar_changes` | `P_feed_status`, `P_feed_bio`, `P_feed_avatar` |
+| `user_display_name_changes`, `user_trust_changes` | `P_friend_log_history` |
+| `friend_request_events` of each account in the file | that account's `P_friend_log_history` |
+| `stored_instance_visits` with source `game_log`, `unidentified_visits` | `gamelog_location`, `gamelog_join_leave` |
+| `video_plays`, `portal_spawns`, `resource_loads` | `gamelog_video_play`, `gamelog_portal_spawn`, `gamelog_resource_load` |
+| `game_log_events` of kind `Event` and `External` | `gamelog_event`, `gamelog_external` |
+
+Older and newer rows stay. Friend feed and profile history is limited to people represented
+in the corresponding source tables. Game log rows in the selected period can belong to any PC.
+Use Skip to exclude a target from both replacement and import. Friendships,
+notifications, memos, notes, favorites and everything else with a real key are not touched, and
+neither are the visits this server saw over the pipeline. The deletes run in one transaction
+before the import; the report's notes say how many rows of each went. Off by default.
+
 ## Mapping
+
+Types are the Postgres ones. Local mode stores arrays and JSON as text (`server/README.md`, Local mode).
 
 `P_` is an account's table prefix (its user id without `-` and `_`).
 

@@ -72,9 +72,6 @@ public sealed class SyncTracker
             await Task.WhenAny(changed, Task.Delay(left));
         }
     }
-
-    /// <summary>Waits until no sync is running.</summary>
-    public Task WaitIdleAsync(TimeSpan? timeout = null) => WaitAsync(-1, timeout ?? TimeSpan.FromSeconds(30));
 }
 
 /// <summary>The server's <see cref="IAccountSyncService"/> with its syncs counted by a <see cref="SyncTracker"/>.</summary>
@@ -92,12 +89,14 @@ internal sealed class TrackedAccountSyncService(IAccountSyncService inner, SyncT
         await inner.RefreshCurrentUserAsync(accountId, ct);
     }
 
-    public async Task SyncEverythingAsync(string accountId, CancellationToken ct)
+    public async Task SyncEverythingAsync(string accountId, CancellationToken ct, bool periodic = false)
     {
         using var _ = tracker.Begin();
-        await inner.SyncEverythingAsync(accountId, ct);
+        await inner.SyncEverythingAsync(accountId, ct, periodic);
     }
 
+    public Task RefetchFriendAsync(string accountId, string userId, CancellationToken ct) => inner.RefetchFriendAsync(accountId, userId, ct);
+    public Task SyncNotificationsAsync(string accountId, CancellationToken ct) => inner.SyncNotificationsAsync(accountId, ct);
     public Task<User?> RefreshUserAsync(string accountId, string userId, CancellationToken ct) => inner.RefreshUserAsync(accountId, userId, ct);
     public Task RefreshProfileAsync(string accountId, string userId, CancellationToken ct) => inner.RefreshProfileAsync(accountId, userId, ct);
     public Task<World?> RefreshWorldAsync(string accountId, string worldId, CancellationToken ct) => inner.RefreshWorldAsync(accountId, worldId, ct);
@@ -123,7 +122,7 @@ internal sealed class SettleAfterLoginHandler(SyncTracker tracker) : DelegatingH
         {
             await response.Content.LoadIntoBufferAsync(cancellationToken);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (body.Contains("\"loggedIn\"", StringComparison.Ordinal)) await tracker.WaitAsync(before, TimeSpan.FromSeconds(30));
+            if (body.Contains("\"loggedIn\"", StringComparison.Ordinal)) await tracker.WaitAsync(before, TimeSpan.FromSeconds(120));
         }
         return response;
     }

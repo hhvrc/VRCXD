@@ -1,3 +1,5 @@
+import { padZero } from '#lib/helpers/format.js';
+
 // The original's statusBarUtils: UTC offsets for the clocks, the saved visibility, clocks and clock
 // count, and the uptime text. Saved values are what local storage holds: JSON text (as the original
 // stored it, and as an import brings it) or the value itself.
@@ -77,15 +79,5 @@ export function loadClockCount(saved: unknown): number {
 
 export function formatAppUptime(elapsedSeconds: number): string {
 	const safe = Math.max(0, Math.floor(elapsedSeconds));
-	const pad = (n: number) => String(n).padStart(2, '0');
-	return `${pad(Math.floor(safe / 3600))}:${pad(Math.floor((safe % 3600) / 60))}:${pad(safe % 60)}`;
-}
-
-/** A ProTV producer's clock (the original's nowPlaying with spec set): the position at a logged time. */
-export type NowPlayingClock = { position: number; at: number; speed: number; paused: boolean };
-
-/** updateNowPlaying for a spec media: it holds while paused and stops at its length instead of clearing. */
-export function clockElapsed(clock: NowPlayingClock, length: number, now: number): number {
-	const elapsed = clock.paused ? clock.position : clock.position + (now - clock.at) * clock.speed;
-	return Math.max(0, length > 0 ? Math.min(elapsed, length) : elapsed);
+	return `${padZero(Math.floor(safe / 3600))}:${padZero(Math.floor((safe % 3600) / 60))}:${padZero(safe % 60)}`;
 }

@@ -8,9 +8,12 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { replaceBioSymbols } from '#lib/helpers/format.js';
+	import { toastError } from '#lib/helpers/feedback.js';
 	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { storeCheckSettings } from '#lib/content/store-checks.svelte.js';
-	import { failedFreeListingsKey, newBundles, newFreeListings, ownership, STORE_CHECK_INTERVAL_MS, type Bundle, type Listing, type Purchase } from '#lib/content/store-checks.js';
+	import { listingImageUrl } from '#lib/content/store-purchase.js';
+	import { failedFreeListingsKey, newBundles, newFreeListings, STORE_CHECK_INTERVAL_MS, type Bundle, type Listing } from '#lib/content/store-checks.js';
+	import { ownership, type StorePurchase } from '#lib/content/store-purchase.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's InventoryBundleDialog and FreeStoreItemDialog with the checks that open them:
@@ -25,7 +28,7 @@
 	let shownListings = new Set<string>();
 
 	async function checkBundles(accountId: string) {
-		if (!storeCheckSettings.inventoryBundles) return;
+		if (!storeCheckSettings.inventoryBundles.value) return;
 		let items: Bundle[];
 		try {
 			items = await api.get<Bundle[]>(accountPath(accountId, '/inventory'));
@@ -46,8 +49,8 @@
 	}
 
 	async function checkListings(accountId: string) {
-		if (!storeCheckSettings.freeStoreItems) return;
-		let store: { shelves: { listings?: Listing[] | null }[]; purchases: Purchase[] };
+		if (!storeCheckSettings.freeStoreItems.value) return;
+		let store: { shelves: { listings?: Listing[] | null }[]; purchases: StorePurchase[] };
 		let supporter = false;
 		try {
 			const [result, me] = await Promise.all([
@@ -85,17 +88,17 @@
 	});
 
 	// Turning a setting off hides its popup; turning it on checks at once.
-	let bundlesWasOn = storeCheckSettings.inventoryBundles;
+	let bundlesWasOn = storeCheckSettings.inventoryBundles.value;
 	$effect(() => {
-		const on = storeCheckSettings.inventoryBundles;
+		const on = storeCheckSettings.inventoryBundles.value;
 		if (on === bundlesWasOn) return;
 		bundlesWasOn = on;
 		if (!on) bundles.open = false;
 		else if (account) untrack(() => checkBundles(account!));
 	});
-	let listingsWasOn = storeCheckSettings.freeStoreItems;
+	let listingsWasOn = storeCheckSettings.freeStoreItems.value;
 	$effect(() => {
-		const on = storeCheckSettings.freeStoreItems;
+		const on = storeCheckSettings.freeStoreItems.value;
 		if (on === listingsWasOn) return;
 		listingsWasOn = on;
 		if (!on) listings.open = false;
@@ -104,13 +107,13 @@
 
 	function closeBundles() {
 		bundles.open = false;
-		if (bundles.dontShow && storeCheckSettings.inventoryBundles) storeCheckSettings.setInventoryBundles(false);
+		if (bundles.dontShow && storeCheckSettings.inventoryBundles.value) storeCheckSettings.inventoryBundles.value = false;
 		bundles.dontShow = false;
 	}
 
 	function closeListings() {
 		listings.open = false;
-		if (listings.dontShow && storeCheckSettings.freeStoreItems) storeCheckSettings.setFreeStoreItems(false);
+		if (listings.dontShow && storeCheckSettings.freeStoreItems.value) storeCheckSettings.freeStoreItems.value = false;
 		listings.dontShow = false;
 	}
 
@@ -122,7 +125,7 @@
 				await api.post(accountPath(account, `/inventory/${encodeURIComponent(bundle.id)}/consume`));
 				toast.success(m.dialog_inventory_bundle_dialog_consume_success());
 			} catch (err) {
-				console.error('Error consuming inventory bundle:', err);
+				toastError(err);
 			}
 		}
 		bundles.busy = false;
@@ -139,7 +142,7 @@
 				await api.post(accountPath(account, '/search/store/purchase'), { listingId: listing.id, totalPrice: 0, quantity: 1 });
 				claimed++;
 			} catch (err) {
-				console.error('Error claiming free store item:', err);
+				toastError(err);
 				failed.push(listing.id);
 			}
 		}
@@ -149,7 +152,6 @@
 		closeListings();
 	}
 
-	const fileImage = (fileId: string) => `https://api.vrchat.cloud/api/1/file/${fileId}/1/`;
 </script>
 
 {#snippet row(image: string | null | undefined, title: string | null | undefined, subtitle: string | null | undefined)}
@@ -192,7 +194,7 @@
 		</Dialog.Header>
 		<div class="flex max-h-[50vh] flex-col gap-2 overflow-y-auto">
 			{#each listings.items as listing (listing.id)}
-				{@render row(listing.imageUrl || (listing.imageId ? fileImage(listing.imageId) : ''), listing.displayName, listing.subtitle)}
+				{@render row(listingImageUrl(listing), listing.displayName, listing.subtitle)}
 			{/each}
 		</div>
 		<Dialog.Footer>

@@ -11,7 +11,7 @@
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import GallerySelectDialog from '#lib/components/dialogs/gallery-select-dialog.svelte';
 	import CountedInput from '#lib/components/group/counted-input.svelte';
-	import TabRefreshButton from '#lib/components/details/tab-refresh-button.svelte';
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -52,7 +52,7 @@
 	const canSubmit = (g: GroupGallery) => canManageGallery(g) || hasAnyRole(g.roleIdsToSubmit);
 	const canDeleteImage = (g: GroupGallery, image: GalleryImage) => canManageGallery(g) || image.submittedByUserId === owner;
 	const statusClass = (g: GroupGallery) => (!g.membersOnly ? 'blue' : !g.roleIdsToView ? 'green' : 'red');
-	const statusText = (g: GroupGallery) => (!g.membersOnly ? 'Visible to everyone' : !g.roleIdsToView ? 'Visible to group members' : 'Visible to specific roles');
+	const statusText = (g: GroupGallery) => (!g.membersOnly ? m.dialog_group_gallery_visibility_public() : !g.roleIdsToView ? m.dialog_group_gallery_visibility_members() : m.dialog_group_gallery_visibility_roles());
 
 	/** getGroupGalleries: every gallery, 100 images a page, up to 50 pages each. */
 	export async function reload() {
@@ -122,8 +122,7 @@
 
 	function deleteGallery(gallery: GroupGallery) {
 		confirming = {
-			get title() { return m.confirm_title(); },
-			description: `Are you sure you want to delete the gallery ${gallery.name} and all of its images?`,
+			get description() { return m.confirm_delete_gallery({ name: gallery.name ?? '' }); },
 			destructive: true,
 			run: async () => {
 				confirming = undefined;
@@ -158,7 +157,6 @@
 
 	function deleteImage(image: GalleryImage) {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			get description() { return m.confirm_delete_gallery_image(); },
 			destructive: true,
 			run: async () => {
@@ -201,7 +199,7 @@
 
 <div class={TAB_PANE}>
 	<div class="flex items-center gap-1">
-		<TabRefreshButton label={m.dialog_group_actions_refresh()} {loading} onclick={reload} />
+		<RefreshButton label={m.dialog_group_actions_refresh()} {loading} onclick={reload} />
 		{#if canManageGroupGalleries}{@render tip('Create Gallery', Plus, startCreate, creating)}{/if}
 	</div>
 	{#if creating}{@render galleryForm('Create')}{/if}

@@ -15,8 +15,20 @@ public sealed class StoredDataTests
     private static async Task<JsonElement[]> ArrayAsync(VrcxScenario app, string path) =>
         (await app.GetJsonAsync(path)).EnumerateArray().ToArray();
 
-    [Test]
-    public async Task Local_friend_favorites_list_with_their_group_and_a_rename_moves_them_to_the_new_name()
+    [Test, Regressions.Issue(477)]
+    public async Task Issue_477_a_local_player_favorite_does_not_require_a_friendship()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        var path = app.AccountPath("favorites/local");
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync(path,
+            new { type = "friend", targetId = "usr_visitor", group = "Visitors" }), "add");
+        var listed = await ArrayAsync(app, path + "?type=friend");
+        await Assert.That(listed.Single().GetProperty("targetId").GetString()).IsEqualTo("usr_visitor");
+    }
+
+    [Test, Regressions.Issue(230)]
+    public async Task Issue_230_local_friend_favorites_list_with_their_group_and_a_rename_moves_them_to_the_new_name()
     {
         await using var app = await VrcxScenario.StartAsync();
         app.Vrchat.Friend("usr_fav_a", "Fav A");
@@ -108,7 +120,7 @@ public sealed class StoredDataTests
         app.Vrchat.Friend("usr_memo", "Memo");
         await app.LoginAsync();
 
-        await Assert.That((await app.Api.GetAsync("/1/users/usr_memo/memo")).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await app.GetJsonAsync("/1/users/usr_memo/memo")).GetProperty("memo").GetString()).IsEqualTo("");
         var put = await app.Api.PutAsJsonAsync("/1/users/usr_memo/memo", new { memo = "met at the meetup" });
         await VrcxScenario.EnsureSuccessAsync(put, "put memo");
 
@@ -118,7 +130,7 @@ public sealed class StoredDataTests
         await Assert.That(read.GetProperty("updatedAt").ValueKind).IsEqualTo(JsonValueKind.String);
 
         await VrcxScenario.EnsureSuccessAsync(await app.Api.DeleteAsync("/1/users/usr_memo/memo"), "delete memo");
-        await Assert.That((await app.Api.GetAsync("/1/users/usr_memo/memo")).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await Assert.That((await app.GetJsonAsync("/1/users/usr_memo/memo")).GetProperty("memo").GetString()).IsEqualTo("");
     }
 
     [Test]
@@ -173,6 +185,78 @@ public sealed class StoredDataTests
         await Assert.That(snapshot.GetProperty("names").GetProperty("usr_mg_bob").GetString()).IsEqualTo("Bob");
     }
 
+    /// <summary>VRChat's stand-in entry for the mutual friends who do not share who they are.</summary>
+    private const string HiddenMutual = "usr_00000000-0000-0000-0000-000000000000";
+
+    /// <summary>Starts the mutual graph's full fetch and waits for its end, as the chart's Fetch button does.</summary>
+    private static async Task FetchMutualsAsync(VrcxScenario app)
+    {
+        var before = (await app.GetJsonAsync(app.AccountPath("mutuals/fetch"))).TryGetProperty("lastCompletedAt", out var at) ? at.GetString() : null;
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsync(app.AccountPath("mutuals/fetch"), null), "fetch mutuals");
+        await VrcxScenario.EventuallyAsync(
+            () => app.GetJsonAsync(app.AccountPath("mutuals/fetch")),
+            s => !s.GetProperty("running").GetBoolean() && s.TryGetProperty("lastCompletedAt", out var done) && done.GetString() != before);
+    }
+
+    // A "Hidden Mutual" node sat in the Mutual Friend graph, tied to everyone with a friend who hides
+    // who they are, and came back after Fetch Again. It is never in the graph, fetched or stored.
+    [Test, Regressions.Issue(1554), Regressions.Issue(1559), Regressions.Pr(1528)]
+    public async Task Issue_1554_the_hidden_mutual_is_left_out_of_the_graph_also_after_fetching_again()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_hm_alice", "Alice");
+        app.Vrchat.Friend("usr_hm_bob", "Bob");
+        await app.LoginAsync();
+        app.Vrchat.Json("users/usr_hm_alice/mutuals/friends?n=100&offset=0",
+            $$"""[{"id":"usr_hm_bob","displayName":"Bob"},{"id":"{{HiddenMutual}}","displayName":"Hidden Mutual"}]""");
+
+        async Task HoldsOnlyRealMutualsAsync(string when)
+        {
+            var snapshot = await app.GetJsonAsync(app.AccountPath("mutuals"));
+            await Assert.That(snapshot.GetProperty("friends").GetProperty("usr_hm_alice").EnumerateArray().Select(e => e.GetString()!)).IsEquivalentTo(new[] { "usr_hm_bob" }).Because(when);
+            await Assert.That(snapshot.GetProperty("friends").TryGetProperty(HiddenMutual, out _)).IsFalse().Because(when);
+            await Assert.That(snapshot.GetProperty("names").TryGetProperty(HiddenMutual, out _)).IsFalse().Because(when);
+        }
+
+        await FetchMutualsAsync(app);
+        await HoldsOnlyRealMutualsAsync("after the first fetch");
+        app.Time.Advance(TimeSpan.FromMinutes(20));
+        await FetchMutualsAsync(app);
+        await HoldsOnlyRealMutualsAsync("after fetching again");
+        await Assert.That(app.Vrchat.CountOf("GET", "users/usr_hm_alice/mutuals/friends")).IsEqualTo(2);
+
+        // A link to it already stored, as an imported VRCX database holds, is left out as well.
+        await using (var db = app.CreateDbContext())
+        {
+            db.Users.Add(new User { Id = HiddenMutual, DisplayName = "Hidden Mutual", IsStub = true, FirstSeenAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+            db.MutualFriendLinks.Add(new MutualFriendLink { OwnerUserId = app.AccountId!, FriendUserId = "usr_hm_alice", MutualUserId = HiddenMutual, FetchedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        await HoldsOnlyRealMutualsAsync("with a stored link to it");
+    }
+
+    // The Friend List had no mutual friend count: each friend's dialog had to be opened to see it.
+    [Test, Regressions.Issue(1497)]
+    public async Task Issue_1497_the_friend_list_carries_each_friends_mutual_friend_count()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Friend("usr_mc_alice", "Alice");
+        app.Vrchat.Friend("usr_mc_bob", "Bob");
+        app.Vrchat.Friend("usr_mc_carol", "Carol");
+        await app.LoginAsync();
+        app.Vrchat
+            .Json("users/usr_mc_alice/mutuals/friends?n=100&offset=0", """[{"id":"usr_mc_bob","displayName":"Bob"},{"id":"usr_mc_carol","displayName":"Carol"}]""")
+            .Status("users/usr_mc_carol/mutuals/friends?n=100&offset=0", HttpStatusCode.Forbidden, """{"error":{"message":"Forbidden","status_code":403}}""");
+
+        await FetchMutualsAsync(app);
+        var friends = (await app.GetJsonAsync(app.AccountPath("friends/details"))).GetProperty("friends").EnumerateArray()
+            .ToDictionary(f => f.GetProperty("userId").GetString()!, f => (f.GetProperty("mutualCount").GetInt32(), f.GetProperty("mutualOptedOut").GetBoolean()));
+
+        await Assert.That(friends["usr_mc_alice"]).IsEqualTo((2, false));
+        await Assert.That(friends["usr_mc_bob"]).IsEqualTo((0, false));
+        await Assert.That(friends["usr_mc_carol"]).IsEqualTo((0, true));
+    }
+
     [Test]
     public async Task Notifications_keep_v1_details_and_v2_data_responses_and_image_as_vrchat_sent_them()
     {
@@ -204,5 +288,34 @@ public sealed class StoredDataTests
         await Assert.That(v2.GetProperty("details").GetProperty("emojiId").GetString()).IsEqualTo("default_wave");
         await Assert.That(v2.GetProperty("responses")[0].GetProperty("text").GetString()).IsEqualTo("Boop back");
         await Assert.That(v2.GetProperty("seen").GetBoolean()).IsFalse();
+    }
+
+    // There was no record of how long each avatar had been worn.
+    [Test, Regressions.Pr(1086), Regressions.Issue(1021)]
+    public async Task Pr_1086_the_time_an_avatar_is_worn_adds_up_across_swaps()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe("usr_wearer", "Wearer");
+        app.Vrchat.Avatar("avtr_first", "First", a => a.Author(me.Id, me.DisplayName));
+        app.Vrchat.Avatar("avtr_second", "Second", a => a.Author(me.Id, me.DisplayName));
+        me.Set("currentAvatar", "avtr_first");
+        await app.LoginAsync();
+
+        async Task WearAsync(string avatarId)
+        {
+            me.Set("currentAvatar", avatarId);
+            await app.Pipeline.UserUpdateAsync();
+        }
+        app.Time.Advance(TimeSpan.FromMinutes(60));
+        await WearAsync("avtr_second");
+        app.Time.Advance(TimeSpan.FromMinutes(20));
+        await WearAsync("avtr_first");
+        app.Time.Advance(TimeSpan.FromMinutes(5));
+
+        var own = (await ArrayAsync(app, app.AccountPath("avatars"))).ToDictionary(a => a.GetProperty("avatar").GetProperty("id").GetString()!, a => TimeSpan.FromMilliseconds(a.GetProperty("timeSpentMs").GetInt64()));
+
+        // The wall clock moves on beside the scenario's, so a little more than the steps.
+        await Assert.That(own["avtr_first"]).IsBetween(TimeSpan.FromMinutes(65), TimeSpan.FromMinutes(66));
+        await Assert.That(own["avtr_second"]).IsBetween(TimeSpan.FromMinutes(20), TimeSpan.FromMinutes(21));
     }
 }

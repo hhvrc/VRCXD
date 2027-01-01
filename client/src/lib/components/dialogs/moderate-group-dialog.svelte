@@ -13,12 +13,14 @@
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
 	import { accountPath, api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import { hasModerationPermission, showGroupMemberModeration, userImage, type ModUser } from '#lib/groups/group-moderation.svelte.js';
+	import { canViewGroupHistory, hasModerationPermission, showGroupMemberModeration, type ModUser } from '#lib/groups/group-moderation.svelte.js';
+	import { userImage } from '#lib/people/user-display.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's ModerateGroupDialog, the user page's "Group Moderation": the user, one of the
 	// account's groups it may moderate, and "Moderation Tools" opening the member moderation tool
-	// for that group with the user selected.
+	// for that group with the user selected, or "Group History" opening it on the Logs tab filtered to
+	// the user, which needs the audit view permission in the picked group.
 	type OptionGroup = { id: string; name: string; iconUrl?: string | null; permissions: string[] };
 
 	let { userId = $bindable(), userName }: { userId?: string; userName?: string } = $props();
@@ -30,6 +32,7 @@
 	const open = $derived(!!userId);
 	const groupOptions = $derived<PickerOption[]>(groups.map((g) => ({ value: g.id, label: g.name, image: g.iconUrl ?? null, section: 'Moderate Group Member' })));
 	const shownName = $derived(user?.displayName || userName || '');
+	const canViewHistory = $derived(canViewGroupHistory(userId, groups, groupIds));
 
 	$effect(() => {
 		const target = userId;
@@ -67,6 +70,15 @@
 		close();
 		showGroupMemberModeration(groupId, target);
 	}
+
+	function openHistory() {
+		const groupId = groupIds[0];
+		const target = userId;
+		if (!groupId || !target) return;
+		const displayName = shownName || target;
+		close();
+		showGroupMemberModeration(groupId, '', '', { id: target, displayName });
+	}
 </script>
 
 <Dialog.Root bind:open={() => open, (value) => { if (!value) close(); }}>
@@ -86,6 +98,7 @@
 			<OptionPicker options={groupOptions} bind:values={groupIds} placeholder={m.dialog_moderate_group_choose_group_placeholder()} />
 		</div>
 		<Dialog.Footer>
+			<Button variant="outline" disabled={!canViewHistory} onclick={openHistory}>{m.dialog_group_member_moderation_group_history()}</Button>
 			<Button disabled={!userId || !groupIds[0]} onclick={openTools}>{m.dialog_group_actions_moderation_tools()}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>

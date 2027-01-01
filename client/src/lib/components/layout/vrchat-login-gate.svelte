@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { sleep } from '#lib/helpers/time.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { SUBTEXT_MUTED } from '#lib/details.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -23,11 +24,11 @@
 	import { setOwnerUserId, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { LoginNetworkHint, TROUBLESHOOTING_URL } from '#lib/api/login-network-hint.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { customEndpointSetting } from '#lib/settings/page-settings.svelte.js';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import { onLiveEvent } from '#lib/api/live.svelte.js';
 	import { askPrimaryPassword, loadPrimaryPassword, primaryPassword } from '#lib/api/primary-password.svelte.js';
-	import { autoLoginCountdown, autoLoginToasts, noteSavedLoginFailure, savedAccounts, savedLoginProblemMessage } from '#lib/api/saved-logins.js';
+	import { autoLoginCountdown, autoLoginToasts, noteSavedLoginFailure, savedAccounts, savedLoginProblemMessage, switchStep } from '#lib/api/saved-logins.js';
 
 	// Picks (or creates) the VRChat account this browser works as. On load, the remembered id
 	// is checked against GET /1/accounts: still valid means no dialog; otherwise the dialog
@@ -41,13 +42,13 @@
 	let accounts = $state<Account[]>([]);
 	// The original's Login Settings: a custom development endpoint for the next password login.
 	let loginSettingsOpen = $state(false);
-	let enableCustomEndpoint = $state(readSetting<boolean>('VRCX_enableCustomEndpoint', false) === true);
+	const customEndpoint = customEndpointSetting();
+	const enableCustomEndpoint = $derived(customEndpoint.value);
 	let endpoint = $state('');
 	let websocket = $state('');
 	const loginBody = () => ({ username, password, ...(enableCustomEndpoint && (endpoint.trim() || websocket.trim()) ? { endpoint: endpoint.trim(), websocket: websocket.trim() } : {}) });
 	function toggleCustomEndpoint(on: boolean) {
-		enableCustomEndpoint = on;
-		storeSetting('VRCX_enableCustomEndpoint', on);
+		customEndpoint.value = on;
 		endpoint = '';
 		websocket = '';
 	}
@@ -62,9 +63,13 @@
 	// What the last form login asked to save, so resending the email code keeps it.
 	let lastSave: { saveCredentials: boolean; primaryPassword?: string } = { saveCredentials: false };
 
+	async function readAccounts() {
+		accounts = await api.get<Account[]>('/1/accounts');
+	}
+
 	async function loadAccounts(): Promise<boolean> {
 		try {
-			accounts = await api.get<Account[]>('/1/accounts');
+			await readAccounts();
 			return true;
 		} catch {
 			return false; // The token gate handles a dead server or a bad token.
@@ -97,7 +102,7 @@
 			if (session !== qrSession) return void api.delete(`/1/accounts/login/device/${device.pendingId}`).catch(() => {});
 			qr = { pendingId: device.pendingId, image: await QRCode.toDataURL(device.verificationUrl, { width: 184 }) };
 			while (session === qrSession) {
-				await new Promise((resolve) => setTimeout(resolve, (device.interval || 5) * 1000));
+				await sleep((device.interval || 5) * 1000);
 				if (session !== qrSession) return;
 				const response = await api.post<LoginResponse>(`/1/accounts/login/device/${device.pendingId}`);
 				if (session !== qrSession) return;
@@ -165,7 +170,52 @@
 		if (!account.sessionValid) return void relogin(account);
 		setOwnerUserId(account.userId);
 		vrchatAuth.needsLogin = false;
+		switching = false;
 	}
+
+	// Settings > System's "Use here". The browser keeps its account until the other one is logged in,
+	// so the dialog can be cancelled while that account still has its session.
+	let switching = $state(false);
+	const canCancel = $derived(switching && accounts.some((a) => a.userId === vrchatAuth.ownerUserId && a.sessionValid));
+
+	$effect(() => {
+		const userId = vrchatAuth.switchTo;
+		if (userId) untrack(() => void switchTo(userId));
+	});
+
+	async function switchTo(userId: string) {
+		vrchatAuth.switchTo = '';
+		if (switching) return;
+		switching = true;
+		try {
+			// The list the button was on can be old: the session may have ended, or come back, since.
+			await readAccounts();
+		} catch (err) {
+			switching = false;
+			return void toastError(err);
+		}
+		const account = accounts.find((a) => a.userId === userId);
+		const step = switchStep(account);
+		if (account && step === 'use') return pick(account);
+		username = account?.username ?? '';
+		password = '';
+		error = '';
+		vrchatAuth.needsLogin = true;
+		if (account && step === 'relogin') await relogin(account);
+	}
+
+	function cancelSwitch() {
+		vrchatAuth.needsLogin = false;
+		twoFactor = null;
+		password = '';
+		code = '';
+		error = '';
+	}
+
+	// However the gate closed, the switch is over.
+	$effect(() => {
+		if (!vrchatAuth.needsLogin) untrack(() => (switching = false));
+	});
 
 	// The original's relogin: logs in with the saved password, asking for the primary password first
 	// when it is encrypted with it.
@@ -387,7 +437,7 @@
 			{/if}
 			<form class="flex flex-col gap-4" onsubmit={submitLogin}>
 				<Dialog.Header>
-					<Dialog.Title>Log in to VRChat</Dialog.Title>
+					<Dialog.Title>{m.view_login_vrchat_title()}</Dialog.Title>
 					<Dialog.Description>
 						The server keeps its own VRChat login to sync friends, notifications and presence.
 					</Dialog.Description>
@@ -462,6 +512,9 @@
 						<Button type="button" variant="secondary" size="lg" class="w-full" onclick={startQr}><QrCodeIcon />{m.view_login_qr_button()}</Button>
 					{/if}
 					<Button type="button" variant="outline" size="lg" class="w-full" href="https://vrchat.com/home/register" target="_blank" rel="noopener noreferrer">{m.view_login_register()}</Button>
+					{#if canCancel && !qr}
+						<Button type="button" variant="ghost" size="lg" class="w-full" disabled={submitting} onclick={cancelSwitch}>{m.view_login_qr_cancel()}</Button>
+					{/if}
 				</div>
 			</form>
 		{:else}
@@ -496,6 +549,9 @@
 						</Button>
 					{:else}
 						<span></span>
+					{/if}
+					{#if canCancel}
+						<Button type="button" variant="outline" class="ml-auto" disabled={submitting} onclick={cancelSwitch}>{m.view_login_qr_cancel()}</Button>
 					{/if}
 					<Button type="submit" disabled={submitting || !code.trim()}>
 						{submitting ? 'Verifying…' : 'Verify'}

@@ -9,8 +9,9 @@ namespace VRCX.API.IntegrationTests.Tests;
 // go, oldest first, and favorites are skipped.
 public sealed class AutoDeleteOldPrintsTests
 {
-    [Test]
-    public async Task Old_prints_past_the_limit_are_deleted_oldest_first_except_favorites()
+    // Users lost prints they wanted to keep to the automatic cleanup: a favorite stays.
+    [Test, Regressions.Pr(1858)]
+    public async Task Pr_1858_old_prints_past_the_limit_are_deleted_oldest_first_except_favorites()
     {
         await using var app = await VrcxScenario.StartAsync();
         await app.LoginAsync();

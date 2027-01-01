@@ -111,6 +111,8 @@ public sealed class ContentActionsTests
         app.Vrchat.AssertCalled("PUT", "worlds/wrld_pub/publish");
         app.Vrchat.AssertCalled("DELETE", "worlds/wrld_pub/publish");
         app.Vrchat.AssertCalled("DELETE", $"users/{me.Id}/wrld_pub/persist");
+        // Both publication changes read the world again, so the stored copy follows.
+        await Assert.That(app.Vrchat.CountOf("GET", "worlds/wrld_pub")).IsEqualTo(2);
     }
 
     [Test]
@@ -148,12 +150,15 @@ public sealed class ContentActionsTests
         await using var app = await VrcxScenario.StartAsync();
         var me = app.Vrchat.SetMe("usr_economy", "Economy");
         app.Vrchat
-            .Json("infoPush?require=user-all&include=help-article&include=quick-menu-banner&include=loading-screen-banners", """[{"id":"ip_1","name":"Banner","data":{"article":{"content":{"text":"hello"}}}}]""")
+            .Json("infoPush?require=user-all&include=help-article%2Cquick-menu-banner%2Cloading-screen-banners", """[{"id":"ip_1","name":"Banner","data":{"article":{"content":{"text":"hello"}}}}]""")
             .Json($"economy/purchases?buyerId={me.Id}&order=desc&sort=purchaseDate&n=50&offset=0", """[{"purchaseId":"pur_1","listingDisplayName":"Hat","purchasePrice":200,"purchaseActive":true}]""")
             .Json($"user/{me.Id}/economy/transactions?n=100", """{"transactions":[{"transactionLineId":"tx_1","listingDisplayName":"Hat","amount":-200,"balance":800}]}""");
         await app.LoginAsync();
 
         var info = await app.GetJsonAsync(app.AccountPath("info-push"));
+        // The kinds asked for go as one comma separated value, as the original's request layer joins an
+        // array parameter (buildRequestInit in services/request.js), not as a key per kind.
+        await Assert.That(app.Vrchat.Calls).Contains("GET infoPush?require=user-all&include=help-article%2Cquick-menu-banner%2Cloading-screen-banners");
         await Assert.That(info[0].GetProperty("data").GetProperty("article").GetProperty("content").GetProperty("text").GetString()).IsEqualTo("hello");
         var purchases = await app.GetJsonAsync(app.AccountPath("purchases"));
         await Assert.That((purchases[0].GetProperty("purchaseId").GetString(), purchases[0].GetProperty("purchasePrice").GetDecimal())).IsEqualTo(("pur_1", 200m));
@@ -178,5 +183,44 @@ public sealed class ContentActionsTests
         await Assert.That(bio.GetProperty("previousBio").GetString()).IsEqualTo("old bio");
         await Assert.That(bio.GetProperty("bioLinks")[0].GetString()).IsEqualTo("https://new.example");
         await Assert.That(bio.GetProperty("previousBioLinks")[0].GetString()).IsEqualTo("https://old.example");
+    }
+
+    [Test]
+    public async Task Two_refreshes_of_one_profile_side_by_side_record_its_bio_change_once()
+    {
+        // Upstream ba3d43fb (Fix double apply of updateUserProfile): two profile updates of one user
+        // that overlap must not both see the old bio and both write the change.
+        await using var app = await VrcxScenario.StartAsync();
+        var alice = app.Vrchat.Friend("usr_bio_twice", "Alice", u => u.Bio("old bio"));
+        await app.LoginAsync();
+        await OkAsync(app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null), "first load");
+
+        // users/{id} carries a blank bio, as VRChat's does now: only profile/{id} tells the change.
+        app.Vrchat.On("GET", $"users/{alice.Id}", _ =>
+        {
+            var json = alice.Json.DeepClone().AsObject();
+            json["bio"] = "";
+            json["bioLinks"] = new System.Text.Json.Nodes.JsonArray();
+            return VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(json);
+        });
+        // Both refreshes wait at profile/{id} and are answered together.
+        var answer = new ManualResetEventSlim();
+        alice.Bio("new bio");
+        app.Vrchat.On("GET", $"profile/{alice.Id}", _ =>
+        {
+            answer.Wait(TimeSpan.FromSeconds(10));
+            return VRCX.Testing.FakeVrchat.FakeVrchatApi.Ok(new System.Text.Json.Nodes.JsonObject { ["id"] = alice.Id, ["bio"] = "new bio", ["bioLinks"] = new System.Text.Json.Nodes.JsonArray(), ["badges"] = new System.Text.Json.Nodes.JsonArray() });
+        });
+
+        var first = app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null);
+        var second = app.Api.PostAsync(app.AccountPath($"friends/{alice.Id}/load"), null);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (app.Vrchat.CountOf("GET", $"profile/{alice.Id}") < 2 && waited.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(20);
+        answer.Set();
+        await OkAsync(first, "second load");
+        await OkAsync(second, "third load");
+
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.UserBioChanges.CountAsync(c => c.UserId == alice.Id)).IsEqualTo(1);
     }
 }

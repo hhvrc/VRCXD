@@ -1,46 +1,39 @@
 <script lang="ts">
+	import { emojiAnimationName, emojiKeyframes, emojiSpriteStyle } from '#lib/content/emoji-sprite.js';
+
 	// The original's Emoji component: a still image, or a flipbook sheet stepped through by a CSS
-	// animation. The sheet is always 1024x1024, in rows of 2, 4 or 8 frames.
+	// animation (generateEmojiStyle). The sheet is sized in percentages of the box, so a size in
+	// pixels is only needed where the box has none of its own (the slots editor's radial slots).
 
-	let { url, frames, fps, loopStyle, class: className = 'rounded-t-md' }: { url: string; frames?: number | null; fps?: number | null; loopStyle?: string | null; class?: string } = $props();
+	let {
+		url,
+		frames,
+		fps,
+		loopStyle,
+		size,
+		class: className = 'rounded-t-md'
+	}: { url: string; frames?: number | null; fps?: number | null; loopStyle?: string | null; size?: number; class?: string } = $props();
 
-	let width = $state(0);
-
-	function framesPerLine(count: number): number {
-		if (count > 16) return 8;
-		return count > 4 ? 4 : 2;
-	}
-
-	function ensureKeyframes(count: number): string {
-		const name = `animated-emoji-${count}`;
-		if (!document.getElementById(name)) {
-			const perLine = framesPerLine(count);
-			const size = 1024 / perLine;
-			let steps = '';
-			for (let i = 0; i < count; i++) {
-				steps += `${(i / count) * 100}% { background-position: -${(i % perLine) * size}px -${Math.floor(i / perLine) * size}px; }`;
-			}
-			const style = document.createElement('style');
-			style.id = name;
-			style.textContent = `@keyframes ${name} { ${steps} }`;
-			document.head.appendChild(style);
-		}
-		return name;
+	function ensureKeyframes(count: number) {
+		const name = emojiAnimationName(count);
+		if (document.getElementById(name)) return;
+		const style = document.createElement('style');
+		style.id = name;
+		style.textContent = emojiKeyframes(count);
+		document.head.appendChild(style);
 	}
 
 	const animation = $derived.by(() => {
 		if (!frames || !fps) return '';
-		const size = 1024 / framesPerLine(frames);
-		const duration = (1000 / fps) * frames;
-		const direction = loopStyle === 'pingpong' ? 'alternate' : 'none';
-		return `transform:scale(${width / size});transform-origin:top left;width:${size}px;height:${size}px;background:url('${url}') 0 0;animation:${duration}ms steps(1) 0s infinite ${direction} running ${ensureKeyframes(frames)}`;
+		ensureKeyframes(frames);
+		return emojiSpriteStyle(url, fps, frames, loopStyle);
 	});
 </script>
 
-<div class={['relative aspect-square w-full overflow-hidden', className]} bind:clientWidth={width}>
+<div class={['relative aspect-square overflow-hidden', size === undefined && 'w-full', className]} style:width={size === undefined ? undefined : `${size}px`} style:height={size === undefined ? undefined : `${size}px`}>
 	{#if animation}
-		<div class="absolute top-0 left-0" style={animation}></div>
+		<div class="absolute inset-0" style={animation}></div>
 	{:else}
-		<img src={url} alt="" loading="lazy" class="size-full object-cover" />
+		<img src={url} alt="" loading="lazy" draggable="false" class="size-full object-cover" />
 	{/if}
 </div>

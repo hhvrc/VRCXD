@@ -23,14 +23,14 @@ pub fn asset_id(id: &str, variant: &str) -> String {
 }
 
 /// GetAssetVersion.
-pub fn asset_version(version: i32, variant_version: i32) -> String {
+pub fn asset_version(version: u32, variant_version: u32) -> String {
     let hex: String =
         variant_version.to_le_bytes().iter().chain(version.to_le_bytes().iter()).map(|b| format!("{b:02x}")).collect();
     format!("{hex:0>32}")
 }
 
 /// ReverseHexToDecimal: (version, variant version) from a version folder's name; (0, 0) when it is not one.
-pub fn version_of(folder: &str) -> (i32, i32) {
+pub fn version_of(folder: &str) -> (u32, u32) {
     if folder.len() != 32 || !folder.is_ascii() {
         return (0, 0);
     }
@@ -42,13 +42,13 @@ pub fn version_of(folder: &str) -> (i32, i32) {
         Some(out)
     };
     match (bytes(&folder[24..32]), bytes(&folder[0..8])) {
-        (Some(v), Some(vv)) => (i32::from_le_bytes(v), i32::from_le_bytes(vv)),
+        (Some(v), Some(vv)) => (u32::from_le_bytes(v), u32::from_le_bytes(vv)),
         _ => (0, 0),
     }
 }
 
 /// GetVRChatCacheFullLocation: the folder of that version, the highest variant version when VRChat kept several.
-pub fn full_location(cache: &Path, id: &str, version: i32, variant: &str, variant_version: i32) -> PathBuf {
+pub fn full_location(cache: &Path, id: &str, version: u32, variant: &str, variant_version: u32) -> PathBuf {
     let top = cache.join(asset_id(id, variant));
     let wanted = asset_version(version, variant_version);
     // Any variant version of this version: the folder names end the same.
@@ -217,6 +217,26 @@ mod tests {
         assert_eq!(version_of("short"), (0, 0));
     }
 
+    // On Linux a cached world showed as not cached whenever its version folder's name had letters:
+    // VRChat names it in lower case, and file names there are case sensitive.
+    #[test]
+    fn upstream_1130_a_version_folder_with_letters_is_found_in_vrchats_lower_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let entry = CacheEntry { id: "file_a".into(), version: 0x0A0B, variant: String::new(), variant_version: 0 };
+        let name = "0000000000000000000000000b0a0000";
+        let folder = cache.join(asset_id("file_a", "")).join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("__data"), [0u8; 10]).unwrap();
+
+        assert_eq!(asset_version(0x0A0B, 0), name);
+        let found = check(cache, &entry);
+        assert_eq!(found["size"], json!(10));
+        assert!(found["path"].as_str().unwrap().ends_with(name), "{found}");
+        delete(cache, &entry).unwrap();
+        assert!(!folder.exists());
+    }
+
     #[test]
     fn check_delete_and_sweep_work_on_a_cache_folder() {
         let dir = tempfile::tempdir().unwrap();
@@ -246,5 +266,71 @@ mod tests {
 
         delete(cache, &entry).unwrap();
         assert_eq!(check(cache, &entry)["size"], json!(-1));
+    }
+
+    // VRChat keeps a new version folder per variant version, and a world it had cached under one
+    // showed as not cached.
+    #[test]
+    fn upstream_1027_the_newest_variant_of_a_cached_version_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let entry = CacheEntry { id: "file_a".into(), version: 3, variant: String::new(), variant_version: 0 };
+        let asset = cache.join(asset_id("file_a", ""));
+        let (older, newer) = ("01000000000000000000000003000000", "02000000000000000000000003000000");
+        // Another version's folder is not this one's, however high its first digits.
+        let other = "09000000000000000000000004000000";
+        for (name, size) in [(older, 5), (newer, 9), (other, 2)] {
+            fs::create_dir_all(asset.join(name)).unwrap();
+            fs::write(asset.join(name).join("__data"), vec![0u8; size]).unwrap();
+        }
+
+        let found = check(cache, &entry);
+
+        assert_eq!(found["size"], json!(9));
+        assert!(found["path"].as_str().unwrap().ends_with(newer), "{found}");
+    }
+
+    // Users wanted to get at a cached world's files: the folder the check names is one that can be
+    // opened as a path inside the cache folder, which is how the web client asks for it.
+    #[test]
+    fn upstream_598_a_cached_worlds_folder_can_be_opened_inside_the_cache_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config { vrchat_log_dir: dir.path().display().to_string(), ..Config::default() };
+        let base = folders::resolve(crate::proto::Folder::Cache, &config).expect("the cache folder");
+        let entry = CacheEntry { id: "wrld_a".into(), version: 3, variant: String::new(), variant_version: 0 };
+        let asset = asset_id("wrld_a", "");
+        fs::create_dir_all(base.join(&asset).join(asset_version(3, 0))).unwrap();
+        fs::write(base.join(&asset).join(asset_version(3, 0)).join("__data"), [0u8; 4]).unwrap();
+
+        let found = PathBuf::from(check(&base, &entry)["path"].as_str().unwrap());
+
+        let relative = format!("{asset}/{}", asset_version(3, 0));
+        let opened = folders::inside(&base, &relative).expect("inside the cache folder");
+        assert!(opened.is_dir() && opened == found, "{} and {}", opened.display(), found.display());
+    }
+
+    // "Sweep Cache" raised an error and swept nothing.
+    #[tokio::test]
+    async fn upstream_935_sweeping_the_cache_answers_with_what_it_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config { vrchat_log_dir: dir.path().display().to_string(), ..Config::default() };
+        let cache = dir.path().join("Cache-WindowsPlayer");
+        let asset = cache.join("0123456789ABCDEF");
+        let (old, new) = (asset_version(1, 0), asset_version(2, 0));
+        // What VRChat leaves about: its own files beside the assets, and folders with nothing in them.
+        fs::create_dir_all(cache.join("FEDCBA9876543210")).unwrap();
+        fs::write(cache.join("__info"), "x").unwrap();
+        for name in [&old, &new] {
+            fs::create_dir_all(asset.join(name)).unwrap();
+            fs::write(asset.join(name).join("__data"), [0u8; 1]).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let answer = sweep_cache(&config).await;
+
+        assert_eq!((answer.status, answer.error.as_str()), (ActionStatus::Ok, ""));
+        assert_eq!(answer.json, json!([format!("0123456789ABCDEF\\{old}")]).to_string());
+        assert!(asset.join(new).is_dir() && cache.join("__info").is_file());
+        assert!(!cache.join("FEDCBA9876543210").exists());
     }
 }

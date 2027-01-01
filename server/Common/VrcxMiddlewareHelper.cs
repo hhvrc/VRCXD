@@ -64,6 +64,10 @@ public static class VrcxMiddlewareHelper
 
         app.UseCors();
 
+        // After CORS, so a preflight is not timed; inside the exception handler, so a failed
+        // request still answers with its timings.
+        app.UseMiddleware<VRCX.Common.Profiling.RequestTimingMiddleware>(app.Services.GetService<ProfilingOptions>() ?? new ProfilingOptions());
+
         app.UseWebSockets(new WebSocketOptions
         {
             KeepAliveInterval = TimeSpan.FromMinutes(1)
@@ -72,12 +76,20 @@ public static class VrcxMiddlewareHelper
         app.UseAuthentication();
         app.UseAuthorization();
 
-        app.UseOpenTelemetryPrometheusScrapingEndpoint(context =>
-        {
-            if (context.Request.Path != "/metrics") return false;
+        bool Scrape(HttpContext context) => context.Request.Path == "/metrics"
+            && IsAllowed(context.Connection.RemoteIpAddress, internalAllowedIpNetworks);
 
-            return IsAllowed(context.Connection.RemoteIpAddress, internalAllowedIpNetworks);
+        app.Use(async (HttpContext context, RequestDelegate next) =>
+        {
+            if (Scrape(context))
+            {
+                var checks = context.RequestServices.GetRequiredService<HealthCheckService>();
+                var metrics = context.RequestServices.GetRequiredService<CollectionMetrics>();
+                metrics.Update(await checks.CheckHealthAsync(context.RequestAborted));
+            }
+            await next(context);
         });
+        app.UseOpenTelemetryPrometheusScrapingEndpoint(Scrape);
 
         app.MapOpenApi("/openapi/{documentName}.json").WithDocumentPerVersion();
 
@@ -86,10 +98,24 @@ public static class VrcxMiddlewareHelper
                 .WithOpenApiRoutePattern("/openapi/{documentName}.json")
                 .AddDocument("1", "Version 1"));
 
-        app.MapHealthChecks(HealthCheckPaths.Health, new HealthCheckOptions
+        // Preserve the original combined report, including HTTP 200 for degraded accounts.
+        app.MapHealthChecks(HealthCheckPaths.Health, new HealthCheckOptions { ResponseWriter = WriteHealthReportAsync });
+        app.MapHealthChecks(HealthCheckPaths.Health + "/live", new HealthCheckOptions
+        {
+            Predicate = _ => false,
+            ResponseWriter = WriteHealthReportAsync
+        });
+        app.MapHealthChecks(HealthCheckPaths.Health + "/ready", new HealthCheckOptions
         {
             Predicate = registration => registration.Tags.Contains(HealthCheckTags.Ready),
-            ResponseWriter = WriteHealthReportAsync
+            ResponseWriter = WriteHealthReportAsync,
+            ResultStatusCodes = { [HealthStatus.Degraded] = StatusCodes.Status503ServiceUnavailable }
+        });
+        app.MapHealthChecks(HealthCheckPaths.Health + "/accounts", new HealthCheckOptions
+        {
+            Predicate = registration => registration.Name == HealthCheckNames.Accounts,
+            ResponseWriter = WriteHealthReportAsync,
+            ResultStatusCodes = { [HealthStatus.Degraded] = StatusCodes.Status503ServiceUnavailable }
         });
 
         app.MapControllers();
@@ -124,7 +150,7 @@ public static class VrcxMiddlewareHelper
 
         logger.LogInformation("Running database migrations...");
 
-        await using var migrationContext = new MigrationVrcxContext(options.Conn, options.Debug, loggerFactory);
+        await using var migrationContext = new MigrationVrcxContext(app.ApplicationServices.GetRequiredService<Npgsql.NpgsqlDataSource>(), options.Debug, loggerFactory);
 
         var pendingMigrations = (await migrationContext.Database.GetPendingMigrationsAsync()).ToArray();
 
@@ -160,57 +186,6 @@ public static class VrcxMiddlewareHelper
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to reload Npgsql type catalog after migrations; a restart may be required for new enum types");
-        }
-    }
-
-    /// <summary>
-    /// Blocks startup until the schema is up to date, for hosts that do not own migrations (Cron).
-    /// The context binds Postgres enum types by name on the pool's first connection, so opening it
-    /// before the migrator has created a new enum would fail every query until a restart.
-    /// </summary>
-    public static async Task<IApplicationBuilder> WaitForVrcxSchemaReady(this IApplicationBuilder app, DatabaseOptions options, TimeSpan? timeout = null)
-    {
-        using var scope = app.ApplicationServices.CreateScope();
-        var loggerFactory = scope.ServiceProvider.GetRequiredService<ILoggerFactory>();
-        var logger = loggerFactory.CreateLogger("SchemaReadyGate");
-
-        if (options.SkipMigration)
-        {
-            logger.LogWarning("SkipMigration is set; not waiting for database schema readiness");
-            return app;
-        }
-
-        logger.LogInformation("Waiting for database schema to be up to date (migrations owned by the API host)...");
-
-        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromMinutes(5));
-        var delay = TimeSpan.FromSeconds(1);
-        var maxDelay = TimeSpan.FromSeconds(15);
-
-        while (true)
-        {
-            try
-            {
-                await using var migrationContext = new MigrationVrcxContext(options.Conn, options.Debug, loggerFactory);
-                var pending = (await migrationContext.Database.GetPendingMigrationsAsync()).ToArray();
-                if (pending.Length == 0)
-                {
-                    logger.LogInformation("Database schema is up to date; proceeding with startup");
-                    return app;
-                }
-
-                logger.LogWarning("Schema not ready: {Count} pending migration(s) [{Migrations}] not yet applied by the migrator",
-                    pending.Length, string.Join(", ", pending));
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Could not determine migration state; will retry");
-            }
-
-            if (DateTime.UtcNow >= deadline)
-                throw new TimeoutException("Timed out waiting for the database schema to be brought up to date by the API host.");
-
-            await Task.Delay(delay);
-            delay = TimeSpan.FromSeconds(Math.Min(maxDelay.TotalSeconds, delay.TotalSeconds * 2));
         }
     }
 }

@@ -9,7 +9,8 @@
 	import { api, ApiError } from '#lib/api/client.js';
 	import type { OwnAvatar } from '#lib/api/types.js';
 	import { replaceBioSymbols } from '#lib/helpers/format.js';
-	import { csvField, findDiscordName, type FriendExportRow } from '#lib/nav/tools.js';
+	import { csvField } from '#lib/helpers/csv.js';
+	import { findDiscordName, type FriendExportRow } from '#lib/nav/tools.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's three read-only exports: ExportFriendsListDialog, ExportAvatarsListDialog

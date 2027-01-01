@@ -45,6 +45,12 @@ public sealed class MediaParsersTests
         await Assert.That(MediaParsers.YouTubeId("https://youtu.be/dQw4w9WgXcQ")).IsEqualTo("dQw4w9WgXcQ");
         await Assert.That(MediaParsers.YouTubeId("https://t-ne.x0.to/?url=https://www.youtube.com/watch?v=abcdefghijk")).IsEqualTo("abcdefghijk");
         await Assert.That(MediaParsers.YouTubeId("https://example.com/video.mp4")).IsNull();
+        // A path as long as a video id on someone else's host is not one.
+        await Assert.That(MediaParsers.YouTubeId("https://cdn.example.com/stream.m3u8")).IsNull();
+        await Assert.That(MediaParsers.YouTubeId("https://example.com/live/abcdefghijk")).IsNull();
+        await Assert.That(MediaParsers.YouTubeId("https://example.com/watch?v=abcdefghijk")).IsNull();
+        await Assert.That(MediaParsers.YouTubeId("https://www.youtube.com/shorts/abcdefghijk")).IsEqualTo("abcdefghijk");
+        await Assert.That(MediaParsers.YouTubeId("https://music.youtube.com/watch?v=abcdefghijk")).IsEqualTo("abcdefghijk");
         await Assert.That(MediaParsers.IsRpcWorld("wrld_f20326da-f1ac-45fc-a062-609723b097b1:1")).IsTrue();
         await Assert.That(MediaParsers.IsRpcWorld("wrld_123:456")).IsFalse();
     }

@@ -1,7 +1,8 @@
 using System.ComponentModel;
 using ModelContextProtocol.Server;
-using VRCX.Common.Services.Charts;
-using VRCX.Common.Services.Queries;
+using VRCX.Common.Features.Locations;
+using VRCX.Common.Features.Charts;
+using VRCX.Common.Features.Friends;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.API.Mcp;
@@ -15,10 +16,12 @@ public sealed record McpFriendLogRow(string Type, DateTimeOffset At, string User
 
 public sealed record McpMutualFriend(string UserId, string DisplayName);
 
-public sealed record McpMutualFriends(McpAccount Account, string UserId, string? DisplayName, bool IsFriend, DateTimeOffset? FetchedAt, bool UserOptedOut, bool AccountOptedOut, McpPage<McpMutualFriend> Mutuals);
+public sealed record McpMutualFriends(
+    McpAccount Account, string? UserId, string? DisplayName, bool IsFriend, DateTimeOffset? FetchedAt, bool UserOptedOut, bool AccountOptedOut, McpPage<McpMutualFriend>? Mutuals,
+    McpResolvedUser? ResolvedUser = null, McpDisambiguation? NeedsDisambiguation = null);
 
 [McpServerToolType]
-public sealed class FriendTools(McpAccountResolver accounts, FriendQueries friends, MutualGraphService mutuals, VrcxContext db)
+public sealed class FriendTools(McpAccountResolver accounts, McpUserResolver resolver, FriendQueries friends, MutualGraphService mutuals, LocationQueries locations)
 {
     [McpServerTool(Name = "get_online_friends", Title = "Online friends", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("""
@@ -30,10 +33,10 @@ public sealed class FriendTools(McpAccountResolver accounts, FriendQueries frien
         friends are not offline in all.
         """)]
     public async Task<McpPage<McpOnlineFriend>> GetOnlineFriends(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Also list friends who are only active (website or app), not in the game. Default true.")] bool includeActive = true,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
@@ -41,9 +44,9 @@ public sealed class FriendTools(McpAccountResolver accounts, FriendQueries frien
             .Where(f => f.State == UserState.Online || (includeActive && f.State == UserState.Active))
             .OrderBy(f => f.State == UserState.Online ? 0 : 1).ThenBy(f => f.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var name = await McpLocations.NamerAsync(db, online.SelectMany(f => new[] { f.Location, f.TravelingToLocation }), cancellationToken);
+        var name = await McpLocations.NamerAsync(locations, online.SelectMany(f => new[] { f.Location, f.TravelingToLocation }), cancellationToken);
         return McpPaging.Page(who, online.Select(f => new McpOnlineFriend(
-            f.UserId, f.DisplayName, McpLocations.State(f.State), f.Status, f.StatusDescription,
+            f.UserId, f.DisplayName, VrcxEnums.Name(f.State), f.Status, f.StatusDescription,
             name(f.Location), name(f.TravelingToLocation), f.LocationSince, f.OnlineFor, f.Platform, f.Nickname, f.PendingOffline)), offset, limit, online.Count);
     }
 
@@ -56,11 +59,11 @@ public sealed class FriendTools(McpAccountResolver accounts, FriendQueries frien
         first sync have no Friend row, and an unfriend is noticed at the next friend sync.
         """)]
     public async Task<McpPage<McpFriendLogRow>> GetFriendLog(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only rows about this usr_ id.")] string? userId = null,
         [Description("Only these types, comma separated: Friend, Unfriend, FriendRequest, CancelFriendRequest, DisplayName, TrustLevel.")] string? types = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
@@ -80,17 +83,20 @@ public sealed class FriendTools(McpAccountResolver accounts, FriendQueries frien
         mutual-friend graph. The graph is only as fresh as its last fetch (fetchedAt, started from the
         web UI's Charts page; this tool never fetches). fetchedAt null means this friend's mutuals
         were never fetched. userOptedOut: the friend hides their connections, so nothing is known.
-        Only works for current friends.
+        Only works for current friends. For the groups all the friends fall into, use
+        get_friend_circles.
         """)]
     public async Task<McpMutualFriends> GetMutualFriends(
-        [Description("usr_ id of the friend. Use find_user to turn a name into an id.")] string userId,
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description("The friend. " + McpArgs.User)] string userId,
+        [Description(McpArgs.Account)] string? account = null,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
-        var id = McpLocations.RequireId(userId, "usr_", "userId", "Use find_user to turn a name into an id.");
         var who = await accounts.ResolveAsync(account, cancellationToken);
+        var target = await resolver.ResolveAsync(who.Id, userId, "userId", cancellationToken);
+        if (target is not McpUserResolution.Found(var resolved)) return new McpMutualFriends(who, null, null, false, null, false, false, null, NeedsDisambiguation: target.Disambiguation);
+        var id = resolved.UserId;
         var graph = await mutuals.GetSnapshotAsync(who.Id, cancellationToken);
         var isFriend = graph.Friends.TryGetValue(id, out var shared);
         var meta = graph.Meta.GetValueOrDefault(id);
@@ -98,6 +104,6 @@ public sealed class FriendTools(McpAccountResolver accounts, FriendQueries frien
             .Select(m => new McpMutualFriend(m, graph.Names.GetValueOrDefault(m) ?? m))
             .OrderBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase);
         return new McpMutualFriends(who, id, graph.Names.GetValueOrDefault(id), isFriend, meta?.LastFetchedAt, meta?.OptedOut ?? false, graph.OptedOut,
-            McpPaging.Page(null, rows, offset, limit));
+            McpPaging.Page(null, rows, offset, limit), resolved);
     }
 }

@@ -16,7 +16,7 @@ const { errorReporting, initSentry } = await import('../settings/error-reporting
 
 // The original's anonymous error reporting: off without a server address, unset until answered,
 // sent only once opted in.
-describe('error reporting', () => {
+describe('upstream #1300 error reporting is sent only once the user opted in', () => {
 	beforeEach(() => {
 		api.get.mockReset();
 		sentry.init.mockReset();

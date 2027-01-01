@@ -38,9 +38,20 @@
 		const key = `${account}|${location}`;
 		const hit = cache.get(key);
 		if (!force && hit && Date.now() - hit.at < 60_000) return hit.promise;
-		const promise = api.get<Live>(accountPath(account, '/instances/live'), force ? { location, refresh: true } : { location }).catch(() => null);
+		const request = api.get<Live>(accountPath(account, '/instances/live'), force ? { location, refresh: true } : { location });
+		// A manual refresh should surface failures while the room keeps its last usable answer.
+		const promise = request.catch(() => null);
 		cache.set(key, { at: Date.now(), promise });
-		return promise;
+		return force ? request : promise;
+	}
+
+	/**
+	 * The instance an info block shows: the one it was given, when a list already carried it (the
+	 * original's `instance` prop, as on an Explore Instances card), and only otherwise VRChat's
+	 * answer for the location. A given instance costs no request.
+	 */
+	export function liveInstanceOf(account: string, location: string, given?: LiveInstance | null): Promise<Live | null> {
+		return given ? Promise.resolve({ instance: given }) : fetchLiveInstance(account, location);
 	}
 
 	/** The original's instanceContentSettings: what an instance can turn off. */
@@ -59,6 +70,7 @@
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import CalendarPlus from '@lucide/svelte/icons/calendar-plus';
+	import History from '@lucide/svelte/icons/history';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Megaphone from '@lucide/svelte/icons/megaphone';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -67,6 +79,7 @@
 	import type { CalendarEvent } from '#lib/nav/tools.js';
 	import InstanceAnnouncementDialog from '#lib/components/instance/instance-announcement-dialog.svelte';
 	import InstanceCalendarLinkDialog from '#lib/components/instance/instance-calendar-link-dialog.svelte';
+	import InstanceClosedWarning from '#lib/components/instance/instance-closed-warning.svelte';
 	import IdCard from '@lucide/svelte/icons/id-card';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Power from '@lucide/svelte/icons/power';
@@ -81,13 +94,13 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as HoverCard from '#lib/components/ui/hover-card/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { hasPermission } from '#lib/groups/group-moderation.svelte.js';
+	import { hasPermission } from '#lib/groups/group-dialog.svelte.js';
 	import { closedInstances, instanceOwners, instanceTags, loadInstanceCategoriesAndVibes } from '#lib/instances/instance-launch.svelte.js';
 	import { instanceDescription, instanceLanguageList } from '#lib/instances/instance-details.js';
 	import { languageOptions } from '#lib/groups/group-dialog.svelte.js';
 	import { isRealInstance } from '#lib/instances/location.js';
 	import { languageClass } from '#lib/people/user-display.js';
-	import { timeToText } from '#lib/helpers/format.js';
+	import { formatSeconds, timeToText } from '#lib/helpers/format.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The info half of the original's InstanceActionBar: Rename and Close beside the other buttons,
@@ -95,7 +108,18 @@
 	// languages, game version, queue, disabled content), then friends here, queue size, age gate,
 	// role restriction, calendar event, hype train and the minimum avatar performance.
 	// showRefresh: the original's Refresh Instance Info button, which the user and group pop-ups show (upstream issue 1394).
-	let { location, friendCount = 0, showRefresh = false, class: className = '' }: { location: string; friendCount?: number; showRefresh?: boolean; class?: string } = $props();
+	// given: the instance as a list already carries it (an Explore Instances shelf), the original's
+	// `instance` prop: it is shown as it is and VRChat is not asked about it.
+	// The info reads as plain text beside the instance, with the closed warning in it (upstream c81158dc).
+	let {
+		location,
+		friendCount = 0,
+		showRefresh = false,
+		onhistory,
+		listedOccupants,
+		given,
+		class: className = ''
+	}: { location: string; friendCount?: number; showRefresh?: boolean; onhistory?: (location: string) => void; listedOccupants?: number; given?: LiveInstance | null; class?: string } = $props();
 
 	let live = $state<Live | null>(null);
 	let confirming = $state<Confirming | undefined>();
@@ -108,8 +132,8 @@
 		const [who, where] = [account, location];
 		live = null;
 		if (!who || !isRealInstance(where)) return;
-		void fetchLiveInstance(who, where).then((result) => {
-			if (location === where) apply(result);
+		void liveInstanceOf(who, where, given).then((result) => {
+			if (location === where && account === who) apply(result);
 		});
 	});
 
@@ -167,15 +191,6 @@
 		if (instance?.categoryId || instance?.vibeIds?.length) void loadInstanceCategoriesAndVibes();
 	});
 
-	/** The original's formatSeconds: mm:ss, with hh: when there are hours. */
-	function formatSeconds(duration: number): string {
-		const pad = (n: number) => String(n).padStart(2, '0');
-		const hours = Math.floor(duration / 3600);
-		const minutes = Math.floor(duration / 60) % 60;
-		const seconds = Math.floor(duration) % 60;
-		return `${hours > 0 ? `${pad(hours)}:` : ''}${pad(minutes)}:${pad(seconds)}`;
-	}
-
 	let calendarEvent = $state<CalendarEvent | null>(null);
 	let calendarEventFailed = $state(false);
 
@@ -207,12 +222,13 @@
 	const hasMetadata = $derived(!!instance && (!!instance.queueSize || ageGated || instance.roleRestricted === true || !!instance.calendarEntryId || !!train || !!performance));
 
 	async function refresh() {
-		apply(await fetchLiveInstance(account, location, true));
+		const [who, where] = [account, location];
+		const result = await fetchLiveInstance(who, where, true);
+		if (location === where && account === who) apply(result);
 	}
 
 	function closeInstance() {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			get description() { return m.confirm_close_instance(); },
 			run: async () => {
 				try {
@@ -236,8 +252,9 @@
 			allowEmpty: true,
 			run: async (value) => {
 				prompting = undefined;
-				const displayName = value.trim() || null;
-				if (displayName === (instance?.displayName ?? null)) return;
+				// An empty name clears it; the original sends the empty string, not null.
+				const displayName = value.trim();
+				if (displayName === (instance?.displayName ?? '')) return;
 				try {
 					await api.put(accountPath(account, '/instances/display-name'), { location, displayName });
 					toast.success(m.message_instance_renamed());
@@ -257,7 +274,7 @@
 	</Tooltip.Root>
 {/snippet}
 
-{#if instance && (canAnnounce || canLinkCalendar || canRename || (!instance.closedAt && canClose) || showRefresh)}
+{#if instance && (canAnnounce || canLinkCalendar || canRename || (!instance.closedAt && canClose) || showRefresh || (onhistory && lastJoinedAt))}
 	<span class="inline-flex items-center gap-2">
 		{#if canAnnounce}
 			<Button class="size-6 rounded-full text-xs text-muted-foreground hover:text-foreground" size="icon-sm" variant="outline" title={m.dialog_user_info_instance_announcement_tooltip()} aria-label={m.dialog_user_info_instance_announcement_tooltip()} onclick={() => (announceOpen = true)}><Megaphone class="size-4" /></Button>
@@ -271,19 +288,23 @@
 		{#if !instance.closedAt && canClose}
 			<Button class="size-6 rounded-full text-xs text-muted-foreground hover:text-red-500" size="icon-sm" variant="outline" title={m.dialog_user_info_close_instance()} aria-label={m.dialog_user_info_close_instance()} onclick={closeInstance}><Power class="size-4" /></Button>
 		{/if}
+		{#if onhistory && lastJoinedAt}
+			<!-- WorldDialogInstancesTab uses the same week of join history as Last Join. -->
+			<Button class="size-6 rounded-full text-xs text-muted-foreground hover:text-foreground" size="icon" variant="outline" title={m.dialog_previous_instances_info()} aria-label={m.dialog_previous_instances_info()} onclick={() => onhistory?.(location)}><History class="size-4" /></Button>
+		{/if}
 		{#if showRefresh}
 			<Button class="size-6 rounded-full text-xs text-muted-foreground hover:text-foreground" size="icon" variant="outline" title={m.dialog_user_info_refresh_instance_info()} aria-label={m.dialog_user_info_refresh_instance_info()} onclick={() => refresh().catch(toastError)}><RefreshCw class="size-4" /></Button>
 		{/if}
 	</span>
 {/if}
 {#if instance}
-	<div class="flex items-center gap-1.5 rounded-full border border-muted-foreground/10 px-2 py-0.5 text-sm text-muted-foreground {className}">
+	<div class="flex items-center gap-2.5 text-sm text-muted-foreground {className}">
 		<HoverCard.Root openDelay={150} closeDelay={100}>
 			<HoverCard.Trigger>
 				{#snippet child({ props })}
 					<span {...props} class={['flex items-center gap-0.5', instance.hasCapacityForYou === false && 'text-red-500']}>
 						<UsersRound class="size-4" />
-						{#if instance.userCount}<span>{instance.userCount}/{instance.capacity}</span>{/if}
+						{#if instance.userCount != null}<span>{instance.userCount}/{instance.capacity}</span>{:else if listedOccupants}<span>({listedOccupants})</span>{/if}
 					</span>
 				{/snippet}
 			</HoverCard.Trigger>
@@ -333,6 +354,8 @@
 			{#snippet lastJoinIcon()}<MapPin class="size-4" />{relative(lastJoinedAt)}{/snippet}
 			{@render tip('Last Join', lastJoinIcon)}
 		{/if}
+
+		<InstanceClosedWarning closedAt={instance.closedAt} />
 
 		{#if hasMetadata}
 			{#if instance.queueSize}
@@ -385,6 +408,8 @@
 			{/if}
 		{/if}
 	</div>
+{:else if listedOccupants}
+	<span class="shrink-0 text-muted-foreground">({listedOccupants})</span>
 {/if}
 
 <ActionDialogs bind:confirming bind:prompting />

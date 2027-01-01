@@ -4,6 +4,8 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
+	import { addRecipients, inviteFriends, type Friend } from '#lib/people/invite-friends.js';
+	import { sendInvite } from '#lib/people/invites-api.js';
 	import InviteMessageDialog from '#lib/components/invite/invite-message-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import OptionPicker, { type PickerOption } from '#lib/components/common/option-picker.svelte';
@@ -16,7 +18,6 @@
 
 	// The original's InviteDialog. Invite With Message opens the shared message picker, which can
 	// attach a picture for VRC+ supporters as the original's SendInviteDialog does.
-	type Friend = { userId: string; displayName: string; state: string; location?: string | null; thumbnailImageUrl?: string | null };
 	type FavoriteList = { groups: { name: string; displayName: string }[]; favorites: { targetId: string; groupName?: string | null }[] };
 	type LocalFavorite = { groupName: string; targetId: string };
 
@@ -33,17 +34,14 @@
 
 	const location = $derived(instanceDialogs.invite?.location ?? '');
 	const owner = $derived(vrchatAuth.ownerUserId);
-	const online = $derived(friends.filter((f) => f.state === 'online'));
-	const inInstance = $derived(currentLocation ? friends.filter((f) => f.location === currentLocation) : []);
-	const vip = $derived(sidebarData.vipIds);
-	const onlineIds = $derived(new Set(online.map((f) => f.userId)));
+	const { inInstance, vip, others, active, onlineIds } = $derived(inviteFriends(friends, currentLocation, sidebarData.vipIds));
 	const addableGroups = $derived(groups.filter((g) => g.ids.some((id) => onlineIds.has(id))));
 	const options = $derived<PickerOption[]>([
 		{ value: owner, label: ownName || owner, section: 'Me', image: null },
 		...inInstance.map((f) => person(f, 'Friends In Instance')),
-		...online.filter((f) => !inInstance.includes(f) && vip.has(f.userId)).map((f) => person(f, 'FAVORITES')),
-		...online.filter((f) => !inInstance.includes(f) && !vip.has(f.userId)).map((f) => person(f, 'Online')),
-		...friends.filter((f) => f.state === 'active' && !inInstance.includes(f)).map((f) => person(f, 'Active'))
+		...vip.map((f) => person(f, 'FAVORITES')),
+		...others.map((f) => person(f, 'Online')),
+		...active.map((f) => person(f, 'Active'))
 	]);
 
 	function person(friend: Friend, section: string): PickerOption {
@@ -58,7 +56,7 @@
 		if (!at) return;
 		const { worldId } = parseLocation(at);
 		const account = owner;
-		api.get<Friend[]>(accountPath(account, '/friends')).then((data) => (friends = data), () => (friends = []));
+		sidebarData.ensureFriends().then((data) => (friends = data), () => (friends = []));
 		api.get<{ displayName: string; currentLocation?: string | null }>(accountPath(account, '/instances/options')).then(
 			(data) => {
 				ownName = data.displayName;
@@ -78,7 +76,7 @@
 	});
 
 	function add(ids: string[]) {
-		userIds = [...new Set([...userIds, ...ids])];
+		userIds = addRecipients(userIds, ids);
 	}
 
 	async function send(messageSlot?: number, photo?: Blob | null) {
@@ -88,14 +86,7 @@
 		for (const userId of userIds) {
 			try {
 				if (userId === owner) await selfInvite(location);
-				else if (photo) {
-					const form = new FormData();
-					form.append('image', photo, 'image.png');
-					form.append('location', location);
-					form.append('worldName', worldName);
-					if (messageSlot !== undefined) form.append('messageSlot', String(messageSlot));
-					await api.upload(accountPath(owner, `/invites/${encodeURIComponent(userId)}/photo`), form);
-				} else await api.post(accountPath(owner, `/invites/${encodeURIComponent(userId)}`), { location, worldName, messageSlot: messageSlot ?? null });
+				else await sendInvite(userId, location, worldName, { messageSlot, photo });
 			} catch (err) {
 				failed++;
 				error = ApiError.from(err).message;
@@ -113,7 +104,7 @@
 </script>
 
 <Dialog.Root bind:open={() => !!instanceDialogs.invite, (open) => { if (!open) instanceDialogs.invite = undefined; }}>
-	<Dialog.Content class="bg-background sm:max-w-125" onOpenAutoFocus={(event) => event.preventDefault()}>
+	<Dialog.Content class="max-h-[90dvh] grid-cols-1 overflow-y-auto bg-background sm:max-w-125" onOpenAutoFocus={(event) => event.preventDefault()}>
 		<Dialog.Header><Dialog.Title>{m.dialog_invite_invite()}</Dialog.Title></Dialog.Header>
 		<div class="overflow-hidden">
 			<Location {location} hint={worldName} link={false} disableTooltip class="cursor-default" />

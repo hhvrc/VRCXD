@@ -1,0 +1,3 @@
+// Closed upstream items nobody has triaged yet. Remove a line with upstream/coverage.py
+// --shrink once its item has a test or a not-applicable.json entry. Lines are only added
+// by --refresh --add-new, for items upstream closed since the last refresh.

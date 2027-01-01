@@ -1,5 +1,6 @@
 import type { Friend } from '#lib/api/types.js';
-import { readSetting } from '#lib/settings/table-settings.svelte.js';
+import { hiddenByAgeGate } from '#lib/instances/age-gate.js';
+import { readSetting } from '#lib/settings/settings-storage.js';
 import { sortStatus } from '#lib/people/user-display.js';
 
 // The original's getFriendsSortFunction over the sidebar's sort setting. Friend lists keep this
@@ -10,12 +11,9 @@ const DEFAULT_METHODS = ['Sort Private to Bottom', 'Sort by Time in Instance', '
 
 const byName: Compare = (a, b) => a.displayName.localeCompare(b.displayName);
 
-const byPrivate: Compare = (a, b) => {
-	if (a.location === 'private' && b.location === 'private') return 0;
-	if (a.location === 'private') return 1;
-	if (b.location === 'private') return -1;
-	return 0;
-};
+/** Open instances, then private ones, then the age-gated ones that only read Restricted (upstream issue 1770). */
+const privacyOf = ({ location }: Friend) => (location === 'private' ? 1 : hiddenByAgeGate(location) ? 2 : 0);
+const byPrivate: Compare = (a, b) => Math.sign(privacyOf(a) - privacyOf(b));
 
 const byStatus: Compare = (a, b) => {
 	if (a.status === b.status) return 0;

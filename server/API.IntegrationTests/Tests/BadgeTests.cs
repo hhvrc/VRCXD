@@ -88,6 +88,26 @@ public sealed class BadgeTests
         await Assert.That(badge.GetProperty("showcased").GetBoolean()).IsFalse();
     }
 
+    // The account's own badges vanished from its user pop-up after a while: the current user VRChat
+    // is asked about every few minutes carries none, and replaced the ones already read.
+    [Test, Regressions.Issue(1435)]
+    public async Task Issue_1435_own_badges_stay_after_the_current_user_is_read_again()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var me = app.Vrchat.SetMe(configure: u => u.Set("badges", Badges(false)));
+        await app.LoginAsync();
+        await app.GetJsonAsync($"/1/users/{me.Id}?refresh=true&account={me.Id}");
+
+        me.Set("badges", new JsonArray());
+        await app.Pipeline.UserUpdateAsync();
+        app.Vrchat.ClearRequests();
+        await app.Jobs.FriendSyncAsync();
+
+        app.Vrchat.AssertCalled("GET", "auth/user");
+        var user = await app.GetJsonAsync($"/1/users/{me.Id}");
+        await Assert.That(user.GetProperty("badges").EnumerateArray().Single().GetProperty("badgeName").GetString()).IsEqualTo("Supporter");
+    }
+
     [Test]
     public async Task Mutual_counts_come_live_from_vrchat()
     {

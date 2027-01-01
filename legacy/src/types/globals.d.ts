@@ -40,6 +40,7 @@ declare global {
             getClipboardText: () => Promise<string>;
             getNoUpdater: () => Promise<boolean>;
             setTrayIconNotification: (notify: boolean) => Promise<void>;
+            flashWindow: () => Promise<void>;
             setThemeSource: (source: 'system' | 'light' | 'dark') => Promise<void>;
             onSystemThemeChanged: (Function: (event: any, isDark: boolean) => void) => () => void;
             openFileDialog: () => Promise<string>;
@@ -50,8 +51,6 @@ declare global {
                 Function: (event: any, size: { width: number; height: number }) => void
             ) => () => void;
             onWindowStateChange: (Function: (event: any, state: { windowState: any }) => void) => () => void;
-            onBrowserFocus: (Function: (event: any) => void) => () => void;
-            onBrowserBlur: (Function: (event: any) => void) => () => void;
             restartApp: () => Promise<void>;
             getOverlayWindow: () => Promise<boolean>;
             updateVr: (
@@ -188,9 +187,15 @@ declare global {
         CurrentLanguage(): Promise<string>;
         GetVersion(): Promise<string>;
         VrcClosedGracefully(): Promise<boolean>;
+        GetVRChatLaunchArguments(): Promise<string>;
         GetColourBulk(userIds: string[]): Promise<Record<string, number>>;
         SetAppLauncherSettings(enabled: boolean, killOnExit: boolean, runProcessOnce: boolean): Promise<void>;
-        GetFileBase64(path: string): Promise<string | null>;
+        GetScreenshotBase64(path: string): Promise<string | null>;
+        GetImageBase64(path: string): Promise<string | null>;
+        GetScreenshotFolderFiles(path: string): Promise<string>;
+        GetLastUGCImage(ugcFolderPath: string, category: string): Promise<string | null>;
+        GetScreenshotThumbnail(path: string): Promise<string | null>;
+        GetAudioBase64(path: string): Promise<string | null>;
         TryOpenInstanceInVrc(launchUrl: string): Promise<boolean>;
 
         // Image Upload (Cef Only)

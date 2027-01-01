@@ -1,9 +1,11 @@
 //! The HMD overlay's notifications (the original vr.html's Noty toasts: playNoty, its layouts and the
 //! relax and sunset themes), drawn as SVG and rasterised with resvg for `SetOverlayRaw`.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use super::icons::{FLAG_HEIGHT, FLAG_WIDTH, Icon, flag, release_colour, status_dot};
+use super::svg::{FONTS, ellipsis, escape, name_colour, text_width};
 use crate::proto::{HudEntry, HudFeed, HudTimeout, NowPlayingPie};
 
 /// The HMD half of the original's texture.
@@ -138,7 +140,7 @@ pub fn update_pie(pie: NowPlayingPie) {
 /// count) and updateHudTimeout.
 pub fn update_hud(feed: HudFeed) {
     let Ok(mut q) = QUEUE.lock() else { return };
-    let until = Instant::now() + Duration::from_millis(feed.message_timeout_ms.max(0) as u64);
+    let until = Instant::now() + Duration::from_millis(u64::from(feed.message_timeout_ms));
     // Oldest first, so the newest ends on top.
     for entry in feed.added.into_iter().rev() {
         let mut combo = 1;
@@ -205,20 +207,6 @@ pub fn clear() {
     }
 }
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-/// `text-overflow: ellipsis` on one line, by characters.
-fn ellipsis(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
-}
-
 fn mime(image: &[u8]) -> Option<&'static str> {
     match image {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
@@ -249,8 +237,6 @@ fn origin(position: &str, count: usize) -> (f32, f32) {
     (x, y)
 }
 
-const FONTS: &str =
-    "Segoe UI, Noto Sans, Noto Sans CJK JP, Microsoft YaHei, Segoe UI Emoji, Noto Color Emoji, sans-serif";
 /// The red timeout icon from Vr.vue's hud-timeout.
 const TIMEOUT_ICON: &str = "M68.6,96.5L87,78.1c1.6-1.6,1.6-4.1,0-5.7s-4.1-1.6-5.7,0L62.9,90.9L44.5,72.5l18.4-18.4c1.6-1.6,1.6-4.1,0-5.7c-1.6-1.6-4.1-1.6-5.7,0L38.9,66.8l-6.4-6.4L21.2,71.8C11,82,9.7,97.9,17.4,109.5L0,126.9l8.5,8.5L25.9,118c11.6,7.7,27.5,6.4,37.8-3.8L75,102.9C75,102.9,68.6,96.5,68.6,96.5z";
 /// Lines over the game stay readable with a dark outline behind them.
@@ -262,28 +248,104 @@ fn hud_svg(lines: &[HudLine]) -> String {
     for (i, line) in lines.iter().enumerate() {
         let e = &line.entry;
         let y = 34.0 + i as f32 * 40.0;
-        let name_color = if super::wrist::is_colour(&e.colour) {
-            e.colour.as_str()
-        } else if e.favorite {
-            "#fbbf24"
-        } else if e.friend {
-            "#fafafa"
-        } else {
-            "#d4d4d8"
-        };
+        let name_color = name_colour(&e.colour, e.favorite, e.friend);
         let text_color = if e.color == "yellow" { "yellow" } else { "#a1a1aa" };
         let marks = format!("{}{}", if e.master { "👑" } else { "" }, if e.moderator { "⚔️" } else { "" });
         let combo =
             if line.combo > 1 { format!(r##"<tspan fill="#71717a"> x{}</tspan>"##, line.combo) } else { String::new() };
+        let (text, right, combo) = if !e.status.is_empty() && !e.previous_status.is_empty() {
+            // A changed status is two dots and an arrow, with the new description after them.
+            let (dots, left) = status_change_svg(line, y);
+            out += &dots;
+            ("ChangeStatus", left, String::new())
+        } else if let Some(before) = e.text.strip_suffix(e.location.as_str())
+            && (!e.region.is_empty() || e.strict)
+        {
+            let (place, left) = place_svg(line, y);
+            out += &place;
+            (before.trim_end(), left, String::new())
+        } else {
+            (e.text.as_str(), SIZE as f32 - 4.0, combo)
+        };
+        // "(Public)" or "(Private)" after an avatar's name has its own colour, and is not cut off.
+        let (text, release) = match text.rsplit_once(" (") {
+            Some((text, release)) if !e.release_status.is_empty() => {
+                (text, format!(r#"<tspan fill="{}"> ({}</tspan>"#, release_colour(&e.release_status), escape(release)))
+            }
+            _ => (text, String::new()),
+        };
         out += &format!(
-            r#"<text x="{}" y="{y}" font-size="32" text-anchor="end" {OUTLINE}>{}<tspan font-weight="bold" fill="{name_color}">{}</tspan><tspan fill="{text_color}"> {}</tspan>{combo}</text>"#,
-            SIZE - 4,
+            r#"<text x="{}" y="{y}" font-size="32" text-anchor="end" {OUTLINE}>{}<tspan font-weight="bold" fill="{name_color}">{}</tspan><tspan fill="{text_color}"> {}</tspan>{release}{combo}</text>"#,
+            right,
             escape(&marks),
             escape(&ellipsis(&e.display_name, 24)),
-            escape(&ellipsis(&e.text, 40)),
+            escape(&ellipsis(text, 40)),
         );
     }
     out
+}
+
+/// Text of a right-aligned line that ends at `x`, and where what is before it ends. Nothing for no text.
+fn end_text(text: &str, x: f32, y: f32, colour: &str) -> (String, f32) {
+    if text.is_empty() {
+        return (String::new(), x);
+    }
+    let svg = format!(
+        r#"<text x="{x}" y="{y}" font-size="32" text-anchor="end" fill="{colour}" {OUTLINE}>{}</text>"#,
+        escape(text)
+    );
+    (svg, x - text_width(text, 32.0, 400) - 10.0)
+}
+
+/// The end of a line that names an instance (VrLocation.vue): its region's flag, the place, a lock
+/// when it is strict, and the count. Laid out from the right as a ChangeStatus line is.
+fn place_svg(line: &HudLine, y: f32) -> (String, f32) {
+    const LOCK: f32 = 16.0;
+    let count = if line.combo > 1 { format!("x{}", line.combo) } else { String::new() };
+    let (mut out, mut x) = end_text(&count, SIZE as f32 - 4.0, y, "#71717a");
+    let middle = y - 11.0;
+    if line.entry.strict {
+        x -= LOCK;
+        out += &Icon::Lock.svg(x, middle - LOCK / 2.0, LOCK, "#fff");
+        x -= 5.0;
+    }
+    let (place, left) = end_text(&ellipsis(line.entry.location.trim(), 27), x, y, "#a1a1aa");
+    out += &place;
+    x = left;
+    if !line.entry.region.is_empty() {
+        x -= FLAG_WIDTH;
+        out += &flag(&line.entry.region, x, middle - FLAG_HEIGHT / 2.0);
+        x -= 10.0;
+    }
+    (out, x)
+}
+
+/// The end of a ChangeStatus line: the old status's dot, an arrow, the new one's dot, then the
+/// description and the count. The line is right-aligned, so it is laid out from its right end; also
+/// returns where the text before it ends.
+fn status_change_svg(line: &HudLine, y: f32) -> (String, f32) {
+    // Vr.vue's sizes and margins on this line.
+    const DOT: f32 = 20.0;
+    const ARROW: f32 = 16.0;
+    const GAP: f32 = 10.0;
+    let mut x = SIZE as f32 - 4.0;
+    let mut out = String::new();
+    let count = if line.combo > 1 { format!("x{}", line.combo) } else { String::new() };
+    let description = ellipsis(line.entry.status_description.trim(), 27);
+    for (text, colour) in [(count, "#71717a"), (description, "#a1a1aa")] {
+        let (svg, left) = end_text(&text, x, y, colour);
+        out += &svg;
+        x = left;
+    }
+    // Centred on the letters, which stand about 22px above the baseline.
+    let middle = y - 11.0;
+    x -= DOT;
+    out += &status_dot(&line.entry.status, x, middle - DOT / 2.0, DOT);
+    x -= 4.0 + ARROW;
+    out += &Icon::ArrowRight.svg(x, middle - ARROW / 2.0, ARROW, "#fff");
+    x -= 4.0 + DOT;
+    out += &status_dot(&line.entry.previous_status, x, middle - DOT / 2.0, DOT);
+    (out, x - GAP)
 }
 
 /// The timeout HUD: "(Ns) name" in red at 40px above the icon in the bottom right.
@@ -372,36 +434,10 @@ fn toasts_svg(toasts: &[Toast], style: &Style) -> String {
     out
 }
 
-fn options() -> &'static resvg::usvg::Options<'static> {
-    static OPTIONS: OnceLock<resvg::usvg::Options<'static>> = OnceLock::new();
-    OPTIONS.get_or_init(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        resvg::usvg::Options { fontdb: Arc::new(db), ..resvg::usvg::Options::default() }
-    })
-}
-
-/// The SVG as straight RGBA for `SetOverlayRaw`; None when it does not parse.
-pub fn render(svg: &str, width: u32, height: u32) -> Option<Vec<u8>> {
-    let tree = resvg::usvg::Tree::from_str(svg, options()).ok()?;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());
-    let mut rgba = pixmap.take();
-    // tiny-skia keeps premultiplied alpha.
-    for px in rgba.as_chunks_mut::<4>().0 {
-        let a = px[3] as u32;
-        if a != 0 && a != 255 {
-            for c in &mut px[..3] {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
-    }
-    Some(rgba)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vr::svg::render;
 
     fn toast(title: &str, body: &str) -> Toast {
         Toast {
@@ -439,6 +475,81 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_status_is_dots_on_the_hud() {
+        let entry = HudEntry {
+            display_name: "Bee".into(),
+            text: "ChangeStatus active → busy <afk>".into(),
+            status: "busy".into(),
+            previous_status: "active".into(),
+            status_description: "<afk>".into(),
+            ..HudEntry::default()
+        };
+        let draw = |entry: &HudEntry, combo| hud_svg(&[HudLine { entry: entry.clone(), combo, until: Instant::now() }]);
+        let svg = draw(&entry, 2);
+        assert!(svg.contains("> ChangeStatus<") && svg.contains(">&lt;afk&gt;<"), "{svg}");
+        assert!(!svg.contains("active →") && svg.matches("x2").count() == 1, "{svg}");
+        // The old status is left of the new one.
+        let x = |colour: &str| -> f32 {
+            let before = &svg[..svg.find(colour).expect(colour)];
+            let at = before.rfind("<g transform=\"translate(").expect("a dot") + 24;
+            before[at..].split(' ').next().unwrap().trim_start_matches('(').parse().expect("a position")
+        };
+        assert!(x("#67c23a") < x("#ff2c2c") && x("#ff2c2c") < SIZE as f32);
+        // An older server, or a change of the description alone, sends no statuses.
+        let older = HudEntry { status: String::new(), previous_status: String::new(), ..entry };
+        assert!(draw(&older, 2).contains("ChangeStatus active → busy &lt;afk&gt;</tspan><tspan fill=\"#71717a\"> x2"));
+    }
+
+    #[test]
+    fn a_portal_shows_its_instances_flag_and_lock_on_the_hud() {
+        let entry = HudEntry {
+            display_name: "Bee".into(),
+            text: "PortalSpawn <Club>".into(),
+            location: "<Club>".into(),
+            region: "jp".into(),
+            strict: true,
+            ..HudEntry::default()
+        };
+        let draw = |entry: &HudEntry, combo| hud_svg(&[HudLine { entry: entry.clone(), combo, until: Instant::now() }]);
+        let svg = draw(&entry, 3);
+        assert!(svg.contains("> PortalSpawn</tspan></text>") && svg.contains(">&lt;Club&gt;<"), "{svg}");
+        assert!(svg.contains("<image") && svg.contains("M7 11V7") && svg.matches(">x3<").count() == 1, "{svg}");
+        assert!(
+            render(
+                &frame_svg(&Frame {
+                    hud: vec![HudLine { entry: entry.clone(), combo: 1, until: Instant::now() }],
+                    ..Frame::default()
+                }),
+                SIZE,
+                SIZE
+            )
+            .is_some()
+        );
+        assert!(!draw(&HudEntry { strict: false, ..entry.clone() }, 1).contains("M7 11V7"));
+        // An older server sends only the text.
+        let older = HudEntry { region: String::new(), strict: false, location: String::new(), ..entry };
+        let svg = draw(&older, 1);
+        assert!(svg.contains("> PortalSpawn &lt;Club&gt;</tspan>") && !svg.contains("<image"), "{svg}");
+    }
+
+    #[test]
+    fn a_public_or_private_avatar_is_coloured_on_the_hud() {
+        let draw = |name: &str, release: &str| {
+            let entry = HudEntry {
+                text: format!("ChangeAvatar {name}"),
+                release_status: release.into(),
+                ..HudEntry::default()
+            };
+            hud_svg(&[HudLine { entry, combo: 1, until: Instant::now() }])
+        };
+        assert!(draw("Fox (Public)", "public").contains("ChangeAvatar Fox</tspan><tspan fill=\"#67c23a\"> (Public)<"));
+        let long = draw(&format!("{} (Private)", "x".repeat(80)), "private");
+        assert!(long.contains("…</tspan><tspan fill=\"#ff9500\"> (Private)<"), "{long}");
+        // An older server, or an avatar nothing is known of: a bracket in its name is only its name.
+        assert!(draw("Fox (Red)", "").contains("ChangeAvatar Fox (Red)</tspan>"));
+    }
+
+    #[test]
     fn the_pie_follows_the_clock() {
         let pie = NowPlayingPie {
             active: true,
@@ -462,8 +573,24 @@ mod tests {
     }
 
     // One test for the shared queue, so the two do not race.
+    // Users saw the program grow to gigabytes: overlay messages piled up while nothing drew them.
     #[test]
-    fn toasts_and_hud_lines_expire_and_are_capped() {
+    fn upstream_1660_1659_messages_no_overlay_draws_do_not_pile_up() {
+        clear();
+        let _ = take_changes(Instant::now());
+        // A long stretch with nobody taking the queue, as while SteamVR is off.
+        for i in 0..1000 {
+            push(format!("t{i}"), "joined".into(), Vec::new(), Duration::from_secs(60), Style::default());
+            update_hud(HudFeed {
+                added: vec![HudEntry { display_name: format!("p{i}"), ..HudEntry::default() }],
+                message_timeout_ms: 60_000,
+                ..HudFeed::default()
+            });
+        }
+        {
+            let waiting = QUEUE.lock().unwrap();
+            assert_eq!((waiting.toasts.len(), waiting.hud.len()), (MAX_VISIBLE, HUD_LINES));
+        }
         clear();
         let _ = take_changes(Instant::now());
         for i in 0..7 {

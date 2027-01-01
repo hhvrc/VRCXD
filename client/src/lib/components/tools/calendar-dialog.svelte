@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { calendarFeaturedSetting } from '#lib/settings/page-settings.svelte.js';
+	import { Latest } from '#lib/helpers/latest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
@@ -10,7 +11,10 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { api, ApiError } from '#lib/api/client.js';
-	import { formatDateFilter, replaceBioSymbols } from '#lib/helpers/format.js';
+	import { formatDateFilter, localDayKey, padZero, replaceBioSymbols } from '#lib/helpers/format.js';
+	import { monthGrid } from '#lib/helpers/month-grid.js';
+	import { weekdayLabels } from '#lib/activity/social.js';
+	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import type { CalendarEvent, CalendarGroup, CalendarResponse } from '#lib/nav/tools.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
 	import CalendarEventCard from './calendar-event-card.svelte';
@@ -21,8 +25,6 @@
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
-	const FEATURED_KEY = 'vrcx.groupCalendarShowFeaturedEvents';
-
 	let calendar = $state<CalendarEvent[]>([]);
 	let following = $state<CalendarEvent[]>([]);
 	let featured = $state<CalendarEvent[]>([]);
@@ -32,19 +34,15 @@
 	let viewMode = $state<'timeline' | 'grid'>('timeline');
 	let search = $state('');
 	let collapsed = $state<Record<string, boolean>>({});
-	let showFeatured = $state(readSetting<boolean>(FEATURED_KEY, false) === true);
+	const featuredSetting = calendarFeaturedSetting();
+	const showFeatured = $derived(featuredSetting.value);
 	let message = $state('');
 	// Group id to the permissions you hold there, for the edit pencil (the original's cachedGroups).
 	let permissions = $state<Record<string, string[]>>({});
 
-
-	const pad = (n: number) => String(n).padStart(2, '0');
-	const dateKey = (date: Date | string) => {
-		const d = new Date(date);
-		return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-	};
+	const dateKey = (date: Date | string) => localDayKey(new Date(date));
 	// VRChat wants the viewer's local time here, written with a Z.
-	const queryDate = (d: Date) => `${dateKey(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}Z`;
+	const queryDate = (d: Date) => `${dateKey(d)}T${padZero(d.getHours())}:${padZero(d.getMinutes())}:${padZero(d.getSeconds())}Z`;
 	const sameMonth = (iso: string) => {
 		const d = new Date(iso);
 		return d.getMonth() === selectedDay.getMonth() && d.getFullYear() === selectedDay.getFullYear();
@@ -60,21 +58,21 @@
 
 	// Only the latest load is applied: a slower answer for a month already left must not replace the
 	// current one (upstream issue 1341).
-	let loadSeq = 0;
+	const loadSeq = new Latest();
 	async function load() {
-		const seq = ++loadSeq;
+		const current = loadSeq.start();
 		isLoading = true;
 		message = '';
 		try {
 			const [all, followed, featuredEvents] = await Promise.all([fetchScope('all'), fetchScope('following'), showFeatured ? fetchScope('featured') : Promise.resolve([])]);
-			if (seq !== loadSeq) return;
+			if (!current()) return;
 			calendar = all;
 			following = followed;
 			featured = featuredEvents;
 		} catch (err) {
-			if (seq === loadSeq) message = ApiError.from(err).message;
+			if (current()) message = ApiError.from(err).message;
 		} finally {
-			if (seq === loadSeq) isLoading = false;
+			if (current()) isLoading = false;
 		}
 	}
 
@@ -105,8 +103,7 @@
 	}
 
 	function toggleFeatured(value: boolean) {
-		showFeatured = value;
-		storeSetting(FEATURED_KEY, value);
+		featuredSetting.value = value;
 		load();
 	}
 
@@ -143,12 +140,11 @@
 		return eventsByGroup.filter((group) => group.groupName.toLowerCase().includes(query) || group.events.some((e) => e.title?.toLowerCase().includes(query) || e.description?.toLowerCase().includes(query)));
 	});
 
-	const monthDays = $derived.by(() => {
-		const first = new Date(selectedDay.getFullYear(), selectedDay.getMonth(), 1);
-		const start = new Date(first);
-		start.setDate(1 - first.getDay());
-		return Array.from({ length: 42 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
-	});
+	const monthDays = $derived(monthGrid(selectedDay, appearance.weekStartsOn.value));
+	// Month and weekday names follow the app's language, not the browser's. English keeps its two letters.
+	const language = $derived(appearance.appLanguage.value);
+	const weekdays = $derived(weekdayLabels(appearance.weekStartsOn.value, language).map((day) => (language === 'en' ? day.slice(0, 2) : day)));
+	const monthTitle = $derived(selectedDay.toLocaleDateString(language, { month: 'long', year: 'numeric' }));
 
 	const shiftMonth = (by: number) => selectDay(new Date(selectedDay.getFullYear(), selectedDay.getMonth() + by, 1));
 
@@ -162,7 +158,7 @@
 		}
 	}
 
-	const weekday = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: '2-digit', day: '2-digit', weekday: 'short' });
+	const weekday = (iso: string) => new Date(iso).toLocaleDateString(language, { month: '2-digit', day: '2-digit', weekday: 'short' });
 </script>
 
 <Dialog.Root bind:open>
@@ -172,7 +168,7 @@
 			<div class="flex items-center gap-2 text-sm">
 				<span>{m.dialog_group_calendar_featured_events()}</span>
 				<Switch checked={showFeatured} onCheckedChange={toggleFeatured} class="mr-2" />
-				<Button size="sm" variant="outline" onclick={() => (viewMode = viewMode === 'timeline' ? 'grid' : 'timeline')}>{viewMode === 'timeline' ? 'List View' : 'Calendar View'}</Button>
+				<Button size="sm" variant="outline" onclick={() => (viewMode = viewMode === 'timeline' ? 'grid' : 'timeline')}>{viewMode === 'timeline' ? m.dialog_group_calendar_list_view() : m.dialog_group_calendar_calendar_view()}</Button>
 			</div>
 		</Dialog.Header>
 		{#if message}<p class="text-xs text-muted-foreground">{message}</p>{/if}
@@ -198,11 +194,11 @@
 				<div class="w-96 flex-none {isLoading ? 'opacity-60' : ''}">
 					<div class="mb-3 flex items-center justify-between">
 						<Button size="icon-sm" variant="outline" aria-label="Previous month" onclick={() => shiftMonth(-1)}><ChevronLeft class="size-4" /></Button>
-						<div class="text-base">{selectedDay.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</div>
+						<div class="text-base">{monthTitle}</div>
 						<Button size="icon-sm" variant="outline" aria-label="Next month" onclick={() => shiftMonth(1)}><ChevronRight class="size-4" /></Button>
 					</div>
 					<div class="grid grid-cols-7 gap-1 text-center">
-						{#each ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] as day (day)}
+						{#each weekdays as day, i (i)}
 							<div class="text-sm text-muted-foreground">{day}</div>
 						{/each}
 						{#each monthDays as day (day.getTime())}
@@ -226,7 +222,7 @@
 			<div class="flex min-h-0 flex-1 flex-col gap-3">
 				<div class="flex items-center gap-2">
 					<Button size="icon-sm" variant="outline" aria-label="Previous month" onclick={() => shiftMonth(-1)}><ChevronLeft class="size-4" /></Button>
-					<span class="text-sm">{selectedDay.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
+					<span class="text-sm">{monthTitle}</span>
 					<Button size="icon-sm" variant="outline" aria-label="Next month" onclick={() => shiftMonth(1)}><ChevronRight class="size-4" /></Button>
 					<Input bind:value={search} placeholder={m.dialog_group_calendar_search_placeholder()} class="ml-auto h-8 w-64" />
 				</div>
@@ -248,7 +244,7 @@
 							</div>
 						{/each}
 					{:else}
-						<p class="py-10 text-center text-sm text-muted-foreground">{search ? 'No matching events found' : 'No events this month'}</p>
+						<p class="py-10 text-center text-sm text-muted-foreground">{search ? m.dialog_group_calendar_search_no_matching() : m.dialog_group_calendar_search_no_this_month()}</p>
 					{/if}
 				</div>
 			</div>

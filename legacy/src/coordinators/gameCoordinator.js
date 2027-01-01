@@ -20,8 +20,6 @@ import { useWorldStore } from '../stores/world';
 
 import configRepository from '../services/config';
 
-import * as workerTimers from 'worker-timers';
-
 /**
  * Runs shared side effects when game running state changes.
  *
@@ -63,7 +61,7 @@ export async function runGameRunningChangedFlow(isGameRunning) {
     gameLogStore.clearNowPlaying();
     gameLogStore.resetNowPlayingProducers();
     vrStore.updateVRLastLocation();
-    workerTimers.setTimeout(() => runCheckVRChatDebugLoggingFlow(), 60000);
+    setTimeout(() => runCheckVRChatDebugLoggingFlow(), 60000);
     updateLoopStore.setNextDiscordUpdate(0);
 }
 
@@ -184,7 +182,7 @@ export function runCheckIfGameCrashedFlow() {
             // wait for game to close before relaunching
             restartDelay = 2000;
         }
-        workerTimers.setTimeout(() => runRestartCrashedGameFlow(location), restartDelay);
+        setTimeout(() => runRestartCrashedGameFlow(location), restartDelay);
     });
 }
 
@@ -216,7 +214,11 @@ async function runRestartCrashedGameFlow(location) {
     if (persistedEntry) {
         gameLogStore.addGameLog(persistedEntry);
     }
-    launchStore.launchGame(location, '', gameStore.isGameNoVR);
+    const previousArguments = await AppApi.GetVRChatLaunchArguments().catch((e) => {
+        console.error('Failed to read VRChat launch arguments', e);
+        return '';
+    });
+    launchStore.launchGame(location, '', gameStore.isGameNoVR, previousArguments);
 }
 
 /**

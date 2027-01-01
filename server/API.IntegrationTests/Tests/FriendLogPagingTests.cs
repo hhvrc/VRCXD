@@ -49,10 +49,10 @@ public sealed class FriendLogPagingTests
         await db.SaveChangesAsync();
     }
 
-    [Test]
-    public async Task Pages_put_together_are_the_whole_log()
+    [Test, Arguments(false), Arguments(true)]
+    public async Task Pages_put_together_are_the_whole_log(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await SeedHistoryAsync(app);
         var whole = await LogAsync(app);
@@ -83,10 +83,10 @@ public sealed class FriendLogPagingTests
         }
     }
 
-    [Test]
-    public async Task A_page_keeps_every_entry_at_its_oldest_time()
+    [Test, Arguments(false), Arguments(true)]
+    public async Task A_page_keeps_every_entry_at_its_oldest_time(bool local)
     {
-        await using var app = await VrcxScenario.StartAsync();
+        await using var app = await VrcxScenario.StartAsync(new ScenarioOptions { Local = local });
         await app.LoginAsync();
         await SeedHistoryAsync(app);
 

@@ -47,14 +47,18 @@ namespace VRCX
 
             cefSettings.RegisterScheme(new CefCustomScheme
             {
-                SchemeName = "file",
-                DomainName = "vrcx",
+                SchemeName = "vrcx",
+                DomainName = "app",
                 SchemeHandlerFactory = new FolderSchemeHandlerFactory(
                     Path.Join(Program.BaseDirectory, "html"),
-                    "file",
-                    defaultPage: "index.html"
+                    "vrcx",
+                    "app",
+                    "index.html"
                 ),
-                IsLocal = true
+                IsStandard = true,
+                IsSecure = true,
+                IsCorsEnabled = true,
+                IsFetchEnabled = true
             });
 
             // cefSettings.CefCommandLineArgs.Add("ignore-certificate-errors");
@@ -62,7 +66,9 @@ namespace VRCX
             cefSettings.CefCommandLineArgs.Add("disable-spell-checking");
             cefSettings.CefCommandLineArgs.Add("disable-pdf-extension");
             cefSettings.CefCommandLineArgs["autoplay-policy"] = "no-user-gesture-required";
+            cefSettings.CefCommandLineArgs["user-data-dir"] = userDataDir;
             cefSettings.CefCommandLineArgs.Add("disable-web-security");
+            cefSettings.CefCommandLineArgs.Add("disable-background-timer-throttling");
             // cefSettings.CefCommandLineArgs.Add("disk-cache-size", "2147483647");
             cefSettings.CefCommandLineArgs.Add("unsafely-disable-devtools-self-xss-warnings");
             cefSettings.CefCommandLineArgs.Add("do-not-de-elevate"); // fix program failing to start when running as admin

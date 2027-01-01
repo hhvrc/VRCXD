@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.VrcxDb;
 
@@ -52,7 +53,7 @@ public sealed class CrashRelaunch(
             var client = await db.GameLogClients.AsNoTracking().FirstOrDefaultAsync(c => c.ClientId == clientId, ct);
             accountId ??= client?.AccountId;
             if (accountId is null) return;
-            var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+            var settings = await db.SettingsOfAsync(accountId, ct);
             if (settings is not { RelaunchVrchatAfterCrash: true }) return;
             noVr = client?.GameNoVr ?? false;
         }
@@ -82,7 +83,9 @@ public sealed class CrashRelaunch(
         bus.Publish(LiveEvents.GameLog(accountId, location, ["event"]));
         await desktops.PostAsync(clientId, new ClientAction
         {
-            // AfterCrash: the agent starts it in the VRChat profile the crashed game had (upstream #645).
+            // AfterCrash: the agent starts it with the arguments the crashed game had, which it kept on the
+            // PC, so in the same VRChat profile (upstream #645). They stand in place of DesktopMode there, as
+            // the original's launchGame(..., previousArguments); none are sent from here.
             LaunchVrchat = new LaunchVrchat { LaunchUrl = $"vrchat://launch?ref=vrcx.app&id={location}", DesktopMode = noVr, AfterCrash = true },
         }, ct);
     }

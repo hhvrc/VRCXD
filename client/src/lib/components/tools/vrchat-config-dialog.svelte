@@ -1,9 +1,9 @@
 <script lang="ts">
+	import { ApiError } from '#lib/api/client.js';
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { toast } from 'svelte-sonner';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import { cacheInfo, clearCache, sweepCache } from '#lib/agent/cache.js';
 	import { untrack } from 'svelte';
@@ -14,9 +14,9 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { toastError } from '#lib/helpers/feedback.js';
 	import { externalLink } from '#lib/nav/external-link.svelte.js';
-	import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+	import { agentCan } from '#lib/agent/desktop.svelte.js';
 	import { pickPath, readVrchatConfig, writeVrchatConfig } from '#lib/agent/agent.js';
-	import { configToSave, DEFAULT_RESOLUTION_KEY, parseConfig, RESOLUTION_FIELDS, resolutionKey, resolutionLabel, type VrchatConfig } from '#lib/agent/vrchat-config.js';
+	import { configToSave, MIN_CACHE_EXPIRY_DAYS, DEFAULT_RESOLUTION_KEY, parseConfig, RESOLUTION_FIELDS, resolutionKey, resolutionLabel, type VrchatConfig } from '#lib/agent/vrchat-config.js';
 
 	// The original's VRChatConfigDialog: VRChat's config.json on the PC, read and written by its agent,
 	// with the cache's size, Delete Cache and Sweep Cache at the top.
@@ -46,7 +46,6 @@
 
 	function askClearCache() {
 		confirming = {
-			title: m.confirm_title(),
 			description: m.confirm_clear_cache(),
 			destructive: true,
 			run: async () => {
@@ -55,7 +54,7 @@
 					await clearCache();
 					toast.success(m.message_cache_deleted());
 				} catch (err) {
-					toast.error(m.message_cache_delete_error({ error: err instanceof Error ? err.message : String(err) }));
+					toast.error(m.message_cache_delete_error({ error: ApiError.from(err).message }));
 				}
 				refreshCacheSize();
 			}
@@ -74,7 +73,7 @@
 
 	const fields = $derived([
 		{ key: 'cache_size', name: m.dialog_config_json_max_cache_size(), placeholder: '30', type: 'number', min: 30 },
-		{ key: 'cache_expiry_delay', name: m.dialog_config_json_cache_expiry_delay(), placeholder: '30', type: 'number', min: 30 },
+		{ key: 'cache_expiry_delay', name: m.dialog_config_json_cache_expiry_delay(), placeholder: String(MIN_CACHE_EXPIRY_DAYS), type: 'number', min: MIN_CACHE_EXPIRY_DAYS },
 		{ key: 'cache_directory', name: m.dialog_config_json_cache_directory(), placeholder: '%AppData%\\..\\LocalLow\\VRChat\\VRChat', folder: true },
 		{ key: 'picture_output_folder', name: m.dialog_config_json_picture_directory(), placeholder: '%UserProfile%\\Pictures\\VRChat', folder: true },
 		{ key: 'fpv_steadycam_fov', name: m.dialog_config_json_fpv_steadycam_fov(), placeholder: '50', type: 'number', min: 30, max: 110 }
@@ -161,9 +160,7 @@
 					<span class="font-medium">{m.dialog_config_json_cache_size()}</span>
 					<span class="flex items-center gap-2">
 						<span>{usedCache} / {totalCache} GB</span>
-						<Button class="rounded-full" variant="outline" size="icon-sm" title={m.dialog_config_json_refresh()} aria-label={m.dialog_config_json_refresh()} disabled={cacheLoading} onclick={refreshCacheSize}>
-							{#if cacheLoading}<Spinner />{:else}<RefreshCw />{/if}
-						</Button>
+						<RefreshButton label={m.dialog_config_json_refresh()} variant="outline" hint="title" loading={cacheLoading} onclick={refreshCacheSize} />
 					</span>
 				</div>
 				<div class="flex items-center justify-between gap-2 text-sm">

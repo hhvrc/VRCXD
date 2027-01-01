@@ -9,7 +9,7 @@ vi.mock('../api/vrchat-auth.svelte', () => {
 	return { vrchatAuth, ownPath: (rest = '') => `/1/accounts/${encodeURIComponent(vrchatAuth.ownerUserId)}${rest}` };
 });
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('../api/client', () => ({ api: { get }, accountPath: (account: string, rest = '') => `/1/accounts/${account}${rest}` }));
+vi.mock('../api/client', async () => ({ api: { get }, accountPath: (await import('./helpers/mocks.js')).accountPath }));
 
 const { directAccessParse } = await import('../nav/direct-access.svelte');
 
@@ -26,7 +26,8 @@ describe('direct access to users, avatars and groups', () => {
 		expect(directAccessParse('https://vrchat.com/home')).toBe(false);
 	});
 
-	test('ids open their pop-up by prefix, and a 10 character id is a user', () => {
+	// A pasted avatar ID and a legacy ten-character user ID should both open without a URL.
+	test('upstream #81 #425 ids open their pop-up by prefix, and a 10 character id is a user', () => {
 		directAccessParse('usr_abc123');
 		directAccessParse('Ab3dEf7h9J');
 		directAccessParse('avtr_abc123');
@@ -72,7 +73,7 @@ describe('direct access to worlds and instances', () => {
 		expect(dialog.openWorld).toHaveBeenCalledWith('wrld_abc:123');
 	});
 
-	test('an 8 character short name and a vrch.at link resolve through the server', async () => {
+	test('upstream #292 an 8 character short name and a vrch.at link resolve through the server', async () => {
 		get.mockResolvedValue({ location: 'wrld_abc:123' });
 		directAccessParse('AbCdEfGh');
 		directAccessParse('https://vrch.at/XyZ12345');

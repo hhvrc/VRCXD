@@ -31,22 +31,21 @@ pub fn set(presence: DiscordPresence) {
     PRESENCE.send_replace(presence);
 }
 
-fn some(text: &str) -> Option<&str> {
-    (!text.is_empty()).then_some(text)
+/// The connection to the server is gone, and with it the word of who plays on this PC and where. The
+/// next one is sent the presence again when there still is one: it may be another account's by then,
+/// or that account may show none.
+pub fn clear() {
+    set(DiscordPresence::default());
 }
 
 /// The activity as DiscordRPC sends it: empty fields left out, the party only with a size, the
 /// button only with a link.
 pub fn activity(p: &DiscordPresence) -> Value {
     let mut a = serde_json::Map::new();
-    if let Some(details) = some(&p.details) {
-        a.insert("details".into(), json!(details));
-    }
-    if let Some(url) = some(&p.details_url) {
-        a.insert("details_url".into(), json!(url));
-    }
-    if let Some(state) = some(&p.state) {
-        a.insert("state".into(), json!(state));
+    for (key, value) in [("details", &p.details), ("details_url", &p.details_url), ("state", &p.state)] {
+        if !value.is_empty() {
+            a.insert(key.into(), json!(value));
+        }
     }
     if p.start_time > 0 {
         let mut t = json!({ "start": p.start_time });
@@ -213,9 +212,7 @@ pub async fn run() {
             shown = None;
             continue;
         }
-        if connection.as_ref().is_some_and(|c| c.app_id != presence.app_id)
-            && let Some(c) = connection.take()
-        {
+        if let Some(c) = connection.take_if(|c| c.app_id != presence.app_id) {
             c.close().await;
             shown = None;
         }
@@ -250,6 +247,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upstream_1989_a_lost_connection_leaves_no_presence_of_the_account_before() {
+        let mut shown = PRESENCE.subscribe();
+        set(DiscordPresence { active: true, details: "The first account".into(), ..Default::default() });
+        assert!(shown.borrow_and_update().active);
+        crate::live::connection_lost();
+        assert_eq!(*shown.borrow_and_update(), DiscordPresence::default());
+    }
+
+    #[test]
     fn the_activity_leaves_out_what_is_empty() {
         let p = DiscordPresence {
             active: true,
@@ -273,11 +279,13 @@ mod tests {
         assert_eq!(a["assets"]["large_url"], VRCX_URL);
         let hidden = activity(&DiscordPresence {
             party_max: 0,
+            state: "Public".into(),
             button_url: "https://x".into(),
             button_text: "Join".into(),
             ..p
         });
         assert!(hidden.get("party").is_none());
+        assert_eq!(hidden["state"], "Public");
         assert_eq!(hidden["buttons"][0]["label"], "Join");
     }
 
@@ -286,5 +294,44 @@ mod tests {
         let f = frame(OP_HANDSHAKE, &json!({ "v": 1 }));
         assert_eq!(&f[..4], &0u32.to_le_bytes());
         assert_eq!(u32::from_le_bytes(f[4..8].try_into().unwrap()) as usize, f.len() - 8);
+    }
+
+    // Rich Presence did nothing on Linux, where Discord listens on a socket rather than a pipe.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn upstream_998_the_presence_reaches_discords_socket_on_linux() {
+        use crate::platform::tests::in_child;
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_998_the_presence_reaches_discords_socket_on_linux");
+        if !in_child(test, &[("XDG_RUNTIME_DIR", dir.path().as_os_str())]) {
+            return;
+        }
+        let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+        let listener = std::os::unix::net::UnixListener::bind(runtime.join("discord-ipc-0")).unwrap();
+        // A stand-in for Discord: ready after the handshake, then it takes one activity.
+        let discord = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let read = |socket: &mut std::os::unix::net::UnixStream| {
+                let mut head = [0u8; 8];
+                socket.read_exact(&mut head).unwrap();
+                let mut body = vec![0u8; u32::from_le_bytes(head[4..].try_into().unwrap()) as usize];
+                socket.read_exact(&mut body).unwrap();
+                serde_json::from_slice::<Value>(&body).unwrap()
+            };
+            let hello = read(&mut socket);
+            socket.write_all(&frame(OP_FRAME, &json!({ "cmd": "DISPATCH", "evt": "READY", "data": {} }))).unwrap();
+            let command = read(&mut socket);
+            socket.write_all(&frame(OP_FRAME, &json!({ "nonce": command["nonce"] }))).unwrap();
+            (hello, command)
+        });
+
+        let mut connection = Connection::open("123").await.expect("connects");
+        let presence = DiscordPresence { active: true, details: "The Black Cat".into(), ..Default::default() };
+        connection.set_activity(&presence).await.expect("accepted");
+
+        let (hello, command) = discord.join().unwrap();
+        assert_eq!(hello["client_id"], "123");
+        assert_eq!(command["args"]["activity"]["details"], "The Black Cat");
     }
 }

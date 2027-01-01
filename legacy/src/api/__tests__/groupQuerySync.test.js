@@ -17,6 +17,10 @@ vi.mock('../../stores', () => ({
     })
 }));
 
+vi.mock('../../coordinators/groupCoordinator', () => ({
+    applyGroup: (...args) => mockApplyGroup(...args)
+}));
+
 vi.mock('../../queries', () => ({
     queryClient: {
         invalidateQueries: (...args) => mockInvalidateQueries(...args)
@@ -54,6 +58,32 @@ describe('group query sync', () => {
         expect(mockInvalidateQueries).toHaveBeenCalledWith({
             queryKey: ['group', 'grp_1'],
             refetchType: 'active'
+        });
+    });
+
+    test('cancelGroupTransfer clears the cached transfer target', async () => {
+        mockRequest.mockResolvedValue({ success: true });
+
+        await groupRequest.cancelGroupTransfer({ groupId: 'grp_1' });
+
+        expect(mockRequest).toHaveBeenCalledWith('groups/grp_1/transfer', { method: 'DELETE' });
+        expect(mockApplyGroup).toHaveBeenCalledWith({ id: 'grp_1', transferTargetId: null });
+    });
+
+    test('uploadGroupNameplateImage applies the nameplate to its group', async () => {
+        mockRequest.mockResolvedValue({
+            nameplateAnchor: 'anchored',
+            nameplateId: 'file_1',
+            nameplateUrl: 'https://api.vrchat.cloud/api/1/file/file_1/1/file'
+        });
+
+        await groupRequest.uploadGroupNameplateImage('aW1hZ2U=', 'grp_1', { nameplateAnchor: 'anchored' });
+
+        expect(mockApplyGroup).toHaveBeenCalledWith({
+            id: 'grp_1',
+            nameplateAnchor: 'anchored',
+            nameplateId: 'file_1',
+            nameplateUrl: 'https://api.vrchat.cloud/api/1/file/file_1/1/file'
         });
     });
 });

@@ -32,8 +32,13 @@
 
   <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <!-- Whichever build treats warnings as errors (Debug here, the CI build by a switch), these stay warnings. -->
+  <PropertyGroup>
     <!-- Asp.Versioning.OpenApi 10.2.x constrains Microsoft.OpenApi below 3.0, Microsoft.AspNetCore.OpenApi 11 needs 3.x.
-         Works in practice (same situation as OpenShock/API); kept visible as a warning. -->
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1608;NU1603;NU1605</WarningsNotAsErrors>
+         Works in practice (same situation as OpenShock/API); kept visible as a warning.
+         NU1901-NU1904 are NuGet's advisories: audit.yml reports those, so a new one does not block unrelated work. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1608;NU1603;NU1605;NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
   </PropertyGroup>
 </Project>

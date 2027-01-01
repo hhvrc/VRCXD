@@ -20,6 +20,10 @@ pub const CAPABILITIES: [Capability; 1] = [Capability::Registry];
 
 pub const REG_BINARY: u32 = 3;
 pub const REG_DWORD: u32 = 4;
+/// The JSON's type number for a string: its registry kind's.
+pub const TYPE_BINARY: i32 = REG_BINARY as i32;
+/// The JSON's type number for a whole DWORD: its registry kind's.
+pub const TYPE_DWORD: i32 = REG_DWORD as i32;
 /// The original's own type number for an 8-byte REG_DWORD holding a double.
 pub const FLOAT: i32 = 100;
 
@@ -42,7 +46,7 @@ fn ascii(bytes: &[u8]) -> String {
 /// A value as the original reads it: (data, type), None for kinds it skips.
 pub fn decode(kind: u32, bytes: &[u8]) -> Option<(Value, i32)> {
     match kind {
-        REG_BINARY => Some((json!(ascii(bytes)), REG_BINARY as i32)),
+        REG_BINARY => Some((json!(ascii(bytes)), TYPE_BINARY)),
         REG_DWORD if bytes.len() > 4 => {
             let raw = <[u8; 8]>::try_from(bytes.get(..8)?).ok()?;
             Some((json!(f64::from_le_bytes(raw)), FLOAT))
@@ -50,7 +54,7 @@ pub fn decode(kind: u32, bytes: &[u8]) -> Option<(Value, i32)> {
         REG_DWORD => {
             let mut raw = [0u8; 4];
             raw[..bytes.len()].copy_from_slice(bytes);
-            Some((json!(i32::from_le_bytes(raw)), REG_DWORD as i32))
+            Some((json!(i32::from_le_bytes(raw)), TYPE_DWORD))
         }
         _ => None,
     }
@@ -72,7 +76,7 @@ pub fn encode(kind: i32, value: &Value) -> Result<(u32, Vec<u8>), String> {
             let n = value.as_f64().or_else(|| text_of(value).trim().parse().ok()).ok_or("A float needs a number")?;
             Ok((REG_DWORD, n.to_le_bytes().to_vec()))
         }
-        4 => {
+        TYPE_DWORD => {
             let n = match value {
                 Value::Number(n) => n.as_i64().and_then(|n| i32::try_from(n).ok()),
                 Value::String(s) => s.trim().parse::<i32>().ok(),
@@ -82,7 +86,9 @@ pub fn encode(kind: i32, value: &Value) -> Result<(u32, Vec<u8>), String> {
             .ok_or("A DWORD needs a whole number")?;
             Ok((REG_DWORD, n.to_le_bytes().to_vec()))
         }
-        3 => Ok((REG_BINARY, text_of(value).chars().map(|c| if c.is_ascii() { c as u8 } else { b'?' }).collect())),
+        TYPE_BINARY => {
+            Ok((REG_BINARY, text_of(value).chars().map(|c| if c.is_ascii() { c as u8 } else { b'?' }).collect()))
+        }
         other => Err(format!("Unknown type: {other}")),
     }
 }
@@ -111,10 +117,13 @@ mod win {
         RegDeleteTreeW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     };
 
+    use crate::platform::wide;
+
     const PATH: &str = r"SOFTWARE\VRChat\VRChat";
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
+    /// A registry call's status as a result.
+    pub(super) fn check(status: u32) -> std::io::Result<()> {
+        if status == ERROR_SUCCESS { Ok(()) } else { Err(std::io::Error::from_raw_os_error(status as i32)) }
     }
 
     pub struct Key(HKEY);
@@ -132,11 +141,11 @@ mod win {
         let access = if write { KEY_READ | KEY_WRITE } else { KEY_READ };
         // SAFETY: the path is NUL-terminated; the handle is closed by Key.
         let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide(PATH).as_ptr(), 0, access, &mut key) };
-        match status {
-            ERROR_SUCCESS => Ok(Some(Key(key))),
-            ERROR_FILE_NOT_FOUND => Ok(None),
-            e => Err(std::io::Error::from_raw_os_error(e as i32)),
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
         }
+        check(status)?;
+        Ok(Some(Key(key)))
     }
 
     /// CreateVRChatRegistryFolder, then the key open for writing.
@@ -156,7 +165,8 @@ mod win {
                 std::ptr::null_mut(),
             )
         };
-        if status == ERROR_SUCCESS { Ok(Key(key)) } else { Err(std::io::Error::from_raw_os_error(status as i32)) }
+        check(status)?;
+        Ok(Key(key))
     }
 
     /// DeleteVRChatRegistryFolder; true when there was one.
@@ -166,7 +176,8 @@ mod win {
         }
         // SAFETY: the path is NUL-terminated.
         let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(PATH).as_ptr()) };
-        if status == ERROR_SUCCESS { Ok(true) } else { Err(std::io::Error::from_raw_os_error(status as i32)) }
+        check(status)?;
+        Ok(true)
     }
 
     impl Key {
@@ -205,7 +216,8 @@ mod win {
                         name.resize(name.len() * 2, 0);
                     }
                     ERROR_NO_MORE_ITEMS => return Ok(out),
-                    e => return Err(std::io::Error::from_raw_os_error(e as i32)),
+                    // Only failures are left here.
+                    e => check(e)?,
                 }
             }
         }
@@ -220,16 +232,12 @@ mod win {
             if status == ERROR_FILE_NOT_FOUND {
                 return Ok(None);
             }
-            if status != ERROR_SUCCESS {
-                return Err(std::io::Error::from_raw_os_error(status as i32));
-            }
+            check(status)?;
             let mut data = vec![0u8; len as usize];
             let status = unsafe {
                 RegQueryValueExW(self.0, wname.as_ptr(), std::ptr::null(), &mut kind, data.as_mut_ptr(), &mut len)
             };
-            if status != ERROR_SUCCESS {
-                return Err(std::io::Error::from_raw_os_error(status as i32));
-            }
+            check(status)?;
             data.truncate(len as usize);
             Ok(Some((kind, data)))
         }
@@ -243,7 +251,7 @@ mod win {
             // SAFETY: the name is NUL-terminated and the data as long as passed.
             let status =
                 unsafe { RegSetValueExW(self.0, wide(name).as_ptr(), 0, kind, bytes.as_ptr(), bytes.len() as u32) };
-            if status == ERROR_SUCCESS { Ok(()) } else { Err(std::io::Error::from_raw_os_error(status as i32)) }
+            check(status)
         }
     }
 }
@@ -262,18 +270,10 @@ mod wine {
     /// The section's name as `user.reg` writes it, backslashes escaped.
     const SECTION: &str = r"Software\\VRChat\\VRChat";
 
-    /// The prefix's `user.reg`: beside the configured log folder's `drive_c`, else VRChat's
-    /// compatdata in any Steam library.
+    /// The `user.reg` of the Wine prefix VRChat runs in.
     fn user_reg() -> Option<PathBuf> {
-        let from_logs = crate::config::Config::load().log_dir().and_then(|dir| {
-            let drive_c = dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "drive_c"))?;
-            Some(drive_c.parent()?.join("user.reg"))
-        });
-        let steam = crate::platform::steam_install_dir();
-        let libraries = steam.iter().flat_map(|s| crate::launcher::steam_libraries(s));
-        let from_steam =
-            libraries.map(|l| l.join("compatdata").join(crate::game::VRCHAT_STEAM_APP_ID).join("pfx/user.reg"));
-        from_logs.into_iter().chain(from_steam).find(|p| p.is_file())
+        let prefixes = crate::game::wine_prefixes(&crate::config::Config::load());
+        prefixes.into_iter().map(|p| p.join("user.reg")).find(|p| p.is_file())
     }
 
     pub struct Key {
@@ -468,6 +468,11 @@ mod wine {
     /// The VRChat key; None when there is no prefix or VRChat never ran in it.
     pub fn open(_write: bool) -> io::Result<Option<Key>> {
         let Some(path) = user_reg() else { return Ok(None) };
+        open_at(path)
+    }
+
+    /// The VRChat key in this `user.reg`; None when it has no VRChat section.
+    pub fn open_at(path: PathBuf) -> io::Result<Option<Key>> {
         let file = load(&path)?;
         Ok(file.found.then(|| Key { path, file: RefCell::new(file) }))
     }
@@ -501,16 +506,14 @@ mod wine {
 
         /// Writes the file back through a temporary file beside it.
         pub fn save(&self) -> io::Result<()> {
-            let temp = self.path.with_extension("reg.vrcxd");
-            std::fs::write(&temp, self.file.borrow().render())?;
-            std::fs::rename(&temp, &self.path)
+            crate::config::write_atomic(&self.path, self.file.borrow().render().as_bytes(), "reg.vrcxd")
         }
     }
 }
 
 /// Under Proton, wineserver writes the registry back while VRChat runs, which would undo a write.
 fn refuse_write() -> Option<Answer> {
-    (!cfg!(windows) && !crate::platform::processes_named("VRChat.exe").is_empty()).then(|| {
+    (!cfg!(windows) && !crate::platform::processes_named(crate::game::GAME_PROCESS).is_empty()).then(|| {
         Answer::status(ActionStatus::GameRunning, "Close VRChat first: Proton writes its registry back as it runs")
     })
 }
@@ -654,6 +657,13 @@ mod tests {
         assert!(encode(7, &json!(1)).is_err());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_registry_status_becomes_the_os_error() {
+        assert!(win::check(0).is_ok());
+        assert_eq!(win::check(5).unwrap_err().raw_os_error(), Some(5), "ERROR_ACCESS_DENIED");
+    }
+
     #[test]
     fn a_backup_is_checked_before_anything_is_written() {
         assert_eq!(parse_backup(r#"{"A":{"data":1,"type":4}}"#).unwrap(), vec![("A".to_owned(), 4, json!(1))]);
@@ -704,6 +714,29 @@ mod tests {
     }
 
     #[test]
+    fn protons_user_reg_is_written_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let reg = dir.path().join("user.reg");
+        std::fs::write(
+            &reg,
+            "WINE REGISTRY Version 2\n\n[Software\\\\VRChat\\\\VRChat] 1\n\"a_h1\"=dword:00000001\n\n[Software\\\\Wine] 2\n\"B\"=\"x\"\n",
+        )
+        .unwrap();
+        let key = wine::open_at(reg.clone()).unwrap().unwrap();
+        key.set("new_h9", REG_DWORD, &7i32.to_le_bytes()).unwrap();
+        key.save().unwrap();
+
+        let again = wine::open_at(reg.clone()).unwrap().unwrap();
+        assert_eq!(again.value("a_h1").unwrap(), Some((REG_DWORD, 1u32.to_le_bytes().to_vec())));
+        assert_eq!(again.value("new_h9").unwrap(), Some((REG_DWORD, 7i32.to_le_bytes().to_vec())));
+        assert!(std::fs::read_to_string(&reg).unwrap().ends_with("[Software\\\\Wine] 2\n\"B\"=\"x\"\n"));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no temporary file is left beside it");
+
+        std::fs::write(&reg, "WINE REGISTRY Version 2\n\n[Software\\\\Wine] 2\n").unwrap();
+        assert!(wine::open_at(reg).unwrap().is_none(), "VRChat never ran in this prefix");
+    }
+
+    #[test]
     fn a_prefix_without_vrchat_gets_its_section() {
         let mut file = wine::File::parse("WINE REGISTRY Version 2\n\n[Software\\\\Wine] 1\n\"B\"=\"x\"\n");
         assert!(file.values().is_empty());
@@ -712,5 +745,55 @@ mod tests {
         let text = file.render();
         assert!(text.contains("\"B\"=\"x\"\n\n[Software\\\\VRChat\\\\VRChat] "));
         assert_eq!(wine::File::parse(&text).value("a_h1"), Some((REG_BINARY, b"x".to_vec())));
+    }
+
+    // The backup ran the `wine reg` of VRChat's compat tool: it failed when that was installed in
+    // another of the folders Steam looks in, and when Wine printed a warning. No Wine is run here.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn upstream_1361_1792_1793_vrchats_registry_is_read_without_its_compat_tool() {
+        use crate::platform::tests::{fake_programs, in_child};
+        let dir = tempfile::tempdir().unwrap();
+        let path = fake_programs(dir.path(), &["wine", "proton"]);
+        let test =
+            concat!(module_path!(), "::upstream_1361_1792_1793_vrchats_registry_is_read_without_its_compat_tool");
+        let variables = [
+            ("PATH", path.as_os_str()),
+            ("HOME", dir.path().as_os_str()),
+            ("XDG_CONFIG_HOME", dir.path().as_os_str()),
+            ("XDG_DATA_HOME", dir.path().as_os_str()),
+        ];
+        if !in_child(test, &variables) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let steam = home.join(".local/share/Steam");
+        // The tool Steam is set to is in none of Steam's own folders.
+        std::fs::create_dir_all(steam.join("config")).unwrap();
+        std::fs::write(
+            steam.join("config/config.vdf"),
+            "\"CompatToolMapping\"\n{\n\"438100\"\n{\n\"name\"\t\t\"Proton-GE-RTSP\"\n}\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            steam.join("config/libraryfolders.vdf"),
+            format!("\"libraryfolders\"\n{{\n\"0\"\n{{\n\"path\"\t\t\"{}\"\n}}\n}}\n", steam.display()),
+        )
+        .unwrap();
+        let prefix = crate::game::proton_prefix(&steam.join("steamapps"));
+        std::fs::create_dir_all(&prefix).unwrap();
+        let name = hashed_name("VRC_INPUT_OSC");
+        std::fs::write(
+            prefix.join("user.reg"),
+            format!(
+                "WINE REGISTRY Version 2\n\n[Software\\\\VRChat\\\\VRChat] 1700000000\n\"{name}\"=dword:00000001\n"
+            ),
+        )
+        .unwrap();
+
+        let answer = read().await;
+
+        assert_eq!(answer, Answer::json(json!({ "VRC_INPUT_OSC": { "data": 1, "type": TYPE_DWORD } })));
+        assert!(!home.join("calls").exists(), "ran a Wine");
     }
 }

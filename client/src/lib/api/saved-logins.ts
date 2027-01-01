@@ -21,6 +21,12 @@ export const isPrimaryPassword = (value: string): boolean => value.length >= 1 &
 /** The login page's Saved Accounts: a live session, or a saved password to log in with. */
 export const savedAccounts = (accounts: Account[]): Account[] => accounts.filter((a) => a.sessionValid || a.hasSavedCredentials);
 
+/** What working as this account takes: nothing more, a login with its saved password, or the login form. */
+export function switchStep(account: Account | undefined): 'use' | 'relogin' | 'form' {
+	if (account?.sessionValid) return 'use';
+	return account?.hasSavedCredentials ? 'relogin' : 'form';
+}
+
 /** What the server's auto login said, as the original's toasts. */
 export type AutoLoginToast = { kind: 'success' | 'error'; message: string };
 

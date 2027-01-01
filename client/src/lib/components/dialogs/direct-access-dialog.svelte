@@ -5,19 +5,9 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { directAccess } from '#lib/nav/direct-access.svelte.js';
-	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
-	// The original's Direct Access prompt and its Ctrl/Cmd+D hotkey.
-	const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+	// The original's Direct Access prompt; its Ctrl/Cmd+D hotkey is in lib/nav/shortcuts.ts.
 	let invalid = $state(false);
-
-	function onkeydown(event: KeyboardEvent) {
-		if (!vrchatAuth.ownerUserId) return;
-		if ((isMac ? event.metaKey : event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
-			event.preventDefault();
-			void directAccess.paste();
-		}
-	}
 
 	function submit() {
 		const value = (directAccess.prompt ?? '').trim();
@@ -29,8 +19,6 @@
 		directAccess.submit(value);
 	}
 </script>
-
-<svelte:window {onkeydown} />
 
 <Dialog.Root bind:open={() => directAccess.prompt !== undefined, (open) => { if (!open) { directAccess.prompt = undefined; invalid = false; } }}>
 	<Dialog.Content class={SMALL_DIALOG} showCloseButton={false}>

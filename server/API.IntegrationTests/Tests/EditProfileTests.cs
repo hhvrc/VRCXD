@@ -65,8 +65,26 @@ public sealed class EditProfileTests
             """{"bio":"new bio","bioLinks":["https://a.example",""],"bannerCustomUrl":"https://api.vrchat.cloud/api/1/file/file_banner/1/file","bannerType":"customImage","iconFrame":""}""");
     }
 
-    [Test]
-    public async Task Status_text_and_pronouns_go_to_the_current_user()
+    // VRChat allows three links on a profile; a fourth was sent and refused by VRChat.
+    [Test, Regressions.Issue(798)]
+    public async Task Issue_798_a_fourth_bio_link_is_refused_before_vrchat_is_asked()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.Json("PUT", "profile/usr_me", """{"id":"usr_me"}""");
+        await app.LoginAsync(sync: false);
+
+        var four = await app.Api.PutAsJsonAsync(app.AccountPath("profile"), new { bioLinks = new[] { "https://a.example", "https://b.example", "https://c.example", "https://d.example" } });
+        await Assert.That(four.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        app.Vrchat.AssertNotCalled("PUT", "profile/usr_me");
+
+        var three = await app.Api.PutAsJsonAsync(app.AccountPath("profile"), new { bioLinks = new[] { "https://a.example", "https://b.example", "https://c.example" } });
+        await Assert.That(three.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        app.Vrchat.AssertCalled("PUT", "profile/usr_me");
+    }
+
+    // The profile editor can now set pronouns on the VRChat account itself.
+    [Test, Regressions.Issue(585)]
+    public async Task Issue_585_status_text_and_pronouns_go_to_the_current_user()
     {
         await using var app = await StartAsync();
         await app.LoginAsync(sync: false);
@@ -87,6 +105,35 @@ public sealed class EditProfileTests
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(app.Vrchat.Bodies["PUT users/usr_me"]).IsEqualTo("""{"hasDiscordFriendsOptOut":true}""");
+    }
+
+    // The original's Display Age Verification toggle: 18+ or hidden, saved on the account.
+    [Test, Regressions.Issue(1981)]
+    public async Task Issue_1981_age_verification_is_shown_or_hidden_on_vrchat()
+    {
+        await using var app = await StartAsync();
+        app.Vrchat.SetMe("usr_me", "Me", me => me.Set("ageVerified", true).Set("ageVerificationStatus", "18+"));
+        await app.LoginAsync(sync: false);
+        var before = await app.GetJsonAsync(app.AccountPath("me"));
+
+        var response = await app.Api.PutAsJsonAsync(app.AccountPath("me/options"), new { ageVerificationStatus = "hidden" });
+
+        await Assert.That(before.GetProperty("ageVerified").GetBoolean()).IsTrue();
+        await Assert.That(before.GetProperty("ageVerificationStatus").GetString()).IsEqualTo("18+");
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(app.Vrchat.Bodies["PUT users/usr_me"]).IsEqualTo("""{"ageVerificationStatus":"hidden"}""");
+    }
+
+    [Test]
+    public async Task An_age_verification_status_that_is_neither_is_not_sent()
+    {
+        await using var app = await StartAsync();
+        await app.LoginAsync(sync: false);
+
+        var response = await app.Api.PutAsJsonAsync(app.AccountPath("me/options"), new { ageVerificationStatus = "verified-13" });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        app.Vrchat.AssertNotCalled("PUT", "users/usr_me");
     }
 
     [Test]

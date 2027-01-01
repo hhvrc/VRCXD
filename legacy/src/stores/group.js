@@ -63,6 +63,9 @@ export const useGroupStore = defineStore('Group', () => {
         bannerUrl: '',
         iconId: '',
         iconUrl: '',
+        nameplateUrl: '',
+        nameplateAnchor: /** @type {import('vrchat').GroupNameplateAnchor} */ ('centered'),
+        nameplateUploading: false,
         allowGroupJoinPrompt: false
     });
 
@@ -128,6 +131,8 @@ export const useGroupStore = defineStore('Group', () => {
         openWithUserId: '',
         activeTab: '',
         activeInviteTab: '',
+        loadInvitesOnOpen: false,
+        openWithHistoryUser: null,
         selectedUsers: {},
         selectedUsersArray: [],
         tables: {
@@ -161,7 +166,15 @@ export const useGroupStore = defineStore('Group', () => {
                 data: [],
                 pageSize: 15,
                 pageIndex: 0,
-                filters: [{ prop: ['description'], value: '' }]
+                filters: [{ prop: ['description'], value: '' }],
+                eventTypes: [],
+                startDate: '',
+                endDate: '',
+                targetIds: [],
+                targetDisplayName: '',
+                actorIds: [],
+                actorDisplayName: '',
+                requestId: 0
             }
         }
     });
@@ -406,6 +419,9 @@ export const useGroupStore = defineStore('Group', () => {
             bannerUrl: '',
             iconId: '',
             iconUrl: '',
+            nameplateUrl: '',
+            nameplateAnchor: 'centered',
+            nameplateUploading: false,
             allowGroupJoinPrompt: false
         };
     }
@@ -453,6 +469,9 @@ export const useGroupStore = defineStore('Group', () => {
             bannerUrl: group.bannerUrl,
             iconId: group.iconId,
             iconUrl: group.iconUrl,
+            nameplateUrl: group.nameplateUrl ?? '',
+            nameplateAnchor: group.nameplateAnchor ?? 'centered',
+            nameplateUploading: false,
             allowGroupJoinPrompt: !!group.allowGroupJoinPrompt
         };
     }

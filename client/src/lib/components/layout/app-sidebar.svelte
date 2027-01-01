@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Icon from '#lib/components/common/icon.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -7,6 +8,7 @@
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+	import { tableDensityOptions } from '#lib/settings/table-density.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { THEME_COLORS, THEME_CONFIG, THEME_MODES } from '#lib/settings/themes.js';
 	import { dashboards, type Dashboard } from '#lib/nav/dashboards.svelte.js';
@@ -20,9 +22,13 @@
 	import { DASHBOARD_NAV_KEY_PREFIX, TOOL_NAV_KEY_PREFIX, activeNavKey, isDashboardNavKey, routeNavKeys, isToolNavKey, type NavDefinition, type NavFolderEntry } from '#lib/nav/nav-layout.js';
 	import { api } from '#lib/api/client.js';
 	import { directAccess } from '#lib/nav/direct-access.svelte.js';
+	import { shortcutCaps } from '#lib/nav/shortcuts.js';
+	import { isMac, keyboardShortcuts } from '#lib/nav/shortcuts.svelte.js';
 	import { setOwnerUserId, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
-	import { onLiveEvent } from '#lib/api/live.svelte.js';
-	import { NOTIFICATION_FILTERS_KEY, navNotify, notificationLightsNav } from '#lib/nav/nav-notify.svelte.js';
+	import { NOTIFICATION_FILTERS_KEY, navNotify } from '#lib/nav/nav-notify.svelte.js';
+	import { followNavDots } from '#lib/nav/nav-dots.js';
+	import { friendsTopic } from '#lib/live/topics/friends.svelte.js';
+	import { notificationsTopic } from '#lib/live/topics/notifications.svelte.js';
 	import { readSetting } from '#lib/settings/settings-storage.js';
 
 	// The active entry comes from the path; a tool page lights its pinned tool, or else Tools.
@@ -52,18 +58,30 @@
 	let confirming = $state<Confirming | undefined>();
 	const SUPPORT_LINKS = { wiki: 'https://github.com/vrcx-team/VRCX/wiki', github: 'https://github.com/vrcx-team/VRCX', discord: 'https://vrcx.app/discord' };
 
-	// New notifications and friendships light their page's entry until it is opened.
-	$effect(() =>
-		onLiveEvent((event) => {
-			const account = vrchatAuth.ownerUserId;
-			if (event.event.case === 'notification' && event.event.value.ownerUserId === account) {
-				if (notificationLightsNav(event.event.value, readSetting<string[]>(NOTIFICATION_FILTERS_KEY, []), account)) navNotify.notify('notification', page.url.pathname);
-			}
-			else if (event.event.case === 'friendship' && event.event.value.ownerUserId === account) navNotify.notify('friend-log', page.url.pathname);
-		})
-	);
-	$effect(() => navNotify.remove(page.url.pathname.slice(1)));
-	const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+	// New notifications and friendships light their page's entry until it is opened, read from the
+	// notifications and friends topics (nav-dots.ts).
+	$effect(() => {
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
+		const notifications = notificationsTopic(account);
+		const friends = friendsTopic(account);
+		const stop = followNavDots({
+			notifications,
+			friends,
+			account,
+			filters: () => readSetting<string[]>(NOTIFICATION_FILTERS_KEY, []),
+			notify: (key) => navNotify.notify(key, page.url.pathname)
+		});
+		return () => {
+			stop();
+			notifications.release();
+			friends.release();
+		};
+	});
+	$effect(() => {
+		navNotify.path = page.url.pathname;
+		navNotify.remove(page.url.pathname.slice(1));
+	});
 
 	// The original's nav menu: New Dashboard on top, each dashboard an entry with Edit and Delete.
 	async function createDashboard() {
@@ -106,7 +124,7 @@
 {#snippet entryMenu(key?: string)}
 	<ContextMenu.Content>
 		{#if navNotify.menus.length}
-			<ContextMenu.Item onclick={() => navNotify.clear()}>Mark All Read</ContextMenu.Item>
+			<ContextMenu.Item onclick={() => navNotify.markAllRead()}>Mark All Read</ContextMenu.Item>
 			<ContextMenu.Separator />
 		{/if}
 		{#if key && isDashboardNavKey(key)}
@@ -117,19 +135,20 @@
 				<ContextMenu.Separator />
 			{/if}
 		{:else if key && isToolNavKey(key)}
-			<ContextMenu.Item onclick={() => unpinTool(key)}>Unpin from Nav</ContextMenu.Item>
+			<ContextMenu.Item onclick={() => unpinTool(key)}>{m.nav_menu_custom_nav_unpin_from_nav()}</ContextMenu.Item>
 			<ContextMenu.Separator />
 		{:else if !key}
 			<ContextMenu.Item onclick={createDashboard}>{m.dashboard_new_dashboard()}</ContextMenu.Item>
 		{/if}
-		<ContextMenu.Item onclick={() => (navLayout.editing = true)}>Custom Nav</ContextMenu.Item>
+		<ContextMenu.Item onclick={() => (navLayout.editing = true)}>{m.nav_menu_custom_nav_header()}</ContextMenu.Item>
 	</ContextMenu.Content>
 {/snippet}
 
 {#snippet entryIcon(icon: string, notified: boolean)}
-	<i class={['relative', icon]} aria-hidden="true">
+	<span class="relative inline-flex">
+		<Icon name={icon} />
 		{#if notified}<span class="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-red-500"></span>{/if}
-	</i>
+	</span>
 {/snippet}
 
 {#snippet navEntry(def: NavDefinition)}
@@ -140,13 +159,15 @@
 					{#if def.action === 'direct-access'}
 						<!-- The original's Direct Access entry, always last, with its shortcut hint. -->
 						<Sidebar.MenuButton {...menuProps} tooltipContent={def.label} onclick={() => directAccess.paste()}>
-							<i class={def.icon} aria-hidden="true"></i>
+							<Icon name={def.icon} />
 							<span>{def.label}</span>
-							<span class="ml-auto inline-flex items-center gap-1 group-data-[collapsible=icon]:hidden">
-								{#each [isMac ? '⌘' : 'Ctrl', 'D'] as key (key)}
-									<kbd class="pointer-events-none inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground">{key}</kbd>
-								{/each}
-							</span>
+							{#if keyboardShortcuts.enabled}
+								<span class="ml-auto inline-flex items-center gap-1 group-data-[collapsible=icon]:hidden">
+									{#each shortcutCaps('direct-access', isMac) as key (key)}
+										<kbd class="pointer-events-none inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground">{key}</kbd>
+									{/each}
+								</span>
+							{/if}
 						</Sidebar.MenuButton>
 					{:else}
 						<Sidebar.MenuButton {...menuProps} isActive={isActive(def)} tooltipContent={def.label}>
@@ -236,7 +257,7 @@
 <!-- Stops above the status bar, which spans the full width as in the original. -->
 <Sidebar.Root collapsible="icon" class="bottom-[22px] h-auto">
 	{#if dashboards.showNewButton}
-		<Sidebar.Header class="px-2 py-2">
+		<Sidebar.Header class="px-1 py-2">
 			<Sidebar.Menu>
 				<Sidebar.MenuItem>
 					<Sidebar.MenuButton tooltipContent="New Dashboard" class="border border-dashed border-primary/40 text-primary hover:bg-primary/10" onclick={createDashboard}>
@@ -247,11 +268,11 @@
 			</Sidebar.Menu>
 		</Sidebar.Header>
 	{/if}
-	<Sidebar.Content class="pt-2">
+	<Sidebar.Content>
 		<!-- The original's nav background menu: Mark All Read, New Dashboard, Custom Nav. -->
 		<ContextMenu.Root>
 			<ContextMenu.Trigger class="flex min-h-full flex-col">
-				<Sidebar.Group>
+				<Sidebar.Group class="px-1">
 					<Sidebar.GroupContent>
 						<Sidebar.Menu>
 							{#each navLayout.entries as entry (entry.type === 'folder' ? entry.id : entry.key)}
@@ -271,7 +292,7 @@
 		</ContextMenu.Root>
 	</Sidebar.Content>
 
-	<Sidebar.Footer>
+	<Sidebar.Footer class="px-1 py-3">
 		<Sidebar.Menu>
 			<!-- The original's Help & Support menu: the VRCX project's wiki, GitHub and Discord. -->
 			<Sidebar.MenuItem>
@@ -279,7 +300,7 @@
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
 							<Sidebar.MenuButton {...props} tooltipContent="Help & Support">
-								<i class="ri-question-line" aria-hidden="true"></i>
+								<Icon name="ri-question-line" />
 								<span>{m.nav_tooltip_help_support()}</span>
 							</Sidebar.MenuButton>
 						{/snippet}
@@ -287,6 +308,17 @@
 					<DropdownMenu.Content side="right" align="start" class="w-56">
 						<DropdownMenu.Label>{m.nav_menu_resources()}</DropdownMenu.Label>
 						<DropdownMenu.Item>{#snippet child({ props })}<a {...props} href={SUPPORT_LINKS.wiki} target="_blank" rel="noopener noreferrer">{m.nav_menu_wiki()}</a>{/snippet}</DropdownMenu.Item>
+						<!-- The port's own entry: the original has no list of its keys. -->
+						<DropdownMenu.Item onSelect={() => (keyboardShortcuts.open = true)}>
+							<span>{m.nav_shortcuts_header()}</span>
+							{#if keyboardShortcuts.enabled}
+								<span class="ml-auto inline-flex items-center gap-1">
+									{#each shortcutCaps('show-shortcuts', isMac) as key (key)}
+										<kbd class="pointer-events-none inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-sans text-xs font-medium text-muted-foreground">{key}</kbd>
+									{/each}
+								</span>
+							{/if}
+						</DropdownMenu.Item>
 						<DropdownMenu.Separator />
 						<DropdownMenu.Label>{m.nav_menu_get_help()}</DropdownMenu.Label>
 						<DropdownMenu.Item>{#snippet child({ props })}<a {...props} href={SUPPORT_LINKS.github} target="_blank" rel="noopener noreferrer">{m.dialog_change_log_github()}</a>{/snippet}</DropdownMenu.Item>
@@ -299,7 +331,7 @@
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
 							<Sidebar.MenuButton {...props} isActive={page.url.pathname === '/settings'} tooltipContent={settingsItem.label}>
-								<i class={settingsItem.icon} aria-hidden="true"></i>
+								<Icon name={settingsItem.icon} />
 								<span>{settingsItem.label}</span>
 							</Sidebar.MenuButton>
 						{/snippet}
@@ -342,13 +374,12 @@
 						<DropdownMenu.Sub>
 							<DropdownMenu.SubTrigger>{m.view_settings_appearance_appearance_table_density()}</DropdownMenu.SubTrigger>
 							<DropdownMenu.SubContent side="right" align="start" class="w-54">
-								<!-- The original's labels: standard spacing reads as Comfortable, the tighter one as Standard. -->
-								{#each [['standard', 'Comfortable'], ['comfortable', 'Standard'], ['compact', 'Compact']] as const as [density, label] (density)}
+								{#each tableDensityOptions as { value: density, label } (density)}
 									<DropdownMenu.CheckboxItem checked={appearance.tableDensity.value === density} onSelect={() => (appearance.tableDensity.value = density)}>{label}</DropdownMenu.CheckboxItem>
 								{/each}
 							</DropdownMenu.SubContent>
 						</DropdownMenu.Sub>
-						<DropdownMenu.Item onSelect={() => (navLayout.editing = true)}>Custom Nav</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => (navLayout.editing = true)}>{m.nav_menu_custom_nav_header()}</DropdownMenu.Item>
 						{#if vrchatAuth.ownerUserId}
 							<DropdownMenu.Separator />
 							<DropdownMenu.Item variant="destructive" onSelect={logOutOfVrchat}>{m.dialog_user_actions_logout()}</DropdownMenu.Item>

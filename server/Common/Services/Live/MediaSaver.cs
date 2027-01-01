@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.Services.Images;
 using VRCX.Common.Services.Sessions;
@@ -153,7 +154,7 @@ public sealed class MediaSaver(
             if (desktops.Get(clientId) is not { } desktop || !desktop.Can(Capability.SaveMedia) || sessions.Get(accountId) is not { } client) return;
             AccountSettings? settings;
             await using (var db = await dbFactory.CreateDbContextAsync())
-                settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync();
+                settings = await db.SettingsOfAsync(accountId, CancellationToken.None);
             if (settings is null) return;
             var state = _accounts.GetOrAdd(accountId, _ => new AccountState());
             var work = new List<Task>();
@@ -248,11 +249,11 @@ public sealed class MediaSaver(
     }
 
     private static string Str(JsonElement item, string key) =>
-        item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        item.StringOrNull(key) ?? "";
 
     private static bool IsUgc(JsonElement item, string type) =>
         Str(item, "itemType") == type
-        && item.TryGetProperty("flags", out var flags) && flags.ValueKind == JsonValueKind.Array
+        && item.TryGetArray("flags", out var flags)
         && flags.EnumerateArray().Any(f => f.ValueKind == JsonValueKind.String && f.GetString() == "ugc");
 
     /// <summary>metadata.imageUrl, else imageUrl.</summary>

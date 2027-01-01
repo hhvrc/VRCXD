@@ -1,0 +1,145 @@
+using VRCX.API.Attributes;
+using System.Net.Mime;
+using Asp.Versioning;
+using Microsoft.AspNetCore.Mvc;
+using VRCX.Common.Problems;
+using VRCX.API.Models.Response;
+using VRCX.API.Services;
+using VRCX.Common.Services;
+using VRCX.Common.Features.Friends;
+using VRCX.Vrchat.Models;
+
+namespace VRCX.API.Controller.Users;
+
+public sealed record UserLookupResponse(string? UserId);
+
+public sealed partial class AccountUsersController
+{
+    /// <summary>The friends this account shares with a user, live from VRChat.</summary>
+    /// <response code="200">The friends</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/users/{userId}/mutuals")]
+    [ProducesResponseType<LimitedUserSearch[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> ListUserMutuals([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.GetAllMutualFriendsAsync(userId, cancellationToken));
+
+    /// <summary>
+    /// How often the account's game log saw a user join and how long they were together: the
+    /// original user dialog's Join Count and Time Together, counted as the Friend List does.
+    /// </summary>
+    /// <response code="200">The totals</response>
+    /// <response code="404">No such account</response>
+    [HttpGet("{accountId}/users/{userId}/together")]
+    [ProducesResponseType<TimeTogetherResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [ExistingAccount]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> GetTimeTogether([FromRoute] string accountId, [FromRoute] string userId, [FromServices] FriendQueries friends, CancellationToken cancellationToken)
+    {
+        return Ok(await friends.TimeTogetherAsync(accountId, userId, cancellationToken));
+    }
+
+    /// <summary>A user's public profile live from VRChat: bio, badges, and the profile theme and
+    /// background the user dialog shows (the original's updateUserDialogProfile).</summary>
+    /// <response code="200">The profile, or null when VRChat has none</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/users/{userId}/public-profile")]
+    [ProducesResponseType<PublicProfile>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> GetUserPublicProfile([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => dialogReads.PublicProfileAsync(client, accountId, userId, cancellationToken));
+
+    /// <summary>How many friends and groups this account shares with a user, live from VRChat.</summary>
+    /// <response code="200">The counts</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/users/{userId}/mutual-counts")]
+    [ProducesResponseType<MutualCounts>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> GetUserMutualCounts([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => dialogReads.MutualCountsAsync(client, accountId, userId, cancellationToken));
+
+    /// <summary>
+    /// The original's lookupUser, for rows that only have a display name: a friend or stored user with
+    /// exactly that name, else VRChat's exact-name search. A null id when nobody matches (upstream issues 110 and 519).
+    /// </summary>
+    /// <response code="200">The user id, or null</response>
+    [HttpGet("{accountId}/users/lookup")]
+    [ProducesResponseType<UserLookupResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> LookupUser([FromRoute] string accountId, [FromQuery] string displayName, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(displayName) || displayName.StartsWith("ID:", StringComparison.Ordinal)) return Ok(new UserLookupResponse(null));
+        if (await userQueries.IdByNameAsync(accountId, displayName, cancellationToken) is { } known) return Ok(new UserLookupResponse(known));
+        // Nobody stored by that name: VRChat's exact-name search, when there is a session to ask with.
+        var found = await Runner.ReadAsync(accountId, async client =>
+        {
+            try
+            {
+                return (await client.SearchUsersAsync(displayName, 10, 0, cancellationToken, fuzzy: false)).FirstOrDefault(u => u.DisplayName == displayName)?.Id;
+            }
+            catch (VRCX.Vrchat.VrchatApiException ex) when (ex is not VRCX.Vrchat.VrchatUnauthorizedException)
+            {
+                return null;
+            }
+        }, cancellationToken);
+        // A session that cannot ask is the same as nobody found: the lookup has no problem to answer with.
+        return Ok(new UserLookupResponse(found is string id ? id : null));
+    }
+
+    /// <summary>The groups a user is in, as far as this account may see, live from VRChat.</summary>
+    /// <response code="200">The groups</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/users/{userId}/groups")]
+    [ProducesResponseType<LimitedUserGroup[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> ListUserGroups([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => dialogReads.GroupsAsync(client, accountId, userId, cancellationToken));
+
+    /// <summary>The worlds a user made, live from VRChat: public ones, or all of them for the account itself.</summary>
+    /// <response code="200">The worlds</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/users/{userId}/worlds")]
+    [ProducesResponseType<World[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> ListUserWorlds([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, client => client.GetWorldsByAuthorAsync(userId, isSelf: userId == accountId, cancellationToken));
+
+    /// <summary>A user's favorite world lists, live from VRChat.</summary>
+    /// <response code="200">The lists</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/users/{userId}/favorite-worlds")]
+    [ProducesResponseType<UserFavoriteWorldsResponse[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> ListUserFavoriteWorlds([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, async client => (await client.GetUserFavoriteWorldsAsync(userId, cancellationToken))
+            .Select(list => new UserFavoriteWorldsResponse { Name = list.Group.DisplayName, Visibility = list.Group.Visibility, Worlds = list.Worlds })
+            .ToList());
+
+    /// <summary>The avatars by a user that this server has seen. VRChat only lists an account's own.</summary>
+    /// <response code="200">The avatars</response>
+    [HttpGet("{accountId}/users/{userId}/avatars")]
+    [ProducesResponseType<AvatarResponse[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> ListUserAvatars([FromRoute] string accountId, [FromRoute] string userId, CancellationToken cancellationToken)
+    {
+        return Ok((await content.AvatarsByAuthorAsync(userId, cancellationToken)).Select(AvatarResponse.From));
+    }
+
+    /// <summary>The avatars this account bought, from VRChat, stored as they come: the Avatars tab's Purchased group.</summary>
+    /// <response code="200">The avatars</response>
+    /// <response code="409">No live session</response>
+    [HttpGet("{accountId}/avatars/licensed")]
+    [ProducesResponseType<AvatarResponse[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesVrchatProblems]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> ListLicensedAvatars([FromRoute] string accountId, CancellationToken cancellationToken) =>
+        ReadLiveAsync(accountId, async client =>
+            (await ownAvatars.StoreAsync(await client.GetLicensedAvatarsAsync(cancellationToken), cancellationToken)).Select(AvatarResponse.From).ToList());
+}

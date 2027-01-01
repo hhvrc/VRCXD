@@ -1,0 +1,7 @@
+/.env
+/.venv/
+/caddy-config/
+/caddy-data/
+/certs/
+/models/
+__pycache__/

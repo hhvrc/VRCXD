@@ -4,7 +4,7 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import GroupPostMeta from '#lib/components/group/group-post-meta.svelte';
-	import ClearableInput from '#lib/components/group-moderation/clearable-input.svelte';
+	import ClearableInput from '#lib/components/common/clearable-input.svelte';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
@@ -37,8 +37,8 @@
 
 <div class="mt-2 {TAB_PANE}">
 	<div class="sticky top-0 z-10 flex items-center gap-2 p-2">
-		<span class="mr-2 align-top">Posts: {posts?.length ?? 0}</span>
-		<ClearableInput bind:value={search} placeholder={m.dialog_group_members_search()} class="flex-1" />
+		<span class="mr-2 align-top">{m.dialog_group_posts_posts_count()}{posts?.length ?? 0}</span>
+		<ClearableInput bind:value={search} placeholder={m.dialog_group_posts_search_placeholder()} class="flex-1" />
 	</div>
 	{#if postsError}<p class="p-2 text-xs text-destructive">{postsError}</p>{/if}
 	<div class="flex min-h-0 flex-1 flex-wrap items-start overflow-y-auto">

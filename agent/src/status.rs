@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::config;
 use crate::platform;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -10,6 +11,8 @@ use crate::platform;
 pub struct Status {
     pub pid: u32,
     pub state: String,
+    #[cfg(windows)]
+    pub ipc_listening: bool,
     pub since: String,
     pub entries_sent: u64,
     pub last_sent_at: String,
@@ -21,14 +24,15 @@ pub fn path() -> std::path::PathBuf {
 
 impl Status {
     pub fn read() -> Option<Self> {
-        serde_json::from_slice(&std::fs::read(path()).ok()?).ok()
+        config::load_json(&path())
     }
 
-    fn write(&self) {
-        let _ = std::fs::create_dir_all(platform::data_dir());
-        if let Ok(json) = serde_json::to_vec_pretty(self) {
-            let _ = std::fs::write(path(), json);
+    pub fn write(&mut self) {
+        #[cfg(windows)]
+        {
+            self.ipc_listening = *crate::ipc::LISTENING.borrow();
         }
+        let _ = config::save_json_atomic(&path(), self);
     }
 
     pub fn set_state(&mut self, state: &str) {

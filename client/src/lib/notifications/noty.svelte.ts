@@ -1,88 +1,282 @@
 import { browser } from '$app/env';
-import { timestampDate } from '@bufbuild/protobuf/wkt';
-import { accountPath, api, type PagedResult } from '#lib/api/client.js';
-import type { Notification, PlayerModeration } from '#lib/api/types.js';
-import type { GameLogRow } from '#lib/activity/game-log-sessions.js';
-import type { ServerEvent } from '#lib/gen/vrcx_live_pb.js';
-import { agentCan, desktop } from '#lib/instances/instance-launch.svelte.js';
-import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
-import { onLiveEvent } from '#lib/api/live.svelte.js';
-import { parseLocation } from '#lib/instances/location.js';
-import { AFK_DESKTOP_TOAST_KEY, afkMet, conditionMet, DESKTOP_TOAST_KEY, displayLocation, filterPasses, normalizeSharedFeedFilters, NOTIFICATION_TTS_KEY, NOTIFICATION_TTS_NICKNAME_KEY, NOTIFICATION_TTS_VOICE_KEY, QUEUE_READY_ALARM_KEY, notificationMessage, notificationText, notyImage, notyMessage, notyName, SHARED_FEED_FILTERS_KEY, type NotyUser, shouldPlay, type GameState, type Noty, type SharedFeedFilters } from '#lib/notifications/noty.js';
-import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+import { untrack } from 'svelte';
+import { toast } from 'svelte-sonner';
+import { PendingEdits } from '#lib/settings/pending-edits.js';
+import { listenInOneTab } from './notification-tab.js';
+import { accountPath, api } from '#lib/api/client.js';
+import { imageSrc } from '#lib/api/links.js';
+import { create } from '@bufbuild/protobuf';
+import { BrowserDeliverySchema } from '#lib/gen/vrcx_live_pb.js';
+import { navNotify, NOTIFICATION_FILTERS_KEY } from '#lib/nav/nav-notify.svelte.js';
+import { onHello, onLiveEvent, sendLive } from '#lib/api/live.svelte.js';
+import { ownPath, vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+import { toastError } from '#lib/helpers/feedback.js';
+import { m } from '#lib/paraglide/messages.js';
+import { desktopAlarmPcm, AlarmPlayer, browserAlarmAudio, browserAlarmChime, browserAlarmSoundStore } from '#lib/notifications/alarm-sound.js';
+import {
+	browserNotificationSettings,
+	notificationTestResult,
+	presentation,
+	withFavoriteGroups,
+	type Channel,
+	type DoNotDisturbDuration,
+	type FilterValue,
+	type NotificationSettings,
+	type NotificationSettingsView,
+	type ShownNotification
+} from '#lib/notifications/noty.js';
 import { appearance } from '#lib/settings/appearance.svelte.js';
-import { addWristEntry, wristFeedSettings, watchWristStatus, wristArrived, wristTravelling } from '#lib/notifications/wrist-feed.svelte.js';
-import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
-import { worldNames } from '#lib/people/names.svelte.js';
-import { playerModerations } from '#lib/people/player-moderations.js';
-import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
+import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 
-// The original's notification store playNoty: desktop notifications, XSOverlay and OVR Toolkit on the
-// PC through its agent (the browser's Notification API stands in for the toast when there is none),
-// and text-to-speech (speechSynthesis), for live events that pass the Notification Filters and the
-// When-to-show conditions. One tab plays them: the first to take the
-// "vrcx-noty" lock, so several open tabs don't all speak.
+// The page's side of notifications. The server decides what is raised and where (its notification
+// router, the port of the original's notification store playNoty and sharedFeed): the PC's toast,
+// the overlays, the wrist feed and the webhook need no page at all. What is left here is
+//  - the settings the server decides with, read and saved over REST (the Settings page edits them),
+//  - the one-time import of the settings this browser kept before they lived on the server,
+//  - carrying out what the server sends this page: a toast, a line to speak, the alarm,
+//  - the alarm's sound: the file chosen for it is kept in this browser (alarm-sound.ts).
+// One tab carries them out: the first to take the "vrcx-noty" lock, so several open tabs do not
+// all speak.
 
-const readString = (key: string, fallback: string) => {
-	const value = readSetting<unknown>(key, fallback);
-	return typeof value === 'string' ? value : fallback;
+const NOTIFICATION_TTS_VOICE_KEY = 'VRCX_notificationTTSVoice';
+
+/** Shown until the server's settings arrive: nothing is on, and the dialogs have no choice marked. */
+const EMPTY: NotificationSettings = {
+	channels: { desktop: {}, xsOverlay: {}, ovrToolkit: {}, overlay: {}, tts: {}, browser: {}, webhook: {}, wrist: {}, alarm: {} },
+	desktopToast: 'Never',
+	afkDesktopToast: false,
+	browserToast: 'Never',
+	notificationTts: 'Never',
+	notificationTtsNickName: false,
+	overlayToast: 'Game Running',
+	xsNotifications: true,
+	ovrtHudNotifications: true,
+	ovrtWristNotifications: false,
+	overlayNotifications: true,
+	imageNotifications: true,
+	notificationTimeout: 3000,
+	notificationOpacity: 100,
+	notificationPosition: 'topCenter',
+	overlayDark: true,
+	notificationAlarmVolume: 100,
+	notificationAlarmSound: '',
+	notificationAlarmRepeat: false,
+	hidePrivateFromFeed: false,
+	wrist: { background: false, hideDevices: false, minimal: true, cpuUsage: false, hideUptime: false, pcUptime: false, hour12: false },
+	dnd: { indefinite: false, until: null, endOnGameStart: false, followStatus: true }
+};
+
+const askPermission = () => {
+	if (typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission();
 };
 
 class NotySettings {
-	desktopToast = $state(readString(DESKTOP_TOAST_KEY, 'Never'));
-	afkDesktopToast = $state(readSetting(AFK_DESKTOP_TOAST_KEY, false));
-	/** Off by default: a chime when a queued instance is ready, whatever the conditions below say. */
-	queueReadyAlarm = $state(readSetting(QUEUE_READY_ALARM_KEY, false));
-	notificationTTS = $state(readString(NOTIFICATION_TTS_KEY, 'Never'));
-	notificationTTSNickName = $state(readSetting(NOTIFICATION_TTS_NICKNAME_KEY, false));
-	/** The voice's index in speechSynthesis.getVoices(), stored as a string as the original does. */
-	ttsVoice = $state(Number(readString(NOTIFICATION_TTS_VOICE_KEY, '0')) || 0);
-	filters = $state<SharedFeedFilters>(normalizeSharedFeedFilters(readSharedFeedFilters()));
-	/** The VR tab: when XSOverlay and OVR Toolkit get them, and how they look. */
-	overlayToast = $state(readString('VRCX_overlayToast', 'Game Running'));
-	xsNotifications = $state(readSetting('VRCX_xsNotifications', true));
-	/** The agent's own SteamVR HMD overlay (VRCX_overlayNotifications), and where its toasts stack. */
-	overlayNotifications = $state(readSetting('VRCX_overlayNotifications', true));
-	notificationPosition = $state(readString('VRCX_notificationPosition', 'topCenter'));
-	ovrtHudNotifications = $state(readSetting('VRCX_ovrtHudNotifications', true));
-	ovrtWristNotifications = $state(readSetting('VRCX_ovrtWristNotifications', false));
-	imageNotifications = $state(readSetting('VRCX_imageNotifications', true));
-	/** Milliseconds, kept as text as the original does. */
-	notificationTimeout = $state(Number(readString('VRCX_notificationTimeout', '3000')) || 0);
-	notificationOpacity = $state(Number(readSetting<unknown>('VRCX_notificationOpacity', 100)) || 0);
+	/** The account's settings as the server last answered them; null until then. */
+	view = $state.raw<NotificationSettingsView | null>(null);
+	/** The voice's index in speechSynthesis.getVoices(), stored as a string as the original does. It names a voice of this browser, so it stays here. */
+	ttsVoice = $state(Number(readSetting<unknown>(NOTIFICATION_TTS_VOICE_KEY, '0')) || 0);
 	voices = $state.raw<SpeechSynthesisVoice[]>([]);
+	/** The alarm is sounding (the original's isNotificationAlarmPlaying): Preview becomes Stop. */
+	alarmPlaying = $state(false);
+	/** The name of the alarm sound this browser keeps for the account, or null when it keeps none. */
+	alarmSoundKept = $state<string | null>(null);
 
-	setDesktopToast(value: string) {
-		this.desktopToast = value;
-		storeSetting(DESKTOP_TOAST_KEY, value);
-		// The browser asks once; without permission nothing shows.
-		if (value !== 'Never' && typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission();
+	private edits?: PendingEdits<NotificationSettingsView>;
+	private owner = '';
+	private generation = 0;
+	private soundRevision = 0;
+	copyingAlarm = $state(false);
+
+	get loaded() { return this.view !== null; }
+	get settings(): NotificationSettings { return this.view?.settings ?? EMPTY; }
+	get doNotDisturb() { return this.view?.doNotDisturb ?? false; }
+
+	/**
+	 * Reads the account's settings. An account that has none yet is offered what this browser kept
+	 * in localStorage, once: the server stores it only while it has none, so a second browser, or
+	 * this one again, changes nothing. The localStorage copy stays where it is and is not read again.
+	 */
+	async load() {
+		this.edits = undefined;
+		this.copyingAlarm = false;
+		const generation = ++this.generation;
+		this.view = null;
+		this.alarmSoundKept = null;
+		const account = vrchatAuth.ownerUserId;
+		this.owner = account ?? '';
+		if (!account) return;
+		const current = () => this.generation === generation && vrchatAuth.ownerUserId === account;
+		const path = accountPath(account, '/notification-settings');
+		void alarm.kept(account).then((name) => {
+			if (current()) this.alarmSoundKept = name;
+		});
+		try {
+			let view = await api.get<NotificationSettingsView>(path);
+			if (!current()) return;
+			if (!view.stored) {
+				view = await api.post<NotificationSettingsView>(
+					path + '/import',
+					browserNotificationSettings(readSetting, { dark: appearance.isDarkMode, hour12: appearance.dtHour12.value })
+				);
+			}
+			if (!current()) return;
+			this.view = view;
+			this.edits = new PendingEdits(view, current, (next) => this.view = next);
+		} catch (err) {
+			console.error('Failed to read the notification settings:', err);
+		}
 	}
 
-	setAfkDesktopToast(value: boolean) {
-		this.afkDesktopToast = value;
-		storeSetting(AFK_DESKTOP_TOAST_KEY, value);
-		if (value && typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission();
+	save(change: Partial<NotificationSettings> | ((settings: NotificationSettings) => Partial<NotificationSettings>)) {
+		if (!this.edits || this.owner !== vrchatAuth.ownerUserId) return;
+		const path = accountPath(this.owner, '/notification-settings');
+		void this.edits.save((view) => ({
+			...view, settings: { ...view.settings, ...(typeof change === 'function' ? change(view.settings) : change) }
+		}), (view) => api.put<NotificationSettingsView>(path, view.settings), toastError);
 	}
 
-	setQueueReadyAlarm(value: boolean) {
-		this.queueReadyAlarm = value;
-		storeSetting(QUEUE_READY_ALARM_KEY, value);
-		// Doubles as a preview, and the click lets the browser play sound from this tab later.
-		if (value) playQueueReadyChime();
+	/** One setting changed, saved as save() does. */
+	set<K extends keyof NotificationSettings>(key: K, value: NotificationSettings[K]) {
+		this.save({ [key]: value } as Partial<NotificationSettings>);
+	}
+
+	/** One of the wrist feed's settings (the original's wristOverlay config); the server draws the feed with them. */
+	setWrist(key: keyof NotificationSettings['wrist'], value: boolean) {
+		this.save((s) => ({ wrist: { ...s.wrist, [key]: value } }));
+	}
+
+	setScope(channel: Channel, kind: string, value: FilterValue) {
+		this.save((s) => ({ channels: { ...s.channels, [channel]: { ...s.channels[channel], [kind]: value } } }));
+	}
+
+	/** The favorite groups that count as Favorites on this channel alone; null follows the Social tab's setting. */
+	setFavoriteGroups(channel: Channel, groups: string[] | null) {
+		this.save((s) => ({ favoriteGroups: withFavoriteGroups(s.favoriteGroups, channel, groups) }));
+	}
+
+	/** The channel's column back to the original's defaults, with no favorite groups of its own: the server fills in what is left out. */
+	resetChannel(channel: Channel) {
+		this.save((s) => ({
+			channels: { ...s.channels, [channel]: {} },
+			...(s.favoriteGroups?.[channel] && { favoriteGroups: withFavoriteGroups(s.favoriteGroups, channel, null) })
+		}));
+	}
+
+	async setDoNotDisturb(duration: DoNotDisturbDuration) {
+		if (!this.edits || this.owner !== vrchatAuth.ownerUserId) return;
+		const path = accountPath(this.owner, '/notification-settings/do-not-disturb');
+		await this.edits.save((view) => view, () => api.post<NotificationSettingsView>(path, { duration }), toastError);
+	}
+
+	setDoNotDisturbOption(key: 'endOnGameStart' | 'followStatus', value: boolean) {
+		this.save((s) => ({ dnd: { ...s.dnd, [key]: value } }));
+	}
+
+	setBrowserToast(value: string) {
+		this.save({ browserToast: value });
+		// The browser asks once; without permission the toast shows inside the page instead.
+		if (value !== 'Never') askPermission();
+	}
+
+	/**
+	 * The original's browseNotificationAlarmSound, with the file the browser's own picker gave:
+	 * kept in this browser, and its name saved as the account's. A file that is not one of the
+	 * audio types, or over 50 MB, is refused and nothing changes.
+	 */
+	async chooseAlarmSound(file: File) {
+		const account = vrchatAuth.ownerUserId;
+		if (!account || !this.view) return;
+		try {
+			const generation = this.generation;
+			const kept = await alarm.choose(account, file);
+			if (account !== vrchatAuth.ownerUserId || generation !== this.generation) return;
+			if (!kept) {
+				toast.error(m.view_settings_notifications_notifications_notification_alarm_sound_invalid());
+				return;
+			}
+			this.soundRevision++;
+			this.alarmSoundKept = kept.name;
+			await this.saveDesktopSound(kept.name, '');
+		} catch (err) {
+			// The browser would not keep it (no room, or storage is off for this site).
+			toastError(err);
+		}
+	}
+
+	// Keep the upload out of optimistic state and every subsequent settings PUT.
+	private saveDesktopSound(name: string, pcm: string) {
+		if (!this.edits || this.owner !== vrchatAuth.ownerUserId) return;
+		const path = accountPath(this.owner, '/notification-settings');
+		return this.edits.save((view) => ({
+			...view, settings: { ...view.settings, notificationAlarmSound: name, hasDesktopAlarm: !!pcm }
+		}), (view) => api.put<NotificationSettingsView>(path, { ...view.settings, desktopAlarmPcm: pcm }), toastError);
+	}
+
+	async toggleDesktopSound() {
+		const owner = this.owner;
+		const generation = this.generation;
+		const revision = this.soundRevision;
+		const name = this.settings.notificationAlarmSound;
+		if (!owner || !name || this.copyingAlarm || owner !== vrchatAuth.ownerUserId) return;
+		this.copyingAlarm = true;
+		try {
+			if (this.settings.hasDesktopAlarm) return await this.saveDesktopSound(name, '');
+			const sound = await browserAlarmSoundStore.load(owner);
+			if (!sound || sound.name !== name) throw new Error(m.desktop_alarm_unavailable());
+			const pcm = await desktopAlarmPcm(sound.data);
+			if (generation === this.generation && revision === this.soundRevision && name === this.settings.notificationAlarmSound)
+				await this.saveDesktopSound(name, pcm);
+		} catch {
+			if (generation === this.generation) toast.error(m.desktop_alarm_unavailable());
+		} finally {
+			if (generation === this.generation) this.copyingAlarm = false;
+		}
+	}
+
+	/** The original's clearNotificationAlarmSound: the default chime again, here and for the account. */
+	async clearAlarmSound() {
+		const account = vrchatAuth.ownerUserId;
+		if (!account) return;
+		this.alarmSoundKept = null;
+		this.soundRevision++;
+		void this.saveDesktopSound('', '');
+		try {
+			await alarm.clear(account);
+		} catch (err) {
+			toastError(err);
+		}
+	}
+
+	/** The Preview button: the alarm as it would sound now, played once whether or not it repeats. The click also lets the browser play sound from this tab later. */
+	previewAlarm() {
+		playAlarm(this.settings.notificationAlarmVolume, this.settings.notificationAlarmSound !== '');
+	}
+
+	stopAlarm() {
+		alarm.stop();
+	}
+
+	/**
+	 * The slider moving: shown and heard at once in what is sounding, and not saved yet. The original
+	 * writes its local config on every step; here a save is a request to the server, so it waits for
+	 * the slider to be let go.
+	 */
+	hearNotificationAlarmVolume(value: number) {
+		if (this.view) this.view = { ...this.view, settings: { ...this.view.settings, notificationAlarmVolume: value } };
+		alarm.setVolume(value);
+	}
+
+	/** The original's setNotificationAlarmVolume: saved, and heard at once in what is sounding. */
+	setNotificationAlarmVolume(value: number) {
+		this.save({ notificationAlarmVolume: value });
+		alarm.setVolume(value);
 	}
 
 	setNotificationTTS(value: string) {
 		if (!browser) return;
-		speechSynthesis.cancel();
-		if (this.notificationTTS === 'Never' && value !== 'Never') this.speak('Notification text-to-speech enabled');
-		this.notificationTTS = value;
-		storeSetting(NOTIFICATION_TTS_KEY, value);
-	}
-
-	setNickName(value: boolean) {
-		this.notificationTTSNickName = value;
-		storeSetting(NOTIFICATION_TTS_NICKNAME_KEY, value);
+		if ('speechSynthesis' in window) speechSynthesis.cancel();
+		if (this.settings.notificationTts === 'Never' && value !== 'Never') this.speak('Notification text-to-speech enabled');
+		this.save({ notificationTts: value });
 	}
 
 	/** The original's changeTTSVoice: saved, then the voice says its own name. */
@@ -91,37 +285,13 @@ class NotySettings {
 		storeSetting(NOTIFICATION_TTS_VOICE_KEY, String(index));
 		const voice = this.voices[index];
 		if (!voice) return;
+		this.set('desktopVoice', voice.name);
 		speechSynthesis.cancel();
 		this.speak(voice.name);
 	}
 
-	setNotificationPosition(value: string) {
-		this.notificationPosition = value;
-		storeSetting('VRCX_notificationPosition', value);
-	}
-
-	setOverlay(key: 'xsNotifications' | 'ovrtHudNotifications' | 'ovrtWristNotifications' | 'imageNotifications' | 'overlayNotifications', value: boolean) {
-		this[key] = value;
-		storeSetting(`VRCX_${key}`, value);
-	}
-
-	setOverlayToast(value: string) {
-		this.overlayToast = value;
-		storeSetting('VRCX_overlayToast', value);
-	}
-
 	setNotificationTimeout(seconds: number) {
-		this.notificationTimeout = Math.max(0, Math.trunc(seconds)) * 1000;
-		storeSetting('VRCX_notificationTimeout', String(this.notificationTimeout));
-	}
-
-	setNotificationOpacity(value: number) {
-		this.notificationOpacity = value;
-		storeSetting('VRCX_notificationOpacity', value);
-	}
-
-	saveFilters() {
-		storeSetting(SHARED_FEED_FILTERS_KEY, JSON.stringify(this.filters));
+		this.save({ notificationTimeout: Math.max(0, Math.trunc(seconds)) * 1000 });
 	}
 
 	updateVoices() {
@@ -131,320 +301,107 @@ class NotySettings {
 	speak(text: string) {
 		if (!browser || !('speechSynthesis' in window)) return;
 		const voices = speechSynthesis.getVoices();
-		if (voices.length === 0) return;
 		const tts = new SpeechSynthesisUtterance(text);
-		tts.voice = voices[this.ttsVoice < voices.length ? this.ttsVoice : 0];
+		// Voices can still be loading at startup. Let the browser use its default until then.
+		tts.voice = voices[this.ttsVoice] ?? voices[0] ?? null;
 		speechSynthesis.speak(tts);
-	}
-}
-
-/** The original keeps the filters as a JSON string under sharedFeedFilters; an object is read too. */
-function readSharedFeedFilters(): unknown {
-	const raw = readSetting<unknown>(SHARED_FEED_FILTERS_KEY, null);
-	if (typeof raw !== 'string') return raw;
-	try {
-		return JSON.parse(raw);
-	} catch {
-		return null;
 	}
 }
 
 export const notySettings = new NotySettings();
 
-/** The original's playQueueReadyChime: a short two-tone chime when a queued instance is ready. */
-export function playQueueReadyChime() {
-	if (!browser || typeof AudioContext === 'undefined') return;
+const alarm = new AlarmPlayer({
+	store: browserAlarmSoundStore,
+	createAudio: browserAlarmAudio,
+	playChime: browserAlarmChime,
+	onPlaying: (playing) => (notySettings.alarmPlaying = playing)
+});
+
+/** Carries out the sound: the file this browser keeps for the account when it has a sound of its own, else the default chime; repeated while this tab is not focused when `repeat`. */
+function playAlarm(volume: number, custom: boolean, repeat = false) {
+	if (!browser) return;
+	alarm.play(vrchatAuth.ownerUserId ?? '', volume, custom, repeat).catch((err) => console.error('Failed to play the notification alarm:', err));
+}
+
+/** Carries out one notification the server sent: the toast, the speech and the alarm it asks for. */
+export function show(n: ShownNotification) {
+	const permission = typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
+	const p = presentation(n, permission);
+	if (p.native) new Notification(p.title, { body: p.body, icon: p.icon ? imageSrc(p.icon) : undefined, tag: `${n.kind},${n.title}` });
+	else if (p.inPage) toast(p.title, { description: p.body });
+	if (p.speech) notySettings.speak(p.speech);
+	if (p.alarm) playAlarm(p.alarm.volume, p.alarm.custom, p.alarm.repeat);
+}
+
+/** The original's Send Test Notification: the server sends one through the account's channels. */
+export async function testNotification(confirm: (destinations: string[], send: () => Promise<void>) => void) {
+	const owner = vrchatAuth.ownerUserId;
+	if (!owner) return;
 	try {
-		const ctx = new AudioContext();
-		const gain = ctx.createGain();
-		gain.connect(ctx.destination);
-		[880, 1320].forEach((frequency, i) => {
-			const start = ctx.currentTime + i * 0.15;
-			const osc = ctx.createOscillator();
-			osc.frequency.value = frequency;
-			osc.connect(gain);
-			gain.gain.setValueAtTime(0.3, start);
-			gain.gain.exponentialRampToValueAtTime(0.001, start + 0.15);
-			osc.start(start);
-			osc.stop(start + 0.15);
-			if (i === 1) osc.onended = () => void ctx.close();
-		});
-	} catch (err) {
-		console.error('Failed to play the queue ready chime:', err);
-	}
-}
-
-/** What the PC tells about the game: running, SteamVR, and desktop mode from its log. It does not report the headset yet, so AFK reads as off. */
-const gameState = (): GameState => ({ gameRunning: desktop.gameRunning, steamVrRunning: desktop.steamVrRunning, noVr: desktop.gameNoVr, hmdAfk: desktop.hmdAfk });
-
-const seen = new Map<string, string>();
-
-async function nickname(userId: string | undefined): Promise<string> {
-	if (!userId) return '';
-	const memo = await api.get<{ memo: string }>(`/1/users/${encodeURIComponent(userId)}/memo`).catch(() => null);
-	return memo?.memo ? memo.memo.split('\n')[0] : '';
-}
-
-
-/** playNoty: busy and stale checks, then the desktop notification and the speech its conditions allow. */
-export async function playNoty(noty: Noty, options: { force?: boolean } = {}) {
-	if (!options.force) {
-		if (sidebarData.me?.status === 'busy' || !sidebarData.friends.length) return;
-		if (!shouldPlay(noty, seen)) return;
-	}
-	const game = gameState();
-	const speak = conditionMet(notySettings.notificationTTS, game);
-	const toast = conditionMet(notySettings.desktopToast, game) || afkMet(notySettings.afkDesktopToast, game);
-	const message = notyMessage(noty);
-	if (speak) {
-		const nick = notySettings.notificationTTSNickName ? await nickname(noty.userId) : '';
-		const msg = notificationMessage(noty, message, nick || notyName(noty));
-		if (msg) notySettings.speak(notificationText(msg.title, msg.body, noty.type));
-	}
-	const onPc = agentCan('notifications');
-	const overlay = onPc && conditionMet(notySettings.overlayToast, game);
-	const xs = overlay && notySettings.xsNotifications && desktop.os !== 'linux';
-	const hud = overlay && notySettings.ovrtHudNotifications && desktop.os !== 'linux';
-	const wrist = overlay && notySettings.ovrtWristNotifications && desktop.os !== 'linux';
-	const steamvr = overlay && notySettings.overlayNotifications && agentCan('openvr');
-	const browserToast = toast && !onPc && typeof Notification !== 'undefined' && Notification.permission === 'granted';
-	if (!(toast && onPc) && !xs && !hud && !wrist && !steamvr && !browserToast) return;
-	const msg = notificationMessage(noty, message);
-	if (!msg) return;
-	// notySaveImage: only with Show User Icons on.
-	const image = notySettings.imageNotifications ? await notyImage(noty, (id) => api.get<NotyUser>(`/1/users/${encodeURIComponent(id)}`)) : '';
-	if (onPc) {
-		await api
-			.post<void>(ownPath('/agent/notify'), {
-				title: msg.title,
-				body: msg.body,
-				overlayText: notificationText(msg.title, msg.body, noty.type),
-				imageUrl: image || null,
-				desktop: toast,
-				xsoverlay: xs,
-				ovrtoolkitHud: hud,
-				ovrtoolkitWrist: wrist,
-				steamvrOverlay: steamvr,
-				position: notySettings.notificationPosition,
-				dark: appearance.isDarkMode,
-				timeout: Math.floor(notySettings.notificationTimeout / 1000),
-				opacity: notySettings.notificationOpacity / 100
-			})
-			.catch((err) => console.error('Failed to show the notification on the PC:', err));
-		return;
-	}
-	new Notification(msg.title || 'VRCXD', { body: msg.body, icon: image || undefined, tag: `${noty.type},${notyName(noty)}` });
-}
-
-/** The original's Send Test Notification. */
-export function testNotification() {
-	void playNoty({ type: 'Event', createdAt: new Date().toJSON(), data: 'Test notification.', isFriend: false, isFavorite: false }, { force: true });
-}
-
-const isFriend = (userId: string | undefined) => !!userId && sidebarData.friends.some((f) => f.userId === userId);
-const isFavorite = (userId: string | undefined) => !!userId && sidebarData.vipIds.has(userId);
-
-function queue(noty: Omit<Noty, 'isFriend' | 'isFavorite'>, source: 'notification' | 'other') {
-	const full: Noty = { ...noty, isFriend: isFriend(noty.userId), isFavorite: isFavorite(noty.userId) };
-	addWristEntry(full, source, notySettings.filters.wrist[full.type]);
-	// The original's queueFeedNoty: hidePrivateFromFeed drops private GPS from every notification.
-	if (wristFeedSettings.hidePrivateFromFeed && full.type === 'GPS' && full.location === 'private') return;
-	if (!filterPasses(notySettings.filters.noty[full.type], full, source)) return;
-	void playNoty(full);
-}
-
-// Through the shared name cache, as the original's getWorldName reads its cached world refs: a
-// friend hopping between instances of one world asks for its name once, not once per move.
-async function worldName(location: string | undefined): Promise<string> {
-	return (await worldNames.load(parseLocation(location ?? '').worldId)) ?? '';
-}
-
-async function notificationDetails(account: string, id: string): Promise<Noty['details'] & { imageUrl?: string }> {
-	const page = await api.get<PagedResult<Notification>>(accountPath(account, '/notifications'), { page: 1, pageSize: 25 }).catch(() => null);
-	const row = page?.items.find((n) => n.id === id);
-	let details = row?.details;
-	if (typeof details === 'string') {
-		try {
-			details = JSON.parse(details) as Record<string, unknown>;
-		} catch {
-			details = null;
-		}
-	}
-	return { ...((details as Noty['details']) ?? {}), imageUrl: row?.imageUrl };
-}
-
-// When the account itself moves, the joins and leaves of that switch are not news (the original's
-// 30 seconds after arriving and 5 seconds after leaving).
-/** Your blocks and mutes (the original's cachedPlayerModerations), read again after a minute. */
-let moderations: PlayerModeration[] = [];
-
-async function moderationsOf(userId: string): Promise<('Blocked' | 'Muted')[]> {
-	moderations = await playerModerations().catch(() => moderations);
-	return moderations
-		.filter((m) => m.targetUserId === userId && (m.type === 'block' || m.type === 'mute'))
-		.map((m) => (m.type === 'block' ? 'Blocked' : 'Muted'));
-}
-
-let ownJoinedAt = 0;
-let ownLeftAt = 0;
-const lastGameLog = new Map<string, string>();
-
-async function onEvent(event: ServerEvent) {
-	const account = vrchatAuth.ownerUserId;
-	if (!account) return;
-	const createdAt = (event.at ? timestampDate(event.at) : new Date()).toJSON();
-	const e = event.event;
-	switch (e.case) {
-		case 'presence': {
-			const p = e.value;
-			if (!isFriend(p.userId)) return;
-			if (p.kind !== 'location' || p.location !== 'traveling') wristArrived(p.userId);
-			if (p.kind === 'online') {
-				const name = p.location ? await worldName(p.location) : '';
-				queue({ type: 'Online', createdAt, userId: p.userId, displayName: p.displayName, location: p.location, worldName: name || undefined }, 'other');
-			} else if (p.kind === 'offline') queue({ type: 'Offline', createdAt, userId: p.userId, displayName: p.displayName }, 'other');
-			else if (p.kind === 'location' && p.location === 'traveling') {
-				// The original's onPlayerTraveling: a friend on the way to the instance the game is in.
-				const here = sidebarData.gameInstance;
-				const toHere = desktop.gameRunning && !!p.travelingToLocation && here.location === p.travelingToLocation;
-				if (toHere && p.userId !== account && !here.playerIds.has(p.userId))
-					queue({ type: 'OnPlayerJoining', createdAt, userId: p.userId, displayName: p.displayName }, 'other');
-				if (p.userId !== account && !(toHere && here.playerIds.has(p.userId))) {
-					const destination = p.travelingToLocation ? displayLocation(p.travelingToLocation, await worldName(p.travelingToLocation)) : '';
-					wristTravelling(
-						{ type: 'OnPlayerJoining', createdAt, userId: p.userId, displayName: p.displayName, isFriend: true, isFavorite: isFavorite(p.userId) },
-						toHere,
-						destination,
-						notySettings.filters.wrist.OnPlayerJoining
-					);
-				}
-			} else if (p.kind === 'location' && p.location && p.location !== 'traveling') {
-				queue({ type: 'GPS', createdAt, userId: p.userId, displayName: p.displayName, location: p.location, worldName: await worldName(p.location) }, 'other');
-			}
-			return;
-		}
-		case 'user': {
-			const u = e.value;
-			if (!isFriend(u.userId)) return;
-			const before = sidebarData.friends.find((f) => f.userId === u.userId);
-			if (u.changed.includes('display_name') && before && before.displayName !== u.displayName) {
-				queue({ type: 'DisplayName', createdAt, userId: u.userId, displayName: u.displayName, previousDisplayName: before.displayName }, 'other');
-			}
-			if (!u.changed.includes('status') && !u.changed.includes('trust')) return;
-			const user = await api.get<{ status: string; statusDescription?: string | null; trustLevel: string }>(`/1/users/${encodeURIComponent(u.userId)}`).catch(() => null);
-			if (!user) return;
-			if (u.changed.includes('status')) queue({ type: 'Status', createdAt, userId: u.userId, displayName: u.displayName, status: user.status, statusDescription: user.statusDescription ?? '' }, 'other');
-			if (u.changed.includes('trust')) queue({ type: 'TrustLevel', createdAt, userId: u.userId, displayName: u.displayName, trustLevel: user.trustLevel }, 'other');
-			return;
-		}
-		case 'friendship': {
-			const f = e.value;
-			if (f.ownerUserId !== account) return;
-			queue({ type: f.isFriend ? 'Friend' : 'Unfriend', createdAt, userId: f.friendUserId, displayName: f.displayName }, 'notification');
-			return;
-		}
-		case 'notification': {
-			const n = e.value;
-			if (n.ownerUserId !== account) return;
-			// The original's queue ready alarm: regardless of Busy, the filters and the toast and speech settings.
-			if (n.type === 'group.queueReady' && notySettings.queueReadyAlarm) playQueueReadyChime();
-			const needsDetails = ['invite', 'requestInvite', 'inviteResponse', 'requestInviteResponse'].includes(n.type);
-			const details = needsDetails ? await notificationDetails(account, n.notificationId) : undefined;
-			queue(
-				{
-					type: n.type,
-					createdAt,
-					userId: n.senderUserId || undefined,
-					senderUsername: n.senderDisplayName,
-					displayName: n.senderDisplayName,
-					title: n.title || undefined,
-					message: n.message,
-					details,
-					imageUrl: details?.imageUrl
-				},
-				'notification'
-			);
-			return;
-		}
-		case 'visit': {
-			const v = e.value;
-			if (v.source !== 'game_log') return;
-			const now = Date.parse(createdAt);
-			if (v.userId === account) {
-				if (v.joined) ownJoinedAt = now;
-				else ownLeftAt = now;
-				// The original's Location entry for the wrist's Self Location rows.
-				if (v.joined && v.instanceLocation)
-					queue({ type: 'Location', createdAt, location: v.instanceLocation, worldName: (await worldName(v.instanceLocation)) || undefined }, 'other');
-				return;
-			}
-			if (v.joined && now <= ownJoinedAt + 30_000) return;
-			if (!v.joined && now <= ownLeftAt + 5_000) return;
-			const type = v.joined ? 'OnPlayerJoined' : 'OnPlayerLeft';
-			if (v.joined) wristArrived(v.userId);
-			queue({ type, createdAt, userId: v.userId || undefined, displayName: v.displayName }, 'other');
-			// The original's moderationAgainstCheck: someone you blocked or muted came or went.
-			for (const kind of v.userId ? await moderationsOf(v.userId) : []) {
-				queue({ type: `${kind}${type}`, createdAt, userId: v.userId, displayName: v.displayName }, 'other');
-			}
-			return;
-		}
-		case 'photon': {
-			// What the original notified about from the Photon stream without storing it.
-			const p = e.value;
-			if (p.accountId !== account || !p.notysJson) return;
-			let notys: { type: string; created_at?: string; userId?: string | null; displayName?: string | null; text?: string | null }[] = [];
+		const path = ownPath('/notification-settings/test');
+		const { destinations, selection } = await api.get<{ destinations: string[]; selection: string }>(path + '-webhooks');
+		if (owner !== vrchatAuth.ownerUserId) return;
+		const send = async () => {
+			if (owner !== vrchatAuth.ownerUserId) return;
 			try {
-				notys = JSON.parse(p.notysJson);
-			} catch {
-				return;
+				const result = await api.post<{ channels: Channel[] }>(path, null, { selection });
+				if (owner === vrchatAuth.ownerUserId) toast.info(notificationTestResult(result.channels));
+			} catch (err) {
+				toastError(err);
 			}
-			for (const n of notys) {
-				queue({ type: n.type, createdAt: n.created_at ?? createdAt, userId: n.userId ?? undefined, displayName: n.displayName ?? undefined, text: n.text ?? undefined }, 'other');
-			}
-			return;
-		}
-		case 'gameLog': {
-			const g = e.value;
-			if (g.accountId !== account) return;
-			const types = [
-				g.kinds.includes('event') && 'Event',
-				g.kinds.includes('video') && 'VideoPlay',
-				g.kinds.includes('portal') && 'PortalSpawn',
-				g.kinds.includes('avatar') && 'AvatarChange',
-				// A program on the PC pipe; external_quiet ones asked for no notification.
-				g.kinds.includes('external') && 'External'
-			].filter(Boolean) as string[];
-			for (const type of types) {
-				const [row] = await api.get<GameLogRow[]>(accountPath(account, '/game-log'), { types: type, limit: 1 }).catch(() => [] as GameLogRow[]);
-				if (!row || lastGameLog.get(type) === row.key) continue;
-				lastGameLog.set(type, row.key);
-				if (type === 'Event') queue({ type, createdAt: row.createdAt, data: row.data ?? '' }, 'other');
-				else if (type === 'External') queue({ type, createdAt: row.createdAt, userId: row.userId ?? undefined, displayName: row.displayName ?? undefined, message: row.message ?? '' }, 'other');
-				else if (type === 'PortalSpawn') queue({ type, createdAt: row.createdAt, userId: row.userId ?? undefined, displayName: row.displayName ?? undefined, location: row.instanceId ?? undefined, worldName: row.worldName ?? undefined }, 'other');
-				else if (type === 'AvatarChange') queue({ type, createdAt: row.createdAt, userId: row.userId ?? undefined, displayName: row.displayName ?? undefined, data: row.data ?? '' }, 'other');
-				else if (row.videoName) {
-					queue({ type, createdAt: row.createdAt, notyName: row.displayName ? `${row.videoName} (${row.displayName})` : row.videoName, displayName: row.displayName ?? undefined }, 'other');
-				}
-			}
-			return;
-		}
+		};
+		if (destinations.length) confirm(destinations, send);
+		else await send();
+	} catch (err) {
+		toastError(err);
 	}
 }
 
 let started = false;
+let playbackOwner = $state('');
 
-/** Starts playing notifications in this tab once it holds the lock; called once from the layout. */
+/** Reads the settings for the account in use and starts carrying out notifications in this tab once it holds the lock; called once from the layout. */
 export function startNoty() {
 	if (!browser || started) return;
 	started = true;
 	notySettings.updateVoices();
 	if ('speechSynthesis' in window) speechSynthesis.addEventListener('voiceschanged', () => notySettings.updateVoices());
-	const run = () => {
-		onLiveEvent((event) => void onEvent(event));
-		watchWristStatus(() => notySettings.filters.wrist);
-		return new Promise<void>(() => {});
-	};
-	if (navigator.locks) void navigator.locks.request('vrcx-noty', run);
-	else void run();
+	$effect.root(() => {
+		$effect(() => {
+			const accountId = vrchatAuth.ownerUserId ?? '';
+			const audio = !!accountId && playbackOwner === accountId;
+			const trayEnabled = appearance.notificationIconDot.value;
+			const trayDot = trayEnabled && navNotify.hasActivity;
+			const notificationsOpen = navNotify.path === '/notification';
+			const friendsOpen = navNotify.path === '/friend-log';
+			const advertise = (markAllRead = false) => sendLive({ case: 'browserDelivery', value: create(BrowserDeliverySchema, {
+				accountId, audio, trayDot, trayEnabled, notificationsOpen, friendsOpen, markAllRead,
+				notificationFilters: readSetting<string[]>(NOTIFICATION_FILTERS_KEY, [])
+			}) });
+			navNotify.syncTray = (markAllRead) => { if (accountId === vrchatAuth.ownerUserId) advertise(markAllRead); };
+			advertise();
+			return onHello(() => advertise());
+		});
+		$effect(() => {
+			const owner = vrchatAuth.ownerUserId;
+			untrack(() => void notySettings.load());
+			if (!owner) return;
+			const stop = listenInOneTab(owner, () => {
+				playbackOwner = owner;
+				const unsubscribe = onLiveEvent((event) => {
+					if (event.event.case !== 'browserNotification' || event.event.value.accountId !== owner || vrchatAuth.ownerUserId !== owner) return;
+					show(event.event.value);
+				});
+				return () => {
+					unsubscribe();
+					if (playbackOwner === owner) playbackOwner = '';
+				};
+			});
+			return () => {
+				stop();
+				alarm.stop();
+				if ('speechSynthesis' in window) speechSynthesis.cancel();
+			};
+		});
+	});
 }

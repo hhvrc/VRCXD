@@ -5,11 +5,16 @@
 	import { onMount, untrack } from 'svelte';
 	import * as echarts from 'echarts';
 	import Location from '#lib/components/instance/location.svelte';
+	import { playerBars } from '#lib/activity/instance-activity.js';
+	import { mountChart } from '#lib/activity/echarts-mount.js';
+	import { occupancy, occupancyOption } from '#lib/activity/occupancy.js';
+	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { activityTooltip, clock, isDarkMode, truncateName } from '#lib/activity/charts.js';
 
 	// The original's InstanceActivityDetail.vue: one instance the account was in, every
 	// player's stays as stacked bars (offset + time per visit) against the account's own
-	// time window. Clicking a name opens the user.
+	// time window. Clicking a name opens the user. Below them, how many were there at each moment
+	// (upstream #1936), which an event's host counts by.
 
 	export type DetailEntry = {
 		id: number;
@@ -35,6 +40,18 @@
 	const startTimeStamp = $derived(fullRange && entries.length ? Math.min(...entries.map((e) => e.joinTime.getTime())) : entries.find((e) => e.userId === accountId)?.joinTime.getTime());
 	const endTimeStamp = $derived(fullRange && entries.length ? Math.max(...entries.map((e) => e.leaveTime.getTime())) : entries.find((e) => e.userId === accountId)?.leaveTime.getTime());
 
+	// Alone in an instance there is nothing to count.
+	const crowd = $derived(startTimeStamp && endTimeStamp && endTimeStamp > startTimeStamp && entries.some((e) => e.userId !== entries[0].userId)
+		? occupancy(entries, startTimeStamp, endTimeStamp)
+		: null);
+	let crowdEl = $state<HTMLDivElement | null>(null);
+
+	$effect(() => {
+		void appearance.dtHour12.value;
+		if (!crowdEl || !crowd) return;
+		return mountChart(crowdEl, occupancyOption(crowd, (count) => m.view_charts_instance_activity_players({ count })), 160, isDarkMode());
+	});
+
 	export function scrollIntoView() {
 		rootEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
@@ -53,20 +70,7 @@
 
 	function buildOption(): echarts.EChartsOption | null {
 		if (!entries.length || !startTimeStamp || !endTimeStamp) return null;
-		type Element = { offset: number; time: number; tail: number; entry: DetailEntry };
-		const grouped = new Map<string, Element[]>();
-		const unique: DetailEntry[] = [];
-		for (const entry of entries) {
-			if (!grouped.has(entry.userId)) {
-				grouped.set(entry.userId, []);
-				unique.push(entry);
-			}
-			const elements = grouped.get(entry.userId)!;
-			const last = elements[elements.length - 1];
-			const offset = Math.max(0, elements.length === 0 ? entry.joinTime.getTime() - startTimeStamp : entry.joinTime.getTime() - startTimeStamp - last.tail);
-			const tail = elements.length === 0 ? offset + entry.time : last.tail + offset + entry.time;
-			elements.push({ offset, time: entry.time, tail, entry });
-		}
+		const { grouped, unique } = playerBars(entries, startTimeStamp);
 		usersFirstActivity = unique;
 
 		const maxEntryCount = Math.max(...Array.from(grouped.values()).map((v) => v.length));
@@ -135,7 +139,8 @@
 
 	function draw() {
 		if (!chartEl) return;
-		const height = entries.length * (barWidth + 10) + 200;
+		const option = buildOption();
+		const height = usersFirstActivity.length * (barWidth + 10) + 200;
 		if (!chart) {
 			chart = echarts.init(chartEl, isDarkMode() ? 'dark' : undefined, { height, useDirtyRect: entries.length > 80 });
 			chart.on('click', 'yAxis', (params: unknown) => {
@@ -145,7 +150,6 @@
 			});
 		}
 		chart.resize({ height, animation: { duration: 300 } });
-		const option = buildOption();
 		if (option) {
 			chart.clear();
 			chart.setOption(option, { notMerge: true });
@@ -169,6 +173,17 @@
 	});
 
 	$effect(() => {
+		void appearance.isDarkMode;
+		void appearance.dtHour12.value;
+		untrack(() => {
+			if (!chart) return;
+			chart.dispose();
+			chart = null;
+			draw();
+		});
+	});
+
+	$effect(() => {
 		void barWidth;
 		void entries;
 		untrack(() => {
@@ -183,6 +198,10 @@
 	</div>
 	{#if entries.length}
 		<div bind:this={chartEl}></div>
+		{#if crowd}
+			<div class="text-center text-sm text-muted-foreground">{m.view_charts_instance_activity_peak({ count: crowd.peak.count, time: clock(new Date(crowd.peak.at), true) })}</div>
+			<div bind:this={crowdEl} data-testid="occupancy-chart"></div>
+		{/if}
 	{:else}
 		<div class="flex min-h-40 w-full items-center justify-center">
 			<DataTableEmpty />

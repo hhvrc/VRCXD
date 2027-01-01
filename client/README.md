@@ -2,7 +2,7 @@
 
 The browser UI for the server in `../server`, and the replacement for the original
 Electron/CefSharp client (now in `../legacy`). Opened from any device on the LAN/VPN; the
-gaming PC runs the agent in `../agent`, which ships game logs and does what needs the PC.
+PC that runs VRChat runs the agent in `../agent`, which ships game logs and does what needs the PC.
 
 - **Frontend**: SvelteKit, fully prerendered (`export const prerender = true` in
   `src/routes/+layout.ts`) via `@sveltejs/adapter-static`. All dynamic data comes from the
@@ -24,9 +24,23 @@ Ported against the server's current endpoints: the token and VRChat login gates,
 friend log, friends map, player list, user page (profile, memo, history, friend actions),
 notifications, moderation, the three favorites pages, game log (instance visits), user search,
 settings (accounts, app settings, sync, token), the feed (stored history plus live refresh),
-the three charts (instance activity, mutual friend network, hot worlds), my avatars, and the
+the charts (instance activity, mutual friend network, hot worlds, and the Activity page over the server's social aggregates), my avatars, and the
 tools page (group lists, calendar, info push, exports, invite messages, reports, purchase history). Tools that are
 not here yet say so on their card.
+
+Notifications are decided by the server (`server/README.md`, Notifications), so the PC's toast,
+the overlays, the wrist feed and the [webhooks](../docs/multiple-webhooks.md) work with this client closed. The client edits the
+account's notification settings (Settings, Notifications: a scope per channel and kind of event,
+when each channel shows, Do Not Disturb), shows the toasts and speaks the lines the server sends
+one listening tab per account (`src/lib/notifications/noty.svelte.ts`). When no tab handles
+audio, the assigned agent plays the alarm and requests the desktop voice by name. On first
+load the web client offers the server the
+settings it used to keep in `localStorage`, which the server takes only if the account has none.
+The browser voice index stays in `localStorage`. Choosing a voice also saves its name for
+the agent. The desktop name can be edited separately. Browsing for a sound saves the
+original only in this browser. Copy to server sends the first minute as mono samples for
+the assigned PC. Remove server copy keeps the browser file. Choosing another file or
+resetting the alarm removes the server copy.
 
 ## Developing
 
@@ -48,7 +62,7 @@ pnpm exec playwright install chromium   # once
 pnpm run test:e2e                   # Playwright in e2e/ against server/Testing.E2EHost (needs Docker)
 ```
 
-CI runs `check`, `test` and `build`. The e2e setup is in `server/Testing/README.md`. UI text is
+CI runs `check`, `lint`, `test` and `build`. The e2e setup is in `server/Testing/README.md`. UI text is
 paraglide messages (`m.*`) from `src/lib/localization/en.json`; the other locale files are the
 original's translations.
 

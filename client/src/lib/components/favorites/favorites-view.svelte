@@ -1,23 +1,28 @@
 <script lang="ts">
+	import { AccountTags } from '#lib/favorites/account-tags.js';
+	import { forgetLocalTags, isFavoriteSearch, parseTags, readTags, tagKey } from '#lib/favorites/custom-tags.js';
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { launchHandoff } from '#lib/instances/launch-handoff.svelte.js';
 	import IconFrame from '#lib/components/cosmetics/icon-frame.svelte';
 	import UserContextMenu from '#lib/components/common/user-context-menu.svelte';
+	import { inviteToLocation, requestInvite, sendBoop } from '#lib/people/invites-api.js';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
-	import { instanceDialogs, canOpenInGame, createAndSelfInvite, canInvite, desktop, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { instanceDialogs, canOpenInGame, createAndSelfInvite, canInvite, selfInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import * as ContextMenu from '#lib/components/ui/context-menu/index.js';
-	import { goto } from '$app/navigation';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
 	import { nameColour } from '#lib/people/user-colour.js';
+	import { onReconnect } from '#lib/api/live.svelte.js';
 	import { untrack } from 'svelte';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+	import Copy from '@lucide/svelte/icons/copy';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import MoreHorizontal from '@lucide/svelte/icons/ellipsis';
 	import Plus from '@lucide/svelte/icons/plus';
 	import RefreshCcw from '@lucide/svelte/icons/refresh-ccw';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
 	import FavoriteButton from '#lib/components/favorites/favorite-button.svelte';
@@ -25,7 +30,8 @@
 	import Location from '#lib/components/instance/location.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import { notySettings } from '#lib/notifications/noty.svelte.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -37,41 +43,49 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
+	import { copyOrSayFailed, copyText, toastError } from '#lib/helpers/feedback.js';
 	import { avatarHref, imageSrc, worldHref } from '#lib/api/links.js';
 	import type { Favorites } from '#lib/api/types.js';
-	import { parseLocation } from '#lib/instances/location.js';
-	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import {
+		byPlayers,
+		cardPadding as cardPaddingStyle,
+		compareCards,
+		defaultSelection,
+		favoriteGrid,
+		favoriteWindow,
+		historyCards,
+		localCard,
+		remainingSelection,
+		searchCards,
+		selectionExists,
+		toCard,
+		type Card,
+		type Favorite,
+		type FavoriteKind,
+		type HistoryEntry,
+		type LocalFavorite,
+		type LocalGroup,
+		type Selection,
+		type Slot
+	} from '#lib/people/favorite-cards.js';
+	import { findMissing, PacedRun } from '#lib/people/paced-checks.js';
+	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's FavoritesFriend, FavoritesWorld and FavoritesAvatar pages: VRChat's groups and
 	// the local ones on the left, the chosen group's cards on the right.
-	type Kind = 'friend' | 'world' | 'avatar';
-	type Favorite = Favorites['favorites'][number] & {
-		createdAt?: string | null;
-		authorId?: string | null;
-		authorName?: string | null;
-		releaseStatus?: string | null;
-		tags?: string[] | null;
-		status?: string | null;
-		statusDescription?: string | null;
-		state?: string | null;
-		location?: string | null;
-		travelingToLocation?: string | null;
-		missing?: boolean;
-	};
-	type Slot = { type: string; name: string; displayName: string; capacity: number; count: number; visibility: string };
-	type LocalGroup = { name: string; count: number };
-	type LocalFavorite = { groupName: string; targetId: string; targetName: string; thumbnailImageUrl?: string | null; authorName?: string | null; authorId?: string | null; releaseStatus?: string | null; tags?: string[] | null };
-	type HistoryEntry = { id: string; name: string; authorId?: string | null; authorName?: string | null; thumbnailImageUrl?: string | null; lastUsedAt: string; isCurrent: boolean };
-	type Card = { id: string; name: string; image?: string | null; favorite?: Favorite; local?: boolean; history?: HistoryEntry };
-
-	let { type }: { type: Kind } = $props();
+	// The cards, their sort and search and the grid's sizing are favorite-cards.ts.
+	let { type }: { type: FavoriteKind } = $props();
 
 	const KEY = { friend: 'Friend', world: 'World', avatar: 'Avatar' }[untrack(() => type)];
 	const TYPE_ENUM = { friend: 'Friend', world: 'World', avatar: 'Avatar' } as const;
 	const VISIBILITIES = ['public', 'friends', 'private'] as const;
-	const VISIBILITY_LABEL: Record<string, string> = { public: 'Public', friends: 'Friends', private: 'Private' };
+	const VISIBILITY_LABEL: Record<string, () => string> = {
+		public: m.view_favorite_visibility_public,
+		friends: m.view_favorite_visibility_friends,
+		private: m.view_favorite_visibility_private
+	};
 
 	let favorites = $state.raw<Favorite[]>([]);
 	let slots = $state.raw<Slot[]>([]);
@@ -79,7 +93,7 @@
 	let localFavorites = $state.raw<LocalFavorite[]>([]);
 	let loading = $state(false);
 	let notice = $state('');
-	let selected = $state<{ kind: 'remote' | 'local' | 'history'; key: string } | null>(null);
+	let selected = $state<Selection | null>(null);
 	let history = $state.raw<HistoryEntry[]>([]);
 	let checking = $state<{ current: number; total: number } | null>(null);
 	let search = $state('');
@@ -88,19 +102,31 @@
 	const sortByDate = $derived(appearance.sortFavorites.value);
 	// The original's world Players sort: not stored, and the counts are VRChat's current ones (upstream issue 674).
 	let sortPlayers = $state(false);
-	let occupants = $state<Record<string, number>>({});
-	const byPlayers = (a: Card, b: Card) => (occupants[b.id] ?? -1) - (occupants[a.id] ?? -1);
 
-	async function loadOccupants() {
-		const ids = [...new Set(localFavorites.map((f) => f.targetId))];
-		try {
-			const query = new URLSearchParams();
-			for (const id of ids) query.append('ids', id);
-			occupants = await api.get<Record<string, number>>(`${accountPath(account, '/favorites/world-occupants')}?${query}`);
-		} catch (err) {
-			notice = ApiError.from(err).message;
-		}
-	}
+	// Like FavoritesWorld, use known counts for local worlds. Only an explicit
+	// local refresh walks those IDs, so sorting never sends the collection in a URL.
+	let occupants = $state<Record<string, number>>({});
+	let remoteIds: string[] = [];
+	$effect(() => {
+		void account;
+		occupants = {};
+		remoteIds = [];
+		return cancelLocalRefresh;
+	});
+	$effect(() => {
+		if (!account || !sortPlayers) return;
+		let current = true;
+		api.get<Record<string, number>>(`${base}/world-occupants`).then(
+			(counts) => {
+				if (!current) return;
+				for (const id of remoteIds) delete occupants[id];
+				remoteIds = Object.keys(counts);
+				Object.assign(occupants, counts);
+			},
+			(err) => { if (current) notice = ApiError.from(err).message; }
+		);
+		return () => { current = false; };
+	});
 	let editMode = $state(false);
 	let chosen = $state<string[]>([]);
 	let creating = $state(false);
@@ -129,122 +155,113 @@
 
 	const account = $derived(vrchatAuth.ownerUserId);
 	const base = $derived(accountPath(account, '/favorites'));
-	const searching = $derived(search.trim().length >= 3);
+	const tagsKey = $derived(tagKey(account, type));
+	let customTags = $derived(readTags(tagsKey));
+	let editor = $state<{ key: string; id: string; name: string; value: string; error: string }>();
+	let savingTags = $state(false);
+	const accountTags = new AccountTags();
+
+	$effect(() => {
+		if (!account) return;
+		const key = tagsKey;
+		const path = base;
+		const kind = TYPE_ENUM[type];
+		const refresh = async () => {
+			try {
+				const rows = await accountTags.load(path, kind, key);
+				if (rows && key === tagsKey) customTags = rows;
+			} catch (error) {
+				if (key === tagsKey) notice = ApiError.from(error).message;
+			}
+		};
+		void refresh();
+		const stop = onReconnect(refresh);
+		return () => {
+			accountTags.cancel();
+			stop();
+		};
+	});
+
+	async function submitTags(event: SubmitEvent) {
+		event.preventDefault();
+		if (!editor || editor.key !== tagsKey || savingTags) return;
+		const draft = editor;
+		const tags = parseTags(draft.value);
+		savingTags = true;
+		try {
+			await accountTags.save(base, TYPE_ENUM[type], draft.id, tags);
+			try {
+				forgetLocalTags(draft.key, draft.id);
+			} catch (error) {
+				notice = ApiError.from(error).message;
+			}
+			if (draft.key === tagsKey) customTags = accountTags.saved(customTags, draft.id, tags);
+			if (editor === draft) editor = undefined;
+		} catch (error) {
+			draft.error = ApiError.from(error).message;
+		} finally {
+			savingTags = false;
+		}
+	}
+
+	const searching = $derived(isFavoriteSearch(search));
 	const hasSearchInput = $derived(search.trim().length > 0);
 	const activeSlot = $derived(selected?.kind === 'remote' ? slots.find((s) => s.name === selected!.key) : undefined);
 	const activeLocal = $derived(selected?.kind === 'local' ? selected.key : undefined);
 	const historySelected = $derived(type === 'avatar' && selected?.kind === 'history');
-	const historyCards = $derived(
-		historySelected
-			? history.map((h): Card => ({ id: h.id, name: h.name, image: h.thumbnailImageUrl, history: h, favorite: favorites.find((x) => x.targetId === h.id) ?? ({ targetId: h.id, targetName: h.name, authorName: h.authorName } as Favorite) }))
-			: []
-	);
+	const avatarHistoryCards = $derived(historySelected ? historyCards(history, favorites) : []);
 
-	function compare(a: Card, b: Card): number {
-		if (sortPlayers) return byPlayers(a, b);
-		if (sortByDate) return (b.favorite?.createdAt ?? '').localeCompare(a.favorite?.createdAt ?? '');
-		return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
-	}
-
-	const toCard = (f: Favorite): Card => ({ id: f.targetId, name: f.targetName, image: f.thumbnailImageUrl, favorite: f });
-	/**
-	 * A local favorite as a card. Like the original, it shows what is known of the world, avatar or
-	 * friend: the stored author and release status, or the friend's live status from the sidebar. Only
-	 * one the server never stored (its name is the id) counts as unavailable.
-	 */
-	function localCard(f: LocalFavorite): Card {
-		const remote = favorites.find((x) => x.targetId === f.targetId);
-		if (remote) return { id: f.targetId, name: f.targetName, image: f.thumbnailImageUrl, local: true, favorite: remote };
-		const friend = type === 'friend' ? sidebarData.friends.find((x) => x.userId === f.targetId) : undefined;
-		const favorite: Favorite = {
-			id: `local:${f.targetId}`,
-			type,
-			targetId: f.targetId,
-			targetName: f.targetName,
-			thumbnailImageUrl: f.thumbnailImageUrl ?? friend?.thumbnailImageUrl ?? undefined,
-			authorId: f.authorId,
-			authorName: f.authorName,
-			releaseStatus: f.releaseStatus,
-			tags: f.tags,
-			status: friend?.status,
-			statusDescription: friend?.statusDescription,
-			state: friend?.state,
-			location: friend?.location,
-			travelingToLocation: friend?.travelingToLocation,
-			missing: f.targetName === f.targetId
-		};
-		return { id: f.targetId, name: friend?.displayName ?? f.targetName, image: favorite.thumbnailImageUrl, local: true, favorite };
-	}
+	const compare = $derived(compareCards({ sortPlayers, sortByDate, occupants }));
 	const groupCards = $derived(activeSlot ? favorites.filter((f) => f.groupName === activeSlot.name).map(toCard).sort(compare) : []);
 	const localCards = $derived(
 		activeLocal !== undefined
 			? localFavorites
 					.filter((f) => f.groupName === activeLocal)
-					.map(localCard)
-					.sort((a, b) => (sortPlayers ? byPlayers(a, b) : 0))
+					.map((f) => localCard(f, type, favorites, sidebarData.friends))
+					.sort((a, b) => (sortPlayers ? byPlayers(occupants)(a, b) : 0))
 			: []
 	);
-	const searchCards = $derived.by(() => {
-		if (!searching) return [];
-		const term = search.trim().toLowerCase();
-		// The original searches the local groups and VRChat's alike, by name or author, or for worlds by
-		// author tag (upstream issue 735).
-		const matches = (name: string, authorName?: string | null, tags?: string[] | null) =>
-			type === 'world' && searchMode === 'tag'
-				? (tags ?? []).some((tag) => tag.startsWith('author_tag_') && tag.substring(11).toLowerCase().includes(term))
-				: name.toLowerCase().includes(term) || (authorName ?? '').toLowerCase().includes(term);
-		const seen = new Set<string>();
-		const found: Card[] = [];
-		for (const f of localFavorites) {
-			if (seen.has(f.targetId) || !matches(f.targetName, f.authorName, f.tags)) continue;
-			seen.add(f.targetId);
-			found.push(localCard(f));
-		}
-		for (const f of favorites) {
-			if (seen.has(f.targetId) || !matches(f.targetName, f.authorName, f.tags)) continue;
-			seen.add(f.targetId);
-			found.push(toCard(f));
-		}
-		return found.sort(compare);
-	});
-	const cards = $derived(searching ? searchCards : activeSlot ? groupCards : historySelected ? historyCards : localCards);
-	const allChosen = $derived(cards.length > 0 && cards.every((c) => chosen.includes(c.id)));
-	// The original's useFavoritesCardScaling: as many columns of the scaled card width as fit, stretched
-	// to fill the row only once there are enough cards to fill it; padding and gaps follow the scale.
+	const foundCards = $derived(searching ? searchCards(search, searchMode, type, { localFavorites, favorites, friends: sidebarData.friends, customTags }, compare) : []);
+	const cards = $derived(searching ? foundCards : activeSlot ? groupCards : historySelected ? avatarHistoryCards : localCards);
+	const chosenIds = $derived(new Set(chosen));
+	const allChosen = $derived(cards.length > 0 && cards.every((c) => chosenIds.has(c.id)));
 	let gridWidth = $state(0);
-	const gridStyle = $derived.by(() => {
-		const minWidth = 260 * scale;
-		const gap = Math.max(4, (12 + (scale - 1) * 8) * spacing);
-		const maxColumns = gridWidth > 0 ? Math.max(1, Math.floor((gridWidth + gap) / (minWidth + gap)) || 1) : 1;
-		const count = cards.length;
-		const columns = Math.max(1, Math.min(count || 1, maxColumns));
-		const track = count >= maxColumns ? 'minmax(0, 1fr)' : `${Math.round(minWidth)}px`;
-		return `grid-template-columns: repeat(${columns}, ${track}); gap: ${Math.round(gap)}px;`;
+	let gridHeight = $state(0);
+	let gridScroll = $state(0);
+	let viewport = $state<HTMLDivElement>();
+	const grid = $derived(favoriteGrid(gridWidth, scale, spacing, cards.length, type));
+	const visible = $derived(favoriteWindow(grid, gridScroll, gridHeight));
+
+	// A live friend update can replace the cards without changing the user's search or group.
+	$effect(() => {
+		void selected;
+		void search;
+		void searchMode;
+		if (viewport) viewport.scrollTop = 0;
+		gridScroll = 0;
 	});
-	const cardPadding = $derived(`padding: ${Math.round(Math.max(4, 8 * scale * spacing))}px ${Math.round(Math.max(4, 10 * scale * spacing))}px; gap: ${Math.round(Math.max(4, 10 * scale * spacing))}px;`);
+
+	const cardPadding = $derived(cardPaddingStyle(scale, spacing));
 
 	async function load() {
 		if (!account) return;
 		loading = true;
 		try {
-			const [list, locals, groups] = await Promise.all([
+			const [list, locals, groups, remoteSlots] = await Promise.all([
 				api.get<Favorites>(base, { type: TYPE_ENUM[type] }),
 				api.get<LocalFavorite[]>(`${base}/local`, { type: TYPE_ENUM[type] }),
-				api.get<LocalGroup[]>(`${base}/local/groups`, { type: TYPE_ENUM[type] })
+				api.get<LocalGroup[]>(`${base}/local/groups`, { type: TYPE_ENUM[type] }),
+				api.get<Slot[]>(`${base}/slots`, { type: TYPE_ENUM[type] }).catch(() => undefined)
 			]);
 			favorites = list.favorites as Favorite[];
 			localFavorites = locals;
 			localGroups = groups;
 			if (type === 'avatar') history = await api.get<HistoryEntry[]>(accountPath(account, '/avatar-history')).catch(() => []);
-			const picker = await api.get<{ groups: Slot[] }>(`${base}/picker`, { type: TYPE_ENUM[type], targetId: '' }).catch(() => undefined);
-			slots = picker?.groups ?? list.groups.map((g) => ({ type: g.type, name: g.name, displayName: g.displayName || g.name, capacity: 0, count: list.favorites.filter((f) => f.groupName === g.name).length, visibility: g.visibility }));
-			if (!selected || (selected.kind === 'history' ? type !== 'avatar' : selected.kind === 'remote' ? !slots.some((s) => s.name === selected!.key) : !localGroups.some((g) => g.name === selected!.key)))
-				{
-					// The original opens the first group that has anything in it.
-					const first = slots.find((g) => g.count > 0) ?? slots[0];
-					// Then the first local group, then Local History, as the original's selectDefaultGroup.
-					selected = first ? { kind: 'remote', key: first.name } : localGroups[0] ? { kind: 'local', key: localGroups[0].name } : type === 'avatar' && history.length ? { kind: 'history', key: 'local-history' } : null;
-				}
+			slots = remoteSlots ?? list.groups.map((g) => ({ type: g.type, name: g.name, displayName: g.displayName || g.name, capacity: 0, count: list.favorites.filter((f) => f.groupName === g.name).length, visibility: g.visibility }));
+			if (!selectionExists(selected, type, slots, localGroups)) {
+				selected = defaultSelection(type, slots, localGroups, history.length);
+				chosen = [];
+			} else if (chosen.length) chosen = remainingSelection(chosen, cards);
 		} catch (err) {
 			notice = ApiError.from(err).message;
 		} finally {
@@ -276,13 +293,19 @@
 		chosen = [];
 	}
 
+	/** Renames or deletes a local group. The server changes the notification channels' own groups with it, so they are read again: the next save from this page sends them whole. */
+	async function changeLocalGroup(work: () => Promise<unknown>) {
+		await work();
+		if (type === 'friend') void notySettings.load();
+	}
+
 	const refresh = () => act(() => api.post(`${base}/refresh`, {}));
 
 	function renameRemote(slot: Slot) {
 		renaming = {
-			title: 'Change Favorite Group Name',
+			title: m.prompt_change_favorite_group_name_header(),
 			value: slot.displayName,
-			save: (name) => act(() => api.put(`${base}/groups/${slot.type}/${slot.name}`, { displayName: name }), 'Group name changed')
+			save: (name) => act(() => api.put(`${base}/groups/${slot.type}/${slot.name}`, { displayName: name }), m.prompt_change_favorite_group_name_message_success())
 		};
 	}
 
@@ -290,35 +313,33 @@
 		act(() => api.put(`${base}/groups/${slot.type}/${slot.name}`, { visibility }), 'Group visibility updated');
 
 	function clearRemote(slot: Slot) {
-		confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_clear_group(); }, destructive: true, run: () => act(() => api.delete(`${base}/groups/${slot.type}/${slot.name}`)) };
+		confirming = { get description() { return m.confirm_clear_group(); }, destructive: true, run: () => act(() => api.delete(`${base}/groups/${slot.type}/${slot.name}`)) };
 	}
 
 	function renameLocal(name: string) {
 		renaming = {
-			title: 'Rename Local Favorite Group',
+			title: m.prompt_local_favorite_group_rename_header(),
 			value: name,
 			save: (next) => {
 				if (selected?.kind === 'local' && selected.key === name) selected = { kind: 'local', key: next };
-				return act(() => api.put(`${base}/local/groups`, { type: TYPE_ENUM[type], name, newName: next }), 'Group name changed');
+				return act(() => changeLocalGroup(() => api.put(`${base}/local/groups`, { type: TYPE_ENUM[type], name, newName: next })), m.prompt_change_favorite_group_name_message_success());
 			}
 		};
 	}
 
 	function deleteLocal(name: string) {
 		confirming = {
-			get title() { return m.confirm_title(); },
-			description: `Continue? Delete Group ${name}`,
+			get description() { return m.confirm_delete_group({ name }); },
 			destructive: true,
 			run: () => {
 				if (selected?.kind === 'local' && selected.key === name) selected = null;
-				return act(() => api.delete(`${base}/local/groups?type=${TYPE_ENUM[type]}&name=${encodeURIComponent(name)}`));
+				return act(() => changeLocalGroup(() => api.delete(`${base}/local/groups`, { type: TYPE_ENUM[type], name })));
 			}
 		};
 	}
 
 	function clearHistory() {
 		confirming = {
-			get title() { return m.confirm_title(); },
 			get description() { return m.confirm_clear_avatar_history(); },
 			destructive: true,
 			run: () => act(() => api.delete(accountPath(account, '/avatar-history')))
@@ -328,37 +349,34 @@
 	// The original's local Refresh: each local favorite fetched from VRChat again, one a second, until
 	// done or cancelled; the server stores what it gets.
 	let refreshingLocal = $state(false);
-	let refreshToken: { cancelled: boolean; wake?: () => void } | null = null;
+	let refreshToken: PacedRun | null = null;
 
 	async function refreshLocal() {
 		if (refreshingLocal) return;
 		refreshingLocal = true;
-		const token: { cancelled: boolean; wake?: () => void } = { cancelled: false };
+		const token = new PacedRun();
 		refreshToken = token;
 		try {
-			for (const id of [...new Set(localFavorites.map((f) => f.targetId))]) {
-				if (token.cancelled) break;
-				await api.post(`${base}/local/refresh?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(id)}`, {}).catch(() => {});
-				if (token.cancelled) break;
-				await new Promise<void>((resolve) => {
-					const timer = setTimeout(resolve, 1000);
-					token.wake = () => {
-						clearTimeout(timer);
-						resolve();
-					};
-				});
-			}
+			const ids = [...new Set(localFavorites.map((f) => f.targetId))];
+			await token.each(ids, async (id) => {
+				const result = await api.post<{ occupants?: number | null }>(`${base}/local/refresh?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(id)}`, {}).catch(() => undefined);
+				if (token.cancelled || !result || type !== 'world') return;
+				if (result.occupants == null) delete occupants[id];
+				else occupants[id] = result.occupants;
+			}, 1000);
 		} finally {
-			if (refreshToken === token) refreshToken = null;
-			refreshingLocal = false;
+			if (refreshToken === token) {
+				refreshToken = null;
+				refreshingLocal = false;
+			}
 		}
-		await load();
+		if (!token.cancelled) await load();
 	}
 
 	function cancelLocalRefresh() {
 		if (!refreshToken) return;
-		refreshToken.cancelled = true;
-		refreshToken.wake?.();
+		refreshToken.cancel();
+		refreshToken = null;
 		refreshingLocal = false;
 	}
 
@@ -370,39 +388,37 @@
 			run: async () => {
 				confirming = undefined;
 				const ids = localFavorites.filter((f) => f.groupName === group).map((f) => f.targetId);
-				const invalid: string[] = [];
 				checking = { current: 0, total: ids.length };
+				let invalid: string[];
 				try {
-					for (const [i, id] of ids.entries()) {
-						checking = { current: i + 1, total: ids.length };
-						const found = await api.get<{ exists: boolean }>(accountPath(account, `/avatars/${encodeURIComponent(id)}/exists`)).catch(() => ({ exists: false }));
-						if (!found.exists) invalid.push(id);
-						else await new Promise((resolve) => setTimeout(resolve, 500));
-					}
+					invalid = await findMissing(
+						ids,
+						async (id) => (await api.get<{ exists: boolean }>(accountPath(account, `/avatars/${encodeURIComponent(id)}/exists`)).catch(() => ({ exists: false }))).exists,
+						(current, total) => (checking = { current, total })
+					);
 				} finally {
 					checking = null;
 				}
 				if (!invalid.length) {
-					notice = 'No invalid avatars found';
+					notice = m.view_favorite_avatars_no_invalid_found();
 					return;
 				}
 				const list = invalid.join('\n');
 				confirming = {
 					get title() { return m.view_favorite_avatars_confirm_delete_invalid(); },
-					description: `Found ${invalid.length} invalid avatars, delete them?\n\nAvatars pending deletion:\n${list}`,
+					get description() { return `${m.view_favorite_avatars_confirm_delete_description({ count: invalid.length })}\n\n${m.view_favorite_avatars_removed_list_header()}\n${list}`; },
 					destructive: true,
-					cancelText: 'Copy Avatar IDs',
-					oncancel: () => {
-						navigator.clipboard.writeText(list).then(
-							() => (notice = 'Avatar IDs copied to clipboard. Delete operation cancelled'),
-							() => (notice = 'Delete operation cancelled')
-						);
+					get cancelText() { return m.view_favorite_avatars_copy_removed_ids(); },
+					oncancel: async () => {
+						notice = (await copyOrSayFailed(list))
+							? `${m.view_favorite_avatars_copied_ids()}. ${m.view_favorite_avatars_delete_cancelled()}`
+							: m.view_favorite_avatars_delete_cancelled();
 					},
 					run: () =>
 						act(async () => {
 							confirming = undefined;
-							for (const id of invalid) await api.delete(`${base}/local?type=Avatar&targetId=${encodeURIComponent(id)}&group=${encodeURIComponent(group)}`);
-						}, `Successfully deleted ${invalid.length} invalid avatars`)
+							for (const id of invalid) await api.delete(`${base}/local`, { type: 'Avatar', targetId: id, group });
+						}, m.view_favorite_avatars_delete_summary({ removed: invalid.length }))
 				};
 			}
 		};
@@ -417,29 +433,46 @@
 		selected = { kind: 'local', key: name };
 	}
 
-	const removeOne = (card: Card) =>
-		act(() =>
-			card.local && activeLocal !== undefined
-				? api.delete(`${base}/local?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(card.id)}&group=${encodeURIComponent(activeLocal)}`)
-				: api.delete(`${base}/${encodeURIComponent(card.id)}`)
-		);
+	function editFavorite(card: Card) {
+		editTarget = card.id;
+		editOpen = true;
+	}
+
+	function removeOne(card: Card) {
+		const groups = card.localGroups;
+		if (groups && groups.length !== 1) return editFavorite(card);
+		return act(() => groups
+			? api.delete(`${base}/local`, { type: TYPE_ENUM[type], targetId: card.id, group: groups[0] })
+			: api.delete(`${base}/${encodeURIComponent(card.id)}`));
+	}
 
 	function bulkUnfavorite() {
 		const ids = [...chosen];
 		if (!ids.length) return;
+		const group = activeLocal;
+		const path = base;
+		const kind = TYPE_ENUM[type];
 		confirming = {
-			title: `Delete ${ids.length} favorites?`,
-			description: `Are you sure you want to unfavorite ${ids.length} favorites?\nThis action cannot be undone.`,
+			get title() { return m.confirm_bulk_unfavorite_title({ count: ids.length }); },
+			get description() { return m.confirm_bulk_unfavorite({ count: ids.length }); },
 			destructive: true,
-			run: () =>
-				act(async () => {
-					for (const id of ids) {
-						if (activeLocal !== undefined) await api.delete(`${base}/local?type=${TYPE_ENUM[type]}&targetId=${encodeURIComponent(id)}&group=${encodeURIComponent(activeLocal)}`);
-						else await api.delete(`${base}/${encodeURIComponent(id)}`);
+			run: () => {
+				confirming = undefined;
+				return act(async () => {
+					const removed = new Set<string>();
+					try {
+						for (const id of ids) {
+							if (group !== undefined) await api.delete(`${path}/local`, { type: kind, targetId: id, group });
+							else await api.delete(`${path}/${encodeURIComponent(id)}`);
+							removed.add(id);
+						}
+						editMode = false;
+					} finally {
+						// A retry must not repeat successful deletions even if the reload also fails.
+						chosen = chosen.filter((id) => !removed.has(id));
 					}
-					chosen = [];
-					editMode = false;
-				})
+				});
+			}
 		};
 	}
 
@@ -460,7 +493,6 @@
 	function setSort(value: string) {
 		if (value === 'players') {
 			sortPlayers = true;
-			void loadOccupants();
 			return;
 		}
 		sortPlayers = false;
@@ -526,7 +558,7 @@
 					<DropdownMenu.SubTrigger>{m.view_favorite_visibility_tooltip()}</DropdownMenu.SubTrigger>
 					<DropdownMenu.SubContent class="w-45">
 						{#each VISIBILITIES as visibility (visibility)}
-							<DropdownMenu.CheckboxItem checked={slot.visibility === visibility} onSelect={() => setVisibility(slot, visibility)}>{VISIBILITY_LABEL[visibility]}</DropdownMenu.CheckboxItem>
+							<DropdownMenu.CheckboxItem checked={slot.visibility === visibility} onSelect={() => setVisibility(slot, visibility)}>{VISIBILITY_LABEL[visibility]()}</DropdownMenu.CheckboxItem>
 						{/each}
 					</DropdownMenu.SubContent>
 				</DropdownMenu.Sub>
@@ -540,20 +572,26 @@
 	{@const f = card.favorite}
 	{@const missing = !f || f.missing || f.targetName === f.targetId || f.targetName === '???'}
 	<M.Item onclick={() => openCard(card)}>{m.view_charts_mutual_friend_context_menu_view_details()}</M.Item>
+	{#if !historySelected || searching}
+		<M.Item onclick={() => (editor = { key: tagsKey, id: card.id, name: card.name, value: customTags.get(card.id)?.join(', ') ?? '', error: '' })}>{m.view_favorite_edit_tags()}</M.Item>
+	{/if}
 	{#if type === 'world' && !missing}
 		<!-- The original's WorldActionMenuItems on a favorite world. -->
 		<M.Separator />
-		<M.Item onclick={() => goto(worldHref(card.id))}>{m.dialog_new_instance_header()}</M.Item>
-		<M.Item onclick={() => createAndSelfInvite(card.id).catch(() => {})}>{canOpenInGame() ? 'New Instance and Open In-game' : 'New Instance and Self Invite'}</M.Item>
+		<M.Item onclick={() => (instanceDialogs.newInstance = { worldId: card.id })}>{m.dialog_new_instance_header()}</M.Item>
+		<M.Item onclick={() => createAndSelfInvite(card.id).catch(toastError)}>{canOpenInGame() ? 'New Instance and Open In-game' : 'New Instance and Self Invite'}</M.Item>
 	{/if}
 	{#if type === 'friend' && f}
 		{@const L = f.location ?? ''}
 		{@const realLocation = L.startsWith('wrld_')}
-		{#if f.state === 'online'}<M.Item onclick={() => friendAction(() => api.post(accountPath(account, `/invite-requests/${encodeURIComponent(card.id)}`), {}), 'Request invite sent')}>{m.view_notification_filters_requestInvite()}</M.Item>{/if}
+		{#if f.state === 'online'}<M.Item onclick={() => friendAction(() => requestInvite(card.id), m.message_user_request_invite_sent())}>{m.view_notification_filters_requestInvite()}</M.Item>{/if}
 		{#if desktop.gameRunning}
 			<M.Item
 				disabled={!currentLocation || !canInvite(currentLocation, account, currentLocation)}
-				onclick={() => currentLocation && friendAction(() => api.post(accountPath(account, `/invites/${encodeURIComponent(card.id)}`), { location: currentLocation, worldName: parseLocation(currentLocation).worldId }), 'Invite sent')}
+				onclick={() => {
+					const location = currentLocation;
+					if (location) friendAction(() => inviteToLocation(card.id, location), m.message_invite_sent());
+				}}
 				>{m.view_notification_actions_invite()}</M.Item
 			>
 		{/if}
@@ -567,25 +605,22 @@
 		{#if f.state === 'online' && realLocation}
 			<M.Separator />
 			<M.Item disabled={!canInvite(L, account, currentLocation)} onclick={() => (instanceDialogs.launch = { location: L })}>{m.dialog_launch_header()}</M.Item>
-			<M.Item disabled={!canInvite(L, account, currentLocation)} onclick={() => friendAction(() => selfInvite(L), 'Self invite sent')}>{m.dialog_user_info_self_invite_tooltip()}</M.Item>
+			<M.Item disabled={!canInvite(L, account, currentLocation)} onclick={() => friendAction(() => selfInvite(L), m.message_invite_self_sent())}>{m.dialog_user_info_self_invite_tooltip()}</M.Item>
 		{/if}
 	{/if}
 	<!-- The original's canSelectAvatar: local favorites always, else not deleted and not private; never the one worn. -->
-	{#if type === 'avatar' && f && (card.local || card.history || (!f.missing && f.releaseStatus !== 'private'))}
+	{#if type === 'avatar' && f && (card.localGroups || card.history || (!f.missing && f.releaseStatus !== 'private'))}
 		<M.Item
 			disabled={card.history?.isCurrent || (!!sidebarData.me?.currentAvatar && sidebarData.me.currentAvatar === card.id)}
-			onclick={() => (confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_select_avatar(); }, run: () => act(() => api.post(accountPath(account, `/avatars/${encodeURIComponent(card.id)}/select`), {}), 'Avatar changed') })}
+			onclick={() => (confirming = { get description() { return m.confirm_select_avatar(); }, run: () => act(() => api.post(accountPath(account, `/avatars/${encodeURIComponent(card.id)}/select`), {}), m.message_avatar_selected()) })}
 			>{m.view_favorite_select_avatar_tooltip()}</M.Item
 		>
 	{/if}
 	<M.Separator />
 	<M.Item
-		onclick={() => {
-			editTarget = card.id;
-			editOpen = true;
-		}}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
+		onclick={() => editFavorite(card)}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
 	>
-	{#if !card.history}<M.Item variant="destructive" onclick={() => removeOne(card)}>{card.local ? 'Delete' : 'Unfavorite'}</M.Item>{/if}
+	{#if !card.history}<M.Item variant="destructive" onclick={() => removeOne(card)}>{card.localGroups ? m.view_favorite_delete_tooltip() : m.view_favorite_unfavorite_tooltip()}</M.Item>{/if}
 {/snippet}
 
 {#snippet cardView(card: Card)}
@@ -597,12 +632,9 @@
 			{#snippet append(M)}
 				<M.Separator />
 				<M.Item
-					onSelect={() => {
-						editTarget = card.id;
-						editOpen = true;
-					}}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
+					onSelect={() => editFavorite(card)}>{m.view_favorite_edit_favorite_tooltip()}</M.Item
 				>
-				<M.Item variant="destructive" onSelect={() => removeOne(card)}>{card.local ? 'Delete' : 'Unfavorite'}</M.Item>
+				<M.Item variant="destructive" onSelect={() => removeOne(card)}>{card.localGroups ? m.view_favorite_delete_tooltip() : m.view_favorite_unfavorite_tooltip()}</M.Item>
 			{/snippet}
 		</UserContextMenu>
 	{:else}
@@ -622,7 +654,7 @@
 	{@const known = type === 'friend' ? sidebarData.friends.find((x) => x.userId === card.id) : undefined}
 	<div
 		{...props}
-		class={['flex min-w-0 cursor-pointer items-center rounded-lg border hover:bg-muted', chosen.includes(card.id) && 'border-primary']}
+		class={['flex h-full min-w-0 cursor-pointer items-center rounded-lg border hover:bg-muted', chosenIds.has(card.id) && 'border-primary']}
 		style={cardPadding}
 		role="button"
 		tabindex="0"
@@ -644,20 +676,41 @@
 		{/if}
 		<div class="min-w-0 flex-1" style="font-size: {13 * scale}px">
 			<!-- The original colours a favorite friend's name when it knows the user. -->
-			<div class="truncate font-medium" style:color={known ? nameColour(known, appearance.isDarkMode) : undefined}>{card.name}</div>
+			<div class="flex items-center gap-1">
+				<div class="truncate font-medium" style:color={known ? nameColour(known, appearance.isDarkMode) : undefined}>{card.name}</div>
+				{#if customTags.has(card.id)}
+					{@const labels = customTags.get(card.id)!.map((tag) => `#${tag}`).join(' ')}
+					<span class="max-w-1/2 shrink-0 truncate rounded bg-muted px-1 text-2xs text-muted-foreground" title={labels}>{labels}</span>
+				{/if}
+			</div>
 			<div class="truncate text-xs text-muted-foreground">
 				{#if type === 'friend'}
 					{#if f?.location && f.location !== 'offline'}<Location location={f.location} traveling={f.travelingToLocation ?? undefined} link={false} />{:else}{f?.statusDescription ?? (missing ? card.id : '')}{/if}
 				{:else}
 					{f?.authorName ?? (missing ? card.id : '')}
+					{#if type === 'world' && occupants[card.id] != null} ({occupants[card.id]}){/if}
 					{#if isPrivate}<span class="ml-1 text-destructive">{m.view_favorite_private()}</span>{/if}
 					{#if missing}<span class="ml-1">{m.view_favorite_unavailable_tooltip()}</span>{/if}
 				{/if}
 			</div>
 		</div>
+		{#if missing || isPrivate}
+			<Tooltip.Root delayDuration={0}>
+				<Tooltip.Trigger
+					class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+					aria-label={m.dialog_user_info_copy_id()}
+					onkeydown={(event) => event.stopPropagation()}
+					onclick={(event) => {
+						event.stopPropagation();
+						void copyText(card.id);
+					}}
+				><Copy class="size-4" /></Tooltip.Trigger>
+				<Tooltip.Content class="max-w-[90vw] break-all">{card.id}</Tooltip.Content>
+			</Tooltip.Root>
+		{/if}
 		{#if editMode && !searching}
 			<span role="presentation" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.stopPropagation()}>
-				<Checkbox checked={chosen.includes(card.id)} onCheckedChange={(v) => (chosen = v ? [...chosen, card.id] : chosen.filter((id) => id !== card.id))} />
+				<Checkbox checked={chosenIds.has(card.id)} onCheckedChange={(v) => (chosen = v ? [...chosen, card.id] : chosen.filter((id) => id !== card.id))} />
 			</span>
 		{:else}
 			<DropdownMenu.Root>
@@ -674,7 +727,7 @@
 
 <Tooltip.Provider>
 	{#if !account}
-		<Card.Root><Card.Header><Card.Description>Log in to VRChat to see your favorites.</Card.Description></Card.Header></Card.Root>
+		<LoginRequired>{m.view_favorite_login()}</LoginRequired>
 	{:else}
 		<div class="flex h-full min-h-0 flex-col pb-0">
 			<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -734,16 +787,7 @@
 					<div class="flex flex-col gap-2">
 						<div class="mb-2 flex items-center justify-between text-sm font-semibold">
 							<span>{m.view_favorite_worlds_vrchat_favorites()}</span>
-							<Tooltip.Root>
-								<Tooltip.Trigger>
-									{#snippet child({ props })}
-										<Button {...props} class="rounded-full" variant="ghost" size="icon-sm" disabled={loading} aria-label={m.view_favorite_refresh_favorites_tooltip()} onclick={refresh}>
-											{#if loading}<Spinner />{:else}<RefreshCw />{/if}
-										</Button>
-									{/snippet}
-								</Tooltip.Trigger>
-								<Tooltip.Content side="bottom">{m.view_favorite_refresh_favorites_tooltip()}</Tooltip.Content>
-							</Tooltip.Root>
+							<RefreshButton label={m.view_favorite_refresh_favorites_tooltip()} hint="tooltip" {loading} onclick={refresh} />
 						</div>
 						{#each slots as slot (slot.name)}
 							<div
@@ -758,7 +802,7 @@
 									<span class="text-xs">{slot.count}/{slot.capacity}</span>
 								</div>
 								<div class="flex items-center justify-between gap-2">
-									<span class="text-2xs text-muted-foreground">{VISIBILITY_LABEL[slot.visibility] ?? slot.visibility}</span>
+									<span class="text-2xs text-muted-foreground">{VISIBILITY_LABEL[slot.visibility]?.() ?? slot.visibility}</span>
 									{@render groupMenu([{ get label() { return m.view_favorite_rename_tooltip(); }, run: () => renameRemote(slot) }, { get label() { return m.view_favorite_clear(); }, run: () => clearRemote(slot), destructive: true }], slot)}
 								</div>
 							</div>
@@ -775,6 +819,9 @@
 								<Button class="rounded-full" size="icon-sm" variant="ghost" aria-label={m.view_profile_refresh_tooltip()} onclick={refreshLocal}><RefreshCcw /></Button>
 							{/if}
 						</div>
+						{#if sortPlayers && !refreshingLocal && localFavorites.some((f) => occupants[f.targetId] == null)}
+							<p class="text-xs text-muted-foreground">{m.view_favorite_worlds_refresh_players()}</p>
+						{/if}
 						{#each localGroups as group (group.name)}
 							<div
 								class={['cursor-pointer rounded-lg border p-2.5 hover:shadow-sm', !hasSearchInput && selected?.kind === 'local' && selected.key === group.name ? 'border-primary bg-muted' : 'hover:bg-muted/50']}
@@ -856,12 +903,14 @@
 							<Button size="sm" variant="outline" disabled={!chosen.length} onclick={bulkUnfavorite}>{m.view_favorite_bulk_unfavorite()}</Button>
 						</div>
 					{/if}
-					<div class="min-h-0 flex-1 overflow-auto pr-2" bind:clientWidth={gridWidth}>
+					<div data-favorites-grid class="min-h-0 flex-1 overflow-auto pr-2" bind:this={viewport} bind:clientHeight={gridHeight} onscroll={(event) => gridScroll = event.currentTarget.scrollTop}>
 						{#if !searching && !activeSlot && !historySelected && activeLocal === undefined}
 							{@render empty('No Group Selected')}
 						{:else if cards.length}
-							<div class="grid" style={gridStyle}>
-								{#each cards as card (card.id)}{@render cardView(card)}{/each}
+							<div class="relative" bind:clientWidth={gridWidth} style:height="{grid.height}px">
+								<div class="absolute inset-x-0 grid" style={grid.style} style:top="{visible.top}px" style:grid-auto-rows="{grid.rowHeight}px">
+									{#each cards.slice(visible.start, visible.end) as card (card.id)}{@render cardView(card)}{/each}
+								</div>
 							</div>
 						{:else}
 							{@render empty(searching ? 'No matching records found' : 'No data')}
@@ -876,6 +925,26 @@
 {#if editTarget}
 	<FavoriteButton type={type} targetId={editTarget} showButton={false} bind:open={editOpen} onchange={changed} />
 {/if}
+
+<Dialog.Root open={editor?.key === tagsKey} onOpenChange={(open) => !open && (editor = undefined)}>
+	<Dialog.Content>
+		{#if editor && editor.key === tagsKey}
+			<Dialog.Header>
+				<Dialog.Title>{m.view_favorite_edit_tags()} · {editor.name}</Dialog.Title>
+				<Dialog.Description>{m.view_favorite_tag_help()}</Dialog.Description>
+			</Dialog.Header>
+			<form class="grid gap-3" onsubmit={submitTags}>
+				<p class="text-sm text-muted-foreground">{m.view_favorite_tags_account()}</p>
+				<Input aria-label={m.view_favorite_edit_tags()} bind:value={editor.value} disabled={savingTags} />
+				{#if editor.error}<p role="alert" class="text-sm text-destructive">{editor.error}</p>{/if}
+				<Dialog.Footer>
+					<Button type="button" variant="secondary" onclick={() => (editor = undefined)}>{m.view_login_qr_cancel()}</Button>
+					<Button type="submit" disabled={savingTags}>{m.dashboard_actions_save()}</Button>
+				</Dialog.Footer>
+			</form>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
 
 <Dialog.Root open={!!renaming} onOpenChange={(open) => !open && (renaming = undefined)}>
 	<Dialog.Content class="bg-background sm:max-w-md" showCloseButton={false}>
@@ -905,5 +974,5 @@
 <ActionDialogs bind:confirming />
 {#if boopFor}
 	{@const target = boopFor}
-	<BoopDialog bind:open={boopOpen} name={target.name} onsend={(emoji) => friendAction(() => api.post(accountPath(account, `/users/${encodeURIComponent(target.id)}/boop`), { emojiId: emoji || null }), 'Boop sent')} />
+	<BoopDialog bind:open={boopOpen} name={target.name} onsend={(emoji) => friendAction(() => sendBoop(target.id, emoji), m.message_boop_sent())} />
 {/if}

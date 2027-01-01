@@ -10,7 +10,7 @@ using VRCX.Vrchat;
 namespace VRCX.Testing.FakeVrchat;
 
 /// <summary>One request the server sent to the fake VRChat.</summary>
-public sealed record RecordedRequest(string Method, string Path, string Query, string? Body)
+public sealed record RecordedRequest(string Method, string Path, string Query, string? Body, IReadOnlyDictionary<string, string>? Headers = null)
 {
     /// <summary>"METHOD path?query", the form the older tests compare against.</summary>
     public string Call => $"{Method} {Path}{Query}";
@@ -29,6 +29,34 @@ public sealed record FakeRequest(string Method, string Path, string Query, strin
 
 public sealed class FakeVrchatAssertionException(string message) : Exception(message);
 
+/// <summary>A route whose answers wait for the test (<see cref="FakeVrchatApi.Hold"/>).</summary>
+public sealed class FakeHold
+{
+    // Long enough for any test, short enough that a forgotten Release fails the request instead of hanging the run.
+    private static readonly TimeSpan MaxHold = TimeSpan.FromSeconds(30);
+    private readonly string _method;
+    private readonly string _pathAndQuery;
+    private readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal FakeHold(string method, string pathAndQuery) => (_method, _pathAndQuery) = (method, pathAndQuery);
+
+    internal bool Matches(string method, string path, string query) =>
+        method == _method && (_pathAndQuery == path + query || _pathAndQuery == path);
+
+    /// <summary>Completes once a held request has come in; fails after 10 seconds.</summary>
+    public Task Arrived => _arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+    /// <summary>Lets every held request, and every later one, have its answer.</summary>
+    public void Release() => _released.TrySetResult();
+
+    internal async Task WaitAsync(CancellationToken ct)
+    {
+        _arrived.TrySetResult();
+        await _released.Task.WaitAsync(MaxHold, ct);
+    }
+}
+
 /// <summary>
 /// Stands in for api.vrchat.cloud inside the test host, and is the <see cref="IVrchatClientFactory"/>
 /// the server opens every session through. It is stateful: the users, friends, worlds, avatars,
@@ -43,6 +71,7 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
 {
     private readonly Lock _gate = new();
     private readonly List<(string? Method, string PathAndQuery, Func<FakeRequest, HttpResponseMessage> Handler)> _routes = [];
+    private readonly List<FakeHold> _holds = [];
     private readonly List<RecordedRequest> _requests = [];
     private readonly Dictionary<string, FakeUser> _users = new(StringComparer.Ordinal);
     private readonly List<string> _friends = [];
@@ -58,6 +87,8 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
     private readonly List<FakeFavoriteGroup> _favoriteGroups = [];
     private readonly List<JsonObject> _playerModerations = [];
     private readonly List<JsonObject> _userNotes = [];
+    private readonly List<JsonObject> _contentShelves = [];
+    private readonly Dictionary<string, List<JsonObject>> _shelfContent = new(StringComparer.Ordinal);
     private int _ids;
 
     public FakeVrchatApi(TimeProvider? time = null) => Time = time ?? TimeProvider.System;
@@ -164,6 +195,13 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
         return avatar;
     }
 
+    /// <summary>The avatar is deleted on VRChat: gone from the lists, and 404 by its id.</summary>
+    public FakeVrchatApi RemoveAvatar(string id)
+    {
+        lock (_gate) _avatars.Remove(id);
+        return this;
+    }
+
     public FakeGroup Group(string id, string name, Action<FakeGroup>? configure = null)
     {
         var group = new FakeGroup(id, name);
@@ -200,6 +238,40 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
         configure?.Invoke(instance);
         lock (_gate) _instances[parsed.InstanceLocation.Length > 0 ? parsed.InstanceLocation : location] = instance;
         return instance;
+    }
+
+    /// <summary>
+    /// A discover shelf: an infoPush item of type ContentShelf, as GET infoPush with discover=true
+    /// lists them and the original's Explore Instances reads them. kind is the content source's
+    /// ("instanceDiscover" for instances; anything else is a shelf of calendar events there).
+    /// </summary>
+    public JsonObject ContentShelf(string id, string title, string kind = "instanceDiscover", int priority = 0, int? pageSize = null, bool enabled = true, string? subtitle = null)
+    {
+        var source = new JsonObject { ["kind"] = kind };
+        if (pageSize is { } size) source["pagination"] = new JsonObject { ["pageSize"] = size };
+        var shelf = new JsonObject
+        {
+            ["id"] = id,
+            ["type"] = "ContentShelf",
+            ["isEnabled"] = enabled,
+            ["releaseStatus"] = "public",
+            ["priority"] = priority,
+            ["tags"] = new JsonArray("content-shelf", "user-all"),
+            ["data"] = new JsonObject { ["title"] = title, ["subtitle"] = subtitle, ["contentSource"] = source },
+        };
+        lock (_gate)
+        {
+            _contentShelves.Add(shelf);
+            _shelfContent.TryAdd(id, []);
+        }
+        return shelf;
+    }
+
+    /// <summary>What a shelf holds (infoPush/{id}/content), in order: instances or calendar events as VRChat sends them.</summary>
+    public FakeVrchatApi ShelfContent(string shelfId, params JsonObject[] results)
+    {
+        lock (_gate) _shelfContent[shelfId] = [.. results];
+        return this;
     }
 
     /// <summary>A version 1 notification to <see cref="Me"/> (auth/user/notifications). Pass it to the pipeline too when it should arrive live.</summary>
@@ -336,6 +408,18 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
     public FakeVrchatApi Fail(string? method, string pathAndQuery, HttpStatusCode status, string message = "error") =>
         On(method, pathAndQuery, _ => Error(status, message));
 
+    /// <summary>
+    /// Holds VRChat's answers to a route ("path?query" exactly, or "path" whatever the query) until
+    /// <see cref="FakeHold.Release"/>, as a slow VRChat would. Each request is recorded when it
+    /// arrives, so a test can see what else the server sent while it waited.
+    /// </summary>
+    public FakeHold Hold(string method, string pathAndQuery)
+    {
+        var hold = new FakeHold(method.ToUpperInvariant(), pathAndQuery);
+        lock (_gate) _holds.Add(hold);
+        return hold;
+    }
+
     public static HttpResponseMessage Response(HttpStatusCode status, string body) =>
         new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
@@ -380,19 +464,6 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
             throw new FakeVrchatAssertionException($"Expected no {method} {path}, but it was called {calls.Count} time(s):\n  {string.Join("\n  ", calls)}");
     }
 
-    /// <summary>Waits for a request the server sends in the background (a reaction to the pipeline, say).</summary>
-    public async Task<RecordedRequest> WaitForCallAsync(string method, string path, TimeSpan? timeout = null)
-    {
-        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(10));
-        while (DateTime.UtcNow < deadline)
-        {
-            var calls = RequestsTo(method, path);
-            if (calls.Count > 0) return calls[^1];
-            await Task.Delay(20);
-        }
-        return AssertCalled(method, path);
-    }
-
     public void ClearRequests()
     {
         lock (_gate) _requests.Clear();
@@ -403,15 +474,28 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
     public VrchatApiClient Create(CookieContainer? cookies = null, VrchatEndpoint? endpoint = null)
     {
         lock (_gate) CreatedFor.Add(endpoint);
-        return VrchatApiClient.Create(cookies, new NonDisposingHandler(this), VrchatRateLimiter.Unlimited, endpoint);
+        cookies ??= new CookieContainer();
+        return VrchatApiClient.Create(cookies, new SharedHandler(this, cookies), VrchatRatePolicy.None, endpoint, Time);
     }
 
     /// <summary>The endpoint each client was made for, so tests can check a custom one was used.</summary>
     public List<VrchatEndpoint?> CreatedFor { get; } = [];
 
-    // Each VrchatApiClient disposes its handler chain; this one is shared by all of them.
-    private sealed class NonDisposingHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    // Each VrchatApiClient disposes its handler chain; the fake is shared by all of them. The real
+    // client's cookies are kept by its socket handler, which this one stands in for, so it keeps
+    // them too: what a response sets is sent with the client's later requests.
+    private sealed class SharedHandler(HttpMessageHandler inner, CookieContainer cookies) : DelegatingHandler(inner)
     {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.Headers.Remove("Cookie");
+            if (cookies.GetCookieHeader(request.RequestUri!) is { Length: > 0 } header) request.Headers.Add("Cookie", header);
+            var response = await base.SendAsync(request, cancellationToken);
+            if (response.Headers.TryGetValues("Set-Cookie", out var set))
+                foreach (var cookie in set) cookies.SetCookies(request.RequestUri!, cookie);
+            return response;
+        }
+
         protected override void Dispose(bool disposing) { }
     }
 
@@ -429,9 +513,11 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
         var fake = new FakeRequest(method, path, query, body, request);
 
         Func<FakeRequest, HttpResponseMessage>? handler = null;
+        FakeHold? hold;
         lock (_gate)
         {
-            _requests.Add(new RecordedRequest(method, path, query, body));
+            _requests.Add(new RecordedRequest(method, path, query, body, request.Headers.ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase)));
+            hold = _holds.FirstOrDefault(h => h.Matches(method, path, query));
             for (var i = _routes.Count - 1; i >= 0; i--)
             {
                 var route = _routes[i];
@@ -443,6 +529,7 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
                 }
             }
         }
+        if (hold is not null) await hold.WaitAsync(cancellationToken);
         if (handler is not null) return handler(fake);
 
         HttpResponseMessage? modelled;
@@ -454,6 +541,19 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
 
     private static int IntQuery(FakeRequest r, string name, int fallback) =>
         int.TryParse(r.QueryValue(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+
+    // infoPush/{id}/content pages by an opaque cursor, not an offset: a page is n results and the
+    // cursor of the next one, which is absent on the last page.
+    private static HttpResponseMessage CursorPage(IReadOnlyList<JsonObject> items, FakeRequest r)
+    {
+        const string prefix = "cursor_";
+        var n = IntQuery(r, "n", 5);
+        var cursor = r.QueryValue("nextCursor");
+        var offset = cursor is not null && cursor.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(cursor[prefix.Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var at) ? at : 0;
+        var page = new JsonObject { ["results"] = new JsonArray(items.Skip(offset).Take(n).Select(i => (JsonNode?)i.DeepClone()).ToArray()) };
+        if (offset + n < items.Count) page["nextCursor"] = prefix + (offset + n).ToString(CultureInfo.InvariantCulture);
+        return Ok(page);
+    }
 
     private static HttpResponseMessage Page(IEnumerable<JsonNode> items, FakeRequest r, int defaultSize)
     {
@@ -521,6 +621,9 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
                 }
             case ["groups", var id, "roles"] when _groups.ContainsKey(id):
                 return Ok(new JsonArray());
+            case ["groups", var id, "instances"] when _groups.ContainsKey(id):
+                // The moderation list, a bare array as VRChat sends it.
+                return Ok(new JsonArray());
             case ["instances", var location]:
                 {
                     var key = VrchatLocation.Parse(location).InstanceLocation;
@@ -555,7 +658,12 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
                 return Page(_notificationsV2, r, 100);
             case ["avatars"] when r.QueryValue("user") == "me":
                 return Page(_avatars.Values.Where(a => (string?)a.Json["authorId"] == Me?.Id).Select(a => (JsonNode)a.Json), r, 50);
-            case ["worlds"] when r.QueryValue("user") is "me" or "friends":
+            // The worlds of one author, as the original's Worlds tab asks: by userId, with user=me for the account's own.
+            case ["infoPush"] when r.QueryValue("discover") == "true" && r.QueryValue("require") == "content-shelf":
+                return Ok(new JsonArray(_contentShelves.Select(shelf => shelf.DeepClone()).ToArray()));
+            case ["infoPush", var id, "content"] when _shelfContent.TryGetValue(id, out var content):
+                return CursorPage(content, r);
+            case ["worlds"] when r.QueryValue("user") == "me" || (r.QueryValue("user") is null && r.QueryValue("userId") is not null):
                 {
                     var author = r.QueryValue("user") == "me" ? Me?.Id : r.QueryValue("userId");
                     return Page(_worlds.Values.Where(w => (string?)w.Json["authorId"] == author).Select(w => (JsonNode)w.Json), r, 100);
@@ -619,6 +727,10 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
             case ("DELETE", ["favorites", var id]):
                 _favorites.RemoveAll(f => f.Id == id || f.TargetId == id);
                 return Ok(new JsonObject { ["success"] = new JsonObject { ["message"] = "OK", ["status_code"] = 200 } });
+            case ("DELETE", ["groups", var id, "transfer"]) when _groups.TryGetValue(id, out var transferred):
+                // As VRChat: the pending transfer is gone, and the group no longer names a target.
+                transferred.Json.Remove("transferTargetId");
+                return Ok(new JsonObject { ["success"] = new JsonObject { ["message"] = "Group transfer cancelled", ["status_code"] = 200 } });
             case ("PUT", ["users", var id]) when Me is not null && id == Me.Id && body is not null:
                 foreach (var (key, value) in body) Me.Json[key] = value?.DeepClone();
                 return Ok(CurrentUserJson());
@@ -635,6 +747,13 @@ public sealed class FakeVrchatApi : HttpMessageHandler, IVrchatClientFactory
                 if (_avatars.TryGetValue(id, out var avatar))
                     Me.Set("currentAvatarImageUrl", (string?)avatar.Json["imageUrl"]).Set("currentAvatarThumbnailImageUrl", (string?)avatar.Json["thumbnailImageUrl"]);
                 return Ok(CurrentUserJson());
+            case ("PUT", ["avatars", var id]) when body is not null:
+                {
+                    // As VRChat: the avatar with the sent fields changed, or 404 for one it does not have.
+                    if (!_avatars.TryGetValue(id, out var saved)) return Error(HttpStatusCode.NotFound, $"Avatar {id} not found");
+                    foreach (var (key, value) in body) saved.Json[key] = value?.DeepClone();
+                    return Ok(saved.Json);
+                }
             case ("POST", ["auth", "user", "playermoderations"]) when body is not null && _users.TryGetValue((string?)body["moderated"] ?? "", out var target):
                 return Ok(PlayerModeration((string?)body["type"] ?? "block", target));
             case ("PUT", ["auth", "user", "unplayermoderate"]):

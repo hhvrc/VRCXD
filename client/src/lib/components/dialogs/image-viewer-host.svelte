@@ -9,6 +9,7 @@
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import { toast } from 'svelte-sonner';
+	import { downloadBlob } from '#lib/helpers/download.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { imageSrc } from '#lib/api/links.js';
@@ -135,15 +136,7 @@
 		if (!url) return;
 		const pending = toast.info(m.message_image_downloading());
 		try {
-			const blob = await pngBlob(url);
-			const href = URL.createObjectURL(blob);
-			const link = document.createElement('a');
-			link.href = href;
-			link.download = downloadName(url);
-			document.body.appendChild(link);
-			link.click();
-			link.remove();
-			URL.revokeObjectURL(href);
+			downloadBlob(await pngBlob(url), downloadName(url));
 		} catch {
 			toast.error(`Failed to download image. ${url}`);
 		} finally {
@@ -154,9 +147,11 @@
 
 <svelte:window onkeydown={onKeydown} />
 
+<!-- Above every other dialog (z-50): the viewer is opened from inside them (a user's or a group's
+	banner), and dialogs of one layer stack in the order their hosts are mounted, which put it behind. -->
 <Dialog.Root bind:open={() => open, (value) => { if (!value) imageViewer.close(); }}>
 	<Dialog.Content
-		class="fixed inset-0 top-0 left-0 h-screen w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 bg-background/80 p-6 shadow-none backdrop-blur-sm sm:max-w-none sm:p-10"
+		class="fixed inset-0 top-0 left-0 z-[60] h-screen w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 bg-background/80 p-6 shadow-none backdrop-blur-sm sm:max-w-none sm:p-10"
 		showCloseButton={false}
 		onclick={() => imageViewer.close()}
 	>

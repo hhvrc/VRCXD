@@ -63,6 +63,42 @@ public sealed class GroupModerationTests
         await Assert.That(gone.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
     }
 
+    // The group lists take n and offset as VrchatPageQuery: a value VRChat would not take is
+    // clamped to what it takes (1 to 100 rows, offset 0 on), never refused with a 400.
+    [Test]
+    public async Task Paging_values_out_of_range_are_clamped_not_refused()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat
+            .Json($"groups/{Group}/posts", """{"posts":[]}""")
+            .Json($"groups/{Group}/members", "[]")
+            .Json($"groups/{Group}/members/search", """{"results":[]}""")
+            .Json($"groups/{Group}/bans", "[]")
+            .Json($"groups/{Group}/invites", "[]")
+            .Json($"groups/{Group}/requests", "[]")
+            .Json($"groups/{Group}/auditLogs", """{"results":[],"totalCount":0,"hasNext":false}""");
+        await app.LoginAsync();
+        app.Vrchat.ClearRequests();
+
+        (string Ours, string Theirs)[] lists =
+        [
+            ("posts", "posts"), ("members", "members"), ("members/search?query=a", "members/search"), ("bans", "bans"),
+            ("invites", "invites"), ("requests", "requests"), ("audit-logs", "auditLogs"),
+        ];
+        foreach (var (ours, theirs) in lists)
+        {
+            var join = ours.Contains('?') ? '&' : '?';
+            foreach (var (query, n, offset) in new[] { ("n=500&offset=-3", 100, 0), ("n=0", 1, 0), ("n=-1&offset=40", 1, 40), ("", 100, 0) })
+            {
+                app.Vrchat.ClearRequests();
+                var response = await app.Api.GetAsync(app.AccountPath($"groups/{Group}/{ours}{join}{query}"));
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK).Because($"{ours} {query}");
+                var sent = app.Vrchat.AssertCalled("GET", $"groups/{Group}/{theirs}").Query;
+                await Assert.That(sent).Contains($"n={n}&offset={offset}").Because($"{ours} {query}: {sent}");
+            }
+        }
+    }
+
     [Test]
     public async Task Search_asks_vrchat_with_the_query()
     {
@@ -133,6 +169,51 @@ public sealed class GroupModerationTests
         await app.GetJsonAsync(app.AccountPath($"groups/{Group}/audit-logs?n=100&offset=0"));
 
         await Assert.That(app.Vrchat.AssertCalled("GET", $"groups/{Group}/auditLogs").Query).IsEqualTo("?n=100&offset=0");
+    }
+
+    // The Logs tab could not show what one moderator did. The moderators picked reach VRChat as
+    // actorIds, beside the other filters, as the original's getGroupLogs sends them.
+    [Test, Regressions.Issue(1965), Regressions.Pr(1967)]
+    public async Task Issue_1965_Logs_send_the_moderators_as_actorIds()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json($"groups/{Group}/auditLogs", """{"results":[{"id":"gaud_1","actorId":"usr_mod","actorDisplayName":"Mod","targetId":"usr_target","eventType":"group.member.ban"}],"hasNext":false}""");
+        await app.LoginAsync();
+
+        var logs = await app.GetJsonAsync(app.AccountPath($"groups/{Group}/audit-logs?n=100&offset=0&targetIds={Target}&actorIds=usr_mod"));
+
+        await Assert.That(app.Vrchat.AssertCalled("GET", $"groups/{Group}/auditLogs").Query).IsEqualTo($"?n=100&offset=0&targetIds={Target}&actorIds=usr_mod");
+        await Assert.That(logs.GetProperty("results")[0].GetProperty("actorId").GetString()).IsEqualTo("usr_mod");
+    }
+
+    // The Logs tab had no date range and no way to see one user's history: every load paged through
+    // the whole audit log. The range and the target users must reach VRChat as the original sends them.
+    [Test, Regressions.Pr(1963)]
+    public async Task Pr_1963_Logs_send_the_date_range_and_the_target_users()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json($"groups/{Group}/auditLogs", """{"results":[{"id":"gaud_1","targetId":"usr_target","eventType":"group.member.ban"}],"hasNext":false}""");
+        await app.LoginAsync();
+
+        var logs = await app.GetJsonAsync(app.AccountPath($"groups/{Group}/audit-logs?n=100&offset=0&eventTypes=group.member.ban&startDate=2026-06-01T00:00:00.000Z&endDate=2026-11-30T23:59:59.999Z&targetIds={Target}"));
+
+        await Assert.That(app.Vrchat.AssertCalled("GET", $"groups/{Group}/auditLogs").Query)
+            .IsEqualTo($"?n=100&offset=0&eventTypes=group.member.ban&startDate=2026-06-01T00%3A00%3A00.000Z&endDate=2026-11-30T23%3A59%3A59.999Z&targetIds={Target}");
+        await Assert.That(logs.GetProperty("results")[0].GetProperty("targetId").GetString()).IsEqualTo(Target);
+        await Assert.That(app.Vrchat.CountOf("GET", $"groups/{Group}/auditLogs")).IsEqualTo(1);
+    }
+
+    // A filter the Logs tab has not set must not be sent as an empty one, which VRChat would apply.
+    [Test, Regressions.Pr(1963)]
+    public async Task Pr_1963_Logs_leave_out_the_filters_that_are_not_set()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.Json($"groups/{Group}/auditLogs", """{"results":[],"hasNext":false}""");
+        await app.LoginAsync();
+
+        await app.GetJsonAsync(app.AccountPath($"groups/{Group}/audit-logs?n=100&offset=100&startDate=&endDate=&targetIds=usr_a,usr_b"));
+
+        await Assert.That(app.Vrchat.AssertCalled("GET", $"groups/{Group}/auditLogs").Query).IsEqualTo("?n=100&offset=100&targetIds=usr_a%2Cusr_b");
     }
 
     [Test]

@@ -29,7 +29,7 @@ For a commit range, list the commits with `git log --oneline --no-merges <from>.
 
 For upstream issues or PRs, also check whether a test is already tagged
 (`git grep -n -e "Issue(<n>)" -e "Pr(<n>)" -e "upstream #<n>" -e "upstream_<n>_"`) or the item is
-in `server/API.IntegrationTests/Regressions/NotApplicable.cs`.
+in `upstream/not-applicable.json`; `python -I upstream/coverage.py --item <n>` says either.
 
 Report a table of hash (or #n), subject, verdict and evidence, then the missing items in order of
 user impact, then the not-applicable lines written in the `Not applicable to the port:` format

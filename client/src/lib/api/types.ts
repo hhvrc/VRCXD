@@ -1,5 +1,7 @@
 // Response shapes of the server's REST API (API/Models/Response).
 
+import type { AccountSessionStatus } from '#lib/settings/session-webhook.js';
+
 export type LoginResponse = {
 	status: 'loggedIn' | 'needsTwoFactor';
 	userId?: string;
@@ -26,6 +28,8 @@ export type Account = {
 	hasSavedCredentials?: boolean;
 	/** That password is encrypted with the primary password, so using it asks for it. */
 	savedCredentialsNeedPrimaryPassword?: boolean;
+	/** What the server is doing about a lost session, and the last message to the account's webhook. */
+	session?: AccountSessionStatus;
 };
 
 export type UserState = 'offline' | 'active' | 'online';
@@ -284,6 +288,8 @@ export type FeedType = 'GPS' | 'Online' | 'Offline' | 'Status' | 'Avatar' | 'Bio
 export const FEED_TYPES: FeedType[] = ['GPS', 'Online', 'Offline', 'Status', 'Avatar', 'Bio'];
 
 export type FeedEntry = {
+	/** Type and row id, "GPS:812": ids are per source table, so this is the row's identity. */
+	key: string;
 	type: FeedType;
 	rowId: number;
 	createdAt: string;
@@ -312,6 +318,8 @@ export type FeedEntry = {
 	currentAvatarThumbnailImageUrl?: string | null;
 	previousCurrentAvatarImageUrl?: string | null;
 	previousCurrentAvatarThumbnailImageUrl?: string | null;
+	/** The user is a favorite friend now (the vip filter's meaning), so a page can apply that filter to rows it holds. */
+	isFavorite: boolean;
 };
 
 // ---- charts ----------------------------------------------------------------------------
@@ -344,6 +352,9 @@ export type HotWorld = {
 
 export type HotWorldFriend = { userId: string; displayName: string; visitCount: number; lastVisit: string };
 
+export type PopularGroup = { groupId: string; groupName: string; uniqueFriends: number; memberCount: number; visitCount: number };
+export type PopularGroupFriend = { userId: string; displayName: string; isMember: boolean; visitCount: number };
+
 export type MutualGraphFetchStatus = {
 	running: boolean;
 	cancelRequested: boolean;
@@ -370,6 +381,7 @@ export type AccountSettings = {
 	youtubeApi: boolean;
 	youtubeApiKey: string;
 	vrcQuitFix: boolean;
+	gameLogDisabled: boolean;
 	logResourceLoad: boolean;
 	udonExceptionLogging: boolean;
 	autoStateChangeEnabled: boolean;
@@ -386,6 +398,12 @@ export type AccountSettings = {
 	autoAcceptInviteGroups: string[];
 	autoAcceptInviteStatuses: string[];
 	autoDeclineFriendRequests: boolean;
+	autoDeclineBriefVisits: boolean;
+	autoDeclineVisitMinutes: number;
+	autoDeclineOutsideInstance: boolean;
+	autoDeclineMinAccountAgeDays: number;
+	autoDeclineMinTrustLevel: string;
+	autoDeclineKeywords: string[];
 	autoDeleteOldPrints: boolean;
 	relaunchVrchatAfterCrash: boolean;
 	autoSweepVrchatCache: boolean;
@@ -406,6 +424,8 @@ export type AccountSettings = {
 	discordJoinButton: boolean;
 	discordHideImage: boolean;
 	discordShowPlatform: boolean;
+	discordPlatformWithoutInstance: boolean;
+	discordShowAgeGate: boolean;
 	discordWorldIntegration: boolean;
 	discordWorldNameAsDiscordStatus: boolean;
 	discordMediaImage: boolean;
@@ -434,6 +454,8 @@ export type AccountSettings = {
 	/** 0 either hand, 1 left, 2 right. */
 	overlayHand: number;
 	favoriteFriendGroups: string[];
+	/** The avatar the server switches to on joining an instance that is not 18+; null or absent is off. */
+	safeAvatarId?: string | null;
 	/** The original's VRCX_avatarAutoCleanup: Off, 30, 90, 180 or 365 days. */
 	avatarAutoCleanup: string;
 	/** When the server last ran the auto-cleanup; it ignores what the client sends. */

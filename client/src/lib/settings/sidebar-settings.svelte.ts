@@ -1,5 +1,6 @@
 import { m } from '#lib/paraglide/messages.js';
-import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+import { Setting } from '#lib/settings/setting.svelte.js';
 
 // The original appearance store's sidebar options, under the same storage names.
 export const SORT_OPTIONS = [
@@ -14,33 +15,40 @@ export const SORT_OPTIONS = [
 
 const DEFAULT_SORT = ['Sort Private to Bottom', 'Sort by Time in Instance', 'Sort by Last Active'];
 
-function flag(key: string, fallback: boolean) {
-	let value = $state(readSetting<boolean>(key, fallback));
-	return {
-		get value() {
-			return value;
-		},
-		set value(next: boolean) {
-			value = next;
-			storeSetting(key, next);
-		}
-	};
-}
-
 /** Earlier port builds stored a VRChat group by its bare name; the original keys it friend:group_N. */
 function withGroupKeys(keys: string[]): string[] {
 	return keys.map((key) => (key.includes(':') ? key : `friend:${key}`));
 }
 
 class SidebarSettings {
-	groupByInstance = flag('VRCX_sidebarGroupByInstance', true);
-	hideSameInstance = flag('VRCX_hideFriendsInSameInstance', false);
-	sameInstanceAboveFavorites = flag('VRCX_sameInstanceAboveFavorites', false);
-	divideByFriendGroup = flag('VRCX_sidebarDivideByFriendGroup', true);
-	cosmetics = flag('VRCX_sidebarCosmetics', false);
+	groupByInstance = new Setting('VRCX_sidebarGroupByInstance', true);
+	hideSameInstance = new Setting('VRCX_hideFriendsInSameInstance', false);
+	sameInstanceAboveFavorites = new Setting('VRCX_sameInstanceAboveFavorites', false);
+	divideByFriendGroup = new Setting('VRCX_sidebarDivideByFriendGroup', true);
+	cosmetics = new Setting('VRCX_sidebarCosmetics', false);
 	sortMethods = $state<string[]>(readSetting<string[]>('VRCX_sidebarSortMethods', DEFAULT_SORT));
-	favoriteGroups = $state<string[]>(withGroupKeys(readSetting<string[]>('VRCX_sidebarFavoriteGroups', [])));
-	favoriteGroupOrder = $state<string[]>(withGroupKeys(readSetting<string[]>('VRCX_sidebarFavoriteGroupOrder', [])));
+	favoriteGroups = $state<string[]>([]);
+	favoriteGroupOrder = $state<string[]>([]);
+	private owner = '';
+
+	start(owner: string) {
+		this.owner = owner;
+		this.favoriteGroups = this.readGroups('VRCX_sidebarFavoriteGroups');
+		this.favoriteGroupOrder = this.readGroups('VRCX_sidebarFavoriteGroupOrder');
+	}
+
+	private readGroups(key: string): string[] {
+		if (!this.owner) return [];
+		const scoped = key + ':' + this.owner;
+		let groups = readSetting<unknown>(scoped, null);
+		// Older builds shared the selection. Keep it for the first account that opens this browser.
+		if (groups === null && !readSetting(key + ':migrated', false)) {
+			groups = readSetting<unknown>(key, []);
+			storeSetting(scoped, groups);
+			storeSetting(key + ':migrated', true);
+		}
+		return Array.isArray(groups) ? withGroupKeys(groups.filter((key) => typeof key === 'string')) : [];
+	}
 
 	/** The original's handleSaveSidebarSortOrder: no repeats, and no gaps before a later choice. */
 	setSort(index: 0 | 1 | 2, method: string) {
@@ -59,12 +67,12 @@ class SidebarSettings {
 	setFavoriteGroups(value: string[], allKeys: string[]) {
 		const next = !value.length || (value.length >= allKeys.length && allKeys.every((k) => value.includes(k))) ? [] : value;
 		this.favoriteGroups = next;
-		storeSetting('VRCX_sidebarFavoriteGroups', next);
+		if (this.owner) storeSetting('VRCX_sidebarFavoriteGroups:' + this.owner, next);
 	}
 
 	setFavoriteGroupOrder(value: string[]) {
 		this.favoriteGroupOrder = value;
-		storeSetting('VRCX_sidebarFavoriteGroupOrder', value);
+		if (this.owner) storeSetting('VRCX_sidebarFavoriteGroupOrder:' + this.owner, value);
 	}
 }
 

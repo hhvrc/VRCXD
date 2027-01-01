@@ -14,17 +14,18 @@ export type InstanceLanguage = { code: string; key: string; name: string; percen
 
 /**
  * The original's instanceLanguages: the spoken languages by share, then the creator's languages nobody
- * speaks yet, without a share. nameOf names an ISO 639 key, given the code VRChat reported.
+ * speaks yet, without a share. nameOf names an ISO 639 key, given the code VRChat reported. The code
+ * `mul` (several languages) is no language to list, so the original leaves it out of both.
  */
 export function instanceLanguageList(instance: InstanceLanguageSource | undefined, nameOf: (key: string, code: string) => string): InstanceLanguage[] {
-	const codes = Array.isArray(instance?.languages) ? instance.languages : [];
+	const all = Array.isArray(instance?.languages) ? instance.languages : [];
 	const iso639 = instance?.languagesIso639 ?? [];
 	const ratio = instance?.languageRatio ?? {};
 	const creation = new Set(instance?.creationLanguages ?? []);
 	const baseOf = (code: string) => code.split('-')[0];
-	const bases = [...new Set(codes.map(baseOf))];
+	const bases = [...new Set(all.map(baseOf))];
 	const byBase = Object.fromEntries(bases.map((base, i) => [base, iso639[i]]));
-	const list: InstanceLanguage[] = codes.map((code) => {
+	const list: InstanceLanguage[] = all.filter((code) => code !== 'mul').map((code) => {
 		const key = byBase[baseOf(code)] ?? code;
 		const region = code.split('-')[1];
 		const name = nameOf(key, code);
@@ -32,7 +33,7 @@ export function instanceLanguageList(instance: InstanceLanguageSource | undefine
 	});
 	const listed = new Set(list.flatMap((lang) => [lang.code, lang.key]));
 	for (const key of creation) {
-		if (listed.has(key)) continue;
+		if (key === 'mul' || listed.has(key)) continue;
 		list.push({ code: key, key, name: nameOf(key, key), percent: null, isCreationLanguage: true });
 	}
 	return list.sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1));

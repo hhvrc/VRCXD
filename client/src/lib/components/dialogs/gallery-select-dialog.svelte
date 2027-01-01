@@ -10,7 +10,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { api } from '#lib/api/client.js';
 	import { imageSrc } from '#lib/api/links.js';
-	import { fitImage } from '#lib/content/image-upload.js';
+	import { chosenImage, fitImage, MAX_GALLERY_SELECT_BYTES } from '#lib/content/image-upload.js';
 	import { ownPath } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's GallerySelectDialog: pick one of the account's gallery photos, or with icon set
@@ -53,18 +53,8 @@
 	}
 
 	async function onFileChange(e: Event) {
-		const target = e.currentTarget as HTMLInputElement;
-		const file = target.files?.[0];
-		target.value = '';
+		const file = chosenImage(e, undefined, MAX_GALLERY_SELECT_BYTES);
 		if (!file) return;
-		if (file.size >= 100000000) {
-			toast.error(m.message_file_too_large());
-			return;
-		}
-		if (!file.type.match(/image.*/)) {
-			toast.error("File isn't an image");
-			return;
-		}
 		const uploadTag = tag;
 		try {
 			const form = new FormData();
@@ -100,7 +90,7 @@
 				{#if image.url}
 					{@const url = image.url}
 					<div class="mt-2.5 box-border inline-block cursor-default">
-						<button type="button" class="mr-5 h-[200px] w-[200px] cursor-pointer overflow-hidden rounded-[20px]" onclick={() => select(url, image.id)}>
+						<button type="button" class="mr-5 h-[200px] w-[200px] cursor-pointer overflow-hidden rounded-[20px]" aria-label={m.dialog_gallery_select_header()} onclick={() => select(url, image.id)}>
 							<img src={imageSrc(url)} alt="" class="h-full w-full rounded-[15px] object-cover" loading="lazy" />
 						</button>
 					</div>

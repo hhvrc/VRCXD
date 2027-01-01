@@ -1,63 +1,43 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import { untrack } from 'svelte';
-	import { toast } from 'svelte-sonner';
-	import { api } from '#lib/api/client.js';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
-	import { commaNumber, listingImageUrl } from '#lib/components/details/world-store-tab.svelte';
+	import { commaNumber } from '#lib/helpers/format.js';
+	import { toastError } from '#lib/helpers/feedback.js';
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { credits } from '#lib/content/credits.svelte.js';
+	import { watchOwnedPurchases, ownedPurchases, refreshOwnedPurchases } from '#lib/content/owned-purchases.svelte.js';
+	import { listingImageUrl, ownership, purchaseConfirming } from '#lib/content/store-purchase.js';
 	import { SECTION, PERSON_NAME, PERSON_SUBTEXT, CARD, PRICE, LISTING_IMAGE, LISTING_ROW } from '#lib/details.js';
 
 	// The original's avatar Listings card (AvatarDialog.vue): the avatar's published listings, with
 	// Buy, or Owned when one of your active purchases covers the listing or the avatar's product.
 	type Listing = { listingId: string; displayName?: string; description?: string; priceTokens?: number; imageId?: string | null };
-	type Purchase = { listingId?: string; buyerId?: string; purchaseActive?: boolean; products?: { id: string }[] };
 
 	let { accountPath, owner, listings, productId }: { accountPath: string; owner: string; listings: Listing[]; productId?: string | null } = $props();
 
-	let purchases = $state.raw<Purchase[]>([]);
-	let credits = $state<number | null>(null);
+	// The shared copy the original keeps in its user store, not read each time an avatar is opened.
+	const owns = $derived(ownership(ownedPurchases(owner), owner));
+	const balance = $derived(credits.get(owner) ?? null);
 	let confirming = $state<Confirming | undefined>();
 
-	const active = $derived(purchases.filter((p) => p.purchaseActive && p.buyerId === owner));
-	const ownedListingIds = $derived(new Set(active.map((p) => p.listingId)));
-	const ownedProductIds = $derived(new Set(active.flatMap((p) => (p.products ?? []).map((product) => product.id))));
-
-	const isListingOwned = (listing: Listing) => ownedListingIds.has(listing.listingId) || (!!productId && ownedProductIds.has(productId));
-	const canPurchaseListing = (listing: Listing) => credits !== null && credits >= (listing.priceTokens ?? 0);
-
-	async function getAllProductPurchases() {
-		try {
-			const owned = await api.get<{ purchases: Purchase[]; balance: number | null }>(`${accountPath}/purchases/owned`);
-			purchases = owned.purchases ?? [];
-			credits = owned.balance ?? null;
-		} catch (err) {
-			console.error('Failed to load purchases', err);
-		}
-	}
+	// The avatar's listings own by listing id, or by the avatar's one product.
+	const isListingOwned = (listing: Listing) => owns({ id: listing.listingId, productIds: productId ? [productId] : [] });
+	const canPurchaseListing = (listing: Listing) => balance !== null && balance >= (listing.priceTokens ?? 0);
 
 	$effect(() => {
-		void accountPath;
-		untrack(getAllProductPurchases);
+		const account = owner;
+		return untrack(() => watchOwnedPurchases(account));
 	});
 
 	function purchaseListing(listing: Listing) {
-		confirming = {
-			get title() { return m.confirm_title(); },
-			description: `Purchase ${listing.displayName} for ${commaNumber(listing.priceTokens)} VRC Credits? VRC Credits are purchased with real money and this purchase cannot be reversed.`,
-			run: async () => {
-				confirming = undefined;
-				try {
-					await api.post(`${accountPath}/search/store/purchase`, { listingId: listing.listingId, totalPrice: listing.priceTokens ?? 0, quantity: 1 });
-					toast.success(m.dialog_avatar_info_purchase_success());
-				} catch (err) {
-					console.error('Failed to purchase listing', err);
-				} finally {
-					getAllProductPurchases();
-				}
-			}
-		};
+		confirming = purchaseConfirming({ id: listing.listingId, displayName: listing.displayName }, listing.priceTokens ?? 0, {
+			path: `${accountPath}/search/store/purchase`,
+			close: () => (confirming = undefined),
+			onError: toastError,
+			settle: () => void refreshOwnedPurchases(owner)
+		});
 	}
 </script>
 

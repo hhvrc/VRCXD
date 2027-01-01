@@ -1,0 +1,122 @@
+# The voice worker behind HTTPS. By itself this file runs everything on the CPU, on this machine;
+# docker-compose.gpu.yml and docker-compose.hosted.yml change that. Copy one of env/*.env to .env
+# next to this file: it says which files are used and holds the settings. README.md has the steps.
+name: vrcxd-voice
+
+services:
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      VOICE_SITE: ${VOICE_SITE:?the name or address the agent connects to}
+      VOICE_TLS: ${VOICE_TLS:-internal}
+    ports:
+      - "${VOICE_BIND:-127.0.0.1}:${VOICE_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      # The certificate authority and its key. Losing it means trusting a new one on the PC.
+      - ./caddy-data:/data
+      - ./caddy-config:/config
+    networks: [edge, inside]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+
+  worker:
+    image: vrcxd-voice:cpu
+    build:
+      context: .
+      target: cpu
+    restart: unless-stopped
+    environment:
+      VOICE_TOKEN: ${VOICE_TOKEN:?a token of its own, at least 32 characters}
+      VOICE_COORDINATOR_TOKEN: ${VOICE_COORDINATOR_TOKEN:-}
+      VOICE_DEVICE: ${VOICE_DEVICE:-cpu}
+      VOICE_COMPUTE_TYPE: ${VOICE_COMPUTE_TYPE:-}
+      VOICE_CPU_THREADS: ${VOICE_CPU_THREADS:-}
+      VOICE_WHISPER_DIR: /models/${VOICE_WHISPER:-small}
+      VOICE_LANGUAGES: ${VOICE_LANGUAGES:-en,no}
+      VOICE_CONCURRENCY: ${VOICE_CONCURRENCY:-}
+      VOICE_QUEUE: ${VOICE_QUEUE:-}
+      VOICE_TIMEOUT_SECONDS: ${VOICE_TIMEOUT_SECONDS:-}
+      VOICE_STT_URL: ${VOICE_STT_URL:-}
+      VOICE_STT_MODEL: ${VOICE_STT_MODEL:-}
+      VOICE_STT_API_KEY: ${VOICE_STT_API_KEY:-}
+      VOICE_STT_HOSTED_CONSENT: ${VOICE_STT_HOSTED_CONSENT:-}
+      VOICE_LLM_URL: ${VOICE_LLM_URL:-}
+      VOICE_LLM_MODEL: ${VOICE_LLM_MODEL:-}
+      VOICE_LLM_API_KEY: ${VOICE_LLM_API_KEY:-}
+      VOICE_LLM_HOSTED_CONSENT: ${VOICE_LLM_HOSTED_CONSENT:-}
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - ./models:/models:ro
+    # Only the isolated network: the worker cannot send a recording anywhere but to `llm`.
+    networks: [inside]
+    # Nothing to write to but memory, so a recording cannot end up on a disk.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Optional (COMPOSE_PROFILES=llm): the model that places freely worded commands. It is asked only
+  # for requests that carry "allowAi": true.
+  llm:
+    profiles: [llm]
+    image: ghcr.io/ggml-org/llama.cpp:server-v1.2.0
+    restart: unless-stopped
+    command:
+      - --model
+      - /models/${VOICE_LLM_FILE:-qwen3-4b/Qwen3-4B-Q4_K_M.gguf}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --offline
+      # Room for the longest list of commands; one conversation at a time.
+      - --ctx-size
+      - "${VOICE_LLM_CONTEXT:-16384}"
+      - --parallel
+      - "1"
+      - --gpu-layers
+      - all
+      - --reasoning
+      - "off"
+      - --cache-ram
+      - "0"
+      # What was said must not be readable afterwards: no page, no slot contents, warnings only.
+      - --no-ui
+      - --no-slots
+      - --log-verbosity
+      - "2"
+    volumes:
+      - ./models:/models:ro
+    networks: [inside]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # docker compose run --rm provision large-v3 qwen3-4b
+  # Downloads models into ./models. The one container here that goes to the internet on its own.
+  provision:
+    profiles: [provision]
+    image: vrcxd-voice:cpu
+    build:
+      context: .
+      target: cpu
+    # ./models is made by Docker and belongs to root.
+    user: "0:0"
+    entrypoint: ["python", "-m", "vrcxd_voice.provision"]
+    volumes:
+      - ./models:/models
+    networks: [edge]
+    healthcheck:
+      disable: true
+
+networks:
+  edge:
+  inside:
+    internal: true

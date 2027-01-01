@@ -1,41 +1,34 @@
 <script lang="ts">
-	import { debounce } from '#lib/helpers/debounce.js';
 	import { EMPTY_STATE } from '#lib/styles.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import Globe from '@lucide/svelte/icons/globe';
+	import History from '@lucide/svelte/icons/history';
 	import Image from '@lucide/svelte/icons/image';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Users from '@lucide/svelte/icons/users';
+	import X from '@lucide/svelte/icons/x';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { avatarHref, groupHref, imageSrc, worldHref } from '#lib/api/links.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { onLiveEvent } from '#lib/api/live.svelte.js';
+	import { watchLive } from '#lib/api/live.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 	import { nameColour } from '#lib/people/user-colour.js';
-	import { quickSearch, type QuickItem } from '#lib/nav/quick-search.svelte.js';
+	import { affectsQuickSearch, quickSearch, type QuickItem } from '#lib/nav/quick-search.svelte.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
-	// The original's QuickSearchDialog, opened with Ctrl+K or the sidebar's search box.
+	// The original's QuickSearchDialog, opened with Ctrl+K (lib/nav/shortcuts.ts) or the sidebar's search box.
 	type Kind = 'avatar' | 'world' | 'group';
-	const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 
-	function select(kind: 'friend' | Kind, id: string) {
+	// As the original's selectResult, every pick goes into the history first.
+	function select(kind: 'friend' | Kind, id: string, name: string, imageUrl?: string | null) {
+		quickSearch.addToHistory({ id, type: kind, name, imageUrl });
 		quickSearch.open = false;
 		quickSearch.query = '';
 		if (kind === 'friend') userDialog.open(id);
 		else goto(kind === 'avatar' ? avatarHref(id) : kind === 'world' ? worldHref(id) : groupHref(id));
-	}
-
-	function onkeydown(event: KeyboardEvent) {
-		if (!vrchatAuth.ownerUserId) return;
-		// The original listens for both Ctrl+K and ⌘K on every platform.
-		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-			event.preventDefault();
-			if (quickSearch.open) quickSearch.open = false;
-			else quickSearch.show();
-		}
 	}
 
 	const hints = [
@@ -57,16 +50,7 @@
 			untrack(() => (quickSearch.query = ''));
 			return;
 		}
-		const reload = debounce(() => quickSearch.open && quickSearch.load(), { wait: 200 });
-		const unsubscribe = onLiveEvent((event) => {
-			const kind = event.event.case;
-			if (kind !== 'friendship' && kind !== 'user' && kind !== 'content') return;
-			reload();
-		});
-		return () => {
-			reload.cancel();
-			unsubscribe();
-		};
+		return watchLive(affectsQuickSearch, () => quickSearch.open && quickSearch.load(), 200, 1000);
 	});
 
 	let shownFor = vrchatAuth.ownerUserId;
@@ -81,13 +65,11 @@
 	});
 </script>
 
-<svelte:window {onkeydown} />
-
 {#snippet group(heading: string, items: QuickItem[], kind: Kind, tag: string)}
 	{#if items.length}
 		<Command.Group {heading}>
 			{#each items as item (item.id)}
-				<Command.Item value={`${item.name} ${tag} ${item.id}`} class="gap-3 py-2 text-[15px]" onSelect={() => select(kind, item.id)}>
+				<Command.Item value={`${item.name} ${tag} ${item.id}`} class="gap-3 py-2 text-[15px]" onSelect={() => select(kind, item.id, item.name, item.imageUrl)}>
 					{#if item.imageUrl}
 						<img src={imageSrc(item.imageUrl)} alt="" class="size-6 rounded object-cover" loading="lazy" />
 					{:else if kind === 'avatar'}
@@ -114,6 +96,42 @@
 	<Command.Input placeholder={m.side_panel_search_placeholder()} bind:value={quickSearch.query} />
 	<Command.List class="max-h-[min(400px,50vh)] overflow-x-hidden overflow-y-auto">
 		{#if quickSearch.query.length < 2}
+			{#if quickSearch.history.length}
+				<Command.Group heading={m.side_panel_search_recent()}>
+					{#each quickSearch.history as item (item.id)}
+						<Command.Item value={`history ${item.name} ${item.id}`} class="gap-3 py-2 text-[15px]" onSelect={() => select(item.type, item.id, item.name, item.imageUrl)}>
+							{#if item.imageUrl}
+								<img src={imageSrc(item.imageUrl)} alt="" class="size-6 object-cover {item.type === 'friend' ? 'rounded-full' : 'rounded'}" loading="lazy" />
+							{:else if item.type === 'avatar'}
+								<Image class="size-4" />
+							{:else if item.type === 'world'}
+								<Globe class="size-4" />
+							{:else if item.type === 'friend' || item.type === 'group'}
+								<Users class="size-4" />
+							{:else}
+								<History class="size-4" />
+							{/if}
+							<span class="flex-1 truncate" style:color={item.type === 'friend' ? friendColour(item.id) : undefined}>{item.name}</span>
+							<button
+								type="button"
+								class="cursor-pointer rounded-sm p-0.5 text-muted-foreground opacity-60 hover:opacity-100"
+								aria-label={m.common_actions_remove()}
+								onpointerdown={(e) => e.stopPropagation()}
+								onclick={(e) => {
+									e.stopPropagation();
+									quickSearch.removeFromHistory(item.id);
+								}}
+							>
+								<X class="size-3.5" />
+							</button>
+						</Command.Item>
+					{/each}
+					<Command.Item value="history-clear" class="gap-3 py-2 text-[15px] text-muted-foreground" onSelect={() => quickSearch.clearHistory()}>
+						<Trash2 class="size-4" />
+						<span>{m.side_panel_search_clear_history()}</span>
+					</Command.Item>
+				</Command.Group>
+			{/if}
 			<Command.Group heading={m.side_panel_search_categories()}>
 				{#each hints as hint (hint.label)}
 					<Command.Item value={`hint-${hint.label}`} disabled class="gap-3 py-2 text-[15px] opacity-70">
@@ -130,7 +148,7 @@
 			{#if results.friends.length}
 				<Command.Group heading={m.dialog_group_tags_friends()}>
 					{#each results.friends as item (item.id)}
-						<Command.Item value={[item.name, item.memo, item.note, item.id].filter(Boolean).join(' ')} class="gap-3 py-2 text-[15px]" onSelect={() => select('friend', item.id)}>
+						<Command.Item value={[item.name, item.memo, item.note, item.id].filter(Boolean).join(' ')} class="gap-3 py-2 text-[15px]" onSelect={() => select('friend', item.id, item.name, item.imageUrl)}>
 							{#if item.imageUrl}
 								<img src={imageSrc(item.imageUrl)} alt="" class="size-6 rounded-full object-cover" loading="lazy" />
 							{:else}

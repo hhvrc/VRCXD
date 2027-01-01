@@ -5,6 +5,7 @@ vi.stubGlobal('fetch', fetchMock);
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 
 const { api, ApiError } = await import('../api/client');
+const { slowRequests } = await import('../api/slow-requests.svelte');
 
 // The error a request fails with.
 const failure = (request: Promise<unknown>) => request.then(() => { throw new Error('the request succeeded'); }, (e: InstanceType<typeof ApiError>) => e);
@@ -67,5 +68,24 @@ describe('client requests to the server', () => {
 		fetchMock.mockResolvedValue(new Response('not valid json{{{', { status: 502, statusText: 'Bad Gateway' }));
 		const error = await failure(api.get('/1/users'));
 		expect([error.status, error.type, error.message]).toEqual([502, '', '502 Bad Gateway']);
+	});
+
+	test('a slow request is kept with what the server said about it, a fast one is not', async () => {
+		slowRequests.clear();
+		let now = 0;
+		const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+		fetchMock.mockImplementation(async () => {
+			now += 50;
+			return json([]);
+		});
+		await api.get('/1/fast');
+		fetchMock.mockImplementation(async () => {
+			now += 2500;
+			return new Response('{"type":"Vrchat.Unavailable"}', { status: 502, headers: { 'server-timing': 'vrchat;dur=2400;desc="1 call", total;dur=2450' } });
+		});
+		await failure(api.get('/1/slow'));
+		clock.mockRestore();
+		expect(slowRequests.items.map((r) => [r.method, r.path, r.status, r.ms])).toEqual([['GET', '/1/slow', 502, 2500]]);
+		expect(slowRequests.items[0].server.find((m) => m.name === 'vrchat')).toEqual({ name: 'vrchat', dur: 2400, desc: '1 call' });
 	});
 });

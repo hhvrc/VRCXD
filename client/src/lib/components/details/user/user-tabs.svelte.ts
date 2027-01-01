@@ -5,12 +5,16 @@ import type { DetailActions } from '#lib/helpers/detail-actions.svelte.js';
 import { toastError } from '#lib/helpers/feedback.js';
 import { replaceBioSymbols } from '#lib/helpers/format.js';
 import { m } from '#lib/paraglide/messages.js';
-import { readSetting, shiftKey } from '#lib/settings/table-settings.svelte.js';
+import { friendComparator } from '#lib/people/friend-sort.js';
+import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
+import { avatarProviders } from '#lib/content/avatar-providers.js';
+import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 import { translation } from '#lib/settings/translation.svelte.js';
 import { toast } from 'svelte-sonner';
-import { agentCan } from '#lib/instances/instance-launch.svelte.js';
+import { agentCan } from '#lib/agent/desktop.svelte.js';
 import { readRegistryKey, setRegistryKey } from '#lib/agent/agent.js';
-import { compareInGame, groupOrderKey, moveGroupInOrder, normalizeGroupOrder, parseGroupOrder } from '#lib/groups/group-order.js';
+import { untrack } from 'svelte';
+import { compareByGroupVisibility, compareInGame, groupOrderKey, groupSortFor, moveGroupInOrder, normalizeGroupOrder, parseGroupOrder } from '#lib/groups/group-order.js';
 
 export type RepresentedGroup = { groupId: string; name: string; iconUrl?: string; bannerUrl?: string; ownerId?: string; memberCount: number; isRepresenting: boolean; mutualGroup?: boolean | null; memberVisibility?: string | null; privacy?: string | null };
 export type TabRow = { id: string; name: string; image?: string | null; iconFrame?: string | null; detail?: string; href?: string; sort?: Record<string, string | number | undefined>; group?: string; groupInfo?: RepresentedGroup };
@@ -19,7 +23,6 @@ export type FavoriteWorlds = { name: string; visibility: string; worlds: { id: s
 type AvatarRow = { id: string; name: string; thumbnailImageUrl?: string; imageUrl?: string; releaseStatus?: string; authorId?: string; updatedAt?: string; createdAt?: string; updated_at?: string; created_at?: string };
 
 const HIDDEN_USER = 'usr_00000000-0000-0000-0000-000000000000';
-const REMOTE_PROVIDERS = ['https://api.avtrdb.com/v3/avatar/search/vrcx'];
 
 /** The original's isSoleGroupOwner: leaving a group you alone are in deletes it. */
 export const soleOwner = (g?: RepresentedGroup) => !!g && g.ownerId === vrchatAuth.ownerUserId && g.memberCount <= 1;
@@ -36,7 +39,7 @@ export class UserTabs {
 	ownedGroups = $state(0);
 	favorites = $state<{ lists: FavoriteWorlds[]; loading: boolean; error?: string } | undefined>();
 	favoriteList = $state('0');
-	tabSort = $state<Record<string, string>>({ mutuals: 'alphabetical', groups: 'alphabetical', worlds: 'name', avatars: 'updated' });
+	tabSort = $state<Record<string, string>>({ mutuals: 'alphabetical', groups: 'alphabetical', worlds: 'updated', avatars: 'updated' });
 	// The original's "Group by:" for your own avatars: all your uploads, public or private ones, or the ones you bought.
 	avatarGroup = $state('all');
 	worldOrder = $state('descending');
@@ -45,8 +48,6 @@ export class UserTabs {
 	// provider, and shows the original again when pressed a second time. Another user starts over.
 	translated = $state<{ userId: string; text: string }>({ userId: '', text: '' });
 	translating = $state(false);
-	// Bio links whose favicon failed to load show a plain link icon instead (upstream PR 1031).
-	brokenFavicons = $state(new Set<string>());
 
 	// The original's groups tab edit mode on your own page (upstream PRs 1241 and 1244): per-group
 	// visibility and leave, plus Manage Selected for many at once. Holding Shift leaves without asking
@@ -55,11 +56,19 @@ export class UserTabs {
 	inGameOrder = $state<string[]>([]);
 	groupSelected = $state<string[]>([]);
 	groupBulkValue = $state('');
+	// Upstream #1310: your own groups split into Everyone, Friends and Hidden, each in the chosen sort.
+	groupByVisibility = $state(false);
 
+	/** Every group of yours once, as edit mode lists them. */
 	editGroups = $derived.by(() => {
 		const seen = new Set<string>();
-		const rows = (this.lists.groups?.rows ?? []).filter((row) => row.groupInfo && !seen.has(row.id) && seen.add(row.id));
-		return this.inGameOrder.length ? rows.sort((a, b) => compareInGame(this.inGameOrder, a.id, b.id)) : rows;
+		return (this.lists.groups?.rows ?? []).filter((row) => row.groupInfo && !seen.has(row.id) && seen.add(row.id));
+	});
+
+	/** Upstream #1976 (issue #1969): edit mode's list, searched and in the chosen sort. */
+	visibleEditGroups = $derived.by(() => {
+		const needle = this.tabFilter.trim().toLowerCase();
+		return this.sortRows('groups', this.editGroups.filter((row) => !needle || row.name.toLowerCase().includes(needle)));
 	});
 
 	readonly #userId: () => string;
@@ -70,6 +79,13 @@ export class UserTabs {
 		this.#userId = options.userId;
 		this.#friendNumbers = options.friendNumbers;
 		this.#actions = options.actions;
+		// A new search clears the selection, so Select All and the bulk actions only touch groups shown.
+		$effect(() => {
+			void this.tabFilter;
+			untrack(() => {
+				if (this.groupSelected.length) this.groupSelected = [];
+			});
+		});
 		$effect(() => {
 			if (options.activeTab() !== 'groups' || this.#groupLimitsAsked || !vrchatAuth.ownerUserId) return;
 			this.#groupLimitsAsked = true;
@@ -102,7 +118,7 @@ export class UserTabs {
 		try {
 			const result = await translation.translate(`${text}
 
-Translated by ${translation.providerLabel}`, translation.bioLanguage);
+Translated by ${translation.providerLabel}`, translation.bioLanguage.value);
 			if (result) this.translated = { userId: target, text: result };
 		} finally {
 			this.translating = false;
@@ -112,7 +128,20 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage);
 	sortRows(tab: string, rows: TabRow[]): TabRow[] {
 		const key = this.tabSort[tab];
 		if (key === 'inGame') return [...rows].sort((a, b) => compareInGame(this.inGameOrder, a.id, b.id));
+		if (key === 'visibility') return [...rows].sort((a, b) => compareByGroupVisibility({ ...a.groupInfo, name: a.name }, { ...b.groupInfo, name: b.name }));
 		const byName = (a: TabRow, b: TabRow) => a.name.localeCompare(b.name);
+		if (tab === 'mutuals' && key === 'lastActive') {
+			// As in UserDialogMutualFriendsTab, the cached friends supply live activity.
+			// Hidden mutuals share a placeholder id and have no activity to rank.
+			const friends = new Map(sidebarData.friends.map((friend) => [friend.userId, friend]));
+			const compare = friendComparator(['Sort by Last Active']);
+			return [...rows].sort((a, b) => {
+				const left = friends.get(a.id);
+				const right = friends.get(b.id);
+				if (left && right) return compare(left, right);
+				return left ? -1 : right ? 1 : byName(a, b);
+			});
+		}
 		if (key === 'alphabetical' || key === 'name') {
 			const sorted = [...rows].sort(byName);
 			return tab === 'worlds' && this.worldOrder === 'descending' ? sorted.reverse() : sorted;
@@ -126,6 +155,13 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage);
 			if (x === y) return byName(a, b);
 			return (x < y ? -1 : 1) * direction;
 		});
+	}
+
+	get favoriteWorlds() {
+		const lists = this.favorites?.lists ?? [];
+		const needle = this.tabFilter.trim().toLowerCase();
+		if (!needle) return lists[Number(this.favoriteList)]?.worlds ?? [];
+		return lists.flatMap((list) => list.worlds).filter((world) => world.name.toLowerCase().includes(needle));
 	}
 
 	loadFavorites(reload = false) {
@@ -166,6 +202,7 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage);
 				await this.loadInGameOrder();
 				this.tabSort.groups = 'inGame';
 			} else if (this.tabSort.groups === 'inGame') this.tabSort.groups = 'alphabetical';
+			else this.tabSort.groups = groupSortFor(this.tabSort.groups, self);
 			return groups.flatMap((g) => {
 				const row = { id: g.groupId, name: g.name, href: groupHref(g.groupId), image: g.iconUrl, detail: `(${g.memberCount})`, sort: { members: g.memberCount }, groupInfo: g };
 				const own = g.ownerId === userId;
@@ -210,15 +247,13 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage);
 			const stored = await api.get<AvatarRow[]>(`${base}/avatars`);
 			const seen = new Set(stored.map((a) => a.id));
 			const rows = stored.map((a) => row(a));
-			if (readSetting<boolean>('VRCX_avatarRemoteDatabase', true)) {
-				for (const provider of readSetting<string[]>('VRCX_avatarRemoteDatabaseProviderList', REMOTE_PROVIDERS)) {
-					// Not every provider can look up by author, so a failure only leaves its avatars out, as in the original.
-					const found = await api.get<AvatarRow[]>(`${account}/search/avatars`, { provider, authorId: id }).catch(() => [] as AvatarRow[]);
-					for (const a of found) {
-						if (!a.id || seen.has(a.id) || a.authorId !== id) continue;
-						seen.add(a.id);
-						rows.push(row({ releaseStatus: 'public', ...a }));
-					}
+			for (const provider of avatarProviders()) {
+				// Not every provider can look up by author, so a failure only leaves its avatars out, as in the original.
+				const found = await api.get<AvatarRow[]>(`${account}/search/avatars`, { provider, authorId: id }).catch(() => [] as AvatarRow[]);
+				for (const a of found) {
+					if (!a.id || seen.has(a.id) || a.authorId !== id) continue;
+					seen.add(a.id);
+					rows.push(row({ releaseStatus: 'public', ...a }));
 				}
 			}
 			return rows;
@@ -303,7 +338,8 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage);
 	}
 
 	selectAllGroups() {
-		this.groupSelected = this.groupSelected.length === this.editGroups.length ? [] : this.editGroups.map((row) => row.id);
+		const shown = this.visibleEditGroups;
+		this.groupSelected = this.groupSelected.length === shown.length ? [] : shown.map((row) => row.id);
 	}
 
 	exitGroupEdit() {
@@ -326,8 +362,34 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage);
 		if (agentCan('registry')) {
 			await this.loadInGameOrder();
 			this.inGameOrder = normalizeGroupOrder(this.inGameOrder, this.editGroups.map((row) => row.id));
+			// Upstream #1976: edit mode opens in the in-game order.
+			this.tabSort.groups = 'inGame';
 		}
 		this.groupEditMode = true;
+	}
+
+	/**
+	 * Upstream #1976's Reset Order: the shown order, after a confirm, becomes the in-game order and is
+	 * saved to VRChat's registry as the move arrows save it; the list then shows it.
+	 */
+	resetGroupOrder() {
+		this.#actions.confirming = {
+			get title() { return m.confirm_title(); },
+			get description() { return m.dialog_user_groups_reset_order_confirm(); },
+			run: async () => {
+				this.inGameOrder = this.visibleEditGroups.map((row) => row.id);
+				await this.#saveInGameOrder();
+				this.tabSort.groups = 'inGame';
+			}
+		};
+	}
+
+	async #saveInGameOrder() {
+		try {
+			await setRegistryKey(groupOrderKey(vrchatAuth.ownerUserId), JSON.stringify(this.inGameOrder), 3);
+		} catch {
+			toast.error(m.message_group_in_game_order_save_failed());
+		}
 	}
 
 	/** moveGroupTop/Up/Down/Bottom, saved to VRChat's registry as the original does (a binary string). */
@@ -337,10 +399,6 @@ Translated by ${translation.providerLabel}`, translation.bioLanguage);
 		const target = to === 'top' ? 0 : to === 'bottom' ? order.length - 1 : to === 'up' ? index - 1 : index + 1;
 		if (!moveGroupInOrder(order, groupId, target)) return;
 		this.inGameOrder = order;
-		try {
-			await setRegistryKey(groupOrderKey(vrchatAuth.ownerUserId), JSON.stringify(order), 3);
-		} catch {
-			toast.error('Failed to save in-game group order');
-		}
+		await this.#saveInGameOrder();
 	}
 }

@@ -4,8 +4,6 @@ import { toast } from 'vue-sonner';
 import { debounce, mergeGroupMemberSearchResults } from '../../../shared/utils';
 import { queryRequest } from '../../../api';
 
-import * as workerTimers from 'worker-timers';
-
 /**
  * Composable for group moderation data fetching, member management,
  * searching, sorting and filtering.
@@ -32,7 +30,13 @@ export function useGroupModerationData(deps) {
         deps;
 
     const isGroupMembersLoading = ref(false);
+    // Per instance: the store's logs requestId is also bumped by clear, which must not leave this flag stuck.
+    let logsLoadId = 0;
     const isGroupMembersDone = ref(false);
+    const isLoadingAllGroupMembers = ref(false);
+    let isLoadAllStopped = false;
+    let loadAllRunId = 0;
+    let skipLoadAllDelay = null;
     const memberFilter = ref({
         id: null,
         name: 'dialog.group.members.filters.everyone'
@@ -55,6 +59,8 @@ export function useGroupModerationData(deps) {
     // ── Members ──────────────────────────────────────────────────
 
     async function getGroupMembers() {
+        cancelLoadAllGroupMembers();
+        isLoadAllStopped = false;
         members.value = [];
         isGroupMembersDone.value = false;
         loadMoreGroupMembersParams.value = {
@@ -144,19 +150,59 @@ export function useGroupModerationData(deps) {
             });
     }
 
-    async function loadAllGroupMembers() {
+    /**
+     * Continues from the current offset if a previous load was stopped part way.
+     *
+     * @param {object} [options]
+     * @param {boolean} [options.restart] - Reload from the first page even if a previous load was stopped
+     */
+    async function loadAllGroupMembers(options = {}) {
         if (isGroupMembersLoading.value) {
             return;
         }
-        await getGroupMembers();
-        while (groupMemberModeration.value.visible && !isGroupMembersDone.value) {
-            isGroupMembersLoading.value = true;
-            await new Promise((resolve) => {
-                workerTimers.setTimeout(resolve, 1000);
-            });
-            isGroupMembersLoading.value = false;
-            await loadMoreGroupMembers();
+        if (options.restart || !isLoadAllStopped || isGroupMembersDone.value) {
+            await getGroupMembers();
         }
+        await loadRemainingGroupMembers();
+    }
+
+    async function loadRemainingGroupMembers() {
+        const runId = ++loadAllRunId;
+        isLoadAllStopped = false;
+        isLoadingAllGroupMembers.value = true;
+        try {
+            while (runId === loadAllRunId && groupMemberModeration.value.visible && !isGroupMembersDone.value) {
+                isGroupMembersLoading.value = true;
+                await new Promise((resolve) => {
+                    skipLoadAllDelay = resolve;
+                    setTimeout(resolve, 1000);
+                });
+                isGroupMembersLoading.value = false;
+                if (runId !== loadAllRunId) {
+                    return;
+                }
+                await loadMoreGroupMembers();
+            }
+        } finally {
+            if (runId === loadAllRunId) {
+                isLoadingAllGroupMembers.value = false;
+            }
+        }
+    }
+
+    function cancelLoadAllGroupMembers() {
+        loadAllRunId++;
+        isLoadingAllGroupMembers.value = false;
+        skipLoadAllDelay?.();
+        skipLoadAllDelay = null;
+    }
+
+    function stopLoadAllGroupMembers() {
+        if (!isLoadingAllGroupMembers.value) {
+            return;
+        }
+        cancelLoadAllGroupMembers();
+        isLoadAllStopped = true;
     }
 
     /**
@@ -255,7 +301,7 @@ export function useGroupModerationData(deps) {
             }
             isGroupMembersLoading.value = true;
             await new Promise((resolve) => {
-                workerTimers.setTimeout(resolve, 1000);
+                setTimeout(resolve, 1000);
             });
             isGroupMembersLoading.value = false;
             if (
@@ -298,7 +344,7 @@ export function useGroupModerationData(deps) {
                 const args = await groupRequest.getGroupBans(params);
                 if (args && args.json) {
                     if (groupMemberModeration.value.id !== args.params.groupId) {
-                        continue;
+                        return;
                     }
                     args.json.forEach((json) => {
                         const ref = applyGroupMember(json);
@@ -450,14 +496,31 @@ export function useGroupModerationData(deps) {
     // ── Logs ─────────────────────────────────────────────────────
 
     /**
-     * @param groupId
-     * @param eventTypes
+     * Loads the logs matching the filters stored in tables.logs.
+     *
+     * @param {string} groupId
      */
-    async function getAllGroupLogs(groupId, eventTypes = []) {
+    async function getAllGroupLogs(groupId) {
+        // Kept in the store: a remounted dialog or the coordinator's clear must invalidate an old load.
+        const requestId = ++tables.logs.requestId;
+        const loadId = ++logsLoadId;
+        const { eventTypes, startDate, endDate, targetIds, actorIds } = tables.logs;
         tables.logs.data = [];
         const params = { groupId, n: 100, offset: 0 };
         if (eventTypes.length) {
             params.eventTypes = eventTypes;
+        }
+        if (startDate) {
+            params.startDate = startDate;
+        }
+        if (endDate) {
+            params.endDate = endDate;
+        }
+        if (targetIds.length) {
+            params.targetIds = targetIds;
+        }
+        if (actorIds.length) {
+            params.actorIds = actorIds;
         }
         const count = 50; // 5000 max
         isGroupMembersLoading.value = true;
@@ -465,9 +528,13 @@ export function useGroupModerationData(deps) {
         try {
             for (let i = 0; i < count; i++) {
                 const args = await groupRequest.getGroupLogs(params);
+                // a newer load (e.g. a different filter) replaced this one
+                if (requestId !== tables.logs.requestId) {
+                    return;
+                }
                 if (args) {
                     if (groupMemberModeration.value.id !== args.params.groupId) {
-                        continue;
+                        return;
                     }
                     for (const json of args.json.results) {
                         const existsInData = newData.some((dataItem) => dataItem.id === json.id);
@@ -486,9 +553,13 @@ export function useGroupModerationData(deps) {
             }
             tables.logs.data = newData;
         } catch {
-            toast.error('Failed to get group logs');
+            if (requestId === tables.logs.requestId) {
+                toast.error('Failed to get group logs');
+            }
         } finally {
-            isGroupMembersLoading.value = false;
+            if (loadId === logsLoadId) {
+                isGroupMembersLoading.value = false;
+            }
         }
     }
 
@@ -551,16 +622,20 @@ export function useGroupModerationData(deps) {
         memberSearch.value = '';
         members.value = [];
         isGroupMembersDone.value = false;
+        cancelLoadAllGroupMembers();
+        isLoadAllStopped = false;
     }
 
     return {
         isGroupMembersLoading,
         isGroupMembersDone,
+        isLoadingAllGroupMembers,
         memberFilter,
         memberSortOrder,
         memberSearch,
         members,
         loadAllGroupMembers,
+        stopLoadAllGroupMembers,
         getGroupMembers,
         setGroupMemberSortOrder,
         setGroupMemberFilter,

@@ -59,7 +59,11 @@ pub fn screenshots() -> Option<PathBuf> {
     std::fs::read_dir(userdata)
         .ok()?
         .filter_map(Result::ok)
-        .map(|user| ["760", "remote", "438100", "screenshots"].iter().fold(user.path(), |p, c| p.join(c)))
+        .map(|user| {
+            ["760", "remote", crate::game::VRCHAT_STEAM_APP_ID, "screenshots"]
+                .iter()
+                .fold(user.path(), |p, c| p.join(c))
+        })
         .filter_map(|dir| Some((std::fs::metadata(&dir).ok()?.modified().ok()?, dir)))
         .max_by_key(|(written, _)| *written)
         .map(|(_, dir)| dir)
@@ -80,7 +84,7 @@ fn display(path: Option<PathBuf>) -> String {
 
 /// For the hello.
 pub fn report(config: &Config) -> AgentFolders {
-    let settings = Settings::load();
+    let settings = Settings::current();
     AgentFolders {
         app_data: display(app_data(config)),
         photos: display(photos(config)),
@@ -97,7 +101,7 @@ pub fn resolve(folder: Folder, config: &Config) -> Option<PathBuf> {
         Folder::Photos => photos(config),
         Folder::Screenshots => screenshots(),
         Folder::AppData => app_data(config),
-        Folder::UgcPhotos => ugc_photos(config, &Settings::load()),
+        Folder::UgcPhotos => ugc_photos(config, &Settings::current()),
         Folder::CrashDumps => Some(crash_dumps()),
         Folder::AgentData => Some(platform::data_dir()),
         // OpenShortcutFolder: made with its desktop and vr folders first.
@@ -147,7 +151,7 @@ pub async fn pick(pick: PickPath, config: &Config) -> Answer {
                 .pick_file(),
             PickPurpose::UgcFolder => rfd::FileDialog::new()
                 .set_title("Folder for saved prints, stickers and emoji")
-                .set_directory(display(ugc_photos(&config, &Settings::load())))
+                .set_directory(display(ugc_photos(&config, &Settings::current())))
                 .pick_folder(),
             PickPurpose::Folder => {
                 let start = start.trim();
@@ -246,5 +250,32 @@ mod tests {
         std::fs::write(app.join("config.json"), json!({ "cache_directory": dir.path().join("gone") }).to_string())
             .unwrap();
         assert_eq!(cache(&config), Some(app.join("Cache-WindowsPlayer")));
+    }
+
+    // Steam installed somewhere else than the usual folder had its screenshots not found.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn upstream_886_steam_screenshots_are_found_where_steam_is_installed() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_886_steam_screenshots_are_found_where_steam_is_installed");
+        if !in_child(test, &[("HOME", dir.path().as_os_str())]) {
+            return;
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let steam = home.join("games/Steam");
+        std::fs::create_dir_all(home.join(".steam")).unwrap();
+        std::fs::create_dir_all(&steam).unwrap();
+        std::os::unix::fs::symlink(&steam, home.join(".steam/steam")).unwrap();
+        assert_eq!(screenshots(), None);
+
+        // Two Steam users: the one whose pictures were written last.
+        let of = |user: &str| home.join(".steam/steam/userdata").join(user).join("760/remote/438100/screenshots");
+        std::fs::create_dir_all(of("1")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::create_dir_all(of("2")).unwrap();
+
+        assert_eq!(screenshots(), Some(of("2")));
+        assert_eq!(resolve(Folder::Screenshots, &Config::default()), Some(of("2")));
     }
 }

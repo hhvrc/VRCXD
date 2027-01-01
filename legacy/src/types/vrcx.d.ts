@@ -1,12 +1,12 @@
 import type {
+    AgeVerificationStatus,
     CurrentUser,
     Favorite,
+    GetInfoPushContent,
     Group,
     Instance,
-    InstanceCategory,
-    InstanceVibe,
     Notification,
-    UpdateInstanceRequest,
+    UpdateUserRequest,
     User,
     World
 } from 'vrchat';
@@ -82,6 +82,10 @@ export interface VrcxCurrentUser extends Json<CurrentUser> {
     $travelingToLocation?: string;
 }
 
+export interface SaveCurrentUserParams extends UpdateUserRequest {
+    ageVerificationStatus?: AgeVerificationStatus;
+}
+
 export interface VrcxGroup extends Json<Group> {
     initialRoleIds: string[];
     $memberId: string;
@@ -97,24 +101,8 @@ export interface VrcxInstance extends Json<Instance> {
     $disabledContentSettings: string[];
 }
 
-export interface InstanceCount {
-    asOf: string;
-    events: number;
-    instances: number;
-}
-
-export interface InstanceOptions {
-    categories: Json<InstanceCategory>[];
-    vibes: Json<InstanceVibe>[];
-}
-
-export interface VrcxUpdateInstanceRequest {
-    location: string;
-    calendarEntryId?: UpdateInstanceRequest['calendarEntryId'];
-    displayName?: string | null;
-}
-
 export interface VrcxWorld extends Json<World> {
+    aiDisclosure: string;
     $isLabs: boolean;
 }
 
@@ -125,6 +113,11 @@ export type VrcxNotification = Json<Notification> & {
 export interface VrcxFavorite extends Json<Favorite> {
     $groupKey: string;
 }
+
+export type InfoPushContentQuery = GetInfoPushContent['path'] &
+    GetInfoPushContent['query'] & {
+        languageCode?: string;
+    };
 
 export interface RequestOptions {
     method?: 'GET' | 'POST' | 'PUT' | 'DELETE';

@@ -8,13 +8,15 @@ use serde_json::json;
 
 use super::{Answer, blocking, folders};
 use crate::config::Config;
+use crate::png_chunks;
 use crate::proto::{ActionStatus, Capability, CropPrints, MediaKind, SaveMedia};
 use crate::screenshot::pngs_under;
 use crate::settings::Settings;
 
 pub const CAPABILITIES: [Capability; 1] = [Capability::SaveMedia];
 
-const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+/// Not `.png`, so that a temporary file is never taken for a picture (`pngs_under`).
+const TEMP_EXTENSION: &str = "png.vrcxd-tmp";
 const INVALID: &str = "\"<>|:*?\\/";
 
 /// MakeValidFileName: no path separators, no characters Windows refuses, no trailing dots.
@@ -48,10 +50,7 @@ pub fn save(ugc: &Path, media: &SaveMedia) -> std::io::Result<Option<PathBuf>> {
     if path.exists() {
         return Ok(None);
     }
-    std::fs::create_dir_all(path.parent().unwrap_or(ugc))?;
-    let temp = path.with_extension("png.vrcxd-tmp");
-    std::fs::write(&temp, &media.data)?;
-    std::fs::rename(&temp, &path)?;
+    crate::config::write_atomic(&path, &media.data, TEMP_EXTENSION)?;
     if media.kind() == MediaKind::Print && media.crop {
         // CropPrintImage answering false: the print stays as saved.
         let _ = crop_file(&path);
@@ -61,36 +60,16 @@ pub fn save(ugc: &Path, media: &SaveMedia) -> std::io::Result<Option<PathBuf>> {
 
 /// The iTXt chunks before the image data, whole (length, type, data, CRC).
 fn text_chunks(png: &[u8]) -> Vec<&[u8]> {
-    let mut found = Vec::new();
-    let mut pos = 8;
-    while pos + 8 <= png.len() {
-        let Ok(bytes) = png[pos..pos + 4].try_into() else { break };
-        let end = pos + 12 + u32::from_be_bytes(bytes) as usize;
-        let kind = &png[pos + 4..pos + 8];
-        if end > png.len() || kind == b"IDAT" || kind == b"IEND" {
-            break;
-        }
-        if kind == b"iTXt" {
-            found.push(&png[pos..end]);
-        }
-        pos = end;
-    }
-    found
+    png_chunks::chunks(png)
+        .take_while(|c| c.end <= png.len() && c.kind != b"IDAT" && c.kind != b"IEND")
+        .filter(|c| c.kind == b"iTXt")
+        .map(|c| &png[c.start..c.end])
+        .collect()
 }
 
 /// The chunks put in before the first IDAT.
 fn with_chunks(png: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
-    let mut pos = 8;
-    let mut at = png.len();
-    while pos + 8 <= png.len() {
-        let Ok(bytes) = png[pos..pos + 4].try_into() else { break };
-        if &png[pos + 4..pos + 8] == b"IDAT" {
-            at = pos;
-            break;
-        }
-        pos += 12 + u32::from_be_bytes(bytes) as usize;
-    }
-    let at = at.min(png.len());
+    let at = png_chunks::chunks(png).find(|c| c.kind == b"IDAT").map_or(png.len(), |c| c.start);
     let mut out = png[..at].to_vec();
     for chunk in chunks {
         out.extend_from_slice(chunk);
@@ -102,7 +81,7 @@ fn with_chunks(png: &[u8], chunks: &[&[u8]]) -> Vec<u8> {
 /// CropPrint: a 2048x1440 print cut to its 1920x1080 picture at (64, 69), keeping its iTXt
 /// chunks. None when it is not a print-sized PNG.
 pub fn crop(png: &[u8]) -> Option<Vec<u8>> {
-    if png.len() < 8 || png[..8] != SIGNATURE {
+    if !png_chunks::is_png(png) {
         return None;
     }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
@@ -134,14 +113,12 @@ pub fn crop(png: &[u8]) -> Option<Vec<u8>> {
 /// CropPrintImage: whether the file was a print and is now cropped.
 pub fn crop_file(path: &Path) -> std::io::Result<bool> {
     let Some(cropped) = crop(&std::fs::read(path)?) else { return Ok(false) };
-    let temp = path.with_extension("png.vrcxd-tmp");
-    std::fs::write(&temp, cropped)?;
-    std::fs::rename(&temp, path)?;
+    crate::config::write_atomic(path, &cropped, TEMP_EXTENSION)?;
     Ok(true)
 }
 
 fn ugc(config: &Config) -> Option<PathBuf> {
-    folders::ugc_photos(config, &Settings::load())
+    folders::ugc_photos(config, &Settings::current())
 }
 
 pub async fn save_media(media: SaveMedia, config: &Config) -> Answer {
@@ -192,11 +169,56 @@ mod tests {
         out
     }
 
+    // Turning on print cropping failed on a PC that had saved no print: there was no Prints folder.
+    #[tokio::test]
+    async fn upstream_1135_cropping_all_prints_with_no_prints_folder_crops_none() {
+        use crate::platform::tests::in_child;
+        let dir = tempfile::tempdir().unwrap();
+        let test = concat!(module_path!(), "::upstream_1135_cropping_all_prints_with_no_prints_folder_crops_none");
+        // The agent's settings name the UGC folder: not this PC's, whose prints would be cropped.
+        let data = dir.path().as_os_str();
+        if !in_child(test, &[("LOCALAPPDATA", data), ("XDG_STATE_HOME", data)]) {
+            return;
+        }
+        let (app, photos) = (dir.path().join("VRChat"), dir.path().join("photos"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(app.join("config.json"), json!({ "picture_output_folder": photos }).to_string()).unwrap();
+        let config = Config { vrchat_log_dir: app.display().to_string(), ..Default::default() };
+        assert_eq!(ugc(&config), Some(photos.clone()));
+
+        let answer = crop_prints(CropPrints { confirm: true }, &config).await;
+
+        assert_eq!(answer, Answer::json(json!({ "cropped": 0 })));
+        assert!(!photos.join("Prints").exists());
+    }
+
     #[test]
     fn file_names_are_made_valid() {
         assert_eq!(valid_file_name("a/b\\c:d*e?.png"), "abcde.png");
         assert_eq!(valid_file_name("name..."), "name");
         assert_eq!(valid_file_name("2024-11"), "2024-11");
+    }
+
+    // A separate UGC location keeps saved prints and stickers out of the screenshot backup.
+    #[test]
+    fn upstream_1036_1041_custom_ugc_folder_separates_prints_and_stickers() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("custom");
+        let settings = Settings { ugc_folder: root.display().to_string(), ..Default::default() };
+        let dir = folders::ugc_photos(&Config::default(), &settings).unwrap();
+        for (kind, subdir) in [(MediaKind::Print, "Prints"), (MediaKind::Sticker, "Stickers")] {
+            let media = SaveMedia {
+                kind: kind as i32,
+                month_folder: "2026-12".into(),
+                file_name: "test.png".into(),
+                data: vec![1, 2, 3],
+                ..Default::default()
+            };
+            let path = save(&dir, &media).unwrap().unwrap();
+            assert_eq!(path, root.join(subdir).join("2026-12/test.png"));
+            assert_eq!(std::fs::read(path).unwrap(), media.data);
+        }
     }
 
     #[test]
@@ -227,5 +249,60 @@ mod tests {
         assert_eq!(text_chunks(&cropped).len(), 1);
         // Anything not print-sized is left alone.
         assert!(crop(&png_of(100, 50)).is_none());
+    }
+
+    #[test]
+    fn a_cut_off_png_keeps_its_chunks_in_order() {
+        let png = crate::screenshot::with_description(&png_of(4, 4), "note").unwrap();
+        let idat = png.windows(4).position(|w| w == b"IDAT").unwrap() - 4;
+        assert_eq!(text_chunks(&png[..idat + 10]).len(), 1, "the image data cut off");
+        assert!(text_chunks(&png[..idat - 3]).is_empty(), "the text chunk cut off");
+        let cut = &png[..idat + 10];
+        assert_eq!(with_chunks(cut, &[b"CHUNK"]), [&cut[..idat], b"CHUNK", &cut[idat..]].concat());
+        let head = &png[..idat];
+        assert_eq!(with_chunks(head, &[b"CHUNK"]), [head, b"CHUNK"].concat());
+        // A chunk after the image data is not the iTXt before it.
+        let mut late = png.clone();
+        late.truncate(png.len() - 12);
+        late.extend_from_slice(text_chunks(&png)[0]);
+        late.extend_from_slice(&png[png.len() - 12..]);
+        assert_eq!(text_chunks(&late).len(), 1);
+    }
+
+    // A print uploaded from the app kept its blank border: it has no metadata, and is cropped like
+    // any other.
+    #[test]
+    fn upstream_1180_a_saved_print_without_metadata_is_cropped_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let media = SaveMedia {
+            kind: MediaKind::Print as i32,
+            month_folder: "2024-11".into(),
+            file_name: "print.png".into(),
+            data: png_of(2048, 1440),
+            crop: true,
+            ..Default::default()
+        };
+        let path = save(dir.path(), &media).unwrap().unwrap();
+        let size = |path: &Path| {
+            let reader = png::Decoder::new(std::io::Cursor::new(std::fs::read(path).unwrap())).read_info().unwrap();
+            (reader.info().width, reader.info().height)
+        };
+        assert_eq!(size(&path), (1920, 1080));
+        // Cropped once: it is no longer print-sized.
+        assert!(!crop_file(&path).unwrap());
+
+        let other = path.with_file_name("small.png");
+        std::fs::write(&other, png_of(100, 50)).unwrap();
+        assert!(!crop_file(&other).unwrap());
+        assert_eq!(std::fs::read(&other).unwrap(), png_of(100, 50));
+        std::fs::write(&other, png_of(2048, 1440)).unwrap();
+        assert!(crop_file(&other).unwrap());
+        assert_eq!(size(&other), (1920, 1080));
+
+        let mut left: Vec<_> =
+            std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["print.png", "small.png"], "no temporary file is left beside them");
+        assert!(crop_file(&path.with_file_name("missing.png")).is_err());
     }
 }

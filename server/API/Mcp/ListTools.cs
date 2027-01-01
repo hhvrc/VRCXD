@@ -1,7 +1,10 @@
 using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
-using VRCX.Common.Services.Queries;
+using VRCX.Common.Features.Locations;
+using VRCX.Common.Features.Moderation;
+using VRCX.Common.Features.Notifications;
+using VRCX.Common.Features.Favorites;
 using VRCX.Common.VrcxDb;
 
 namespace VRCX.API.Mcp;
@@ -15,7 +18,7 @@ public sealed record McpFavorites(McpAccount Account, string Type, IReadOnlyList
 public sealed record McpModeration(string Type, string TargetUserId, string TargetDisplayName, DateTimeOffset? CreatedAt);
 
 [McpServerToolType]
-public sealed class ListTools(McpAccountResolver accounts, AccountListQueries lists, VrcxContext db)
+public sealed class ListTools(McpAccountResolver accounts, NotificationQueries notifications, ModerationQueries moderations, FavoriteQueries lists, LocationQueries locations)
 {
     [McpServerTool(Name = "get_notifications", Title = "Notifications", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("""
@@ -25,15 +28,15 @@ public sealed class ListTools(McpAccountResolver accounts, AccountListQueries li
         notification that arrived since may be missing.
         """)]
     public async Task<McpPage<McpNotification>> GetNotifications(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only this VRChat notification type, e.g. friendRequest, invite, requestInvite.")] string? type = null,
         [Description("Include notifications that were answered or dismissed.")] bool includeHidden = false,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
-        var query = lists.Notifications(who.Id, includeHidden);
+        var query = notifications.Notifications(who.Id, includeHidden);
         if (!string.IsNullOrWhiteSpace(type)) query = query.Where(n => n.Type == type.Trim());
         var page = await McpPaging.PageAsync(who, query, offset, limit, cancellationToken);
         return new McpPage<McpNotification>(who,
@@ -49,9 +52,9 @@ public sealed class ListTools(McpAccountResolver accounts, AccountListQueries li
         """)]
     public async Task<McpFavorites> GetFavorites(
         [Description("friend, world or avatar.")] string type,
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Account)] string? account = null,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var kind = (type ?? "").Trim().ToLowerInvariant() switch
@@ -63,7 +66,7 @@ public sealed class ListTools(McpAccountResolver accounts, AccountListQueries li
         };
         var who = await accounts.ResolveAsync(account, cancellationToken);
         var result = await lists.FavoritesAsync(who.Id, kind, cancellationToken);
-        var name = await McpLocations.NamerAsync(db, result.Favorites.Select(f => f.Location), cancellationToken);
+        var name = await McpLocations.NamerAsync(locations, result.Favorites.Select(f => f.Location), cancellationToken);
         var rows = result.Favorites.Select(f => new McpFavorite(f.TargetId, f.TargetName, f.GroupDisplayName ?? f.GroupName, f.CreatedAt, f.AuthorName, f.State,
             kind == FavoriteType.Friend ? name(f.Location) : null, f.Missing));
         return new McpFavorites(who, kind.ToString().ToLowerInvariant(), result.Groups.Select(g => g.DisplayName).ToList(), McpPaging.Page(null, rows, offset, limit, result.Favorites.Count));
@@ -75,14 +78,14 @@ public sealed class ListTools(McpAccountResolver accounts, AccountListQueries li
         block, mute, hideAvatar, showAvatar, interactOff and so on, by target name.
         """)]
     public async Task<McpPage<McpModeration>> GetModerations(
-        [Description("usr_ id or display name of the logged-in account; optional when only one account exists.")] string? account = null,
+        [Description(McpArgs.Account)] string? account = null,
         [Description("Only this moderation type, e.g. block or mute.")] string? type = null,
-        [Description("Rows to return, 1-200 (default 50).")] int limit = McpPaging.DefaultLimit,
-        [Description("Rows to skip, from a previous result's nextOffset.")] int offset = 0,
+        [Description(McpArgs.Limit)] int limit = McpPaging.DefaultLimit,
+        [Description(McpArgs.Offset)] int offset = 0,
         CancellationToken cancellationToken = default)
     {
         var who = await accounts.ResolveAsync(account, cancellationToken);
-        var rows = (await lists.ModerationsAsync(who.Id, cancellationToken))
+        var rows = (await moderations.ModerationsAsync(who.Id, cancellationToken))
             .Where(m => string.IsNullOrWhiteSpace(type) || string.Equals(m.Type, type.Trim(), StringComparison.OrdinalIgnoreCase))
             .Select(m => new McpModeration(m.Type, m.TargetUserId, m.TargetDisplayName, m.CreatedAt))
             .ToList();

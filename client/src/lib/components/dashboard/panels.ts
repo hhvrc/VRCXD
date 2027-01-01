@@ -9,6 +9,7 @@ type Loader = () => Promise<{ default: Component<any> }>;
 export const PAGE_PANELS: Record<string, Loader> = {
 	feed: () => import('../../../routes/feed/+page.svelte'),
 	'friends-locations': () => import('../../../routes/friends-locations/+page.svelte'),
+	'explore-instances': () => import('../../../routes/explore-instances/+page.svelte'),
 	'game-log': () => import('../../../routes/game-log/+page.svelte'),
 	'player-list': () => import('../../../routes/player-list/+page.svelte'),
 	search: () => import('../../../routes/search/+page.svelte'),
@@ -29,6 +30,7 @@ const BLOCKED_PANELS: Record<string, Loader> = {
 	'charts-instance': () => import('../../../routes/charts-instance/+page.svelte'),
 	'charts-mutual': () => import('../../../routes/charts-mutual/+page.svelte'),
 	'charts-hot-worlds': () => import('../../../routes/charts-hot-worlds/+page.svelte'),
+	'charts-activity': () => import('../../../routes/charts-activity/+page.svelte'),
 	tools: () => import('../../../routes/tools/+page.svelte')
 };
 

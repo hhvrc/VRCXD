@@ -3,7 +3,7 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import { csvField } from '#lib/groups/group-moderation.svelte.js';
+	import { selectedCsv } from '#lib/helpers/csv.js';
 	import { copyText } from '#lib/helpers/feedback.js';
 
 	// The original's GroupMemberModerationExportDialog and GroupMemberModerationBanExportDialog: a
@@ -29,11 +29,7 @@
 		checked = on ? (checked.includes(label) ? checked : [...checked, label]) : checked.filter((l) => l !== label);
 	}
 
-	const content = $derived.by(() => {
-		const keys = options.filter((o) => checked.includes(o.label)).map((o) => o.label);
-		const header = `${keys.join(',')}\n`;
-		return header + rows.map((row) => keys.map((key) => csvField(value(row, key))).join(',')).join('\n');
-	});
+	const content = $derived(selectedCsv(rows, options, checked, value));
 </script>
 
 <Dialog.Root bind:open>

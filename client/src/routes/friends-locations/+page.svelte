@@ -1,27 +1,33 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import { sidebarSettings } from '#lib/settings/sidebar-settings.svelte.js';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import Globe from '@lucide/svelte/icons/globe';
+	import ImageIcon from '@lucide/svelte/icons/image';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import FriendLocationCard from '#lib/components/instance/friend-location-card.svelte';
 	import Location from '#lib/components/instance/location.svelte';
+	import LocationWorld from '#lib/components/instance/location-world.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
+	import { Toggle } from '#lib/components/ui/toggle/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
+	import { iconSrc, worldHref } from '#lib/api/links.js';
 	import type { Friend } from '#lib/api/types.js';
 	import { searchFriends, sameInstanceGroups, type FriendGroup } from '#lib/people/friend-groups.js';
 	import { friendComparator } from '#lib/people/friend-sort.js';
+	import { worldGroups } from '#lib/people/friend-worlds.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { worldNames } from '#lib/people/names.svelte.js';
 	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
-	import { readSetting, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import { friendLocationSettings } from '#lib/settings/page-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 
 	// The original's FriendsLocations over GET /friends and the friend favorites: the sidebar's copy
@@ -31,6 +37,8 @@
 	type Row =
 		| { type: 'header'; key: string; instanceId: string; count: number }
 		| { type: 'group-header'; key: string; label: string; count: number; groupKey: string; collapsed: boolean }
+		| { type: 'world-header'; key: string; worldId: string; count: number }
+		| { type: 'instance-header'; key: string; instanceId: string; count: number }
 		| { type: 'divider'; key: string }
 		| { type: 'cards'; key: string; items: Friend[] };
 
@@ -45,10 +53,12 @@
 	let search = $state('');
 	let gridWidth = $state(0);
 	let collapsed = $state<Record<string, boolean>>({});
-	let showSameInstance = $state(readSetting('VRCX_FriendLocationShowSameInstance', false));
-	let showCosmetics = $state(readSetting('VRCX_FriendLocationShowCosmetics', true));
-	let cardScale = $state(Math.max(0.6, Number(readSetting<number | string>('VRCX_FriendLocationCardScale', 1)) || 1));
-	let cardSpacing = $state(Number(readSetting<number | string>('VRCX_FriendLocationCardSpacing', 1)) || 1);
+	const pageOptions = friendLocationSettings();
+	const showSameInstance = $derived(pageOptions.showSameInstance.value);
+	const worldsView = $derived(pageOptions.worldsView.value);
+	const showCosmetics = $derived(pageOptions.showCosmetics.value);
+	const cardScale = $derived(pageOptions.cardScale.value);
+	const cardSpacing = $derived(pageOptions.cardSpacing.value);
 	// The sidebar's group settings, live: changing them there regroups this page too.
 	const divideByGroup = $derived(sidebarSettings.divideByFriendGroup.value);
 	const selectedGroups = $derived(sidebarSettings.favoriteGroups);
@@ -103,11 +113,27 @@
 		]);
 	}
 
+	// World, then instance, then the friends there. The world's name heads the block, so the instance
+	// line is the pill that leaves it out, and the cards drop their own location line.
+	function worldRows(list: Friend[], prefix: string): Row[] {
+		return worldGroups(list, (friend) => sidebarData.sameInstanceLocation(friend)).flatMap(({ worldId, count, instances }): Row[] => [
+			{ type: 'world-header', key: `wh:${worldId}`, worldId, count },
+			...instances.flatMap(({ instanceId, members }): Row[] => [
+				{ type: 'instance-header', key: `ih:${instanceId}`, instanceId, count: members.length },
+				...chunk(members, `${prefix}:${instanceId}`)
+			])
+		]);
+	}
+
+	// Only the tabs that list online friends have worlds to group by, and a search stays a flat list.
+	const worldsShown = $derived(worldsView && !term && (segment === 'online' || segment === 'favorite'));
+
 	const rows = $derived.by((): Row[] => {
 		if (term) {
 			const found = searchFriends([favoriteOnline, online, active, offline], term, (friend) => worldNames.get(parseLocation(friend.location ?? '').worldId) ?? '');
 			return chunk(found, 'search');
 		}
+		if (worldsShown) return worldRows(segment === 'favorite' ? favoriteOnline : online, 'world');
 		switch (segment) {
 			case 'online': {
 				if (showSameInstance) return chunk(onlineRest, 'online');
@@ -147,11 +173,16 @@
 		}
 	});
 
-	const showLocation = $derived(segment !== 'active' && segment !== 'offline');
+	// One clock for the whole grid, including cards grouped under a world.
+	let now = $state(Date.now());
+	onMount(() => {
+		const timer = setInterval(() => (now = Date.now()), 15000);
+		return () => clearInterval(timer);
+	});
+	const showLocation = $derived(segment !== 'active' && segment !== 'offline' && !worldsShown);
 
 	function setShowSameInstance(value: boolean) {
-		showSameInstance = value;
-		storeSetting('VRCX_FriendLocationShowSameInstance', value);
+		pageOptions.showSameInstance.value = value;
 		if (!value && segment === 'same-instance') segment = 'online';
 	}
 
@@ -162,14 +193,12 @@
 		cardScaleSlider = value;
 		clearTimeout(scaleTimer);
 		scaleTimer = setTimeout(() => {
-			cardScale = value;
-			storeSetting('VRCX_FriendLocationCardScale', value);
+			pageOptions.cardScale.value = value;
 		}, 500);
 	}
 
 	function setSpacing(value: number) {
-		cardSpacing = value;
-		storeSetting('VRCX_FriendLocationCardSpacing', value);
+		pageOptions.cardSpacing.value = value;
 	}
 
 	$effect(() => {
@@ -183,11 +212,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Log in to VRChat to see where your friends are.</Card.Description>
-			</Card.Header>
-		</Card.Root>
+		<LoginRequired>{m.view_friends_locations_login()}</LoginRequired>
 	{:else}
 		<div class="grid h-full min-h-0 grid-rows-[auto_1fr] gap-4 overflow-hidden">
 			<div class="flex items-center gap-5 px-0.5 pt-2">
@@ -200,6 +225,26 @@
 				</Tabs.Root>
 				<div class="flex flex-1 flex-wrap items-center justify-end gap-3">
 					<Input bind:value={search} class="h-9 w-60 flex-1" placeholder={m.view_friends_locations_search_placeholder()} />
+					<Tooltip.Root>
+						<Tooltip.Trigger>
+							{#snippet child({ props })}
+								<div {...props}>
+									<Toggle
+										variant="outline"
+										class="size-9"
+										pressed={worldsView}
+										aria-label={m.view_friends_locations_group_by_world()}
+										onPressedChange={(value) => {
+											pageOptions.worldsView.value = value;
+										}}
+									>
+										<Globe />
+									</Toggle>
+								</div>
+							{/snippet}
+						</Tooltip.Trigger>
+						<Tooltip.Content side="top">{m.view_friends_locations_group_by_world()}</Tooltip.Content>
+					</Tooltip.Root>
 					<Tooltip.Root>
 						<Tooltip.Trigger>
 							{#snippet child({ props: tooltip })}
@@ -221,8 +266,7 @@
 													<Switch
 														checked={showCosmetics}
 														onCheckedChange={(value) => {
-															showCosmetics = value;
-															storeSetting('VRCX_FriendLocationShowCosmetics', value);
+															pageOptions.showCosmetics.value = value;
 														}}
 													/>
 												</div>
@@ -265,6 +309,22 @@
 									<Location class="inline text-xs" location={row.instanceId} />
 									<span class="text-xs">({row.count})</span>
 								</header>
+							{:else if row.type === 'world-header'}
+								{@const thumbnail = iconSrc(worldNames.image(row.worldId))}
+								<header class="mt-1 flex items-center gap-2 px-0.5 py-1.5 text-compact font-semibold">
+									{#if thumbnail}
+										<img src={thumbnail} alt="" loading="lazy" class="h-7 w-10 shrink-0 rounded-md object-cover" />
+									{:else}
+										<div class="flex h-7 w-10 shrink-0 items-center justify-center rounded-md bg-muted"><ImageIcon class="size-4 text-muted-foreground" /></div>
+									{/if}
+									<a class="min-w-0 truncate" href={worldHref(row.worldId)}>{worldNames.get(row.worldId) ?? row.worldId}</a>
+									<span class="text-xs font-normal opacity-70">({row.count})</span>
+								</header>
+							{:else if row.type === 'instance-header'}
+								<div class="flex items-center gap-1 px-0.5 py-1 text-xs">
+									<LocationWorld class="w-fit max-w-full" location={row.instanceId} currentUserId={vrchatAuth.ownerUserId} />
+									<span class="text-xs">({row.count})</span>
+								</div>
 							{:else if row.type === 'group-header'}
 								<button
 									type="button"
@@ -280,7 +340,7 @@
 							{:else}
 								<div class="friend-row grid justify-start p-0.5" style="contain-intrinsic-size: auto {Math.round((showLocation ? 150 : 110) * cardScale * cardSpacing)}px">
 									{#each row.items as friend (friend.userId)}
-										<FriendLocationCard {friend} scale={cardScale} spacing={cardSpacing} {showLocation} {showCosmetics} />
+										<FriendLocationCard {friend} {now} scale={cardScale} spacing={cardSpacing} {showLocation} {showCosmetics} />
 									{/each}
 								</div>
 							{/if}

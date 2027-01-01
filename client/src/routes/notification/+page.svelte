@@ -1,100 +1,136 @@
 <script lang="ts">
+	import RefreshButton from '#lib/components/common/refresh-button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { clock } from '#lib/helpers/clock.svelte.js';
 	import Emoji from '#lib/components/common/emoji.svelte';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { untrack } from 'svelte';
+	import { toast } from 'svelte-sonner';
+	import Ban from '@lucide/svelte/icons/ban';
 	import Check from '@lucide/svelte/icons/check';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import MessageCircle from '@lucide/svelte/icons/message-circle';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import ShieldUser from '@lucide/svelte/icons/shield-user';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
 	import ActionDialogs, { type Confirming } from '#lib/components/dialogs/action-dialogs.svelte';
+	import { openExternalLink } from '#lib/nav/external-link.svelte.js';
+	import { goto } from '$app/navigation';
 	import BoopDialog from '#lib/components/invite/boop-dialog.svelte';
 	import DataTable, { type Column } from '#lib/components/common/data-table.svelte';
 	import DateCell from '#lib/components/common/date-cell.svelte';
+	import InviteMessageDialog from '#lib/components/invite/invite-message-dialog.svelte';
 	import InviteResponseDialog from '#lib/components/invite/invite-response-dialog.svelte';
 	import Location from '#lib/components/instance/location.svelte';
 	import MultiSelect from '#lib/components/common/multi-select.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { accountPath, api, ApiError, type PagedResult } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { groupHref, imageSrc, userHref } from '#lib/api/links.js';
 	import type { Notification } from '#lib/api/types.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
-	import { canInvite, desktop } from '#lib/instances/instance-launch.svelte.js';
-	import { watchLive } from '#lib/api/live.svelte.js';
-	import { parseLocation } from '#lib/instances/location.js';
-	import { worldNames } from '#lib/people/names.svelte.js';
-	import { readSetting, shiftKey, storeSetting } from '#lib/settings/table-settings.svelte.js';
+	import { canInvite } from '#lib/instances/instance-launch.svelte.js';
+	import { desktop } from '#lib/agent/desktop.svelte.js';
+	import { navNotify } from '#lib/nav/nav-notify.svelte.js';
+	import { notificationFilterSetting } from '#lib/settings/page-settings.svelte.js';
+	import { shiftKey } from '#lib/settings/table-settings.svelte.js';
 	import { vrchatAuth } from '#lib/api/vrchat-auth.svelte.js';
 	import { appearance } from '#lib/settings/appearance.svelte.js';
-	import { NOTIFICATION_LABELS, boopView, canDecline, detailsOf, linkHref, openLink, responseIcon } from '#lib/notifications/notification-meta.js';
+	import { NOTIFICATION_FILTER_TYPES, NOTIFICATION_LABELS, asksBeforeResponding, boopView, canDecline, canOpenModeration, detailsOf, isNotificationExpired, linkHref, notificationGroupId, notificationLabel, respondAction, respondQuestion, responseIcon, stillOffers, webLink, type NotificationResponse } from '#lib/notifications/notification-meta.js';
+	import { showGroupMemberModeration } from '#lib/groups/group-moderation.svelte.js';
+	import { notificationCenter } from '#lib/notifications/notification-center.svelte.js';
+	import { canBulk, canDeleteLog, canSelectRow, canSend, countByType, countLabels, filterNotificationLog, groupChoices, isMessage, mergeNotificationLog, personOf, selectedLogRows, stillOpen, type BulkAction, type BulkRequest, type GroupChoice, type ReplyKind } from '#lib/notifications/notification-log.js';
+	import { acceptNotification, boopBack, bulkSummary, deleteNotification, deleteNotifications, hideNotification, inviteAndHide, invitePlace, loadNotificationLog, once, refreshNotifications, respondToNotification, runBulk } from '#lib/notifications/notifications-api.js';
+	import { sidebarData } from '#lib/people/sidebar-data.svelte.js';
 
-	// The original's Notifications table over GET /1/accounts/{id}/notifications. Declining marks a
-	// row hidden, and deleting takes it off this page. Neither removes the row from the database.
+	// The original's Notifications table. Declining marks a row hidden, and deleting takes it off this
+	// page. Neither removes the row from the database.
+	//
+	// The table is read over REST once when the page opens, and after that the notifications topic
+	// (which the notification center already follows) keeps it current: its rows replace REST's for
+	// the newest ones, so nothing is read again on an event. Rows older than the topic carries stay
+	// as read.
 
-	const FILTER_TYPES = [
-		'requestInvite',
-		'invite',
-		'requestInviteResponse',
-		'inviteResponse',
-		'friendRequest',
-		'ignoredFriendRequest',
-		'message',
-		'boop',
-		'event.announcement',
-		'groupChange',
-		'group.announcement',
-		'group.informative',
-		'group.invite',
-		'group.joinRequest',
-		'group.transfer',
-		'group.queueReady',
-		'group.event.created',
-		'group.event.starting',
-		'moderation.warning.group',
-		'moderation.report.closed',
-		'moderation.contentrestriction',
-		'instance.closed',
-		'economy.alert',
-		'twitchdrop.fulfilled'
-	].map((value) => ({ value, label: NOTIFICATION_LABELS[value] }));
-	const FILTERS_KEY = 'VRCX_notificationTableFilters';
+	const FILTER_TYPES = NOTIFICATION_FILTER_TYPES.map((value) => ({ value, label: NOTIFICATION_LABELS[value] }));
 
-	let rows = $state.raw<Notification[]>([]);
+	const REPLY_KINDS: ReplyKind[] = ['invite', 'requestInvite'];
+	/** How many senders or groups a confirmation names before it only counts the rest. */
+	const NAMED = 10;
+
+	/** The table as last read over REST. */
+	let restRows = $state.raw<Notification[]>([]);
+	const rows = $derived(mergeNotificationLog(notificationCenter.allRows, restRows, appearance.maxTableSize.value));
 	let loading = $state(false);
 	let refreshing = $state(false);
 	let loadError = $state('');
-	let types = $state<string[]>(readSetting<string[]>(FILTERS_KEY, []));
+	const typeFilter = notificationFilterSetting();
+	const types = $derived(typeFilter.value);
 	let search = $state('');
 	let confirming = $state<Confirming | undefined>();
-	let inviteTarget = $state<string | undefined>();
-	let requestTarget = $state<string | undefined>();
-	let boop = $state<Notification | undefined>();
-	let currentLocation = $state<string | null>(null);
+	let inviteTarget = $state<Notification | undefined>();
+	let requestTarget = $state<Notification | undefined>();
+	/** Who the Boop dialog is open for: one row of its own, or the picked ones as they were counted. */
+	let booping = $state.raw<{ targets: Notification[]; bulk?: string } | undefined>();
 	const now = $derived(clock(60000).now);
 
 	const account = $derived(vrchatAuth.ownerUserId);
+	const currentLocation = $derived(sidebarData.currentLocation);
 	const canSendInvite = $derived(!!currentLocation && desktop.gameRunning && canInvite(currentLocation, account, currentLocation));
 
-	const shown = $derived.by(() => {
-		const term = search.trim().toLowerCase();
-		return rows.filter(
-			(row) =>
-				(types.length === 0 || types.includes(row.type)) &&
-				(!term || [row.senderDisplayName, row.title, row.message, row.type].some((value) => (value ?? '').toLowerCase().includes(term)))
-		);
-	});
+	const shown = $derived(filterNotificationLog(rows, types, search));
+
+	/** The ids picked for a bulk action (upstream #1977). Only the ones the filters list count. */
+	let selected = $state.raw<ReadonlySet<string>>(new Set());
+	let deleting = $state.raw<{ current: number; total: number } | undefined>();
+	/** The bulk run under way, which Stop, an account switch and leaving the page end. */
+	let bulk = $state.raw<{ request: BulkRequest; current: number; total: number; controller: AbortController; stopping?: boolean } | undefined>();
+	/** What the last run left undone. It stays until the next one, since a toast is gone before a long reason is read. */
+	let bulkProblem = $state('');
+	/** The rows a saved message is being picked for, as they were counted when the picker opened. */
+	let replying = $state.raw<{ kind: ReplyKind; targets: Notification[]; excluded: number } | undefined>();
+	/** Kept apart, so the picker does not change its title while it closes. */
+	let replyKind = $state<ReplyKind>('invite');
+	/** The boops VRChat refused in the last run. Their rows are closed by then, so they are sent again from here. */
+	let refusedBoops = $state.raw<{ rows: Notification[]; emoji: string } | undefined>();
+	/** Rows a bulk message was, or may have been, sent for. One whose hiding failed stays listed as open, and must not get a second message. */
+	let replied = $state.raw<ReadonlySet<string>>(new Set());
+	const busy = $derived(!!deleting || !!bulk);
+	const selectable = $derived(shown.filter((row) => canSelectRow(row, account, now)));
+	const picked = $derived(selectable.filter((row) => selected.has(row.id)));
+	const pickedToDelete = $derived(selectedLogRows(shown, selected));
+	const pickedToAccept = $derived(picked.filter((row) => canBulk('accept', row, account, now)));
+	const pickedToDecline = $derived(picked.filter((row) => canBulk('decline', row, account, now)));
+	const pickedReplies = $derived(REPLY_KINDS.map((kind) => ({ kind, rows: picked.filter((row) => canReply(kind, row)) })).filter((group) => group.rows.length));
+	const pickedResponses = $derived(groupChoices(picked, account, now));
+	const pickedToInvite = $derived(canSendInvite && currentLocation ? picked.filter((row) => canMessage({ invite: currentLocation }, row)) : []);
+	const pickedToBoop = $derived(sidebarData.me?.isBoopingEnabled === false ? [] : picked.filter((row) => canMessage({ boop: '' }, row)));
+	const allPicked = $derived(selectable.length > 0 && picked.length === selectable.length);
+
+	function canMessage(request: BulkRequest, row: Notification) {
+		return !replied.has(row.id) && canSend(request, row, account, now);
+	}
+
+	const canReply = (kind: ReplyKind, row: Notification) => canMessage({ reply: kind, slot: 0, photo: null }, row);
+
+	function openLink(link: string | null | undefined) {
+		const url = webLink(link);
+		if (url) openExternalLink(url);
+	}
+
+	function pick(row: Notification, value: boolean) {
+		const next = new Set(selected);
+		if (value) next.add(row.id);
+		else next.delete(row.id);
+		selected = next;
+	}
 
 	const isGroupId = (id: string | null | undefined) => !!id?.startsWith('grp_');
-	const isExpired = (row: Notification) => row.hidden || (!!row.expiresAt && now >= Date.parse(row.expiresAt));
+	const isExpired = (row: Notification) => isNotificationExpired(row, now);
 
 	function groupLabel(row: Notification): string {
 		const details = detailsOf(row);
@@ -102,101 +138,276 @@
 	}
 
 	function setTypes(value: string[]) {
-		types = value;
-		storeSetting(FILTERS_KEY, value);
+		typeFilter.value = value;
+		navNotify.syncTray?.(false);
 	}
 
 	async function load() {
-		if (!account) return;
+		const owner = account;
+		if (!owner) return;
 		loading = true;
 		try {
 			// Up to Table Max Entries (Settings > Interface), in the server's pages of at most 500.
-			const max = appearance.maxTableSize.value;
-			const all: Notification[] = [];
-			for (let pageNumber = 1; all.length < max; pageNumber++) {
-				const page = await api.get<PagedResult<Notification>>(accountPath(account, '/notifications'), { page: pageNumber, pageSize: 500, includeHidden: true });
-				all.push(...page.items);
-				if (pageNumber >= page.totalPages || page.items.length === 0) break;
-			}
-			rows = all.slice(0, max);
+			const result = await loadNotificationLog(owner, appearance.maxTableSize.value);
+			if (owner !== account) return;
+			restRows = result;
 			loadError = '';
 		} catch (err) {
-			loadError = ApiError.from(err).message;
+			if (owner === account) loadError = ApiError.from(err).message;
 		} finally {
-			loading = false;
+			if (owner === account) loading = false;
 		}
 	}
 
 	async function act(work: () => Promise<unknown>) {
 		confirming = undefined;
+		const owner = account;
 		try {
 			await work();
 		} catch (err) {
-			loadError = ApiError.from(err).message;
+			if (owner === account) {
+				await load();
+				if (owner === account) loadError = ApiError.from(err).message;
+			}
+			return;
 		}
-		await load();
+		if (owner === account) await load();
 	}
 
-	const path = (row: Notification, action = '') => accountPath(account, `/notifications/${encodeURIComponent(row.id)}${action}`);
+	/** Runs an action on the row as it is now: it may have been answered elsewhere while a dialog was open. */
+	const actOn = (row: Notification, work: (current: Notification) => Promise<unknown>) => {
+		const current = rows.find((r) => r.id === row.id) ?? row;
+		return act(() => once(row, () => work(current)));
+	};
 
 	async function refresh() {
 		refreshing = true;
-		await act(() => api.post(accountPath(account, '/notifications/refresh'), {}));
+		await act(refreshNotifications);
 		refreshing = false;
 	}
 
-	function accept(row: Notification) {
-		confirming = { get title() { return m.confirm_title(); }, get description() { return m.confirm_accept_friend_request(); }, run: () => act(() => api.post(path(row, '/accept'), {})) };
+	const accept = (row: Notification) => (confirming = { get description() { return m.confirm_accept_friend_request(); }, run: () => actOn(row, acceptNotification) });
+	/** Whether you are still where a confirmation said the invites go. */
+	const stillAt = (location: string) => canSendInvite && currentLocation === location;
+	const acceptRequestInvite = (row: Notification) => {
+		// Where you were asked about is where the invite goes, or nowhere.
+		const asked = currentLocation;
+		if (!asked) return;
+		confirming = {
+			get description() { return m.confirm_send_invite() + '\n\n' + invitePlace(asked); },
+			run: () => actOn(row, (current) => inviteAndHide(current, asked, () => stillAt(asked)))
+		};
+	};
+	const hide = (row: Notification) => actOn(row, hideNotification);
+	const removeLog = (row: Notification) => {
+		// Gone from the table at once; from the topic's rows it goes with the server's delta.
+		restRows = restRows.filter((r) => r.id !== row.id);
+		return actOn(row, deleteNotification);
+	};
+
+	/** A confirmation's line for the picked rows the action does not take, so its count is not read as all of them. */
+	const excludedLine = (count: number) => (count > 0 ? '\n\n' + m.view_notification_bulk_excluded({ count }) : '');
+
+	/** The request under way still finishes, so the button says it was heard until it does. */
+	function stopBulk() {
+		if (!bulk) return;
+		bulk.controller.abort();
+		bulk = { ...bulk, stopping: true };
 	}
 
-	function acceptRequestInvite(row: Notification) {
+	function bulkPicked(action: BulkAction) {
+		// What is answered is what the dialog counted, also when rows arrive while it is open.
+		const targets = action === 'accept' ? pickedToAccept : pickedToDecline;
+		const excluded = picked.length - targets.length;
+		if (!targets.length || busy) return;
 		confirming = {
-			get title() { return m.confirm_title(); },
-			get description() { return m.confirm_send_invite(); },
-			run: () =>
-				act(async () => {
-					const location = currentLocation;
-					if (!location || !row.senderUserId) return;
-					await api.post(accountPath(account, `/invites/${encodeURIComponent(row.senderUserId)}`), { location, worldName: worldNames.get(parseLocation(location).worldId) ?? '' });
-					await api.post(path(row, '/hide'), {});
-				})
+			get description() {
+				const question = action === 'accept' ? m.view_notification_bulk_accept_confirm : m.view_notification_bulk_decline_confirm;
+				return question({ count: targets.length }) + '\n\n' + countByType(targets) + excludedLine(excluded);
+			},
+			destructive: action === 'decline',
+			run: () => sendBulk(action, targets)
 		};
 	}
 
-	const hide = (row: Notification) => act(() => api.post(path(row, '/hide'), {}));
-	const removeLog = (row: Notification) => {
-		rows = rows.filter((r) => r.id !== row.id);
-		return act(() => api.delete(path(row)));
-	};
+	/** Sends what a confirmation counted, with progress and Stop, and says how it went. */
+	function sendBulk(request: BulkRequest, targets: Notification[]) {
+		return act(async () => {
+			if (busy) return;
+			const owner = account;
+			const invitingTo = typeof request === 'object' && 'invite' in request ? request.invite : undefined;
+			const controller = new AbortController();
+			const show = (current: number) => (bulk = { request, current, total: targets.length, controller });
+			const handled = new Set<string>();
+			bulkProblem = '';
+			refusedBoops = undefined;
+			show(0);
+			try {
+				const outcome = await runBulk(request, targets, {
+					signal: controller.signal,
+					proceed: () => !invitingTo || stillAt(invitingTo),
+					// The topic's row is the newest, so one answered in VRChat or another tab is not sent.
+					isOpen: (row) => stillOpen(request, row, rows.find((r) => r.id === row.id), owner),
+					onprogress: (current) => { if (bulk?.controller === controller) show(current); },
+					onhandled: (row) => {
+						if (owner !== account) return;
+						handled.add(row.id);
+						pick(row, false);
+						if (!isMessage(request)) return;
+						// Nor may the person's other rows get them a second invite or boop in a later run.
+						const person = personOf(request, row);
+						const same = person ? targets.filter((r) => personOf(request, r) === person) : [];
+						replied = new Set([...replied, row.id, ...same.map((r) => r.id)]);
+					}
+				});
+				if (owner !== account) return;
+				const moved = outcome.unsent && invitingTo && !stillAt(invitingTo);
+				const summary = bulkSummary(outcome) + (moved ? ' ' + m.view_notification_invite_moved() : '');
+				if (typeof request === 'object' && 'boop' in request) {
+					// A retry's rows are all closed, so the ones it did not get to are kept here as well.
+					const left = request.again ? targets.filter((row) => !handled.has(row.id)) : outcome.failed.map((f) => f.row);
+					if (left.length) refusedBoops = { rows: left, emoji: request.boop };
+				}
+				const { unhidden } = outcome;
+				if (outcome.failed.length || outcome.uncertain.length || unhidden.length || outcome.unsent) {
+					bulkProblem = summary;
+					// Only the hiding is tried again, never the message.
+					const retry = { label: m.notification_retry_hide(), onClick: () => { if (owner === account) void sendBulk('decline', unhidden); } };
+					toast.warning(summary, unhidden.length ? { action: retry } : undefined);
+				} else toast.success(summary);
+			} finally {
+				if (bulk?.controller === controller) bulk = undefined;
+			}
+		});
+	}
 
-	function respond(row: Notification, response: NonNullable<Notification['responses']>[number]) {
-		if (response.type === 'link') {
-			const href = linkHref(response.data);
-			if (href) window.location.href = href;
-			else openLink(response.data);
-			return;
+	function pickReply(kind: ReplyKind, targets: Notification[]) {
+		if (busy) return;
+		replyKind = kind;
+		replying = { kind, targets, excluded: picked.length - targets.length };
+	}
+
+	/** The picker closes at once; the run's progress and Stop are in the toolbar. */
+	async function sendReplies(slot: number, photo: Blob | null) {
+		if (replying) void sendBulk({ reply: replying.kind, slot, photo }, replying.targets);
+	}
+
+	const senders = (targets: Notification[]) => countLabels(targets.map((row) => row.senderDisplayName || row.senderUserId || row.id), NAMED);
+
+	function invitePicked() {
+		// Who is invited, and where, is what the dialog said, also when rows arrive or you move while it is open.
+		const targets = pickedToInvite;
+		const location = currentLocation;
+		const excluded = picked.length - targets.length;
+		if (!targets.length || !location || busy) return;
+		confirming = {
+			get description() { return m.view_notification_bulk_invite_confirm({ count: targets.length, place: invitePlace(location) }) + '\n\n' + senders(targets) + excludedLine(excluded); },
+			run: () => sendBulk({ invite: location }, targets)
+		};
+	}
+
+	function boopPicked() {
+		const targets = pickedToBoop;
+		if (!targets.length || busy) return;
+		booping = { targets, bulk: m.view_notification_bulk_boop_confirm({ count: targets.length }) + '\n\n' + senders(targets) + excludedLine(picked.length - targets.length) };
+	}
+
+	function sendBoops(emoji: string) {
+		if (!booping) return;
+		const { targets, bulk } = booping;
+		if (bulk) void sendBulk({ boop: emoji }, targets);
+		else void actOn(targets[0], (current) => boopBack(current, emoji));
+	}
+
+	function respondPicked(choice: GroupChoice) {
+		// What is answered is what the dialog counted, also when rows arrive while it is open.
+		const targets = choice.rows;
+		const excluded = picked.length - targets.length;
+		if (busy) return;
+		confirming = {
+			get description() {
+				const question = m.view_notification_bulk_respond_confirm({ count: targets.length, type: notificationLabel(choice.type), response: choice.text });
+				return question + '\n\n' + countLabels(targets.map((row) => groupLabel(row) || notificationGroupId(row) || row.title || notificationLabel(row.type)), NAMED) + excludedLine(excluded);
+			},
+			destructive: choice.destructive,
+			run: () => sendBulk({ respond: choice.key }, targets)
+		};
+	}
+
+	function progressText({ request, current, total }: { request: BulkRequest; current: number; total: number }) {
+		if (request === 'accept') return m.view_notification_bulk_accept_progress({ current, total });
+		if (request === 'decline') return m.view_notification_bulk_decline_progress({ current, total });
+		return m.view_notification_bulk_send_progress({ current, total });
+	}
+
+	function removePicked() {
+		// What is deleted is what the dialog counted, also when rows arrive while it is open.
+		const targets = pickedToDelete;
+		const excluded = picked.length - targets.length;
+		if (!targets.length || busy) return;
+		confirming = {
+			get description() { return m.view_notification_delete_selected_confirm({ count: targets.length }) + excludedLine(excluded); },
+			destructive: true,
+			run: () => act(async () => {
+				if (busy) return;
+				const owner = account;
+				let current = 0;
+				deleting = { current, total: targets.length };
+				try {
+					await deleteNotifications(targets, (row) => {
+						deleting = { current: ++current, total: targets.length };
+						restRows = restRows.filter((r) => r.id !== row.id);
+						pick(row, false);
+					});
+				} finally {
+					if (owner === account) deleting = undefined;
+				}
+			})
+		};
+	}
+
+	function respond(row: Notification, response: NotificationResponse) {
+		const action = respondAction(row, response);
+		if (action.kind === 'navigate') goto(action.href);
+		else if (action.kind === 'external') openLink(action.link);
+		else if (action.kind === 'boop') booping = { targets: [row] };
+		else {
+			const run = () => actOn(row, async (current) => {
+				if (!stillOffers(current, response)) throw new Error(m.dialog_info_push_expired());
+				await respondToNotification(current, response);
+			});
+			if (asksBeforeResponding(row, response)) confirming = { get description() { return respondQuestion(row, response); }, destructive: responseIcon(row, response) === Ban, run };
+			else void run();
 		}
-		if (response.icon === 'reply' && row.type === 'boop') {
-			boop = row;
-			return;
-		}
-		act(() => api.post(path(row, '/respond'), { responseType: response.type, responseData: response.data }));
 	}
 
 	$effect(() => {
-		if (!account) return;
+		const owner = account;
+		confirming = undefined;
+		inviteTarget = undefined;
+		requestTarget = undefined;
+		booping = undefined;
+		refusedBoops = undefined;
+		restRows = [];
+		selected = new Set();
+		replying = undefined;
+		replied = new Set();
+		deleting = undefined;
+		bulk = undefined;
+		bulkProblem = '';
+		loadError = '';
+		if (!owner) return;
 		untrack(() => {
-			load().then(() => api.post(accountPath(account, '/notifications/see-all'), {}).catch(() => {}));
+			load().then(() => {
+				if (owner === account && !loadError) void notificationCenter.markAllSeen();
+			});
 		});
-		api.get<{ currentLocation?: string | null }>(accountPath(account, '/instances/options')).then(
-			(data) => (currentLocation = data.currentLocation ?? null),
-			() => (currentLocation = null)
-		);
-		return watchLive(['notification'], load, 500);
+		return () => untrack(() => bulk?.controller.abort());
 	});
 
 	const columns: Column<Notification>[] = [
 		{ id: 'spacer', size: 20, minSize: 0, maxSize: 20 },
+		{ id: 'select', size: 32, enableResizing: false, header: selectHeader, cell: selectCell },
 		{ id: 'created_at', get label() { return m.table_notification_date(); }, size: 120, sortable: true, value: (row) => row.createdAt, cell: dateCell },
 		{ id: 'type', get label() { return m.table_notification_type(); }, size: 180, cell: typeCell },
 		{ id: 'senderUsername', get label() { return m.table_notification_user(); }, size: 150, class: 'overflow-hidden', cell: userCell },
@@ -207,6 +418,16 @@
 		{ id: 'trailing', size: 5, enableResizing: false }
 	];
 </script>
+
+{#snippet selectHeader()}
+	<Checkbox checked={allPicked} disabled={!selectable.length || busy} aria-label={m.view_notification_select_all()} onCheckedChange={(value) => (selected = new Set(value ? selectable.map((row) => row.id) : []))} />
+{/snippet}
+
+{#snippet selectCell(row: Notification)}
+	{#if canSelectRow(row, account, now)}
+		<Checkbox checked={selected.has(row.id)} disabled={busy} aria-label={m.view_notification_select_row()} onCheckedChange={(value) => pick(row, value)} />
+	{/if}
+{/snippet}
 
 {#snippet dateCell(row: Notification)}
 	<DateCell value={row.createdAt} />
@@ -220,7 +441,7 @@
 {/snippet}
 
 {#snippet typeCell(row: Notification)}
-	{@const label = NOTIFICATION_LABELS[row.type] ?? row.type}
+	{@const label = notificationLabel(row.type)}
 	{@const details = detailsOf(row)}
 	<Badge variant="outline" class="text-muted-foreground">
 		{#if row.type === 'group.queueReady' || row.type === 'instance.closed'}
@@ -314,7 +535,7 @@
 	<Tooltip.Root>
 		<Tooltip.Trigger>
 			{#snippet child({ props })}
-				<button {...props} type="button" aria-label={label} class="ml-1 inline-flex h-6 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground" onclick={run}>
+				<button {...props} type="button" aria-label={label} disabled={busy} class="ml-1 inline-flex h-6 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground disabled:cursor-default disabled:opacity-50" onclick={run}>
 					<Icon class={['h-4 w-4', danger && 'text-red-600']} />
 				</button>
 			{/snippet}
@@ -328,12 +549,12 @@
 	<div class="flex items-center justify-end gap-2">
 		{#if row.senderUserId !== account && !isExpired(row)}
 			<span class="inline-flex items-center gap-2">
-				{#if row.type === 'friendRequest'}{@render iconButton('Accept', () => accept(row), Check)}{/if}
-				{#if row.type === 'invite'}{@render iconButton('Decline with message', () => (inviteTarget = row.id), MessageCircle)}{/if}
+				{#if row.type === 'friendRequest'}{@render iconButton(m.view_notification_actions_accept(), () => accept(row), Check)}{/if}
+				{#if row.type === 'invite'}{@render iconButton(m.view_notification_actions_decline_with_message(), () => (inviteTarget = row), MessageCircle)}{/if}
 				{#if row.type === 'requestInvite'}
 					<span class="inline-flex items-center">
-						{#if canSendInvite}{@render iconButton('Invite', () => acceptRequestInvite(row), Check)}{/if}
-						{@render iconButton('Decline with message', () => (requestTarget = row.id), MessageCircle)}
+						{#if canSendInvite}{@render iconButton(m.view_notification_actions_invite(), () => acceptRequestInvite(row), Check)}{/if}
+						{@render iconButton(m.view_notification_actions_decline_with_message(), () => (requestTarget = row), MessageCircle)}
 					</span>
 				{/if}
 				{#each row.responses ?? [] as response (`${response.text}:${response.type}`)}
@@ -344,31 +565,25 @@
 					)}
 				{/each}
 				{#if showDecline}
-					{@render iconButton('Decline', () => (shiftKey.held ? hide(row) : (confirming = { get title() { return m.confirm_title(); }, description: `Continue? Decline ${row.type}`, run: () => hide(row) })), X, shiftKey.held)}
-				{/if}
-				{#if row.type === 'group.queueReady'}
-					{@render iconButton('Delete log', () => (shiftKey.held ? removeLog(row) : (confirming = { get title() { return m.confirm_title(); }, description: `Continue? ${row.type}`, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
+					{@render iconButton(m.view_notification_actions_decline(), () => (shiftKey.held ? hide(row) : (confirming = { get description() { return m.confirm_decline_type({ type: row.type }); }, run: () => hide(row) })), X, shiftKey.held)}
 				{/if}
 			</span>
 		{/if}
-		{#if row.type !== 'friendRequest' && row.type !== 'ignoredFriendRequest'}
-			{@render iconButton('Delete log', () => (shiftKey.held ? removeLog(row) : (confirming = { get title() { return m.confirm_title(); }, description: `Continue? ${row.type}`, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
+		{#if canOpenModeration(row)}{@render iconButton(m.view_notification_actions_open_moderation(), () => showGroupMemberModeration(notificationGroupId(row), '', 'join'), ShieldUser)}{/if}
+		{#if canDeleteLog(row)}
+			{@render iconButton(m.view_notification_actions_delete_log(), () => (shiftKey.held ? removeLog(row) : (confirming = { get description() { return m.confirm_delete_type({ type: row.type }); }, run: () => removeLog(row) })), shiftKey.held ? X : Trash2, shiftKey.held)}
 		{/if}
 	</div>
 {/snippet}
 
 <svelte:head>
-	<title>Notifications · VRCXD</title>
+	<title>{m.side_panel_notifications()} · VRCXD</title>
 </svelte:head>
 
 <Tooltip.Provider>
 	<div class="flex h-full min-h-0 w-full flex-col">
 		{#if !account}
-			<Card.Root>
-				<Card.Header>
-					<Card.Description>Log in to VRChat to see your notifications.</Card.Description>
-				</Card.Header>
-			</Card.Root>
+			<LoginRequired>{m.view_notification_login()}</LoginRequired>
 		{:else}
 			<DataTable rows={shown} {columns} {loading} rowKey={(row) => row.id} persistKey="notifications" filtered={rows.length > 0} initialSort={{ id: 'created_at', desc: true }}>
 				{#snippet toolbar()}
@@ -376,18 +591,36 @@
 						<MultiSelect class="max-w-1/2 min-w-50" values={types} options={FILTER_TYPES} placeholder={m.view_my_avatars_filter()} onchange={setTypes} />
 						<div class="flex flex-row justify-end">
 							<Input class="mx-2 my-0 h-8 min-w-50 flex-[0.4]" placeholder={m.view_favorite_worlds_search()} bind:value={search} />
-							<Tooltip.Root>
-								<Tooltip.Trigger>
-									{#snippet child({ props })}
-										<Button {...props} class="flex-none rounded-full" variant="ghost" size="icon-sm" disabled={refreshing} aria-label={m.dialog_note_export_refresh()} onclick={refresh}>
-											{#if refreshing}<Spinner />{:else}<RefreshCw />{/if}
-										</Button>
-									{/snippet}
-								</Tooltip.Trigger>
-								<Tooltip.Content side="bottom">{m.dialog_note_export_refresh()}</Tooltip.Content>
-							</Tooltip.Root>
+							<RefreshButton class="flex-none" label={m.dialog_note_export_refresh()} hint="tooltip" loading={refreshing} onclick={refresh} />
 						</div>
 					</div>
+					{#if picked.length || busy}
+						<div class="mb-2 flex flex-wrap items-center gap-2 text-sm">
+							<span aria-live="polite">
+								{#if deleting}{m.view_notification_delete_selected_progress(deleting)}
+								{:else if bulk}{progressText(bulk)}
+								{:else}{m.view_notification_selected_count({ count: picked.length })}{/if}
+							</span>
+							{#if bulk}<Button size="sm" variant="outline" disabled={bulk.stopping} onclick={stopBulk}>{m.view_notification_bulk_stop()}</Button>{/if}
+							{#if pickedToAccept.length}<Button size="sm" disabled={busy} onclick={() => bulkPicked('accept')}>{m.view_notification_bulk_accept({ count: pickedToAccept.length })}</Button>{/if}
+							{#if pickedToDecline.length}<Button size="sm" variant="destructive" disabled={busy} onclick={() => bulkPicked('decline')}>{m.view_notification_bulk_decline({ count: pickedToDecline.length })}</Button>{/if}
+							{#each pickedReplies as { kind, rows: targets } (kind)}
+								<Button size="sm" variant="secondary" disabled={busy} onclick={() => pickReply(kind, targets)}>{kind === 'invite' ? m.view_notification_bulk_reply_invite({ count: targets.length }) : m.view_notification_bulk_reply_request({ count: targets.length })}</Button>
+							{/each}
+							{#if pickedToInvite.length}<Button size="sm" variant="secondary" disabled={busy} onclick={invitePicked}>{m.view_notification_bulk_invite({ count: pickedToInvite.length })}</Button>{/if}
+							{#if pickedToBoop.length}<Button size="sm" variant="secondary" disabled={busy} onclick={boopPicked}>{m.view_notification_bulk_boop({ count: pickedToBoop.length })}</Button>{/if}
+							{#each pickedResponses as choice (choice.key)}
+								<Button size="sm" variant={choice.destructive ? 'destructive' : 'secondary'} disabled={busy} onclick={() => respondPicked(choice)}>{m.view_notification_bulk_respond({ type: notificationLabel(choice.type), response: choice.text, count: choice.rows.length })}</Button>
+							{/each}
+							{#if pickedToDelete.length}<Button size="sm" variant="destructive" disabled={busy} onclick={removePicked}>{m.view_notification_delete_selected()}</Button>{/if}
+							<Button size="sm" variant="outline" disabled={busy} onclick={() => (selected = new Set())}>{m.dialog_group_member_moderation_clear_selection()}</Button>
+						</div>
+					{/if}
+					{#if bulkProblem}<p class="mb-2 text-sm break-words text-destructive" role="alert">{bulkProblem}</p>{/if}
+					{#if refusedBoops}
+						{@const { rows: refused, emoji } = refusedBoops}
+						<Button class="mb-2" size="sm" variant="outline" disabled={busy} onclick={() => sendBulk({ boop: emoji, again: true }, refused)}>{m.view_notification_boop_retry()}</Button>
+					{/if}
 					{#if loadError}<p class="mb-2 text-sm text-destructive">{loadError}</p>{/if}
 				{/snippet}
 			</DataTable>
@@ -398,12 +631,15 @@
 <ActionDialogs bind:confirming />
 <InviteResponseDialog bind:target={inviteTarget} type="response" onsent={load} />
 <InviteResponseDialog bind:target={requestTarget} type="requestResponse" onsent={load} />
+<InviteMessageDialog
+	bind:open={() => !!replying, (open) => { if (!open) replying = undefined; }}
+	type={replyKind === 'invite' ? 'response' : 'requestResponse'}
+	bulk={replying ? m.view_notification_bulk_reply_confirm({ count: replying.targets.length }) + '\n\n' + senders(replying.targets) + excludedLine(replying.excluded) : ''}
+	send={sendReplies}
+/>
 <BoopDialog
-	bind:open={() => !!boop, (open) => { if (!open) boop = undefined; }}
-	name={boop?.senderDisplayName ?? ''}
-	onsend={(emojiId) => {
-		const sender = boop?.senderUserId;
-		boop = undefined;
-		if (sender) act(() => api.post(accountPath(account, `/users/${encodeURIComponent(sender)}/boop`), { emojiId: emojiId || null }));
-	}}
+	bind:open={() => !!booping, (open) => { if (!open) booping = undefined; }}
+	name={booping?.targets[0].senderDisplayName ?? ''}
+	bulk={booping?.bulk}
+	onsend={sendBoops}
 />

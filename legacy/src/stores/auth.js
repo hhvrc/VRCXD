@@ -10,6 +10,7 @@ import { AppDebug } from '../services/appConfig';
 import { authRequest } from '../api';
 import { database } from '../services/database';
 import { escapeTag } from '../shared/utils';
+import { flashWindow } from '../shared/utils/base/ui';
 import { links } from '../shared/constants/link';
 import { initWebsocket } from '../services/websocket';
 import { request } from '../services/request';
@@ -27,7 +28,6 @@ import configRepository from '../services/config';
 import security from '../services/security';
 import webApiService from '../services/webapi';
 
-import * as workerTimers from 'worker-timers';
 import { useActivityStore } from './activity';
 
 export const useAuthStore = defineStore('Auth', () => {
@@ -655,7 +655,7 @@ export const useAuthStore = defineStore('Auth', () => {
         if (twoFactorAuthDialogVisible.value) {
             return;
         }
-        AppApi.FlashWindow();
+        flashWindow();
         twoFactorAuthDialogVisible.value = true;
         modalStore
             .otpPrompt({
@@ -734,7 +734,7 @@ export const useAuthStore = defineStore('Auth', () => {
         if (twoFactorAuthDialogVisible.value) {
             return;
         }
-        AppApi.FlashWindow();
+        flashWindow();
         twoFactorAuthDialogVisible.value = true;
         modalStore
             .otpPrompt({
@@ -854,7 +854,7 @@ export const useAuthStore = defineStore('Auth', () => {
                 { duration: Infinity }
             );
             await new Promise((resolve) => {
-                workerTimers.setTimeout(resolve, 1000);
+                setTimeout(resolve, 1000);
             });
         }
         if (toastId) {

@@ -1,12 +1,19 @@
 import type {
+    CreateInstanceAnnouncementRequest,
+    CreateInstanceAnnouncementResponse,
     CreateInstanceRequest,
+    GetInstance,
+    GetInstanceByShortName,
     Instance,
     InstanceCategory,
+    InstanceCount,
+    InstanceOptions,
     InstanceShortNameResponse,
     InstanceVibe,
-    SentNotification
+    SentNotification,
+    UpdateInstanceRequest
 } from 'vrchat';
-import type { InstanceCount, InstanceOptions, Json, VrcxUpdateInstanceRequest } from '../types/vrcx';
+import type { Json } from '../types/vrcx';
 import { toast } from 'vue-sonner';
 
 import { i18n } from '../plugins/i18n';
@@ -14,10 +21,9 @@ import { request } from '../services/request';
 import { useInstanceStore } from '../stores';
 
 const instanceReq = {
-    getInstance(params: {
-        worldId: string;
-        instanceId: string;
-    }): Promise<{ json: Json<Instance>; ref: Json<Instance>; params: { worldId: string; instanceId: string } }> {
+    getInstance(
+        params: GetInstance['path']
+    ): Promise<{ json: Json<Instance>; ref: Json<Instance>; params: { worldId: string; instanceId: string } }> {
         const instanceStore = useInstanceStore();
         return request(`instances/${params.worldId}:${params.instanceId}`, {
             method: 'GET'
@@ -69,7 +75,7 @@ const instanceReq = {
         });
     },
 
-    getInstanceFromShortName(params: { shortName: string }): Promise<{ json: Json<Instance>; params }> {
+    getInstanceFromShortName(params: GetInstanceByShortName['path']): Promise<{ json: Json<Instance>; params }> {
         const instanceStore = useInstanceStore();
         return request(`instances/s/${params.shortName}`, {
             method: 'GET'
@@ -113,7 +119,7 @@ const instanceReq = {
             });
     },
 
-    getInstanceCount(): Promise<{ json: InstanceCount }> {
+    getInstanceCount(): Promise<{ json: Json<InstanceCount> }> {
         return request('instances/count', {
             method: 'GET'
         }).then((json) => {
@@ -123,7 +129,9 @@ const instanceReq = {
         });
     },
 
-    updateInstance(params: VrcxUpdateInstanceRequest): Promise<{ json: Json<Instance>; params; ref: any }> {
+    updateInstance(
+        params: { location: string } & UpdateInstanceRequest
+    ): Promise<{ json: Json<Instance>; params; ref: any }> {
         const instanceStore = useInstanceStore();
         const { location, ...body } = params;
         return request(`instances/${location}`, {
@@ -138,19 +146,14 @@ const instanceReq = {
         });
     },
 
-    instanceAnnouncement(params: {
-        location: string;
-        title: string;
-        message: string;
-        imageId?: string;
-        imageVersion?: string;
-    }): Promise<{
-        json: any;
-        params: { location: string; title: string; message: string; imageId?: string; imageVersion?: string };
+    instanceAnnouncement(params: CreateInstanceAnnouncementRequest & { location: string }): Promise<{
+        json: Json<CreateInstanceAnnouncementResponse>;
+        params: CreateInstanceAnnouncementRequest & { location: string };
     }> {
-        return request(`instances/${params.location}/announce`, {
+        const { location, ...body } = params;
+        return request(`instances/${location}/announce`, {
             method: 'POST',
-            params
+            params: body
         }).then((json) => {
             return {
                 json,
@@ -179,7 +182,7 @@ const instanceReq = {
         });
     },
 
-    getInstanceOptions(): Promise<{ json: InstanceOptions }> {
+    getInstanceOptions(): Promise<{ json: Json<InstanceOptions> }> {
         return request('instanceOptions', {
             method: 'GET'
         }).then((json) => {

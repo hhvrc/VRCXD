@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using VRCX.Common.Features.Accounts;
 using VRCX.Common.Live;
 using VRCX.Common.VrcxDb;
 
@@ -18,7 +19,7 @@ public sealed class AutoCacheSweep(IDbContextFactory<VrcxContext> dbFactory, Des
             if (accountId is null || desktops.Get(clientId) is not { } desktop || !desktop.Can(Capability.Cache)) return;
             await using (var db = await dbFactory.CreateDbContextAsync(ct))
             {
-                var settings = await db.Accounts.AsNoTracking().Where(a => a.UserId == accountId).Select(a => a.Settings).FirstOrDefaultAsync(ct);
+                var settings = await db.SettingsOfAsync(accountId, ct);
                 if (settings is not { AutoSweepVrchatCache: true }) return;
             }
             await desktops.PostAsync(clientId, new ClientAction { SweepCache = new LogNoData() }, ct);

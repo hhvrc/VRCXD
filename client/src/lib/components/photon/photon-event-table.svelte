@@ -7,9 +7,10 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
-	import { avatarHref, groupHref, imageSrc, userHref } from '#lib/api/links.js';
+	import { avatarHref, groupHref, imageSrc } from '#lib/api/links.js';
 	import { imageViewer } from '#lib/content/image-viewer.svelte.js';
-	import { formatDateFilter, statusClass } from '#lib/helpers/format.js';
+	import { formatDateFilter } from '#lib/helpers/format.js';
+	import { statusClass, statusLabel } from '#lib/people/user-status.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { userDialog } from '#lib/people/user-dialog.svelte.js';
 	import { filterPhotonEvents, PHOTON_EVENT_TYPES, type PhotonEvent } from '#lib/photon/photon.svelte.js';
@@ -34,13 +35,6 @@
 	let tab = $state('current');
 	const current = $derived(filterPhotonEvents(events, query, typeFilter));
 	const previous = $derived(filterPhotonEvents(previousEvents, query, typeFilter));
-
-	const statusLabel = (key: string | null | undefined) =>
-		key === 'active' ? m.dialog_user_status_active()
-		: key === 'join me' ? m.dialog_user_status_join_me()
-		: key === 'ask me' ? m.dialog_user_status_ask_me()
-		: key === 'busy' ? m.dialog_user_status_busy()
-		: m.dialog_user_status_offline();
 
 	const columns: Column<PhotonEvent>[] = [
 		{ id: 'created_at', get label() { return m.table_playerList_date(); }, size: 130, sortable: true, value: (r) => Date.parse(r.createdAt), cell: dateCell },
@@ -97,7 +91,7 @@
 		<Tooltip.Root>
 			<Tooltip.Trigger><span>{r.fileId}</span></Tooltip.Trigger>
 			<Tooltip.Content side="right">
-				<button type="button" class="cursor-pointer" onclick={() => imageViewer.show(imageSrc(r.imageUrl))}>
+				<button type="button" class="cursor-pointer" aria-label={m.dialog_group_post_edit_image()} onclick={() => imageViewer.show(imageSrc(r.imageUrl))}>
 					<img src={imageSrc(r.imageUrl)} alt="" class="h-125" loading="lazy" />
 				</button>
 			</Tooltip.Content>

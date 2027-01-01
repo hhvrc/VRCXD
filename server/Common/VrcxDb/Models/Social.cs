@@ -51,6 +51,8 @@ public sealed class Favorite
     public required string TargetId { get; set; }
     /// <summary>The favorite group's internal name ("group_0") - FavoriteGroup.Name.</summary>
     public string? GroupName { get; set; }
+    /// <summary>Position in the last complete favorites list. New additions precede it.</summary>
+    public int? SortOrder { get; set; }
     public DateTimeOffset FirstSeenAt { get; set; }
     public DateTimeOffset FetchedAt { get; set; }
 }
@@ -62,6 +64,16 @@ public sealed class PrintFavorite
     public Account Owner { get; set; } = null!;
     public required string PrintId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>Personal labels shared across the account's local and VRChat copies of a favorite.</summary>
+public sealed class FavoriteTags
+{
+    public required string OwnerUserId { get; set; }
+    public Account Owner { get; set; } = null!;
+    public required FavoriteType Type { get; set; }
+    public required string TargetId { get; set; }
+    public required string[] Tags { get; set; }
 }
 
 /// <summary>A favorite in a group only VRCX knows of: the original's local favorites. VRChat never sees these.</summary>
@@ -184,7 +196,24 @@ public sealed class ResourceLoad
 }
 
 /// <summary>
-/// One game-log-shipping client (one gaming PC): which account plays there, and how far its log has been ingested - what a reconnecting client resumes from.
+/// One start of the server process. The server writes it while it runs (start, a heartbeat, a clean stop), so a gap in
+/// the stored history can be told from a bug: nothing else records when VRCXD was down.
+/// </summary>
+public sealed class ServerRun
+{
+    public long Id { get; set; }
+    public DateTimeOffset StartedAt { get; set; }
+    /// <summary>Equal to <see cref="StartedAt"/> at the start; the run's end when it was never stopped cleanly.</summary>
+    public DateTimeOffset LastHeartbeatAt { get; set; }
+    /// <summary>Set on a clean shutdown; null while running, and after a crash.</summary>
+    public DateTimeOffset? StoppedAt { get; set; }
+    public string? Version { get; set; }
+    /// <summary>Host name and a random part, so two instances running together would show.</summary>
+    public string? InstanceId { get; set; }
+}
+
+/// <summary>
+/// One game-log-shipping client (one PC that runs VRChat): which account plays there, and how far its log has been ingested - what a reconnecting client resumes from.
 /// </summary>
 public sealed class GameLogClient
 {
@@ -204,6 +233,20 @@ public sealed class GameLogClient
     public DateTimeOffset? LastGameStoppedAt { get; set; }
     /// <summary>VRChat on this PC last started in desktop mode (its log's desktop-mode line) rather than with OpenVR (the original's isGameNoVR).</summary>
     public bool GameNoVr { get; set; }
+    /// <summary>The logs of the VRChat clients running on this PC: what a reconnect goes on from, in the same save as the resume point.</summary>
+    public List<OpenGameLog> OpenLogs { get; set; } = [];
+}
+
+/// <summary>The log of one running VRChat client, in <see cref="GameLogClient.OpenLogs"/>: whose it is and where it is.</summary>
+public sealed class OpenGameLog
+{
+    public string FileName { get; set; } = "";
+    public string? AccountId { get; set; }
+    public string? Location { get; set; }
+    public DateTimeOffset? EnteredAt { get; set; }
+    public bool? NoVr { get; set; }
+    /// <summary>The players its log has in the instance.</summary>
+    public List<string> Present { get; set; } = [];
 }
 
 /// <summary>Game log: someone dropped a portal.</summary>

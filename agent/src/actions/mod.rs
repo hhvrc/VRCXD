@@ -1,5 +1,6 @@
-//! The `ClientAction`s the server relays from the web client, and which of them this agent does
-//! (`capabilities`, sent in the hello). Each family has its own module; an action this agent does
+//! The `ClientAction`s the server sends: what the web client asked for, and what the server decided
+//! itself (a notification to show, the wrist feed). Which of them this agent does is in its
+//! `capabilities`, sent in the hello. Each family has its own module; an action this agent does
 //! not do answers `UNSUPPORTED`.
 
 use tokio::sync::{broadcast, mpsc};
@@ -16,6 +17,7 @@ pub mod calendar;
 pub mod folders;
 pub mod media;
 pub mod notify;
+mod photos;
 pub mod registry;
 pub mod vrchat_files;
 
@@ -56,16 +58,21 @@ impl<E: std::fmt::Display> From<Result<Answer, E>> for Answer {
 
 /// The action families this agent does on this OS.
 pub fn capabilities() -> Vec<Capability> {
-    let mut caps = vec![Capability::Launch, Capability::Screenshots, Capability::Settings];
+    let mut caps = vec![Capability::Launch, Capability::Screenshots, Capability::Settings, Capability::OpenInstance];
+    // The VRCX pipe is one the agent serves to programs on the PC, which only Windows has.
     if cfg!(windows) {
-        caps.extend([Capability::OpenInstance, Capability::Ipc]);
+        caps.push(Capability::Ipc);
     }
+    caps.push(Capability::PhotoLibrary);
+    caps.push(Capability::LaunchProfile);
+    caps.push(Capability::ConcurrentLogs);
     caps.extend(folders::CAPABILITIES);
     caps.extend(vrchat_files::CAPABILITIES);
     caps.extend(cache::CAPABILITIES);
     caps.extend(media::CAPABILITIES);
     caps.extend(calendar::CAPABILITIES);
-    caps.extend(notify::CAPABILITIES);
+    caps.extend(notify::capabilities());
+    caps.push(Capability::Tray);
     caps.extend(crate::discord::CAPABILITIES);
     caps.push(Capability::Openvr);
     caps.extend(registry::CAPABILITIES);
@@ -78,12 +85,19 @@ pub struct Context {
     pub config: Config,
     pub results: mpsc::Sender<ActionResult>,
     pub ipc_out: broadcast::Sender<Vec<u8>>,
+    /// Whether a VRChat client that has not logged its quit runs, as the logs last read say.
+    pub client_live: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Carries out one action in the background; one with a request id answers through `results`.
 pub fn perform(action: ClientAction, ctx: &Context) {
     let request_id = action.request_id;
-    let Some(kind) = action.action else { return };
+    let Some(mut kind) = action.action else { return };
+    match &mut kind {
+        Action::StopAlarm(true) => notify::stop_alarm(),
+        Action::ShowNotification(n) if n.chime => notify::start_alarm(n),
+        _ => {}
+    }
     let ctx = ctx.clone();
     tokio::spawn(async move {
         let answer = run(kind, &ctx).await;
@@ -106,12 +120,13 @@ pub async fn blocking<F: FnOnce() -> Answer + Send + 'static>(f: F) -> Answer {
 async fn run(action: Action, ctx: &Context) -> Answer {
     match action {
         Action::ProcessScreenshot(shot) => {
-            screenshot::process(shot).await;
+            screenshot::process(shot, &ctx.config).await;
             Answer::ok()
         }
         Action::QuitVrchat(_) => {
-            blocking(|| {
-                game::quit();
+            let another_runs = ctx.client_live.load(std::sync::atomic::Ordering::Relaxed);
+            blocking(move || {
+                game::quit(another_runs);
                 Answer::ok()
             })
             .await
@@ -133,6 +148,11 @@ async fn run(action: Action, ctx: &Context) -> Answer {
         Action::SaveMedia(media) => media::save_media(media, &ctx.config).await,
         Action::CropPrints(confirm) => media::crop_prints(confirm, &ctx.config).await,
         Action::OpenCalendarFile(open) => calendar::open(open).await,
+        Action::StopAlarm(_) => Answer::ok(),
+        Action::TrayDot(dot) => {
+            crate::tray::set_dot(dot);
+            Answer::ok()
+        }
         Action::ShowNotification(n) => notify::show(n).await,
         Action::UpdateNowPlayingPie(pie) => {
             crate::vr::hmd::update_pie(pie);
@@ -159,9 +179,20 @@ async fn run(action: Action, ctx: &Context) -> Answer {
         Action::DeleteVrchatRegistry(confirm) => registry::delete(confirm).await,
         Action::ReadVrchatRegistryKey(read) => registry::read_key(read).await,
         Action::SetVrchatRegistryKey(set) => registry::set_key(set).await,
+        Action::ReadPhotos(read) => photos::read(read, &ctx.config).await,
         Action::DeleteScreenshotMetadata(delete) => folders::delete_screenshot_metadata(delete, &ctx.config).await,
         Action::ApplyAgentSettings(settings) => {
-            blocking(move || Settings::from(settings).save().map(|()| Answer::ok()).into()).await
+            blocking(move || Settings::from(settings).apply().map(|()| Answer::ok()).into()).await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // "Open in Game" hands an instance to the running VRChat; on Linux too, into its Proton prefix.
+    #[cfg(not(windows))]
+    #[test]
+    fn upstream_1837_the_linux_agent_offers_to_open_an_instance_in_the_game() {
+        assert!(super::capabilities().contains(&super::Capability::OpenInstance));
     }
 }

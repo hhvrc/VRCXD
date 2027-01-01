@@ -21,42 +21,73 @@ public sealed class VrchatApiClient : IDisposable
     // VRChat's edge rejects requests (and websocket handshakes) with no User-Agent.
     public const string UserAgent = "VRCX.Server/2.0 (github.com/vrcx-team/VRCX)";
 
+    /// <summary>How long a GET VRChat answered with 403 or 404 is not sent again: the original's failedGetRequests, 15 minutes.</summary>
+    public static readonly TimeSpan FailedGetQuiet = TimeSpan.FromMinutes(15);
+
+    /// <summary>How long a GET still under way is shared with whoever asks for the same URL: the original's pendingGetRequests, 10 seconds.</summary>
+    public static readonly TimeSpan PendingGetShare = TimeSpan.FromSeconds(10);
+
     private readonly HttpClient _http;
+    private readonly TimeProvider _time;
+    // Both as the original's request layer keeps them (src/services/request.js): failed GETs by
+    // path without the query, GETs under way by the whole URL.
+    private readonly Lock _getLock = new();
+    private readonly Dictionary<string, (DateTimeOffset At, HttpStatusCode Status)> _failedGets = new();
+    private readonly Dictionary<string, (DateTimeOffset At, Task<GetAnswer> Answer)> _pendingGets = new();
+
+    private sealed record GetAnswer(HttpStatusCode Status, byte[] Body);
+    private static readonly byte[] RefusedRecently = "{\"error\":{\"message\":\"VRChat refused this less than 15 minutes ago; it was not asked again\"}}"u8.ToArray();
 
     public CookieContainer Cookies { get; }
 
     /// <summary>The API and pipeline this client talks to.</summary>
     public VrchatEndpoint Endpoint { get; }
 
-    public VrchatApiClient(HttpClient http, CookieContainer cookies, VrchatEndpoint? endpoint = null)
+    public VrchatApiClient(HttpClient http, CookieContainer cookies, VrchatEndpoint? endpoint = null, TimeProvider? time = null)
     {
         _http = http;
+        _time = time ?? TimeProvider.System;
         Cookies = cookies;
         Endpoint = endpoint ?? VrchatEndpoint.Default;
     }
 
     /// <summary>
-    /// A client with its own cookie jar, sharing the process-wide VRChat rate limit
-    /// (<see cref="VrchatRateLimiter.Shared"/> unless told otherwise). Pass an inner handler to fake
-    /// VRChat in tests, and <see cref="VrchatRateLimiter.Unlimited"/> to skip the limiter there.
+    /// A client with its own cookie jar, pacing its requests as the original does
+    /// (<see cref="VrchatRatePolicy.Upstream"/> unless told otherwise). Pass an inner handler to fake
+    /// VRChat in tests, and <see cref="VrchatRatePolicy.None"/> to skip the pacing there.
     /// </summary>
-    public static VrchatApiClient Create(CookieContainer? cookies = null, HttpMessageHandler? inner = null, VrchatRateLimiter? rateLimiter = null, VrchatEndpoint? endpoint = null)
+    public static VrchatApiClient Create(CookieContainer? cookies = null, HttpMessageHandler? inner = null, VrchatRatePolicy? rates = null, VrchatEndpoint? endpoint = null, TimeProvider? time = null)
     {
         cookies ??= new CookieContainer();
-        inner ??= new SocketsHttpHandler
-        {
-            CookieContainer = cookies,
-            UseCookies = true,
-            AutomaticDecompression = DecompressionMethods.All,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-        };
-        var http = new HttpClient(new VrchatThrottlingHandler(inner, rateLimiter ?? VrchatRateLimiter.Shared)) { BaseAddress = (endpoint ?? VrchatEndpoint.Default).Api };
+        inner ??= CreateTransport(cookies);
+        var http = new HttpClient(new VrchatThrottlingHandler(inner, rates ?? VrchatRatePolicy.Upstream)) { BaseAddress = (endpoint ?? VrchatEndpoint.Default).Api };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        return new VrchatApiClient(http, cookies, endpoint);
+        return new VrchatApiClient(http, cookies, endpoint, time);
     }
 
-    public void Dispose() => _http.Dispose();
+    internal static SocketsHttpHandler CreateTransport(CookieContainer cookies) => new()
+    {
+        CookieContainer = cookies,
+        UseCookies = true,
+        AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+    };
+
+    private readonly CancellationTokenSource _disposed = new();
+
+    /// <summary>
+    /// Cancelled when this client is disposed. The session manager disposes an account's client
+    /// when the account logs out, when its session turns out to be gone, and when it logs in anew,
+    /// so whatever runs for as long as the session lives (the pipeline connection) ends with it.
+    /// </summary>
+    public CancellationToken Disposed => _disposed.Token;
+
+    public void Dispose()
+    {
+        _disposed.Cancel();
+        _http.Dispose();
+    }
 
     // ---- auth -------------------------------------------------------------
 
@@ -158,22 +189,22 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<PublicProfile?> GetPublicProfileAsync(string userId, CancellationToken ct = default) =>
         (await GetOrNullAsync<PublicProfile>($"profile/{Escape(userId)}", ct))?.WithSupporterBadge();
 
-    /// <summary>GET auth/user/friends - one page. VRChat caps n at 100.</summary>
-
-    public async Task<IReadOnlyList<LimitedUserFriend>> GetFriendsAsync(bool offline, int offset = 0, int n = 100, CancellationToken ct = default) =>
-        await GetRequiredAsync<List<LimitedUserFriend>>($"auth/user/friends?offline={(offline ? "true" : "false")}&n={n}&offset={offset}", ct);
-
     /// <summary>Every friend, online and offline, paged until a short page comes back.</summary>
-    public async Task<IReadOnlyList<LimitedUserFriend>> GetAllFriendsAsync(CancellationToken ct = default)
+    /// <remarks>
+    /// A row that does not decode is left out and handed to <paramref name="onBadRow"/>, so one
+    /// friend VRChat describes in a shape the model does not know costs that friend's row and not
+    /// the whole list. The page still counts as full by the rows VRChat sent.
+    /// </remarks>
+    public async Task<IReadOnlyList<LimitedUserFriend>> GetAllFriendsAsync(CancellationToken ct = default, Action<JsonException, string>? onBadRow = null)
     {
         var all = new Dictionary<string, LimitedUserFriend>();
         foreach (var offline in new[] { false, true })
         {
             for (var offset = 0; ; offset += 100)
             {
-                var page = await GetFriendsAsync(offline, offset, 100, ct);
-                foreach (var friend in page) all[friend.Id] = friend;
-                if (page.Count < 100) break;
+                var rows = await GetRequiredAsync<List<JsonElement>>($"auth/user/friends?offline={(offline ? "true" : "false")}&n=100&offset={offset}", ct);
+                foreach (var friend in DecodeRows<LimitedUserFriend>(rows, onBadRow)) all[friend.Id] = friend;
+                if (rows.Count < 100) break;
             }
         }
         return all.Values.ToList();
@@ -191,16 +222,22 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<IReadOnlyList<LimitedUserSearch>> GetMutualFriendsAsync(string userId, int n = 100, int offset = 0, CancellationToken ct = default) =>
         await GetRequiredAsync<List<LimitedUserSearch>>($"users/{Escape(userId)}/mutuals/friends?n={n}&offset={offset}", ct);
 
-    public async Task<IReadOnlyList<LimitedUserSearch>> GetAllMutualFriendsAsync(string userId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<LimitedUserSearch>> GetAllMutualFriendsAsync(string userId, CancellationToken ct = default) =>
+        await UntilShortPageAsync(100, offset => GetMutualFriendsAsync(userId, 100, offset, ct));
+
+    /// <summary>
+    /// Every row of a paged list: pages of <paramref name="size"/>, asked one after the other from
+    /// offset 0, until one comes back with fewer rows than that.
+    /// </summary>
+    private static async Task<List<T>> UntilShortPageAsync<T>(int size, Func<int, Task<IReadOnlyList<T>>> page)
     {
-        var all = new List<LimitedUserSearch>();
-        for (var offset = 0; ; offset += 100)
+        var all = new List<T>();
+        for (var offset = 0; ; offset += size)
         {
-            var page = await GetMutualFriendsAsync(userId, 100, offset, ct);
-            all.AddRange(page);
-            if (page.Count < 100) break;
+            var rows = await page(offset);
+            all.AddRange(rows);
+            if (rows.Count < size) return all;
         }
-        return all;
     }
 
     public async Task<IReadOnlyList<LimitedUserSearch>> SearchUsersAsync(string query, int n = 20, int offset = 0, CancellationToken ct = default, bool? fuzzy = null) =>
@@ -212,6 +249,7 @@ public sealed class VrchatApiClient : IDisposable
     public Task SendFriendRequestAsync(string userId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Post, $"user/{Escape(userId)}/friendRequest", ct);
 
+    /// <summary>DELETE user/{id}/friendRequest: take back a sent friend request, or drop one that was ignored.</summary>
     public Task CancelFriendRequestAsync(string userId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Delete, $"user/{Escape(userId)}/friendRequest", ct);
 
@@ -299,15 +337,20 @@ public sealed class VrchatApiClient : IDisposable
     public Task<World?> GetWorldAsync(string worldId, CancellationToken ct = default) =>
         GetOrNullAsync<World>($"worlds/{Escape(worldId)}", ct);
 
-    /// <summary>GET avatars?user=me - every avatar the account uploaded, newest update first, all release statuses.</summary>
+    /// <summary>
+    /// GET avatars?user=me - every avatar the account uploaded, newest update first, all release statuses.
+    /// Pages until an empty one, as the original's processBulk with N: -1 does: VRChat can answer a short
+    /// page that is not the last, and the caller takes an avatar missing from the answer for a deleted one.
+    /// </summary>
     public async Task<IReadOnlyList<Avatar>> GetOwnAvatarsAsync(CancellationToken ct = default)
     {
         var all = new Dictionary<string, Avatar>();
-        for (var offset = 0; ; offset += 50)
+        for (var offset = 0; ;)
         {
             var page = await GetRequiredAsync<List<Avatar>>($"avatars?user=me&releaseStatus=all&sort=updated&order=descending&n=50&offset={offset}", ct);
+            if (page.Count == 0) break;
             foreach (var a in page) all[a.Id] = a;
-            if (page.Count < 50) break;
+            offset += page.Count;
         }
         return all.Values.ToList();
     }
@@ -316,12 +359,8 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<IReadOnlyList<Avatar>> GetLicensedAvatarsAsync(CancellationToken ct = default)
     {
         var all = new Dictionary<string, Avatar>();
-        for (var offset = 0; ; offset += 100)
-        {
-            var page = await GetRequiredAsync<List<Avatar>>($"avatars/licensed?n=100&offset={offset}", ct);
-            foreach (var a in page) all[a.Id] = a;
-            if (page.Count < 100) break;
-        }
+        foreach (var a in await UntilShortPageAsync<Avatar>(100, async offset => await GetRequiredAsync<List<Avatar>>($"avatars/licensed?n=100&offset={offset}", ct)))
+            all[a.Id] = a;
         return all.Values.ToList();
     }
 
@@ -329,18 +368,14 @@ public sealed class VrchatApiClient : IDisposable
     public Task<Avatar> SaveAvatarAsync(string avatarId, object changes, CancellationToken ct = default) =>
         SendJsonAsync<Avatar>(HttpMethod.Put, $"avatars/{Escape(avatarId)}", changes, ct);
 
-    /// <summary>PUT avatars/{id}/select - wear the avatar. Answers with the current user.</summary>
     /// <summary>PUT users/{id}: the original's saveCurrentUser, here for status, status text and pronouns.</summary>
-    public Task<CurrentUser> SaveCurrentUserAsync(string userId, string? status, string? statusDescription, CancellationToken ct = default) =>
-        SaveCurrentUserAsync(userId, status, statusDescription, null, ct);
-
     public Task<CurrentUser> SaveCurrentUserAsync(string userId, string? status, string? statusDescription, string? pronouns, CancellationToken ct = default)
     {
         var body = new Dictionary<string, string>();
         if (status is not null) body["status"] = status;
         if (statusDescription is not null) body["statusDescription"] = statusDescription;
         if (pronouns is not null) body["pronouns"] = pronouns;
-        return SendJsonAsync<CurrentUser>(HttpMethod.Put, $"users/{Escape(userId)}", body, ct);
+        return UpdateCurrentUserAsync(userId, body, ct);
     }
 
     /// <summary>POST users/{id}/addTags: the original's addUserTags (spoken languages are language_ tags).</summary>
@@ -360,6 +395,7 @@ public sealed class VrchatApiClient : IDisposable
         public IReadOnlyList<Instance> Instances { get; init; } = [];
     }
 
+    /// <summary>PUT avatars/{id}/select - wear the avatar. Answers with the current user.</summary>
     public Task<CurrentUser> SelectAvatarAsync(string avatarId, CancellationToken ct = default) =>
         SendJsonAsync<CurrentUser>(HttpMethod.Put, $"avatars/{Escape(avatarId)}/select", null, ct);
 
@@ -456,14 +492,6 @@ public sealed class VrchatApiClient : IDisposable
             throw new VrchatApiException(response.StatusCode, "PUT", uri.GetLeftPart(UriPartial.Path), "image upload failed");
     }
 
-    /// <summary>The file_… id inside a VRChat image URL, or null.</summary>
-    public static string? ExtractFileId(string? url)
-    {
-        if (string.IsNullOrEmpty(url)) return null;
-        var match = System.Text.RegularExpressions.Regex.Match(url, "file_[0-9A-Za-z-]+");
-        return match.Success ? match.Value : null;
-    }
-
     // ---- groups -----------------------------------------------------------
 
     public Task<Group?> GetGroupAsync(string groupId, bool includeRoles = true, CancellationToken ct = default) =>
@@ -537,21 +565,29 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<IReadOnlyList<string>> GetGroupAuditLogTypesAsync(string groupId, CancellationToken ct = default) =>
         await GetRequiredAsync<List<string>>($"groups/{Escape(groupId)}/auditLogTypes", ct);
 
-    /// <summary>GET groups/{id}/auditLogs. eventTypes is a comma separated list, as the original sends it.</summary>
-    public Task<GroupAuditLogPage> GetGroupAuditLogsAsync(string groupId, int n, int offset, string? eventTypes, CancellationToken ct = default) =>
-        GetRequiredAsync<GroupAuditLogPage>($"groups/{Escape(groupId)}/auditLogs" + QueryString([new("n", n.ToString(System.Globalization.CultureInfo.InvariantCulture)), new("offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture)), new("eventTypes", string.IsNullOrEmpty(eventTypes) ? null : eventTypes)]), ct);
+    /// <summary>
+    /// GET groups/{id}/auditLogs. eventTypes, targetIds and actorIds are comma separated lists and the
+    /// dates ISO 8601 moments, as the original's getGroupLogs sends them; a filter left out is not sent.
+    /// </summary>
+    public Task<GroupAuditLogPage> GetGroupAuditLogsAsync(string groupId, int n, int offset, string? eventTypes, string? startDate = null, string? endDate = null, string? targetIds = null, string? actorIds = null, CancellationToken ct = default) =>
+        GetRequiredAsync<GroupAuditLogPage>($"groups/{Escape(groupId)}/auditLogs" + QueryString([
+            new("n", n.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new("offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new("eventTypes", string.IsNullOrEmpty(eventTypes) ? null : eventTypes),
+            new("startDate", string.IsNullOrEmpty(startDate) ? null : startDate),
+            new("endDate", string.IsNullOrEmpty(endDate) ? null : endDate),
+            new("targetIds", string.IsNullOrEmpty(targetIds) ? null : targetIds),
+            new("actorIds", string.IsNullOrEmpty(actorIds) ? null : actorIds)]), ct);
 
-    /// <summary>GET worlds - a user's public worlds, or all of them for the account itself.</summary>
+    /// <summary>
+    /// GET worlds - a user's public worlds, or all of them for the account itself. The parameters are
+    /// the original's (the user dialog's Worlds tab, UserDialogWorldsTab.vue): pages of 50 by userId,
+    /// with user=me only for the account itself. The original leaves user=friends out.
+    /// </summary>
     public async Task<IReadOnlyList<World>> GetWorldsByAuthorAsync(string userId, bool isSelf, CancellationToken ct = default)
     {
-        var scope = isSelf ? "user=me&releaseStatus=all" : $"user=friends&userId={Escape(userId)}&releaseStatus=public";
-        var worlds = new List<World>();
-        for (var offset = 0; ; offset += 100)
-        {
-            var page = await GetRequiredAsync<List<World>>($"worlds?{scope}&sort=updated&order=descending&n=100&offset={offset}", ct);
-            worlds.AddRange(page);
-            if (page.Count < 100) return worlds;
-        }
+        var scope = isSelf ? $"userId={Escape(userId)}&releaseStatus=all&user=me" : $"userId={Escape(userId)}&releaseStatus=public";
+        return await UntilShortPageAsync<World>(50, async offset => await GetRequiredAsync<List<World>>($"worlds?n=50&offset={offset}&sort=updated&order=descending&{scope}", ct));
     }
 
     /// <summary>GET users/{id}/groups - the groups a user is in (as visible to this account).</summary>
@@ -564,22 +600,31 @@ public sealed class VrchatApiClient : IDisposable
     /// </summary>
     public async Task<IReadOnlyList<LimitedUserGroup>> GetUserGroupsWithRepresentationAsync(string userId, CancellationToken ct = default)
     {
-        var groups = await GetUserGroupsAsync(userId, ct);
-        RepresentedGroup? represented;
-        try
-        {
-            represented = await GetRepresentedGroupAsync(userId, ct);
-        }
-        catch (VrchatApiException ex) when (ex is not VrchatUnauthorizedException)
-        {
-            return groups;
-        }
+        // Two unpaced reads that do not depend on each other: both go out at once, as they would
+        // one after the other, and the answer waits for the slower only.
+        var groupsRead = GetUserGroupsAsync(userId, ct);
+        var representedRead = RepresentedOrFailedAsync();
+        await Task.WhenAll(groupsRead, representedRead);
+        var (groups, (represented, failed)) = (await groupsRead, await representedRead);
+        if (failed) return groups;
         var representedId = represented is { IsRepresenting: true } ? represented.GroupId : null;
         return groups.Select(g => g with { IsRepresenting = representedId is not null && g.GroupId == representedId }).ToList();
+
+        async Task<(RepresentedGroup? Group, bool Failed)> RepresentedOrFailedAsync()
+        {
+            try
+            {
+                return (await GetRepresentedGroupAsync(userId, ct), false);
+            }
+            catch (VrchatApiException ex) when (ex is not VrchatUnauthorizedException)
+            {
+                return (null, true);
+            }
+        }
     }
 
     /// <summary>GET users/{id}/groups/represented - null fields (an empty object) when they represent none.</summary>
-    public Task<RepresentedGroup?> GetRepresentedGroupAsync(string userId, CancellationToken ct = default) =>
+    private Task<RepresentedGroup?> GetRepresentedGroupAsync(string userId, CancellationToken ct = default) =>
         GetOrNullAsync<RepresentedGroup>($"users/{Escape(userId)}/groups/represented", ct);
 
     // ---- notifications & favorites ---------------------------------------
@@ -593,7 +638,6 @@ public sealed class VrchatApiClient : IDisposable
     public async Task<IReadOnlyList<Favorite>> GetFavoritesAsync(int n = 100, int offset = 0, CancellationToken ct = default) =>
         await GetRequiredAsync<List<Favorite>>($"favorites?n={n}&offset={offset}", ct);
 
-    /// <summary>Every favorite of every kind, including VRC+ world groups. No type filter, as the original asks.</summary>
     /// <summary>GET avatars/favorites, every page: the favorited avatars themselves, as the original loads them.</summary>
     public Task<IReadOnlyList<Avatar>> GetFavoriteAvatarsAsync(CancellationToken ct = default) =>
         PagesAsync<Avatar>(offset => $"avatars/favorites?n=50&offset={offset}", 50, ct);
@@ -609,32 +653,34 @@ public sealed class VrchatApiClient : IDisposable
         for (var offset = 0; offset < 5000; offset += size)
         {
             var page = await GetRequiredAsync<List<JsonElement>>(path(offset), ct);
-            foreach (var item in page)
-            {
-                try
-                {
-                    if (item.Deserialize<T>(VrchatJson.Options) is { } value) all.Add(value);
-                }
-                catch (JsonException)
-                {
-                }
-            }
+            all.AddRange(DecodeRows<T>(page));
             if (page.Count < size) break;
         }
         return all;
     }
 
-    public async Task<IReadOnlyList<Favorite>> GetAllFavoritesAsync(CancellationToken ct = default)
+    /// <summary>The rows of a page that decode; one that does not is left out and handed to <paramref name="onBadRow"/>.</summary>
+    private static IEnumerable<T> DecodeRows<T>(IEnumerable<JsonElement> rows, Action<JsonException, string>? onBadRow = null)
     {
-        var all = new List<Favorite>();
-        for (var offset = 0; ; offset += 100)
+        foreach (var row in rows)
         {
-            var page = await GetFavoritesAsync(100, offset, ct);
-            all.AddRange(page);
-            if (page.Count < 100) break;
+            T? value;
+            try
+            {
+                value = row.Deserialize<T>(VrchatJson.Options);
+            }
+            catch (JsonException ex)
+            {
+                onBadRow?.Invoke(ex, row.GetRawText());
+                continue;
+            }
+            if (value is not null) yield return value;
         }
-        return all;
     }
+
+    /// <summary>Every favorite of every kind, including VRC+ world groups. No type filter, as the original asks.</summary>
+    public async Task<IReadOnlyList<Favorite>> GetAllFavoritesAsync(CancellationToken ct = default) =>
+        await UntilShortPageAsync(100, offset => GetFavoritesAsync(100, offset, ct));
 
     /// <summary>A user's public favorite world lists. A list VRChat refuses is left out, as the original does.</summary>
     public async Task<IReadOnlyList<(FavoriteGroup Group, IReadOnlyList<World> Worlds)>> GetUserFavoriteWorldsAsync(string userId, CancellationToken ct = default)
@@ -672,9 +718,9 @@ public sealed class VrchatApiClient : IDisposable
     public Task<FavoriteLimits> GetFavoriteLimitsAsync(CancellationToken ct = default) =>
         GetRequiredAsync<FavoriteLimits>("auth/user/favoritelimits", ct);
 
-    /// <summary>POST favorites. The group goes as a plain string in tags, as the original sends it.</summary>
+    /// <summary>POST favorites. The group goes as the one entry of the tags array, as the original sends it.</summary>
     public Task<Favorite> AddFavoriteAsync(string type, string targetId, string group, CancellationToken ct = default) =>
-        SendJsonAsync<Favorite>(HttpMethod.Post, "favorites", new { type, favoriteId = targetId, tags = group }, ct);
+        SendJsonAsync<Favorite>(HttpMethod.Post, "favorites", new { type, favoriteId = targetId, tags = new[] { group } }, ct);
 
     public Task RemoveFavoriteAsync(string targetId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Delete, $"favorites/{Escape(targetId)}", null, ct);
@@ -688,7 +734,6 @@ public sealed class VrchatApiClient : IDisposable
 
     // --- Inventory ---
 
-    /// <summary>GET cosmetics/index/{kind}: every icon frame, profile effect or nameplate effect template.</summary>
     /// <summary>GET analysis/{fileId}/{version}/{variant}: a content bundle's sizes and stats, or null when VRChat has none.</summary>
     public async Task<JsonElement?> GetFileAnalysisAsync(string fileId, int version, string variant, CancellationToken ct = default)
     {
@@ -696,6 +741,7 @@ public sealed class VrchatApiClient : IDisposable
         return doc?.RootElement.Clone();
     }
 
+    /// <summary>GET cosmetics/index/{kind}: every icon frame, profile effect or nameplate effect template.</summary>
     public Task<JsonElement> GetCosmeticsIndexAsync(string kind, CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>($"cosmetics/index/{Escape(kind)}", ct);
 
@@ -705,16 +751,27 @@ public sealed class VrchatApiClient : IDisposable
     public Task<List<UserFile>> GetFilesAsync(string tag, CancellationToken ct = default) =>
         GetRequiredAsync<List<UserFile>>($"files?tag={Escape(tag)}&n=100", ct);
 
-    public async Task<UserFile> UploadImageAsync(Stream image, IReadOnlyDictionary<string, string> fields, CancellationToken ct = default)
+    public Task<UserFile> UploadImageAsync(Stream image, IReadOnlyDictionary<string, string> fields, CancellationToken ct = default) =>
+        PostImageAsync<UserFile>("file/image", image, fields, ct);
+
+    /// <summary>
+    /// POST groups/{id}/nameplate/image: the original's uploadGroupNameplateImage (upstream 8ed59151),
+    /// the picture with the anchor as a form field. Answers with the group's new nameplate.
+    /// </summary>
+    public Task<GroupNameplate> UploadGroupNameplateAsync(string groupId, Stream image, string nameplateAnchor, CancellationToken ct = default) =>
+        PostImageAsync<GroupNameplate>($"groups/{Escape(groupId)}/nameplate/image", image, new Dictionary<string, string> { ["nameplateAnchor"] = nameplateAnchor }, ct);
+
+    /// <summary>The original's uploadImage request: its postData as form fields, then the picture as "blob".</summary>
+    private async Task<T> PostImageAsync<T>(string path, Stream image, IReadOnlyDictionary<string, string> fields, CancellationToken ct)
     {
         using var content = new MultipartFormDataContent();
         foreach (var (key, value) in fields) content.Add(new StringContent(value), key);
         var file = new StreamContent(image);
         file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
         content.Add(file, "file", "blob");
-        using var response = await _http.PostAsync("file/image", content, ct);
-        await EnsureSuccessAsync(response, "POST", "file/image", ct);
-        return await ReadAsync<UserFile>(response, ct);
+        using var response = await _http.PostAsync(path, content, ct);
+        await EnsureSuccessAsync(response, "POST", path, ct);
+        return await ReadAsync<T>(response, ct);
     }
 
     /// <summary>PUT files/order: a gallery's order, as the original's setAvatarGalleryOrder.</summary>
@@ -724,15 +781,12 @@ public sealed class VrchatApiClient : IDisposable
     public Task DeleteFileAsync(string fileId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Delete, $"file/{Escape(fileId)}", ct);
 
-    public Task SaveProfileAsync(string userId, IReadOnlyDictionary<string, string> changes, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Put, $"profile/{Escape(userId)}", changes, ct);
-
     /// <summary>GET profile/{id}?asSelf=true: the original's getSelfProfile, with themes, effects and background.</summary>
     public Task<JsonElement> GetSelfProfileAsync(string userId, CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>($"profile/{Escape(userId)}?asSelf=true", ct);
 
     /// <summary>PUT profile/{id}: the original's saveProfile, with only the fields that changed.</summary>
-    public Task<JsonElement> UpdateProfileAsync(string userId, IReadOnlyDictionary<string, object> changes, CancellationToken ct = default) =>
+    public Task<JsonElement> UpdateProfileAsync<TValue>(string userId, IReadOnlyDictionary<string, TValue> changes, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Put, $"profile/{Escape(userId)}", changes, ct);
 
     /// <summary>POST profile/theme: the original's createProfileTheme. Answers with the new theme.</summary>
@@ -781,19 +835,74 @@ public sealed class VrchatApiClient : IDisposable
     public Task DeletePrintAsync(string printId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Delete, $"prints/{Escape(printId)}", ct);
 
+    /// <summary>
+    /// The account's inventory without what it made itself, newest first, then VRChat's global
+    /// items: the original's getInventory.
+    /// </summary>
     public async Task<IReadOnlyList<InventoryItem>> GetAllInventoryAsync(CancellationToken ct = default)
+    {
+        // The global list goes out beside the pages, which stay one after another; nothing here is
+        // paced (VrchatRatePolicy.Upstream), so this sends the requests the original sends.
+        var pages = GetInventoryPagesAsync("order=newest&notFlags=ugc", ct);
+        var global = GetGlobalInventoryAsync(ct);
+        await Task.WhenAll(global, pages);
+        var all = await pages;
+        all.AddRange(await global);
+        return all;
+    }
+
+    /// <summary>
+    /// The Inventory tab's list, as the original's refreshInventoryTab asks for it: the items of
+    /// one type (or all), archived or not, without what the account made itself, followed by the
+    /// global items of that type when the archived ones are not asked for.
+    /// </summary>
+    public async Task<IReadOnlyList<InventoryItem>> GetInventoryTabAsync(string? type, bool archived, CancellationToken ct = default)
+    {
+        var query = $"order=newest&notFlags=ugc&archived={(archived ? "true" : "false")}";
+        if (!string.IsNullOrEmpty(type)) query += $"&types={Escape(type)}";
+        // As the original's refreshInventoryTab, the global items are asked for beside the pages.
+        var pages = GetInventoryPagesAsync(query, ct);
+        var global = archived ? Task.FromResult<IEnumerable<InventoryItem>>([]) : GetGlobalInventoryAsync(ct);
+        await Task.WhenAll(global, pages);
+        var all = await pages;
+        all.AddRange((await global).Where(i => string.IsNullOrEmpty(type) || i.ItemType == type));
+        return all;
+    }
+
+    /// <summary>
+    /// Every emoji or sticker the account has, its own uploads (flag ugc) and VRChat's, newest first:
+    /// the original's refreshEmojiTable and refreshStickerTable since upstream 71e5dce7.
+    /// </summary>
+    public Task<List<InventoryItem>> GetInventoryOfTypeAsync(string type, CancellationToken ct = default) =>
+        GetInventoryPagesAsync($"order=newest&types={Escape(type)}&archived=false", ct);
+
+    /// <summary>The original's fetchAllInventoryItems: pages of 100 until an empty one, at most 100 pages.</summary>
+    private async Task<List<InventoryItem>> GetInventoryPagesAsync(string query, CancellationToken ct)
     {
         const int pageSize = 100;
         var all = new List<InventoryItem>();
         for (var page = 0; page < 100; page++)
         {
-            var items = await GetRequiredAsync<InventoryPage>($"inventory?n={pageSize}&offset={page * pageSize}&order=newest&notFlags=ugc", ct);
+            var items = await GetRequiredAsync<InventoryPage>($"inventory?n={pageSize}&offset={page * pageSize}&{query}", ct);
             if (items.Data.Count == 0) break;
             all.AddRange(items.Data);
         }
-        all.AddRange(await GetRequiredAsync<List<InventoryItem>>("inventory/global", ct));
         return all;
     }
+
+    private async Task<IEnumerable<InventoryItem>> GetGlobalInventoryAsync(CancellationToken ct)
+    {
+        var items = await GetRequiredAsync<List<InventoryItem>>("inventory/global", ct);
+        foreach (var item in items) item.IsGlobal = true;
+        return items;
+    }
+
+    /// <summary>
+    /// PUT inventory/{id} with the fields to change: the original's markItemSeen (isSeen), archiveItem
+    /// and unArchiveItem (isArchived). Answers with the item.
+    /// </summary>
+    public Task<InventoryItem> UpdateInventoryItemAsync(string inventoryId, IReadOnlyDictionary<string, bool> changes, CancellationToken ct = default) =>
+        SendJsonAsync<InventoryItem>(HttpMethod.Put, $"inventory/{Escape(inventoryId)}", changes, ct);
 
     public Task ConsumeInventoryBundleAsync(string inventoryId, CancellationToken ct = default) =>
         SendNoContentAsync(HttpMethod.Put, $"inventory/{Escape(inventoryId)}/consume", ct);
@@ -803,11 +912,11 @@ public sealed class VrchatApiClient : IDisposable
 
     // --- Automation ---
 
-    public Task<CurrentUser> UpdateCurrentUserAsync(string userId, IReadOnlyDictionary<string, string> changes, CancellationToken ct = default) =>
-        SendJsonAsync<CurrentUser>(HttpMethod.Put, $"users/{Escape(userId)}", changes, ct);
-
-    /// <summary>PUT users/{id} with on/off account options (allowAvatarCopying, isBoopingEnabled, ...).</summary>
-    public Task<CurrentUser> UpdateCurrentUserFlagsAsync(string userId, IReadOnlyDictionary<string, bool> changes, CancellationToken ct = default) =>
+    /// <summary>
+    /// PUT users/{id} with only the fields to change: the original's saveCurrentUser, for status and
+    /// its text, the home world, or on/off account options (allowAvatarCopying, isBoopingEnabled, ...).
+    /// </summary>
+    public Task<CurrentUser> UpdateCurrentUserAsync<TValue>(string userId, IReadOnlyDictionary<string, TValue> changes, CancellationToken ct = default) =>
         SendJsonAsync<CurrentUser>(HttpMethod.Put, $"users/{Escape(userId)}", changes, ct);
 
     /// <summary>GET users/{id}/clientConfig: the account's VRChat client options (accessReduceDecorAnim).</summary>
@@ -849,20 +958,25 @@ public sealed class VrchatApiClient : IDisposable
     public Task<JsonElement> CloseInstanceAsync(string location, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Delete, $"instances/{LocationPath(location)}?hardClose=false", null, ct);
 
-    /// <summary>PUT instances/{location} with a display name (null clears it): the original's Rename Instance.</summary>
-    public Task<JsonElement> RenameInstanceAsync(string location, string? displayName, CancellationToken ct = default) =>
+    /// <summary>PUT instances/{location} with a display name (an empty one clears it): the original's Rename Instance.</summary>
+    public Task<JsonElement> RenameInstanceAsync(string location, string displayName, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Put, $"instances/{LocationPath(location)}", new Dictionary<string, object?> { ["displayName"] = displayName }, ct);
 
     /// <summary>PUT instances/{location} with a calendar event to link, or null to unlink (the original's InstanceCalendarLinkDialog).</summary>
     public Task<JsonElement> LinkInstanceCalendarEventAsync(string location, string? calendarEntryId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Put, $"instances/{LocationPath(location)}", new Dictionary<string, object?> { ["calendarEntryId"] = calendarEntryId }, ct);
 
-    /// <summary>POST instances/{location}/announce (the original's InstanceAnnouncementDialog).</summary>
-    public Task<JsonElement> AnnounceInInstanceAsync(string location, string title, string message, string? imageId, string? imageVersion, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Post, $"instances/{LocationPath(location)}/announce", new Dictionary<string, object?>
-        {
-            ["location"] = location, ["title"] = title, ["message"] = message, ["imageId"] = imageId, ["imageVersion"] = imageVersion,
-        }, ct);
+    /// <summary>
+    /// POST instances/{location}/announce (the original's InstanceAnnouncementDialog). The location is in the path
+    /// only, and the image and its version, a number, are left out when there is none, as the original sends it.
+    /// </summary>
+    public Task<JsonElement> AnnounceInInstanceAsync(string location, string title, string message, string? imageId, int? imageVersion, CancellationToken ct = default)
+    {
+        var body = new Dictionary<string, object?> { ["title"] = title, ["message"] = message };
+        if (!string.IsNullOrEmpty(imageId)) body["imageId"] = imageId;
+        if (imageVersion is > 0) body["imageVersion"] = imageVersion;
+        return SendJsonAsync<JsonElement>(HttpMethod.Post, $"instances/{LocationPath(location)}/announce", body, ct);
+    }
 
     /// <summary>GET instances/s/{shortName}: the instance a short name (a portal's, an invite link's) is for.</summary>
     public Task<Instance?> GetInstanceFromShortNameAsync(string shortName, CancellationToken ct = default) =>
@@ -892,26 +1006,13 @@ public sealed class VrchatApiClient : IDisposable
     public Task SendInviteResponseAsync(string notificationId, int responseSlot, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"invite/{Escape(notificationId)}/response", new { responseSlot, rsvp = true }, ct);
 
-    /// <summary>DELETE user/{id}/friendRequest: drop a friend request that was ignored.</summary>
-    public Task DeleteHiddenFriendRequestAsync(string userId, CancellationToken ct = default) =>
-        SendJsonAsync<JsonElement>(HttpMethod.Delete, $"user/{Escape(userId)}/friendRequest", null, ct);
-
     public Task HideNotificationAsync(string notificationId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Put, $"auth/user/notifications/{Escape(notificationId)}/hide", null, ct);
 
     // --- Tools page ---
 
-    public async Task<IReadOnlyList<CalendarEvent>> GetAllCalendarEventsAsync(string path, string date, CancellationToken ct = default)
-    {
-        const int pageSize = 100;
-        var all = new List<CalendarEvent>();
-        for (var offset = 0; ; offset += pageSize)
-        {
-            var page = await GetRequiredAsync<CalendarEventPage>($"{path}?n={pageSize}&offset={offset}&date={Escape(date)}", ct);
-            all.AddRange(page.Results);
-            if (page.Results.Count < pageSize) return all;
-        }
-    }
+    public async Task<IReadOnlyList<CalendarEvent>> GetAllCalendarEventsAsync(string path, string date, CancellationToken ct = default) =>
+        await UntilShortPageAsync<CalendarEvent>(100, async offset => (await GetRequiredAsync<CalendarEventPage>($"{path}?n=100&offset={offset}&date={Escape(date)}", ct)).Results);
 
     public Task<CalendarEvent> FollowCalendarEventAsync(string groupId, string eventId, bool isFollowing, CancellationToken ct = default) =>
         SendJsonAsync<CalendarEvent>(HttpMethod.Post, $"calendar/{Escape(groupId)}/{Escape(eventId)}/follow", new { isFollowing }, ct);
@@ -924,8 +1025,30 @@ public sealed class VrchatApiClient : IDisposable
         return await response.Content.ReadAsStringAsync(ct);
     }
 
+    /// <summary>
+    /// GET infoPush as the original's Info Push dialog asks for it (its <c>loadInfoPush</c>). The kinds
+    /// to include are one comma separated value: the original's request layer joins an array
+    /// parameter with commas (<c>buildRequestInit</c> in <c>src/services/request.js</c>).
+    /// </summary>
     public Task<JsonElement> GetInfoPushAsync(CancellationToken ct = default) =>
-        GetRequiredAsync<JsonElement>("infoPush?require=user-all&include=help-article&include=quick-menu-banner&include=loading-screen-banners", ct);
+        GetRequiredAsync<JsonElement>($"infoPush?require=user-all&include={Escape("help-article,quick-menu-banner,loading-screen-banners")}", ct);
+
+    /// <summary>
+    /// GET infoPush as the original's Explore Instances page asks for it (its <c>loadShelves</c>):
+    /// VRChat's discover shelves. An item's shape varies by kind, so they are kept as VRChat sends them.
+    /// </summary>
+    public Task<JsonElement> GetDiscoverShelvesAsync(CancellationToken ct = default) =>
+        GetRequiredAsync<JsonElement>("infoPush?require=content-shelf&include=user-all&discover=true", ct);
+
+    /// <summary>
+    /// GET infoPush/{id}/content: one page of what a discover shelf holds (instances or calendar
+    /// events) and the cursor of the next page, kept as VRChat sends it. The original's
+    /// <c>getInfoPushContent</c>, which sends the cursor only when it has one.
+    /// </summary>
+    public Task<JsonElement> GetInfoPushContentAsync(string entryId, int n, string languageCode, string? nextCursor, CancellationToken ct = default) =>
+        GetRequiredAsync<JsonElement>(
+            $"infoPush/{Escape(entryId)}/content?n={n.ToString(System.Globalization.CultureInfo.InvariantCulture)}&languageCode={Escape(languageCode)}"
+            + (string.IsNullOrEmpty(nextCursor) ? "" : $"&nextCursor={Escape(nextCursor)}"), ct);
 
     public async Task<IReadOnlyList<GroupByStatus>> GetGroupsByStatusAsync(string userId, string status, CancellationToken ct = default) =>
         await GetRequiredAsync<List<GroupByStatus>>($"users/{Escape(userId)}/groups/{Escape(status)}", ct);
@@ -937,6 +1060,14 @@ public sealed class VrchatApiClient : IDisposable
     /// <summary>GET users/{id}/instances/groups/{groupId}, kept as VRChat sends it.</summary>
     public Task<JsonElement> GetGroupInstancesAsync(string userId, string groupId, CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>($"users/{Escape(userId)}/instances/groups/{Escape(groupId)}", ct);
+
+    /// <summary>
+    /// GET groups/{id}/instances, the moderation endpoint: every open instance of the group, as an
+    /// array, kept as VRChat sends it. The original's getGroupModerationInstances, which it asks
+    /// instead of the account's own list when it holds group-instance-manage.
+    /// </summary>
+    public Task<JsonElement> GetGroupModerationInstancesAsync(string groupId, CancellationToken ct = default) =>
+        GetRequiredAsync<JsonElement>($"groups/{Escape(groupId)}/instances", ct);
 
     /// <summary>POST groups/{groupId}/invites - invite a user to a group.</summary>
     public Task SendGroupInviteAsync(string groupId, string userId, CancellationToken ct = default) =>
@@ -968,7 +1099,7 @@ public sealed class VrchatApiClient : IDisposable
 
     /// <summary>DELETE groups/{id} with {"hardDelete":false}: the sole owner's Delete Group.</summary>
     public Task DeleteGroupAsync(string groupId, CancellationToken ct = default) =>
-        SendDiscardAsync(HttpMethod.Delete, $"groups/{Escape(groupId)}", new { hardDelete = false }, ct);
+        SendNoContentAsync(HttpMethod.Delete, $"groups/{Escape(groupId)}", ct, new { hardDelete = false });
 
     /// <summary>GET groups/roleTemplates: the role templates Create Group offers.</summary>
     public Task<JsonElement> GetGroupRoleTemplatesAsync(CancellationToken ct = default) =>
@@ -1026,6 +1157,10 @@ public sealed class VrchatApiClient : IDisposable
     public Task<JsonElement> TransferGroupAsync(string groupId, string targetUserId, CancellationToken ct = default) =>
         SendJsonAsync<JsonElement>(HttpMethod.Post, $"groups/{Escape(groupId)}/transfer", new { transferTargetId = targetUserId }, ct);
 
+    /// <summary>DELETE groups/{groupId}/transfer: takes back a transfer the target has not answered yet.</summary>
+    public Task CancelGroupTransferAsync(string groupId, CancellationToken ct = default) =>
+        SendNoContentAsync(HttpMethod.Delete, $"groups/{Escape(groupId)}/transfer", ct);
+
     /// <summary>GET groups/{groupId}/permissions: every permission a role can hold.</summary>
     public Task<JsonElement> GetGroupPermissionListAsync(string groupId, CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>($"groups/{Escape(groupId)}/permissions", ct);
@@ -1070,16 +1205,6 @@ public sealed class VrchatApiClient : IDisposable
     public Task<JsonElement> GetStoreAsync(string storeId, CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>($"economy/store?storeId={Escape(storeId)}&hydrateListings=true&hydrateContext=false", ct);
 
-    /// <summary>A VRChat write whose answer is not used.</summary>
-    private async Task SendDiscardAsync(HttpMethod method, string path, object? body, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(method, path);
-        if (body is not null)
-            request.Content = new StringContent(VrchatJson.Serialize(body), System.Text.Encoding.UTF8, "application/json");
-        using var response = await _http.SendAsync(request, ct);
-        await EnsureSuccessAsync(response, method.Method, path, ct);
-    }
-
     public async Task<IReadOnlyList<InviteMessage>> GetInviteMessagesAsync(string userId, string type, CancellationToken ct = default) =>
         await GetRequiredAsync<List<InviteMessage>>($"message/{Escape(userId)}/{Escape(type)}", ct);
 
@@ -1102,17 +1227,8 @@ public sealed class VrchatApiClient : IDisposable
     public Task<JsonElement> GetConfigAsync(CancellationToken ct = default) =>
         GetRequiredAsync<JsonElement>("config", ct);
 
-    public async Task<IReadOnlyList<ProductPurchase>> GetAllProductPurchasesAsync(string buyerId, CancellationToken ct = default)
-    {
-        const int pageSize = 50;
-        var all = new List<ProductPurchase>();
-        for (var offset = 0; ; offset += pageSize)
-        {
-            var page = await GetRequiredAsync<List<ProductPurchase>>($"economy/purchases?buyerId={Escape(buyerId)}&order=desc&sort=purchaseDate&n={pageSize}&offset={offset}", ct);
-            all.AddRange(page);
-            if (page.Count < pageSize) return all;
-        }
-    }
+    public async Task<IReadOnlyList<ProductPurchase>> GetAllProductPurchasesAsync(string buyerId, CancellationToken ct = default) =>
+        await UntilShortPageAsync<ProductPurchase>(50, async offset => await GetRequiredAsync<List<ProductPurchase>>($"economy/purchases?buyerId={Escape(buyerId)}&order=desc&sort=purchaseDate&n=50&offset={offset}", ct));
 
     public Task<EconomyTransactionPage> GetEconomyTransactionsAsync(string userId, int n, CancellationToken ct = default) =>
         GetRequiredAsync<EconomyTransactionPage>($"user/{Escape(userId)}/economy/transactions?n={n}", ct);
@@ -1136,58 +1252,143 @@ public sealed class VrchatApiClient : IDisposable
 
     private async Task<T> GetRequiredAsync<T>(string path, CancellationToken ct)
     {
-        using var response = await _http.GetAsync(path, ct);
-        await EnsureSuccessAsync(response, "GET", path, ct);
-        return await ReadAsync<T>(response, ct);
+        var answer = await GetAsync(path, ct);
+        EnsureSuccess(answer, path);
+        return Read<T>(answer.Body);
     }
 
     private async Task<T?> GetOrNullAsync<T>(string path, CancellationToken ct) where T : class
     {
-        using var response = await _http.GetAsync(path, ct);
-        if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        await EnsureSuccessAsync(response, "GET", path, ct);
-        return await ReadAsync<T>(response, ct);
+        var answer = await GetAsync(path, ct);
+        if (answer.Status == HttpStatusCode.NotFound) return null;
+        EnsureSuccess(answer, path);
+        return Read<T>(answer.Body);
     }
 
-    private async Task<T> SendJsonAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
+    /// <summary>
+    /// One GET, with the two rules the original's request layer has for them
+    /// (src/services/request.js). A path VRChat answered with 403 or 404 is not asked again for
+    /// 15 minutes: the answer it gave stands, and no request is sent ("don't retry recent
+    /// 404/403"; auth/user is exempt there too). And a GET for a URL that is already under way is
+    /// that same request, for as long as it is younger than 10 seconds ("merge requests").
+    /// </summary>
+    private async Task<GetAnswer> GetAsync(string path, CancellationToken ct)
+    {
+        var endpoint = path.Split('?')[0];
+        Task<GetAnswer> answer;
+        TaskCompletionSource<GetAnswer>? send = null;
+        lock (_getLock)
+        {
+            var now = _time.GetUtcNow();
+            if (_failedGets.TryGetValue(endpoint, out var failed))
+            {
+                if (now - failed.At < FailedGetQuiet) return new GetAnswer(failed.Status, RefusedRecently);
+                _failedGets.Remove(endpoint);
+            }
+
+            // Publish the shared task before entering the HTTP handler. Another caller can
+            // arrive on a different thread before SendAsync even returns its first task.
+            if (_pendingGets.TryGetValue(path, out var pending) && !pending.Answer.IsCompleted && now - pending.At < PendingGetShare)
+                answer = pending.Answer;
+            else
+            {
+                send = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                answer = send.Task;
+                _pendingGets[path] = (now, answer);
+            }
+        }
+        if (send is not null) _ = SendGetAsync(path, endpoint, send);
+        return await answer.WaitAsync(ct);
+    }
+
+    /// <summary>How many refused GETs are remembered, for tests.</summary>
+    public int FailedGetCount { get { lock (_getLock) return _failedGets.Count; } }
+
+    private async Task SendGetAsync(string path, string endpoint, TaskCompletionSource<GetAnswer> send)
+    {
+        try
+        {
+            // A refusal still counts if every caller cancelled while awaiting the answer.
+            using var response = await _http.GetAsync(path, CancellationToken.None);
+            var answer = new GetAnswer(response.StatusCode, await response.Content.ReadAsByteArrayAsync(CancellationToken.None));
+            lock (_getLock)
+            {
+                if (answer.Status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden && !endpoint.StartsWith("auth/user", StringComparison.Ordinal))
+                {
+                    var at = _time.GetUtcNow();
+                    // Most lookups are never repeated, so expire old refusals on insertion.
+                    foreach (var old in _failedGets)
+                        if (at - old.Value.At >= FailedGetQuiet) _failedGets.Remove(old.Key);
+                    _failedGets[endpoint] = (at, answer.Status);
+                }
+            }
+            send.SetResult(answer);
+        }
+        catch (OperationCanceledException ex) { send.SetCanceled(ex.CancellationToken); }
+        catch (Exception ex) { send.SetException(ex); }
+        finally
+        {
+            lock (_getLock)
+                if (_pendingGets.TryGetValue(path, out var pending) && pending.Answer == send.Task)
+                    _pendingGets.Remove(path);
+        }
+    }
+
+    private static T Read<T>(byte[] body) =>
+        VrchatJson.Deserialize<T>(body) ?? throw new JsonException($"VRChat returned a null body for {typeof(T).Name}");
+
+    private static void EnsureSuccess(GetAnswer answer, string path)
+    {
+        if ((int)answer.Status is >= 200 and < 300) return;
+        throw Failure(answer.Status, "GET", path, ErrorMessage(Encoding.UTF8.GetString(answer.Body)));
+    }
+
+    private async Task<T> SendJsonAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct) =>
+        Read<T>(await SendAsync(method, path, body, ct));
+
+    /// <summary>A VRChat write whose answer is not used, with a JSON body or none.</summary>
+    private Task SendNoContentAsync(HttpMethod method, string path, CancellationToken ct, object? body = null) =>
+        SendAsync(method, path, body, ct);
+
+    /// <summary>Sends a write with its body as JSON, if it has one, and hands back the answer's bytes.</summary>
+    private async Task<byte[]> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null)
             request.Content = new StringContent(VrchatJson.Serialize(body), System.Text.Encoding.UTF8, "application/json");
         using var response = await _http.SendAsync(request, ct);
         await EnsureSuccessAsync(response, method.Method, path, ct);
-        return await ReadAsync<T>(response, ct);
+        return await response.Content.ReadAsByteArrayAsync(ct);
     }
 
-    private async Task SendNoContentAsync(HttpMethod method, string path, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(method, path);
-        using var response = await _http.SendAsync(request, ct);
-        await EnsureSuccessAsync(response, method.Method, path, ct);
-    }
-
-    private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct)
-    {
-        var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-        return VrchatJson.Deserialize<T>(bytes) ?? throw new JsonException($"VRChat returned a null body for {typeof(T).Name}");
-    }
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct) =>
+        Read<T>(await response.Content.ReadAsByteArrayAsync(ct));
 
     private static async Task EnsureSuccessAsync(HttpResponseMessage response, string method, string path, CancellationToken ct)
     {
         if (response.IsSuccessStatusCode) return;
-        var message = await ReadErrorMessageAsync(response, ct);
+        throw Failure(response.StatusCode, method, path, await ReadErrorMessageAsync(response, ct));
+    }
+
+    /// <summary>The exception a refused request throws: an unauthorized one for a 401, which ends the session.</summary>
+    private static VrchatApiException Failure(HttpStatusCode status, string method, string path, string? message)
+    {
         var cleanPath = path.Split('?')[0];
-        throw response.StatusCode == HttpStatusCode.Unauthorized
+        return status == HttpStatusCode.Unauthorized
             ? new VrchatUnauthorizedException(method, cleanPath, message)
-            : new VrchatApiException(response.StatusCode, method, cleanPath, message);
+            : new VrchatApiException(status, method, cleanPath, message);
     }
 
     private static async Task<string?> ReadErrorMessageAsync(HttpResponseMessage response, CancellationToken ct)
     {
+        return ErrorMessage(await response.Content.ReadAsStringAsync(ct));
+    }
+
+    private static string? ErrorMessage(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
         try
         {
-            var body = await response.Content.ReadAsStringAsync(ct);
-            if (string.IsNullOrWhiteSpace(body)) return null;
             return VrchatJson.Deserialize<ErrorEnvelope>(body)?.Error?.Message ?? body[..Math.Min(body.Length, 200)];
         }
         catch (JsonException)
@@ -1204,7 +1405,7 @@ public enum TwoFactorMethod
     EmailOtp,
 }
 
-public abstract record LoginResult
+public closed record LoginResult
 {
     public sealed record LoggedIn(CurrentUser User) : LoginResult;
     /// <summary>Methods as VRChat names them: "totp", "otp", "emailOtp".</summary>

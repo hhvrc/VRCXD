@@ -83,6 +83,11 @@ public sealed class LiveInstanceTests
         var renamed = await app.Api.PutAsJsonAsync($"/1/accounts/{app.AccountId}/instances/display-name", new { location = Location, displayName = " Party " });
         await Assert.That((int)renamed.StatusCode).IsEqualTo(200);
         await Assert.That(app.Vrchat.AssertCalled("PUT", path).Body).IsEqualTo("""{"displayName":"Party"}""");
+
+        // Clearing the name sends the empty string, as the original's Rename Instance does, not null.
+        var cleared = await app.Api.PutAsJsonAsync($"/1/accounts/{app.AccountId}/instances/display-name", new { location = Location, displayName = " " });
+        await Assert.That((int)cleared.StatusCode).IsEqualTo(200);
+        await Assert.That(app.Vrchat.Requests.Last(r => r.Call.StartsWith("PUT " + path)).Body).IsEqualTo("""{"displayName":""}""");
     }
 
     [Test]
@@ -124,6 +129,8 @@ public sealed class LiveInstanceTests
         await Assert.That(body.GetProperty("title").GetString()).IsEqualTo("Instance Announcement");
         await Assert.That(body.GetProperty("message").GetString()).IsEqualTo("Hello all");
         await Assert.That(body.GetProperty("imageId").GetString()).IsEqualTo("file_abc-1");
-        await Assert.That(body.GetProperty("imageVersion").GetString()).IsEqualTo("3");
+        // The version is a number and the location is in the path only, as the original sends it.
+        await Assert.That(body.GetProperty("imageVersion").GetInt32()).IsEqualTo(3);
+        await Assert.That(body.TryGetProperty("location", out _)).IsFalse();
     }
 }

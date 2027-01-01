@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +9,7 @@ using VRCX.Common.Services.Sessions;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing;
 using VRCX.Testing.FakeVrchat;
+using static VRCX.API.IntegrationTests.Tests.SessionSteps;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -18,69 +18,19 @@ namespace VRCX.API.IntegrationTests.Tests;
 // used to log in again when the session expires.
 public sealed class SavedCredentialsTests
 {
-    private const string Password = "test-saved-pass-1";
     private const string Primary = "test-primary-1";
-
-    private static object LoginBody(FakeUser me, bool save, string? primary = null) =>
-        new { username = (string?)me.Json["username"] ?? "me", password = Password, saveCredentials = save, primaryPassword = primary };
 
     private static async Task<string> LoginSavingAsync(VrcxScenario app)
     {
-        var me = app.Vrchat.Me ?? app.Vrchat.SetMe();
-        var syncs = app.Syncs.Started;
-        var response = await app.Api.PostAsJsonAsync("/1/accounts/login", LoginBody(me, true));
-        await VrcxScenario.EnsureSuccessAsync(response, "login");
-        // The sync a login starts must be done before a test ends the session.
-        await app.Syncs.WaitAsync(syncs, TimeSpan.FromSeconds(30));
-        var body = await response.Content.ReadAsStringAsync();
+        var (accountId, body) = await LoginAndSyncAsync(app, save: true);
         await Assert.That(body).DoesNotContain(Password);
-        return me.Id;
-    }
-
-    private static string? BasicPassword(FakeRequest r)
-    {
-        if (r.Message.Headers.Authorization is not { Scheme: "Basic" } auth || auth.Parameter is null) return null;
-        var pair = Encoding.UTF8.GetString(Convert.FromBase64String(auth.Parameter));
-        return Uri.UnescapeDataString(pair[(pair.IndexOf(':') + 1)..]);
-    }
-
-    // VRChat with the session's cookies gone: auth/user without a password answers 401 until a
-    // password login works again; what the password login answers is up to the test.
-    private sealed class ExpiringSession
-    {
-        public bool Expired;
-        public readonly List<string?> Passwords = [];
-    }
-
-    private static ExpiringSession ExpireSession(VrcxScenario app, Func<FakeRequest, HttpResponseMessage>? onPassword = null)
-    {
-        var session = new ExpiringSession { Expired = true };
-        app.Vrchat.On("GET", "auth/user", r =>
-        {
-            var password = BasicPassword(r);
-            if (password is null)
-                return session.Expired ? FakeVrchatApi.Error(HttpStatusCode.Unauthorized, "Missing Credentials") : FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
-            lock (session.Passwords) session.Passwords.Add(password);
-            if (onPassword is not null) return onPassword(r);
-            session.Expired = false;
-            return FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
-        });
-        return session;
+        return accountId;
     }
 
     private static List<string?> Used(ExpiringSession session)
     {
         lock (session.Passwords) return session.Passwords.Distinct().ToList();
     }
-
-    private static async Task<JsonElement> AccountJsonAsync(VrcxScenario app, string accountId)
-    {
-        var accounts = await app.GetJsonAsync("/1/accounts");
-        return accounts.EnumerateArray().Single(a => a.GetProperty("userId").GetString() == accountId);
-    }
-
-    private static bool Contains(byte[] haystack, string needle) =>
-        haystack.AsSpan().IndexOf(Encoding.UTF8.GetBytes(needle)) >= 0 || haystack.AsSpan().IndexOf(Encoding.Unicode.GetBytes(needle)) >= 0;
 
     [Test]
     public async Task Saving_credentials_stores_the_password_encrypted_and_never_returns_it()
@@ -109,6 +59,23 @@ public sealed class SavedCredentialsTests
         await Assert.That(store.Open((await store.FindAsync(accountId, CancellationToken.None))!, null)).IsEqualTo(Password);
     }
 
+    // Punctuation in a valid password appeared to cause a 401 during login.
+    [Test, Regressions.Issue(655)]
+    public async Task Issue_655_punctuation_in_the_password_is_escaped_once_for_vrchat()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        app.Vrchat.SetMe();
+        string? credentials = null;
+        ExpireSession(app, request =>
+        {
+            credentials = request.Message.Headers.Authorization!.Parameter;
+            return null;
+        });
+        var response = await app.Api.PostAsJsonAsync("/1/accounts/login", new { username = "tester", password = "@synthetic&pass" });
+        await VrcxScenario.EnsureSuccessAsync(response, "login");
+        await Assert.That(credentials).IsEqualTo(Convert.ToBase64String("tester:%40synthetic%26pass"u8));
+    }
+
     [Test]
     public async Task Without_save_credentials_no_password_is_kept()
     {
@@ -121,8 +88,9 @@ public sealed class SavedCredentialsTests
         await Assert.That((await AccountJsonAsync(app, me.Id)).GetProperty("hasSavedCredentials").GetBoolean()).IsFalse();
     }
 
-    [Test]
-    public async Task Two_factor_login_saves_the_password_once_the_code_verifies()
+    // The code must finish login even after the browser clears the password field.
+    [Test, Regressions.Issue(923)]
+    public async Task Issue_923_two_factor_login_saves_the_password_once_the_code_verifies()
     {
         await using var app = await VrcxScenario.StartAsync();
         var me = app.Vrchat.SetMe();
@@ -138,8 +106,9 @@ public sealed class SavedCredentialsTests
             await Assert.That(await db.SavedCredentials.AnyAsync(c => c.AccountId == me.Id)).IsTrue();
     }
 
-    [Test]
-    public async Task An_expired_session_logs_in_again_with_the_saved_password()
+    // A change of network could invalidate the session and leave the account signed out.
+    [Test, Regressions.Issue(40), Regressions.Issue(117)]
+    public async Task Issue_40_an_expired_session_logs_in_again_with_the_saved_password()
     {
         await using var app = await VrcxScenario.StartAsync();
         var accountId = await LoginSavingAsync(app);
@@ -221,6 +190,117 @@ public sealed class SavedCredentialsTests
         await Assert.That(relogin.GetProperty("status").GetString()).IsEqualTo("needsTwoFactor");
     }
 
+    private static AccountSessionManager QuickRetries(VrcxScenario app) => Ladder(app, TimeSpan.FromMilliseconds(50));
+
+    [Test]
+    public async Task A_login_VRChat_could_not_answer_is_tried_again_until_it_works()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        QuickRetries(app);
+        await using var live = await app.ConnectLiveAsync();
+        // VRChat is down for the first two password logins, then back.
+        var failures = 0;
+        ExpiringSession? session = null;
+        session = ExpireSession(app, _ =>
+        {
+            if (Interlocked.Increment(ref failures) <= 2) return FakeVrchatApi.Error(HttpStatusCode.ServiceUnavailable, "down");
+            session!.Expired = false;
+            return FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
+        });
+
+        await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+
+        await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "failed");
+        var success = await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "success");
+        await Assert.That(success.SessionValid).IsTrue();
+        await Assert.That(failures).IsEqualTo(3);
+        await using var db = app.CreateDbContext();
+        await Assert.That(await db.SavedCredentials.AnyAsync(c => c.AccountId == accountId)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_refused_password_and_a_wanted_code_are_not_tried_again()
+    {
+        foreach (var answer in new Func<FakeRequest, HttpResponseMessage>[]
+        {
+            _ => FakeVrchatApi.Error(HttpStatusCode.Unauthorized, "Invalid Username/Email or Password"),
+            _ => FakeVrchatApi.Ok(new JsonObject { ["requiresTwoFactorAuth"] = new JsonArray("totp", "otp") }),
+        })
+        {
+            await using var app = await VrcxScenario.StartAsync();
+            var accountId = await LoginSavingAsync(app);
+            QuickRetries(app);
+            await using var live = await app.ConnectLiveAsync();
+            var logins = 0;
+            ExpireSession(app, r =>
+            {
+                Interlocked.Increment(ref logins);
+                return answer(r);
+            });
+
+            await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+            await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin is "invalid" or "failed");
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+
+            await Assert.That(logins).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    public async Task Logging_out_ends_the_retries()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        var sessions = QuickRetries(app);
+        sessions.AutoLoginRetryLadder = [TimeSpan.FromMilliseconds(300)];
+        await using var live = await app.ConnectLiveAsync();
+        var logins = 0;
+        ExpireSession(app, _ =>
+        {
+            Interlocked.Increment(ref logins);
+            return FakeVrchatApi.Error(HttpStatusCode.ServiceUnavailable, "down");
+        });
+
+        await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+        await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "failed");
+        await sessions.LogoutAsync(accountId, CancellationToken.None);
+        var after = logins;
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        await Assert.That(logins).IsEqualTo(after);
+    }
+
+    // A restart should not mean entering saved credentials again.
+    [Test, Regressions.Issue(1040)]
+    public async Task Issue_1040_a_session_lost_before_a_restart_is_still_logged_in_again_after_it()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        var down = true;
+        ExpiringSession? session = null;
+        session = ExpireSession(app, _ =>
+        {
+            if (down) return FakeVrchatApi.Error(HttpStatusCode.ServiceUnavailable, "down");
+            session!.Expired = false;
+            return FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
+        });
+        await using (var live = await app.ConnectLiveAsync())
+        {
+            await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+            await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "failed");
+        }
+
+        // VRChat is back by the time the server is: its start is what tries again.
+        down = false;
+        await app.RestartAsync();
+        var sessions = app.Services.GetRequiredService<IAccountSessionManager>();
+        await sessions.ResumeAllAsync(CancellationToken.None);
+
+        await VrcxScenario.EventuallyAsync(() => sessions.Get(accountId) is not null, TimeSpan.FromSeconds(20));
+        await Assert.That(sessions.Get(accountId)).IsNotNull();
+    }
+
     [Test]
     public async Task Auto_login_stops_after_three_attempts_within_an_hour()
     {
@@ -240,8 +320,10 @@ public sealed class SavedCredentialsTests
         });
     }
 
-    [Test]
-    public async Task Clicking_a_saved_account_logs_in_with_its_password()
+    // Users had to type the login in again although they had saved it: a saved account logs in with
+    // one click.
+    [Test, Regressions.Issue(156)]
+    public async Task Issue_156_clicking_a_saved_account_logs_in_with_its_password()
     {
         await using var app = await VrcxScenario.StartAsync();
         var accountId = await LoginSavingAsync(app);
@@ -271,8 +353,9 @@ public sealed class SavedCredentialsTests
         await Assert.That((await AccountJsonAsync(app, accountId)).GetProperty("hasSavedCredentials").GetBoolean()).IsFalse();
     }
 
-    [Test]
-    public async Task The_primary_password_encrypts_saved_passwords_and_is_asked_for()
+    // Saved logins needed a second password before they could be used.
+    [Test, Regressions.Issue(219), Regressions.Pr(226)]
+    public async Task Issue_219_the_primary_password_encrypts_saved_passwords_and_is_asked_for()
     {
         await using var app = await VrcxScenario.StartAsync();
         var accountId = await LoginSavingAsync(app);
@@ -314,8 +397,26 @@ public sealed class SavedCredentialsTests
         await Assert.That(app.Logs.All.Any(l => l.ToString().Contains(Primary, StringComparison.Ordinal) || l.ToString().Contains(Password, StringComparison.Ordinal))).IsFalse();
     }
 
+    // The original's prompt takes 1 to 32 characters, and so does the client's; the server holds the
+    // same limit, so nothing can set a primary password the prompt could not type.
     [Test]
-    public async Task Saving_while_the_primary_password_is_on_needs_it()
+    public async Task A_primary_password_longer_than_32_characters_is_refused()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+
+        var tooLong = await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = new string('p', 33) });
+        var empty = await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = "" });
+
+        await Assert.That(tooLong.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(empty.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await app.GetJsonAsync("/1/accounts/primary-password")).GetProperty("enabled").GetBoolean()).IsFalse();
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = new string('p', 32) }), "32 characters");
+    }
+
+    // A new login must keep the same protection as the ones already saved.
+    [Test, Regressions.Pr(227)]
+    public async Task Pr_227_saving_while_the_primary_password_is_on_needs_it()
     {
         await using var app = await VrcxScenario.StartAsync();
         var accountId = await LoginSavingAsync(app);
@@ -348,5 +449,71 @@ public sealed class SavedCredentialsTests
         await Assert.That(account.GetProperty("hasSavedCredentials").GetBoolean()).IsFalse();
         await Assert.That(account.GetProperty("sessionValid").GetBoolean()).IsFalse();
         await Assert.That((await app.GetJsonAsync("/1/accounts/primary-password")).GetProperty("enabled").GetBoolean()).IsFalse();
+    }
+
+    // A primary password with characters of several bytes, shorter than 32 characters but longer
+    // than 32 bytes, broke the encryption of the saved password.
+    [Test, Regressions.Pr(1596)]
+    [Arguments("ひみつのあいことばはながいのです")]
+    [Arguments("éééééééééééééééééééééééééééééééé")]
+    public async Task Pr_1596_a_primary_password_of_multi_byte_characters_protects_and_opens_a_saved_login(string primary)
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = primary }), "primary on");
+        var session = ExpireSession(app);
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync($"/1/accounts/{accountId}/relogin", new { primaryPassword = primary }), "relogin");
+
+        await Assert.That(Used(session)).IsEquivalentTo(new List<string?> { Password });
+    }
+
+    // After the internet dropped for a while, logging in no longer worked. Once the network is back
+    // the saved account is logged in again, with nobody doing anything.
+    [Test, Regressions.Issue(1662), Regressions.Issue(126)]
+    public async Task Issue_1662_after_the_network_drops_the_account_logs_in_again_by_itself()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        QuickRetries(app);
+        await using var live = await app.ConnectLiveAsync();
+        var drops = 0;
+        ExpiringSession? session = null;
+        session = ExpireSession(app, _ =>
+        {
+            if (Interlocked.Increment(ref drops) <= 2) throw new HttpRequestException("the network is unreachable");
+            session!.Expired = false;
+            return FakeVrchatApi.Ok(app.Vrchat.Me!.Json.DeepClone());
+        });
+
+        await app.Api.GetAsync($"/1/accounts/{accountId}/profile");
+
+        await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "failed");
+        var success = await live.WaitForAsync<AccountSessionChanged>(e => e.AutoLogin == "success");
+        await Assert.That(success.SessionValid).IsTrue();
+        await Assert.That(app.Services.GetRequiredService<IAccountSessionManager>().Get(accountId)).IsNotNull();
+    }
+
+    // After a saved login was refused (the VRChat password had changed) the primary password stayed
+    // half set up: nothing asked for it again and the setting could not be turned on.
+    [Test, Regressions.Issue(1592)]
+    public async Task Issue_1592_the_primary_password_can_be_set_again_after_a_refused_saved_login()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        var accountId = await LoginSavingAsync(app);
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = Primary }), "primary on");
+        var refuse = true;
+        ExpireSession(app, _ => refuse ? FakeVrchatApi.Error(HttpStatusCode.Unauthorized, "Invalid Username/Email or Password") : null);
+        var relogin = await app.Api.PostAsJsonAsync($"/1/accounts/{accountId}/relogin", new { primaryPassword = Primary });
+        await Assert.That(relogin.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That((await app.GetJsonAsync("/1/accounts/primary-password")).GetProperty("enabled").GetBoolean()).IsFalse();
+
+        refuse = false;
+        await VrcxScenario.EnsureSuccessAsync(await app.Api.PostAsJsonAsync("/1/accounts/login", LoginBody(app.Vrchat.Me!, true)), "login again");
+        var on = await app.Api.PutAsJsonAsync("/1/accounts/primary-password", new { enabled = true, password = Primary });
+
+        await VrcxScenario.EnsureSuccessAsync(on, "primary on again");
+        var account = await AccountJsonAsync(app, accountId);
+        await Assert.That(account.GetProperty("savedCredentialsNeedPrimaryPassword").GetBoolean()).IsTrue();
     }
 }

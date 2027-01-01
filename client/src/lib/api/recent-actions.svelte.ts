@@ -1,11 +1,11 @@
-import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+import { Setting } from '#lib/settings/setting.svelte.js';
 
-// The original's useRecentActions: when invites, invite requests and friend requests were last sent to
-// someone, so the user menu and the friends list can mark them with a clock for a while (Settings > Social > Recent Action
-// Icon). Same storage names as the original.
+// The original's useRecentActions: when invites and invite requests were last sent to someone, so the
+// user menu and the friends list can mark them with a clock for a while (Settings > Social > Recent
+// Action Icon). As in the original the marks are kept in memory only, so a reload starts without them,
+// and a friend request leaves none.
 
 export type RecentAction =
-	| 'Send Friend Request'
 	| 'Invite'
 	| 'Invite Photo'
 	| 'Invite Message'
@@ -22,10 +22,24 @@ export function pruneRecentActions(actions: Record<string, number>, cooldownMs: 
 	return kept.length === Object.keys(actions).length ? actions : Object.fromEntries(kept);
 }
 
+/**
+ * What a successful request to the server sent: POST …/invites/{id}[/photo] or
+ * …/invite-requests/{id}[/photo]. Nothing else is a tracked action.
+ */
+export function recentActionOf(method: string, path: string, body?: unknown): { userId: string; action: RecentAction } | null {
+	if (method !== 'POST') return null;
+	const match = path.match(/\/(invites|invite-requests)\/([^/?]+)(\/photo)?(?:\?|$)/);
+	if (!match) return null;
+	const photo = !!match[3];
+	const message = !!body && typeof body === 'object' && (body as { messageSlot?: unknown }).messageSlot != null;
+	const action: RecentAction = match[1] === 'invites' ? (photo ? 'Invite Photo' : message ? 'Invite Message' : 'Invite') : photo ? 'Request Invite Photo' : message ? 'Request Invite Message' : 'Request Invite';
+	return { userId: decodeURIComponent(match[2]), action };
+}
+
 class RecentActions {
-	#actions = $state<Record<string, number>>(readSetting('VRCX_recentActions', {}));
-	#enabled = $state(readSetting('VRCX_recentActionCooldownEnabled', false));
-	#minutes = $state(readSetting('VRCX_recentActionCooldownMinutes', 60));
+	#actions = $state<Record<string, number>>({});
+	#enabled = new Setting('VRCX_recentActionCooldownEnabled', false);
+	#minutes = new Setting('VRCX_recentActionCooldownMinutes', 60);
 	/** Re-read twice a minute so markers expire on screen. */
 	#tick = $state(0);
 
@@ -37,60 +51,44 @@ class RecentActions {
 		}, 30_000);
 	}
 
-	/** The original's purgeExpiredRecentActions: entries past the cooldown leave storage. */
+	/** The original's purgeExpiredRecentActions: entries past the cooldown are dropped. */
 	#purge() {
-		const kept = pruneRecentActions(this.#actions, this.#minutes * 60_000, Date.now());
-		if (kept === this.#actions) return;
-		this.#actions = kept;
-		storeSetting('VRCX_recentActions', kept);
+		this.#actions = pruneRecentActions(this.#actions, this.#minutes.value * 60_000, Date.now());
 	}
 
 	get enabled() {
-		return this.#enabled;
+		return this.#enabled.value;
 	}
 	set enabled(value: boolean) {
-		this.#enabled = value;
-		storeSetting('VRCX_recentActionCooldownEnabled', value);
+		this.#enabled.value = value;
 	}
 
 	get minutes() {
-		return this.#minutes;
+		return this.#minutes.value;
 	}
 	set minutes(value: number) {
-		this.#minutes = Math.max(1, Math.min(1440, Math.round(value) || 1));
-		storeSetting('VRCX_recentActionCooldownMinutes', this.#minutes);
+		this.#minutes.value = Math.max(1, Math.min(1440, Math.round(value) || 1));
 	}
 
 	record(userId: string, action: RecentAction) {
 		this.#actions = { ...this.#actions, [`${userId}:${action}`]: Date.now() };
-		storeSetting('VRCX_recentActions', this.#actions);
 	}
 
 	/** The original's isActionRecent. */
 	isRecent(userId: string, ...actions: RecentAction[]): boolean {
 		void this.#tick;
-		if (!this.#enabled) return false;
-		const cooldown = this.#minutes * 60_000;
+		if (!this.#enabled.value) return false;
+		const cooldown = this.#minutes.value * 60_000;
 		return actions.some((action) => {
 			const at = this.#actions[`${userId}:${action}`];
 			return !!at && Date.now() - at < cooldown;
 		});
 	}
 
-	/**
-	 * Records what a successful request to the server sent, so every place that invites or sends a
-	 * request is covered: POST …/invites/{id}[/photo], …/invite-requests/{id}[/photo], …/friend-requests/{id}.
-	 */
+	/** Records what a successful request to the server sent, so every place that invites is covered. */
 	noteRequest(method: string, path: string, body?: unknown) {
-		if (method !== 'POST') return;
-		const match = path.match(/\/(invites|invite-requests|friend-requests)\/([^/?]+)(\/photo)?(?:\?|$)/);
-		if (!match) return;
-		const userId = decodeURIComponent(match[2]);
-		const photo = !!match[3];
-		const message = !!body && typeof body === 'object' && (body as { messageSlot?: unknown }).messageSlot != null;
-		if (match[1] === 'friend-requests') this.record(userId, 'Send Friend Request');
-		else if (match[1] === 'invites') this.record(userId, photo ? 'Invite Photo' : message ? 'Invite Message' : 'Invite');
-		else this.record(userId, photo ? 'Request Invite Photo' : message ? 'Request Invite Message' : 'Request Invite');
+		const sent = recentActionOf(method, path, body);
+		if (sent) this.record(sent.userId, sent.action);
 	}
 }
 

@@ -24,8 +24,6 @@ import { watchState } from '../services/watchState';
 
 import configRepository from '../services/config';
 
-import * as workerTimers from 'worker-timers';
-
 /**
  * @param ref
  */
@@ -210,7 +208,7 @@ function groupChange(ref, message) {
     });
 
     // delay to wait for json to be assigned to ref
-    workerTimers.setTimeout(() => saveCurrentUserGroups(), 100);
+    setTimeout(() => saveCurrentUserGroups(), 100);
 }
 
 /**
@@ -363,15 +361,34 @@ export function clearGroupMemberModerationDialog() {
     D.tables.bans.pageIndex = 0;
     D.tables.invites.data = [];
     D.tables.invites.pageIndex = 0;
+    D.tables.joinRequests.data = [];
+    D.tables.joinRequests.pageIndex = 0;
+    D.tables.blocked.data = [];
+    D.tables.blocked.pageIndex = 0;
     D.tables.logs.data = [];
     D.tables.logs.pageIndex = 0;
+    D.tables.logs.eventTypes = [];
+    D.tables.logs.startDate = '';
+    D.tables.logs.endDate = '';
+    D.tables.logs.targetIds = [];
+    D.tables.logs.targetDisplayName = '';
+    D.tables.logs.actorIds = [];
+    D.tables.logs.actorDisplayName = '';
+    D.tables.logs.requestId++;
+    if (D.activeTab === 'invites') {
+        D.activeTab = 'members';
+    }
 }
+
+let moderationOpenRequestId = 0;
 
 /**
  * @param groupId
  * @param userId
+ * @param {string} [inviteTab] Open on the Invites tab at this sub-tab ('sent' | 'join' | 'blocked')
+ * @param {{ id: string; displayName: string }} [historyUser] Open on the Logs tab filtered to this user
  */
-export function showGroupMemberModerationDialog(groupId, userId = '') {
+export function showGroupMemberModerationDialog(groupId, userId = '', inviteTab = '', historyUser = null) {
     const uiStore = useUiStore();
     const groupStore = useGroupStore();
     const isMainDialogOpen = uiStore.openDialog({
@@ -382,12 +399,26 @@ export function showGroupMemberModerationDialog(groupId, userId = '') {
     if (!isMainDialogOpen || groupId !== D.id) {
         clearGroupMemberModerationDialog();
     }
+    const reopenInviteTab = inviteTab || (groupId === D.id && D.activeTab === 'invites' ? D.activeInviteTab : '');
     D.id = groupId;
     D.openWithUserId = userId;
+    D.loadInvitesOnOpen = Boolean(inviteTab);
+    D.openWithHistoryUser = historyUser;
+    if (D.activeTab === 'invites') {
+        D.activeTab = 'members';
+    }
 
     D.groupRef = {};
     D.auditLogTypes = [];
+    const requestId = ++moderationOpenRequestId;
     queryRequest.fetch('group.dialog', { groupId }).then((args) => {
+        if (requestId !== moderationOpenRequestId) {
+            return;
+        }
+        if (reopenInviteTab && hasGroupPermission(args.ref, 'group-invites-manage')) {
+            D.activeTab = 'invites';
+            D.activeInviteTab = reopenInviteTab;
+        }
         D.groupRef = args.ref;
         uiStore.setDialogCrumbLabel('group-member-moderation', D.id, D.groupRef?.name || D.id);
         if (hasGroupPermission(D.groupRef, 'group-audit-view')) {
@@ -602,25 +633,26 @@ export function getGroupDialogGroup(groupId, existingRef) {
                     groupId
                 });
                 D.isGetGroupDialogGroupLoading = true;
-                groupRequest
-                    .getGroupInstances({
-                        groupId
-                    })
-                    .then((args) => {
-                        if (groupStore.groupDialog.id === args.params.groupId) {
-                            instanceStore.applyGroupDialogInstances(args.json.instances);
-                        }
-                        for (const json of args.json.instances) {
-                            instanceStore.applyInstance(json);
-                            queryRequest
-                                .fetch('world.dialog', {
-                                    worldId: json.world.id
-                                })
-                                .then((args1) => {
-                                    json.world = args1.ref;
-                                });
-                        }
-                    });
+                const canManageInstances = hasGroupPermission(ref, 'group-instance-manage');
+                (canManageInstances
+                    ? groupRequest.getGroupModerationInstances({ groupId })
+                    : groupRequest.getGroupInstances({ groupId })
+                ).then((args) => {
+                    const instances = canManageInstances ? args.json : args.json.instances;
+                    if (groupStore.groupDialog.id === args.params.groupId) {
+                        instanceStore.applyGroupDialogInstances(instances);
+                    }
+                    for (const json of instances) {
+                        instanceStore.applyInstance(json);
+                        queryRequest
+                            .fetch('world.dialog', {
+                                worldId: json.world.id
+                            })
+                            .then((args1) => {
+                                json.world = args1.ref;
+                            });
+                    }
+                });
                 getGroupDialogCalendar(groupId);
             }
             nextTick(() => (D.isGetGroupDialogGroupLoading = false));
@@ -706,7 +738,7 @@ export async function onGroupLeft(groupId) {
         groupChange(ref, 'Left group');
 
         // delay to wait for json to be assigned to ref
-        workerTimers.setTimeout(() => saveCurrentUserGroups(), 100);
+        setTimeout(() => saveCurrentUserGroups(), 100);
     }
 }
 

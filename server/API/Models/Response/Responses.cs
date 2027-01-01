@@ -47,51 +47,14 @@ public sealed class AccountResponse
     public bool HasSavedCredentials { get; init; }
     /// <summary>Whether that saved password is encrypted with the primary password, so logging in with it asks for it.</summary>
     public bool SavedCredentialsNeedPrimaryPassword { get; init; }
+    /// <summary>When VRChat ended the session, why it is not back, the automatic logins, and the last webhook message.</summary>
+    public required VRCX.Common.Features.Accounts.AccountSessionStatus Session { get; init; }
 }
 
 /// <summary>Whether new saved passwords are encrypted with the primary password.</summary>
 public sealed class PrimaryPasswordResponse
 {
     public required bool Enabled { get; init; }
-}
-
-/// <summary>One row of the Friend List page: everything its columns and search need.</summary>
-public sealed class FriendDetailResponse
-{
-    public required int FriendNumber { get; init; }
-    public required string UserId { get; init; }
-    public required string DisplayName { get; init; }
-    public required string TrustLevel { get; init; }
-    public required IReadOnlyList<string> Tags { get; init; }
-    public required string DeveloperType { get; init; }
-    public required string Status { get; init; }
-    public string? StatusDescription { get; init; }
-    public string? ThumbnailImageUrl { get; init; }
-    public string? Bio { get; init; }
-    public required IReadOnlyList<string> BioLinks { get; init; }
-    public string? Note { get; init; }
-    public string? Memo { get; init; }
-    /// <summary>Times the account's game log saw them join.</summary>
-    public required int JoinCount { get; init; }
-    public required long TimeTogetherMs { get; init; }
-    public DateTimeOffset? LastSeen { get; init; }
-    public required int MutualCount { get; init; }
-    public required bool MutualOptedOut { get; init; }
-    public DateTimeOffset? LastActivity { get; init; }
-    public DateTimeOffset? LastLogin { get; init; }
-    public DateOnly? DateJoined { get; init; }
-    public required bool IsFavorite { get; init; }
-    /// <summary>The full user object or profile has never been fetched.</summary>
-    public required bool NeedsLoad { get; init; }
-    /// <summary>The original's random name colour hue for this user id, 0 to 65535.</summary>
-    public required int NameHue { get; init; }
-}
-
-public sealed class FriendDetailsResponse
-{
-    public required IReadOnlyList<FriendDetailResponse> Friends { get; init; }
-    /// <summary>The account has turned off sharing its connections, so mutuals can't be loaded.</summary>
-    public required bool MutualOptOut { get; init; }
 }
 
 public sealed class UserResponse
@@ -215,80 +178,4 @@ public sealed class AvatarResponse
         PerformancePc = a.PerformancePc, PerformanceAndroid = a.PerformanceAndroid, PerformanceIos = a.PerformanceIos, Platforms = a.Platforms,
         ImpostorVersion = a.ImpostorVersion, CreatedAt = a.CreatedAt, UpdatedAt = a.UpdatedAt, IsStub = a.IsStub, FetchedAt = a.FetchedAt,
     };
-}
-
-public sealed class GroupResponse
-{
-    public required string Id { get; init; }
-    public required string Name { get; init; }
-    public string? ShortCode { get; init; }
-    public string? Discriminator { get; init; }
-    public string? Description { get; init; }
-    public string? IconUrl { get; init; }
-    public string? BannerUrl { get; init; }
-    public string? OwnerUserId { get; init; }
-    public string? Privacy { get; init; }
-    public string? JoinState { get; init; }
-    public string? Rules { get; init; }
-    public required string[] Links { get; init; }
-    public required string[] Languages { get; init; }
-    public required string[] Tags { get; init; }
-    public int? MemberCount { get; init; }
-    public required bool IsVerified { get; init; }
-    public DateTimeOffset? CreatedAt { get; init; }
-    public required bool IsStub { get; init; }
-    public DateTimeOffset? FetchedAt { get; init; }
-    public required IReadOnlyList<GroupRoleResponse> Roles { get; init; }
-    public required IReadOnlyList<GroupMemberResponse> Members { get; init; }
-}
-
-public sealed class GroupRoleResponse
-{
-    public required string Id { get; init; }
-    public required string Name { get; init; }
-    public string? Description { get; init; }
-    public required bool IsManagementRole { get; init; }
-    public required bool IsSelfAssignable { get; init; }
-    public required string[] Permissions { get; init; }
-    public required int Order { get; init; }
-}
-
-public sealed class GroupMemberResponse
-{
-    public required string UserId { get; init; }
-    public required string DisplayName { get; init; }
-    public required string MembershipStatus { get; init; }
-    public required bool IsRepresenting { get; init; }
-    public DateTimeOffset? JoinedAt { get; init; }
-    public required IReadOnlyList<string> Roles { get; init; }
-}
-
-public sealed class InstanceResponse
-{
-    public required string Location { get; init; }
-    public required string WorldId { get; init; }
-    public required string WorldName { get; init; }
-    public required string InstanceName { get; init; }
-    public required InstanceAccessType Type { get; init; }
-    public string? Region { get; init; }
-    public string? OwnerUserId { get; init; }
-    public string? GroupId { get; init; }
-    public string? GroupAccessType { get; init; }
-    public required bool CanRequestInvite { get; init; }
-    public required bool AgeGate { get; init; }
-    public string? Name { get; init; }
-    public string? DisplayName { get; init; }
-    public int? Capacity { get; init; }
-    public DateTimeOffset? ClosedAt { get; init; }
-    public required DateTimeOffset FirstSeenAt { get; init; }
-    public DateTimeOffset? FetchedAt { get; init; }
-    public required IReadOnlyList<InstancePresentResponse> Present { get; init; }
-}
-
-public sealed class InstancePresentResponse
-{
-    public required string UserId { get; init; }
-    public required string DisplayName { get; init; }
-    public required DateTimeOffset JoinedAt { get; init; }
-    public required VisitSource Source { get; init; }
 }

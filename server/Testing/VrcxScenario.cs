@@ -18,6 +18,7 @@ namespace VRCX.Testing;
 
 public sealed record ScenarioOptions
 {
+    public bool Local { get; init; }
     /// <summary>Serve on Kestrel at this port (0 picks one) instead of an in-memory TestServer. For browser tests.</summary>
     public int? KestrelPort { get; init; }
 
@@ -29,6 +30,21 @@ public sealed record ScenarioOptions
 
     /// <summary>Turn on the MCP endpoint (VRCX__MCP__ENABLED), which is off by default. See <see cref="VrcxScenario.ConnectMcpAsync"/>.</summary>
     public bool EnableMcp { get; init; }
+
+    /// <summary>Give the server a database with no schema, as on its first start, instead of a migrated one.</summary>
+    public bool EmptyDatabase { get; init; }
+
+    /// <summary>
+    /// Run the single-instance guard (off by default: each scenario has a database of its own).
+    /// For tests of the guard, with <see cref="VrcxScenario.StartAnotherServerAsync"/>.
+    /// </summary>
+    public bool SingleInstanceGuard { get; init; }
+
+    /// <summary>How long a server that finds the database held waits before it gives up. Short, so a test of the refusal is quick.</summary>
+    public TimeSpan SingleInstanceWait { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How often the guard's connection is checked.</summary>
+    public TimeSpan SingleInstanceCheck { get; init; } = TimeSpan.FromMilliseconds(200);
 }
 
 /// <summary>
@@ -57,7 +73,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     private readonly List<IAsyncDisposable> _sockets = [];
     private TestDatabase _database = null!;
     private TestRedis _redis = null!;
-    private ScenarioHost _host = null!;
+    private ScenarioHost? _host;
     private string _imageDirectory = null!;
     private PipelineService? _pipelineService;
     private HttpClient? _api;
@@ -80,11 +96,19 @@ public sealed class VrcxScenario : IAsyncDisposable
         var scenario = new VrcxScenario(options ?? new ScenarioOptions());
         try
         {
-            var database = SharedContainers.CreateDatabaseAsync();
-            var redis = SharedContainers.RentRedisAsync();
-            scenario._database = await database;
-            scenario._redis = await redis;
             scenario._imageDirectory = Path.Combine(Path.GetTempPath(), "vrcx-scenario-images-" + Guid.NewGuid().ToString("N"));
+            if (scenario._options.Local)
+            {
+                Directory.CreateDirectory(scenario._imageDirectory);
+                await File.WriteAllTextAsync(Path.Combine(scenario._imageDirectory, "api-token"), ApiToken);
+            }
+            else
+            {
+                var database = SharedContainers.CreateDatabaseAsync(scenario._options.EmptyDatabase);
+                var redis = SharedContainers.RentRedisAsync();
+                scenario._database = await database;
+                scenario._redis = await redis;
+            }
             await scenario.StartHostAsync();
         }
         catch
@@ -95,12 +119,18 @@ public sealed class VrcxScenario : IAsyncDisposable
         return scenario;
     }
 
+    // A stopped scenario has let go of its host; using it afterwards should say so.
+    private ScenarioHost Host => _host ?? throw new ObjectDisposedException(nameof(VrcxScenario));
+
     private async Task StartHostAsync()
     {
         _host = await ScenarioHost.StartAsync(new ScenarioHostSettings(
-            _database.ConnectionString, _redis.ConnectionString, ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql));
+            _database?.ConnectionString ?? "", _redis?.ConnectionString ?? "", ApiToken, _imageDirectory, Vrchat, Time, Logs, _options.KestrelPort, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks, _options.EmptyDatabase, _options.SingleInstanceGuard, _options.SingleInstanceWait, _options.SingleInstanceCheck, _options.Local));
         _pipelineService = null;
         _api = null;
+        // The notification router hears events from the moment it exists; its loop is a hosted
+        // service, which a scenario does not run, so it is made here and driven by Jobs.NotificationsAsync.
+        _ = _host.Services.GetRequiredService<Common.Features.Notifications.Routing.NotificationRouter>();
     }
 
     // ---- the pieces ------------------------------------------------------
@@ -128,13 +158,19 @@ public sealed class VrcxScenario : IAsyncDisposable
     /// <summary>The SQL commands the server sent (one per round trip), for bounding a flow's queries.</summary>
     public SqlCommandCounter Sql { get; } = new();
 
+    /// <summary>
+    /// Where the owner's webhooks end: every POST the server makes to a webhook address, with the
+    /// answers and the name resolution a test sets. Nothing goes to the network.
+    /// </summary>
+    public FakeWebhookReceiver Webhooks { get; } = new();
+
     /// <summary>What the server logged.</summary>
     public CapturedLogs Logs { get; } = new();
 
-    public IServiceProvider Services => _host.Services;
+    public IServiceProvider Services => Host.Services;
 
     /// <summary>The in-memory test server (not available with Kestrel).</summary>
-    public Microsoft.AspNetCore.TestHost.TestServer Server => _host.Server;
+    public Microsoft.AspNetCore.TestHost.TestServer Server => Host.Server;
 
     public TestDatabase Database => _database;
 
@@ -142,7 +178,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     public string? AccountId { get; private set; }
 
     /// <summary>Kestrel's address when <see cref="ScenarioOptions.KestrelPort"/> was set.</summary>
-    public Uri BaseAddress => _host.ClientOptions.BaseAddress;
+    public Uri BaseAddress => Host.ClientOptions.BaseAddress;
 
     /// <summary>An HTTP client with the server's API token, as the web UI calls the API.</summary>
     public HttpClient Api => _api ??= CreateClient();
@@ -151,7 +187,7 @@ public sealed class VrcxScenario : IAsyncDisposable
     {
         // No redirect or cookie handling, as a browser's fetch to the API sees it; a login returns
         // only once the full sync it starts in the background is done (see SyncTracker).
-        var client = _host.CreateDefaultClient(_host.ClientOptions.BaseAddress, new SettleAfterLoginHandler(Syncs));
+        var client = Host.CreateDefaultClient(Host.ClientOptions.BaseAddress, new SettleAfterLoginHandler(Syncs));
         if (authenticated) client.DefaultRequestHeaders.Add(Common.Constants.AuthConstants.ApiTokenHeaderName, ApiToken);
         return client;
     }
@@ -204,6 +240,35 @@ public sealed class VrcxScenario : IAsyncDisposable
         throw new HttpRequestException($"{what} answered {(int)response.StatusCode} {response.StatusCode}: {body}", null, response.StatusCode);
     }
 
+    /// <summary>The status and the problem type (<c>Domain.Reason</c>) a request was refused with.</summary>
+    public static async Task<(HttpStatusCode Status, string Type)> ProblemAsync(Task<HttpResponseMessage> request)
+    {
+        var response = await request;
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        return (response.StatusCode, body.GetProperty("type").GetString()!);
+    }
+
+    /// <summary>
+    /// Reads until <paramref name="ready"/> holds for what was read, every 50 ms, for 10 seconds unless
+    /// told otherwise. It hands back the last read either way, so the test's own assertion says what was wrong.
+    /// </summary>
+    public static async Task<T> EventuallyAsync<T>(Func<Task<T>> read, Func<T, bool> ready, TimeSpan? timeout = null)
+    {
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            var value = await read();
+            if (ready(value) || DateTime.UtcNow >= deadline) return value;
+            await Task.Delay(50);
+        }
+    }
+
+    /// <summary>Waits the same way for a condition, and says whether it came to hold.</summary>
+    public static Task<bool> EventuallyAsync(Func<Task<bool>> condition, TimeSpan? timeout = null) => EventuallyAsync(condition, held => held, timeout);
+
+    /// <inheritdoc cref="EventuallyAsync(Func{Task{bool}}, TimeSpan?)"/>
+    public static Task<bool> EventuallyAsync(Func<bool> condition, TimeSpan? timeout = null) => EventuallyAsync(() => Task.FromResult(condition()), timeout);
+
     /// <summary>A browser's live connection to /1/ws.</summary>
     public async Task<LiveClient> ConnectLiveAsync()
     {
@@ -213,18 +278,23 @@ public sealed class VrcxScenario : IAsyncDisposable
     }
 
     /// <summary>
-    /// A desktop app connecting from a gaming PC. With signedInAs it first ships the "User
+    /// A desktop app connecting from a PC that runs VRChat. With signedInAs it first ships the "User
     /// Authenticated" line, as the app does at the top of every log, so the server knows whose PC it is.
+    /// The settings the server pushes for that sign-in are taken here, so the next ones a test waits for
+    /// are those it caused; a reconnect's, which come with the hello, are left for the test.
     /// </summary>
-    public async Task<FakeDesktop> ConnectDesktopAsync(string clientId = "pc-test", string? signedInAs = null, bool muteEvents = true, IEnumerable<VRCX.Common.Live.Capability>? capabilities = null)
+    public async Task<FakeDesktop> ConnectDesktopAsync(string clientId = "pc-test", string? signedInAs = null, bool muteEvents = true, IEnumerable<VRCX.Common.Live.Capability>? capabilities = null, string os = "windows", string preferredGameAccount = "", bool secondaryGameToasts = false)
     {
-        var desktop = await FakeDesktop.ConnectAsync(await OpenSocketAsync(), clientId, Time, muteEvents, capabilities);
+        var desktop = await FakeDesktop.ConnectAsync(await OpenSocketAsync(), clientId, Time, muteEvents, capabilities, os, preferredGameAccount, secondaryGameToasts);
         lock (_sockets) _sockets.Add(desktop);
         var account = signedInAs ?? AccountId;
         if (account is not null)
         {
             var name = Vrchat.Me?.Id == account ? Vrchat.Me.DisplayName : account;
             await desktop.SendLogAsync(GameLog.UserAuthenticated(account, name));
+            if (string.IsNullOrEmpty(desktop.Resume?.AccountId)
+                && desktop.Received.Any(m => m.MessageCase == VRCX.Common.Live.ServerMessage.MessageOneofCase.Action && m.Action.ActionCase == VRCX.Common.Live.ClientAction.ActionOneofCase.ApplyAgentSettings))
+                await desktop.NextAgentSettingsAsync();
         }
         return desktop;
     }
@@ -232,11 +302,12 @@ public sealed class VrcxScenario : IAsyncDisposable
     /// <summary>
     /// An AI assistant's MCP client on /1/mcp (streamable HTTP), sending the API token as
     /// <c>Authorization: Bearer</c> the way MCP clients do. Needs <see cref="ScenarioOptions.EnableMcp"/>.
+    /// Give it an MCP token's secret to connect as an assistant that is bound to one account.
     /// </summary>
-    public async Task<McpClient> ConnectMcpAsync()
+    public async Task<McpClient> ConnectMcpAsync(string token = ApiToken)
     {
         var http = CreateClient(authenticated: false);
-        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", ApiToken);
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         var transport = new HttpClientTransport(new HttpClientTransportOptions
         {
             Endpoint = new Uri(http.BaseAddress!, "/1/mcp"),
@@ -259,9 +330,9 @@ public sealed class VrcxScenario : IAsyncDisposable
             await socket.ConnectAsync(uri, CancellationToken.None);
             return socket;
         }
-        var client = _host.Server.CreateWebSocketClient();
+        var client = Host.Server.CreateWebSocketClient();
         client.ConfigureRequest = request => request.Headers[Common.Constants.AuthConstants.ApiTokenHeaderName] = ApiToken;
-        return await client.ConnectAsync(new Uri(_host.Server.BaseAddress, "/1/ws"), CancellationToken.None);
+        return await client.ConnectAsync(new Uri(Host.Server.BaseAddress, "/1/ws"), CancellationToken.None);
     }
 
     /// <summary>
@@ -271,9 +342,34 @@ public sealed class VrcxScenario : IAsyncDisposable
     public async Task RestartAsync()
     {
         await CloseSocketsAsync();
-        await _host.DisposeAsync();
+        await Host.DisposeAsync();
+        // Local mode lets go of its profile as Program returns, which can be a moment after the host is gone.
+        if (_options.Local) await EventuallyAsync(() => !IsHeld(Path.Combine(_imageDirectory, "server.lock")));
         await StartHostAsync();
+
+        static bool IsHeld(string path)
+        {
+            try
+            {
+                using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                return false;
+            }
+            catch (IOException)
+            {
+                return true;
+            }
+        }
     }
+
+    /// <summary>
+    /// Starts a second server on this scenario's database, Redis and fake VRChat while the first is
+    /// still running, as a second container would. With <see cref="ScenarioOptions.SingleInstanceGuard"/>
+    /// the start fails once the wait is over. Dispose the result to stop it.
+    /// </summary>
+    public async Task<IAsyncDisposable> StartAnotherServerAsync() =>
+        await ScenarioHost.StartAsync(new ScenarioHostSettings(
+            _database?.ConnectionString ?? "", _redis?.ConnectionString ?? "", ApiToken, _imageDirectory, Vrchat, Time, Logs, null, _options.ConfigureServices, Syncs, _options.EnableMcp, Sql, Webhooks,
+            Migrate: false, _options.SingleInstanceGuard, _options.SingleInstanceWait, _options.SingleInstanceCheck, _options.Local));
 
     private async Task CloseSocketsAsync()
     {
@@ -293,6 +389,18 @@ public sealed class VrcxScenario : IAsyncDisposable
         if (_host is not null) await _host.DisposeAsync();
         if (_redis is not null) await _redis.DisposeAsync();
         if (_database is not null) await _database.DisposeAsync();
+        // Whatever holds a stopped scenario (a test class, a class data source, a closure the runner
+        // keeps) may hold it until the run ends. Let go of the host and of what was recorded, or every test's server and its requests,
+        // log lines and SQL text stay in memory for as long.
+        _api = null;
+        _pipelineService = null;
+        _host = null;
+        _redis = null!;
+        _database = null!;
+        Vrchat.ClearRequests();
+        Logs.Clear();
+        Sql.Reset();
+        Webhooks.Clear();
         try
         {
             if (_imageDirectory is not null && Directory.Exists(_imageDirectory)) Directory.Delete(_imageDirectory, recursive: true);
@@ -336,4 +444,23 @@ public sealed class ScenarioJobs(VrcxScenario scenario)
     public Task<string?> AutoStatusAsync(string? accountId = null) =>
         scenario.Services.GetRequiredService<Common.Services.Automation.AccountAutomation>()
             .UpdateStatusAsync(accountId ?? scenario.AccountId ?? throw new InvalidOperationException("Log in first"), CancellationToken.None);
+
+    /// <summary>
+    /// One pass of the status rules loop (StatusAutomationService): every account something asked
+    /// to be evaluated, and whose deferred write is due at the scenario clock's now. Returns what
+    /// each evaluation did; empty when nothing asked.
+    /// </summary>
+    public Task<IReadOnlyList<Common.Features.StatusAutomation.StatusRunResult>> StatusRulesAsync() =>
+        scenario.Services.GetRequiredService<Common.Features.StatusAutomation.StatusAutomationRunner>().RunPendingAsync(CancellationToken.None);
+
+    /// <summary>
+    /// One pass of the notification router's loop (NotificationRouterService): every event published
+    /// since the last pass is decided and delivered as one batch. Returns what went where.
+    /// </summary>
+    public Task<IReadOnlyList<Common.Features.Notifications.Routing.RoutedNotification>> NotificationsAsync() =>
+        scenario.Services.GetRequiredService<Common.Features.Notifications.Routing.NotificationRouter>().RunPendingAsync(CancellationToken.None);
+
+    /// <summary>The minute's Hangfire tick of the status rules (StatusAutomationTickJob). Returns how many accounts were written to.</summary>
+    public Task<int> StatusRulesTickAsync() =>
+        ActivatorUtilities.CreateInstance<StatusAutomationTickJob>(scenario.Services).Execute();
 }

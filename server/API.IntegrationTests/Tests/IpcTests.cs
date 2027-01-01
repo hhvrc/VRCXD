@@ -6,7 +6,7 @@ using VRCX.Testing.Desktop;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
-// The VRCX named pipe on the gaming PC (the original's Dotnet/IPC, ipcEvent and eventVrcxMessage),
+// The VRCX named pipe on the PC that runs VRChat (the original's Dotnet/IPC, ipcEvent and eventVrcxMessage),
 // with the desktop app relaying what other programs write to it.
 public sealed class IpcTests
 {
@@ -112,6 +112,20 @@ public sealed class IpcTests
         await Assert.That(shown.Type).IsEqualTo("VrcxMessage");
         await Assert.That(shown.MsgType).IsEqualTo("ShowUserDialog");
         await Assert.That(shown.Data).IsEqualTo("usr_ann");
+    }
+
+    [Test]
+    public async Task A_user_dialog_is_not_sent_to_an_app_without_the_pipe()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-no-pipe", capabilities: [VRCX.Common.Live.Capability.Launch]);
+
+        var response = await app.Api.PostAsJsonAsync(app.AccountPath("desktop/ipc/user-dialog"), new { userId = "usr_ann" });
+        await pc.PingAsync();
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(pc.Received.Any(m => m.Action?.SendIpc?.MsgType == "ShowUserDialog")).IsFalse();
     }
 
     [Test]

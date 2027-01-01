@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { csvField as memberCsvField } from '../groups/group-moderation.svelte.js';
-import { csvField } from '../nav/tools.js';
+import { csvField } from '../helpers/csv.js';
 
-// The original's needsCsvQuotes and formatCsvField, as the export dialogs and the group member
-// CSV export use them.
+// The original's needsCsvQuotes and formatCsvField, as the export dialogs, the favorites export
+// and the group member CSV export use them.
 describe('csv fields', () => {
 	test('plain text and empty strings are not quoted', () => {
 		expect(csvField('hello world')).toBe('hello world');
@@ -20,11 +19,11 @@ describe('csv fields', () => {
 		expect(csvField('say "hi"')).toBe('"say ""hi"""');
 	});
 
-	test('the member export takes any value: nothing is empty, numbers are text', () => {
-		expect(memberCsvField(null)).toBe('');
-		expect(memberCsvField(undefined)).toBe('');
-		expect(memberCsvField(42)).toBe('42');
-		expect(memberCsvField('hello')).toBe('hello');
-		expect(memberCsvField('a,"b"')).toBe('"a,""b"""');
+	test('any value is taken: nothing is empty, numbers are text', () => {
+		expect(csvField(null)).toBe('');
+		expect(csvField(undefined)).toBe('');
+		expect(csvField(42)).toBe('42');
+		expect(csvField('hello')).toBe('hello');
+		expect(csvField('a,"b"')).toBe('"a,""b"""');
 	});
 });

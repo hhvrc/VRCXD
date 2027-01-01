@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+	activityNormalizeConfig,
 	buildHeatmapBuckets,
 	buildOverlapBuckets,
 	buildSessionsFromEvents,
@@ -240,5 +241,19 @@ describe('findBestOverlapTimeFromBuckets', () => {
 		const buckets = empty();
 		for (let day = 0; day < 7; day++) buckets[day * 24 + 15] = 5;
 		expect(findBestOverlapTimeFromBuckets(buckets, days)).toBe('Sun, 15:00-16:00');
+	});
+});
+
+// Upstream's rewrite made yourself and friends share one table of settings per chart.
+describe('upstream #1951 heatmap settings per period', () => {
+	const settings = (floorPercentile: number, capPercentile: number, rankWeight: number, targetCoverage: number, targetVolume: number) => ({ floorPercentile, capPercentile, rankWeight, targetCoverage, targetVolume });
+
+	test('7, 30 and 90 days have their own, and every other period takes the 30 day ones', () => {
+		expect([7, 30, 90].map(activityNormalizeConfig)).toEqual([settings(10, 80, 0.15, 0.12, 40), settings(15, 85, 0.2, 0.25, 60), settings(15, 85, 0.2, 0.3, 50)]);
+		expect([7, 30, 90].map(overlapNormalizeConfig)).toEqual([settings(10, 80, 0.15, 0.08, 15), settings(15, 85, 0.2, 0.15, 25), settings(15, 85, 0.2, 0.18, 20)]);
+		for (const days of [1, 180, 365]) {
+			expect(activityNormalizeConfig(days)).toEqual(activityNormalizeConfig(30));
+			expect(overlapNormalizeConfig(days)).toEqual(overlapNormalizeConfig(30));
+		}
 	});
 });

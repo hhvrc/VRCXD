@@ -27,7 +27,7 @@ namespace VRCX.Common.Services.Ingestion;
 /// when a value we already knew actually changed - a first sighting is never
 /// a "change", and an endpoint that does not carry a field never clears it.
 /// </summary>
-public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache presenceCache, IAvatarImageResolver? avatarImages = null, Sessions.CurrentUserCache? currentUsers = null)
+public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache presenceCache, IAvatarImageResolver avatarImages, Sessions.CurrentUserCache currentUsers)
 {
     // ---- preloading --------------------------------------------------------
 
@@ -59,46 +59,25 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     private static List<string> NotPreloaded<T>(VrcxContext db, IEnumerable<string?> keys) =>
         keys.OfType<string>().Where(k => k.Length > 0 && !db.Preloaded.Contains<T>(k)).Distinct(StringComparer.Ordinal).ToList();
 
-    /// <summary>Loads these users in one query, so the upserts that follow need none each.</summary>
-    public static async Task PreloadUsersAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
+    /// <summary>Loads the rows with these ids in one query, so the upserts that follow need none each.</summary>
+    private static async Task PreloadAsync<T>(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) where T : class
     {
-        var keys = NotPreloaded<User>(db, ids);
+        var keys = NotPreloaded<T>(db, ids);
         if (keys.Count == 0) return;
-        await db.Users.Where(u => keys.Contains(u.Id)).LoadAsync(ct);
-        db.Preloaded.Add<User>(keys);
+        // Each of these tables is keyed by a text column Id alone.
+        await db.Set<T>().Where(e => keys.Contains(EF.Property<string>(e, "Id"))).LoadAsync(ct);
+        db.Preloaded.Add<T>(keys);
     }
 
-    public static async Task PreloadWorldsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
-    {
-        var keys = NotPreloaded<World>(db, ids);
-        if (keys.Count == 0) return;
-        await db.Worlds.Where(w => keys.Contains(w.Id)).LoadAsync(ct);
-        db.Preloaded.Add<World>(keys);
-    }
+    public static Task PreloadUsersAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<User>(db, ids, ct);
 
-    public static async Task PreloadAvatarsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
-    {
-        var keys = NotPreloaded<Avatar>(db, ids);
-        if (keys.Count == 0) return;
-        await db.Avatars.Where(a => keys.Contains(a.Id)).LoadAsync(ct);
-        db.Preloaded.Add<Avatar>(keys);
-    }
+    public static Task PreloadWorldsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<World>(db, ids, ct);
 
-    public static async Task PreloadGroupsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
-    {
-        var keys = NotPreloaded<Group>(db, ids);
-        if (keys.Count == 0) return;
-        await db.Groups.Where(g => keys.Contains(g.Id)).LoadAsync(ct);
-        db.Preloaded.Add<Group>(keys);
-    }
+    public static Task PreloadAvatarsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<Avatar>(db, ids, ct);
 
-    public static async Task PreloadGroupRolesAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct)
-    {
-        var keys = NotPreloaded<GroupRole>(db, ids);
-        if (keys.Count == 0) return;
-        await db.GroupRoles.Where(r => keys.Contains(r.Id)).LoadAsync(ct);
-        db.Preloaded.Add<GroupRole>(keys);
-    }
+    public static Task PreloadGroupsAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<Group>(db, ids, ct);
+
+    public static Task PreloadGroupRolesAsync(VrcxContext db, IEnumerable<string?> ids, CancellationToken ct) => PreloadAsync<GroupRole>(db, ids, ct);
 
     /// <summary>One user's memberships of these groups, with their roles.</summary>
     public static async Task PreloadMembershipsAsync(VrcxContext db, string userId, IEnumerable<string?> groupIds, CancellationToken ct)
@@ -139,41 +118,14 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
 
     // ---- users ------------------------------------------------------------
 
+    /// <summary>
+    /// Stores a user object, without its state: the user inside a pipeline friend event carries a
+    /// state that is not to be believed (the original overrides it, "JANK"), and a state written
+    /// here would have no presence_events row. Whoever knows the state is to be trusted applies
+    /// it through <see cref="ApplyPresenceAsync"/>.
+    /// </summary>
     public Task<User> UpsertUserAsync(VrcxContext db, Vrc.User api, DateTimeOffset now, CancellationToken ct) =>
-        ApplyUserAsync(db, api.Id, now, new UserFields
-        {
-            DisplayName = api.DisplayName,
-            Bio = api.Bio,
-            BioLinks = api.BioLinks.ToArray(),
-            Pronouns = api.Pronouns,
-            Status = api.Status,
-            StatusDescription = api.StatusDescription,
-            State = api.State,
-            Tags = api.Tags.ToArray(),
-            DeveloperType = api.DeveloperType,
-            CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
-            CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
-            CurrentAvatarTags = api.CurrentAvatarTags.ToArray(),
-            ProfilePicOverride = api.ProfilePicOverride,
-            UserIcon = api.UserIcon,
-            IconUrl = api.IconUrl,
-            BannerUrl = api.BannerUrl,
-            BannerType = api.BannerType,
-            IconFrame = api.IconFrame,
-            NameplateEffect = api.NameplateEffect,
-            ProfileEffect = api.ProfileEffect,
-            DiscordId = api.DiscordId,
-            Platform = api.Platform,
-            LastPlatform = api.LastPlatform,
-            LastLogin = api.LastLogin,
-            LastActivity = api.LastActivity,
-            LastMobile = api.LastMobile,
-            DateJoined = api.DateJoined,
-            AgeVerificationStatus = api.AgeVerificationStatus,
-            AgeVerified = api.AgeVerified,
-            AllowAvatarCopying = api.AllowAvatarCopying,
-            IsFullFetch = true,
-        }, ct);
+        ApplyUserAsync(db, api.Id, now, ProfileFields(api) with { Platform = api.Platform, Username = api.Username }, ct);
 
     public Task<User> UpsertCurrentUserAsync(VrcxContext db, CurrentUser api, CancellationToken ct) =>
         UpsertCurrentUserAsync(db, api, DateTimeOffset.UtcNow, ct);
@@ -182,41 +134,11 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     // the copy GET /me answers from instead of replacing it.
     public Task<User> UpsertCurrentUserAsync(VrcxContext db, CurrentUser api, DateTimeOffset now, CancellationToken ct, bool whole = true)
     {
-        if (whole) currentUsers?.Set(api);
-        else currentUsers?.ApplyUpdate(api);
-        return ApplyUserAsync(db, api.Id, now, new UserFields
-        {
-            DisplayName = api.DisplayName,
-            Bio = api.Bio,
-            BioLinks = api.BioLinks.ToArray(),
-            Pronouns = api.Pronouns,
-            Status = api.Status,
-            StatusDescription = api.StatusDescription,
-            // auth/user always says offline for state; presence is told separately.
-            Tags = api.Tags.ToArray(),
-            DeveloperType = api.DeveloperType,
-            CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
-            CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
-            CurrentAvatarTags = api.CurrentAvatarTags.ToArray(),
-            ProfilePicOverride = api.ProfilePicOverride,
-            UserIcon = api.UserIcon,
-            IconUrl = api.IconUrl,
-            BannerUrl = api.BannerUrl,
-            BannerType = api.BannerType,
-            IconFrame = api.IconFrame,
-            NameplateEffect = api.NameplateEffect,
-            ProfileEffect = api.ProfileEffect,
-            DiscordId = api.DiscordId,
-            LastPlatform = api.LastPlatform,
-            LastLogin = api.LastLogin,
-            LastActivity = api.LastActivity,
-            LastMobile = api.LastMobile,
-            DateJoined = api.DateJoined,
-            AgeVerificationStatus = api.AgeVerificationStatus,
-            AgeVerified = api.AgeVerified,
-            AllowAvatarCopying = api.AllowAvatarCopying,
-            IsFullFetch = true,
-        }, ct);
+        if (whole) currentUsers.Set(api);
+        else currentUsers.ApplyUpdate(api);
+        // auth/user always says offline for state, and its platform is not where the account plays;
+        // presence is told separately.
+        return ApplyUserAsync(db, api.Id, now, ProfileFields(api), ct);
     }
 
     /// <summary>
@@ -246,56 +168,68 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     }
 
     public Task<User> UpsertFriendAsync(VrcxContext db, LimitedUserFriend api, DateTimeOffset now, CancellationToken ct) =>
-        ApplyUserAsync(db, api.Id, now, new UserFields
+        ApplyUserAsync(db, api.Id, now, SummaryFields(api) with
         {
-            DisplayName = api.DisplayName,
+            Username = api.Username,
             Bio = api.Bio,
             BioLinks = api.BioLinks?.ToArray(),
-            Status = api.Status,
-            StatusDescription = api.StatusDescription,
-            Tags = api.Tags.ToArray(),
-            DeveloperType = api.DeveloperType,
             CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
             CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
             CurrentAvatarTags = api.CurrentAvatarTags?.ToArray(),
-            ProfilePicOverride = api.ProfilePicOverride,
-            UserIcon = api.UserIcon,
-            IconUrl = api.IconUrl,
-            BannerUrl = api.BannerUrl,
-            BannerType = api.BannerType,
-            IconFrame = api.IconFrame,
-            NameplateEffect = api.NameplateEffect,
-            ProfileEffect = api.ProfileEffect,
             Platform = api.Platform,
-            LastPlatform = api.LastPlatform,
             LastLogin = api.LastLogin,
             LastActivity = api.LastActivity,
             LastMobile = api.LastMobile,
         }, ct);
 
     public Task<User> UpsertSearchResultAsync(VrcxContext db, LimitedUserSearch api, DateTimeOffset now, CancellationToken ct) =>
-        ApplyUserAsync(db, api.Id, now, new UserFields
+        ApplyUserAsync(db, api.Id, now, SummaryFields(api) with
         {
-            DisplayName = api.DisplayName,
             Bio = api.Bio,
             BioLinks = api.BioLinks?.ToArray(),
             Pronouns = api.Pronouns,
-            Status = api.Status,
-            StatusDescription = api.StatusDescription,
-            Tags = api.Tags.ToArray(),
-            DeveloperType = api.DeveloperType,
             CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
             CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
-            ProfilePicOverride = api.ProfilePicOverride,
-            UserIcon = api.UserIcon,
-            IconUrl = api.IconUrl,
-            BannerUrl = api.BannerUrl,
-            BannerType = api.BannerType,
-            IconFrame = api.IconFrame,
-            NameplateEffect = api.NameplateEffect,
-            ProfileEffect = api.ProfileEffect,
-            LastPlatform = api.LastPlatform,
         }, ct);
+
+    /// <summary>What every shape of a user says the same way.</summary>
+    private static UserFields SummaryFields(VrchatUserSummary api) => new()
+    {
+        DisplayName = api.DisplayName,
+        Status = api.Status,
+        StatusDescription = api.StatusDescription,
+        Tags = api.Tags.ToArray(),
+        DeveloperType = api.DeveloperType,
+        ProfilePicOverride = api.ProfilePicOverride,
+        UserIcon = api.UserIcon,
+        IconUrl = api.IconUrl,
+        BannerUrl = api.BannerUrl,
+        BannerType = api.BannerType,
+        IconFrame = api.IconFrame,
+        NameplateEffect = api.NameplateEffect,
+        ProfileEffect = api.ProfileEffect,
+        LastPlatform = api.LastPlatform,
+    };
+
+    /// <summary>What GET users/{id} and auth/user both say: everything but the state and the platform, and a full fetch.</summary>
+    private static UserFields ProfileFields(VrchatUserProfile api) => SummaryFields(api) with
+    {
+        Bio = api.Bio,
+        BioLinks = api.BioLinks.ToArray(),
+        Pronouns = api.Pronouns,
+        CurrentAvatarImageUrl = api.CurrentAvatarImageUrl,
+        CurrentAvatarThumbnailImageUrl = api.CurrentAvatarThumbnailImageUrl,
+        CurrentAvatarTags = api.CurrentAvatarTags.ToArray(),
+        DiscordId = api.DiscordId,
+        LastLogin = api.LastLogin,
+        LastActivity = api.LastActivity,
+        LastMobile = api.LastMobile,
+        DateJoined = api.DateJoined,
+        AgeVerificationStatus = api.AgeVerificationStatus,
+        AgeVerified = api.AgeVerified,
+        AllowAvatarCopying = api.AllowAvatarCopying,
+        IsFullFetch = true,
+    };
 
     /// <summary>A row for a user we only know by reference (author id, log line). Never downgrades a real row.</summary>
     public async Task<User> EnsureUserAsync(VrcxContext db, string userId, string? displayName, DateTimeOffset now, CancellationToken ct)
@@ -325,6 +259,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     private sealed record UserFields
     {
         public required string DisplayName { get; init; }
+        public string? Username { get; init; }
         public string? Bio { get; init; }
         public string[]? BioLinks { get; init; }
         public string? Pronouns { get; init; }
@@ -370,6 +305,8 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         // below counts as a change for it.
         var known = !isNew && !user.IsStub;
 
+        // Only public user and friend responses supply this, never the login name from auth/user.
+        if (!string.IsNullOrWhiteSpace(f.Username)) user.Username = f.Username;
         if (user.DisplayName != f.DisplayName)
         {
             if (known)
@@ -423,7 +360,9 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             user.Bio = f.Bio;
             user.BioLinks = links;
         }
-        else if (f.BioLinks is { Length: > 0 })
+        // A partial user must not replace the links of a known profile. Otherwise the
+        // next profile read can no longer detect a links-only change.
+        else if (user.Bio is null && f.BioLinks is { Length: > 0 })
         {
             user.BioLinks = f.BioLinks;
         }
@@ -435,19 +374,19 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             user.CurrentAvatarImageUrl = f.CurrentAvatarImageUrl;
             user.CurrentAvatarThumbnailImageUrl = f.CurrentAvatarThumbnailImageUrl;
         }
-        // Avatar changes follow the original: the profile image VRChat shows (the banner when it is an
-        // avatar banner, else the icon) resolved through GET file/{id}; only images that are avatar
-        // images (not custom icons) count, and only when the owner is known.
+        // As in the original's userEventCoordinator, only a changed, nonempty avatar banner
+        // takes priority over an icon change. Custom icons have no avatar owner.
         if (f.BannerType is not null) user.BannerType = f.BannerType;
-        var usesBanner = (f.BannerType ?? user.BannerType) == "avatarBanner";
+        var usesBanner = user.BannerType == "avatarBanner" && !string.IsNullOrEmpty(f.BannerUrl)
+            && f.BannerUrl != user.BannerUrl;
         var newImage = usesBanner ? f.BannerUrl : f.IconUrl;
         var oldImage = usesBanner ? user.BannerUrl : user.IconUrl;
-        if (!string.IsNullOrEmpty(newImage) && known && !string.IsNullOrEmpty(oldImage) && oldImage != newImage && avatarImages is not null)
+        if (known && !string.IsNullOrEmpty(newImage) && oldImage != newImage)
         {
             var current = await avatarImages.ResolveAsync(newImage, ct);
             if (current is { OwnerId.Length: > 0 })
             {
-                var previous = await avatarImages.ResolveAsync(oldImage, ct);
+                var previous = string.IsNullOrEmpty(oldImage) ? null : await avatarImages.ResolveAsync(oldImage, ct);
                 db.UserAvatarChanges.Add(new UserAvatarChange
                 {
                     UserId = id, ChangedAt = now,
@@ -504,12 +443,14 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
 
     // ---- presence ---------------------------------------------------------
 
-    /// <summary>
-    /// Records where a user is now. Kind is online/active/offline/location;
-    /// repeated identical reports are ignored, so polling the friend list is
-    /// safe. Opens and closes pipeline-sourced instance visits as the
-    /// location changes.
-    /// </summary>
+    internal static string? CanonicalLocation(string? location) => location switch
+    {
+        "traveling:traveling" => "traveling",
+        "offline:offline" => "offline",
+        "private:private" => "private",
+        _ => location,
+    };
+
     /// <summary>Where a user is, including changes this unit of work has not saved yet.</summary>
     public async Task<UserPresence> GetPresenceAsync(VrcxContext db, string userId, CancellationToken ct)
     {
@@ -519,11 +460,32 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         return presence;
     }
 
+    /// <summary>The presence of all of these in one read, for a loop that then asks for each.</summary>
+    public async Task PreloadPresenceAsync(VrcxContext db, IReadOnlyCollection<string> userIds, CancellationToken ct)
+    {
+        var known = await presenceCache.GetManyAsync(userIds, ct);
+        foreach (var id in userIds) db.Presence.Remember(id, known.GetValueOrDefault(id) ?? UserPresence.Unknown);
+    }
+
+    /// <summary>The state of someone whose presence is not tracked (never a friend): noted, with no presence_events row.</summary>
+    public void NoteUntrackedState(VrcxContext db, string userId, UserPresence current, UserState state, string? platform)
+    {
+        var after = current with { State = state, Platform = platform ?? current.Platform };
+        if (after != current) db.Presence.Change(userId, current, after);
+    }
+
+    /// <summary>
+    /// Records where a user is now. Kind is online/active/offline/location;
+    /// repeated identical reports are ignored, so polling the friend list is
+    /// safe. Opens and closes pipeline-sourced instance visits as the
+    /// location changes.
+    /// </summary>
     public async Task<PresenceEvent?> ApplyPresenceAsync(
         VrcxContext db, User user, PresenceKind kind, string? location, string? travelingToLocation, string? platform,
         DateTimeOffset now, CancellationToken ct)
     {
         var current = await GetPresenceAsync(db, user.Id, ct);
+        location = CanonicalLocation(location);
         var (state, newLocation) = kind switch
         {
             PresenceKind.Online => (UserState.Online, location ?? "private"),
@@ -533,22 +495,30 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         };
         var traveling = string.IsNullOrEmpty(travelingToLocation) ? null : travelingToLocation;
 
-        if (current.PresenceChangedAt is not null && current.State == state && current.Location == newLocation && current.TravelingToLocation == traveling)
+        // As in userEventCoordinator, only a change of location makes a GPS row. A new
+        // destination can arrive while the friend is still in the same private instance.
+        if (current.PresenceChangedAt is not null && current.State == state && current.Location == newLocation)
         {
-            if (platform is not null && platform != current.Platform) db.Presence.Change(user.Id, current, current with { Platform = platform });
+            var updated = current with
+            {
+                Platform = platform ?? current.Platform,
+                TravelingToLocation = newLocation == "traveling" ? traveling ?? current.TravelingToLocation : traveling,
+            };
+            if (updated != current) db.Presence.Change(user.Id, current, updated);
             return null;
         }
 
         // "traveling" is not a place: remember where they were and wait for the arrival, like the
         // original does (it logs the move from the pre-travel location once the new one is known).
-        if (kind == PresenceKind.Location && newLocation == "traveling")
+        // The friend list says "traveling" too, with no destination, for someone already online.
+        if (newLocation == "traveling" && (kind == PresenceKind.Location || (kind == PresenceKind.Online && current.State == UserState.Online && current.PresenceChangedAt is not null)))
         {
             db.Presence.Change(user.Id, current, current with
             {
                 LocationBeforeTraveling = current.Location != "traveling" ? current.Location : current.LocationBeforeTraveling,
                 TravelingSince = current.Location != "traveling" ? now : current.TravelingSince,
                 Location = "traveling",
-                TravelingToLocation = traveling,
+                TravelingToLocation = traveling ?? (current.Location == "traveling" ? current.TravelingToLocation : null),
                 PresenceChangedAt = now,
             });
             return null;
@@ -562,6 +532,24 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             ? leftPreviousAt - since
             : null;
         if (durationAtPrevious < TimeSpan.Zero) durationAtPrevious = TimeSpan.Zero;
+
+        // As in the original's userEventCoordinator, returning to the same place resumes
+        // the stay without recording a move or counting time spent traveling.
+        if (current.Location == "traveling" && previousState == UserState.Online && state == UserState.Online
+            && previousLocation == newLocation && newLocation != "traveling")
+        {
+            db.Presence.Change(user.Id, current, current with
+            {
+                Location = newLocation,
+                LocationSince = now - (durationAtPrevious ?? TimeSpan.Zero),
+                LocationBeforeTraveling = null,
+                TravelingSince = null,
+                TravelingToLocation = null,
+                Platform = platform ?? current.Platform,
+                PresenceChangedAt = now,
+            });
+            return null;
+        }
 
         var parsed = VrchatLocation.Parse(newLocation);
         Instance? instance = parsed.IsRealInstance ? await EnsureInstanceAsync(db, parsed, now, ct) : null;
@@ -817,7 +805,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         var group = await EnsureGroupAsync(db, api.Id, api.Name, now, ct);
         if (api.OwnerId is not null) await EnsureUserAsync(db, api.OwnerId, null, now, ct);
         // The original's sanitizeEntityJson on every group it applies: name, description and rules.
-        group.Name = VrchatText.ReplaceBioSymbols(api.Name);
+        group.Name = VrchatText.GroupName(api.Name);
         group.ShortCode = api.ShortCode;
         group.Discriminator = api.Discriminator;
         group.Description = VrchatText.ReplaceBioSymbolsOrNull(api.Description);
@@ -994,7 +982,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// </summary>
     public async Task SyncUserGroupsAsync(VrcxContext db, string userId, IReadOnlyList<LimitedUserGroup> groups, DateTimeOffset now, CancellationToken ct, IReadOnlySet<string>? stillMember = null)
     {
-        var listed = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> listed = [with(StringComparer.Ordinal)];
         await PreloadGroupsAsync(db, groups.Select(g => g.GroupId), ct);
         await PreloadUsersAsync(db, groups.Select(g => g.OwnerId).Append(userId), ct);
         await PreloadMembershipsAsync(db, userId, groups.Select(g => g.GroupId), ct);
@@ -1004,7 +992,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             var group = await EnsureGroupAsync(db, g.GroupId, g.Name, now, ct);
             if (group.IsStub || group.FetchedAt is null)
             {
-                group.Name = VrchatText.ReplaceBioSymbols(g.Name);
+                group.Name = VrchatText.GroupName(g.Name);
                 group.ShortCode = g.ShortCode;
                 group.Discriminator = g.Discriminator;
                 group.Description = VrchatText.ReplaceBioSymbolsOrNull(g.Description);
@@ -1031,17 +1019,249 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         }
     }
 
+    /// <summary>
+    /// <see cref="SyncUserGroupsAsync"/> for the users/{id}/groups of somebody else, a stored user,
+    /// asked for by an account at <paramref name="at"/>, in three statements whatever the number of
+    /// groups: it writes at once, so the caller brings the transaction. An older answer never overwrites
+    /// a newer one. A user who is an account of this server is left to that account's own sync,
+    /// which also sees the groups they hide and compares them to tell what they left.
+    /// </summary>
+    public async Task SyncShownGroupsAsync(VrcxContext db, string accountId, string userId, IReadOnlyList<LimitedUserGroup> listed, DateTimeOffset at, CancellationToken ct)
+    {
+        var groups = listed.Where(g => !string.IsNullOrEmpty(g.GroupId)).DistinctBy(g => g.GroupId).ToArray();
+        if (groups.Length > 0)
+        {
+            await StoreGroupSummariesAsync(db, groups, at, ct);
+            await UpsertShownGroupsAsync(db, userId, groups, at, ct);
+        }
+        // What the answer listed was just given its time, so an older row is a group it no longer lists.
+        await EndMissingMembershipsAsync(db, accountId, userId, null, at, ct);
+    }
+
+    private static async Task UpsertShownGroupsAsync(VrcxContext db, string userId, LimitedUserGroup[] groups, DateTimeOffset at, CancellationToken ct)
+    {
+        // is_representing is not taken from the list: it marks every group when the user represents none (upstream #1301).
+        if (db.Database.IsSqlite())
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
+                SELECT group_id, {userId}, membership_id, {GroupMemberStatusValues.Member}, visibility, false, {at.UtcTicks}, {at.UtcTicks}
+                FROM (SELECT value ->> '$.GroupId' AS group_id, value ->> '$.Id' AS membership_id,
+                        value ->> '$.MemberVisibility' AS visibility
+                    FROM json_each({System.Text.Json.JsonSerializer.Serialize(groups.Select(g => new { g.GroupId, g.Id, g.MemberVisibility }))})) AS m
+                WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+                ORDER BY group_id
+                ON CONFLICT (group_id, user_id) DO UPDATE SET
+                    membership_id = coalesce(excluded.membership_id, group_members.membership_id),
+                    membership_status = excluded.membership_status,
+                    visibility = coalesce(excluded.visibility, group_members.visibility),
+                    left_at = NULL, fetched_at = excluded.fetched_at
+                WHERE group_members.fetched_at <= excluded.fetched_at
+                    AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
+                """, ct);
+        else
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
+                SELECT group_id, {userId}, membership_id, {GroupMemberStatusValues.Member}, visibility, false, {at}, {at}
+                FROM unnest({groups.Select(g => g.GroupId).ToArray()}, {groups.Select(g => g.Id).ToArray()},
+                            {groups.Select(g => g.MemberVisibility).ToArray()}) AS m(group_id, membership_id, visibility)
+                WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+                ORDER BY group_id
+                ON CONFLICT (group_id, user_id) DO UPDATE SET
+                    membership_id = coalesce(excluded.membership_id, group_members.membership_id),
+                    membership_status = excluded.membership_status,
+                    visibility = coalesce(excluded.visibility, group_members.visibility),
+                    left_at = NULL, fetched_at = excluded.fetched_at
+                WHERE group_members.fetched_at <= excluded.fetched_at
+                    AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
+                """, ct);
+    }
+
+    /// <summary>
+    /// Marks as left what VRChat's answer to an account at <paramref name="at"/> did not have: the user's
+    /// memberships, or only the one of <paramref name="groupId"/>. The rows are shared by the accounts of
+    /// the server, and an answer says nothing of what VRChat would not show that account: a hidden
+    /// membership, one shown to friends when it is not one, and a private group it is not in. Those stay
+    /// for an account that can see them to end. Answers how many rows it ended.
+    /// </summary>
+    public async Task<int> EndMissingMembershipsAsync(VrcxContext db, string accountId, string userId, string? groupId, DateTimeOffset at, CancellationToken ct)
+    {
+        object timestamp = db.Database.IsSqlite() ? at.UtcTicks : at;
+        return await db.Database.ExecuteSqlAsync($"""
+            UPDATE group_members AS m SET left_at = {timestamp}
+            WHERE m.user_id = {userId} AND ({groupId ?? ""} = '' OR m.group_id = {groupId ?? ""})
+                AND m.left_at IS NULL AND m.fetched_at < {timestamp}
+                AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+                AND m.visibility IS DISTINCT FROM 'hidden'
+                AND (m.visibility IS DISTINCT FROM 'friends' OR EXISTS (SELECT 1 FROM friendships f
+                    WHERE f.owner_user_id = {accountId} AND f.friend_user_id = {userId} AND f.ended_at IS NULL))
+                AND (NOT EXISTS (SELECT 1 FROM groups g WHERE g.id = m.group_id AND g.privacy = 'private')
+                    OR EXISTS (SELECT 1 FROM group_members mine WHERE mine.group_id = m.group_id AND mine.user_id = {accountId}
+                        AND mine.left_at IS NULL AND mine.membership_status = {GroupMemberStatusValues.Member}))
+            """, ct);
+    }
+
+    /// <summary>
+    /// Marks a member an account just removed from a group as left, whatever they showed of it. An
+    /// account of this server is left to its own sync, which tells it. Answers how many rows it ended.
+    /// </summary>
+    public async Task<int> EndRemovedMembershipAsync(VrcxContext db, string groupId, string userId, DateTimeOffset at, CancellationToken ct)
+    {
+        object timestamp = db.Database.IsSqlite() ? at.UtcTicks : at;
+        return await db.Database.ExecuteSqlAsync($"""
+            UPDATE group_members SET left_at = {timestamp}
+            WHERE group_id = {groupId} AND user_id = {userId} AND left_at IS NULL AND fetched_at <= {timestamp}
+                AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = {userId})
+            """, ct);
+    }
+
+    /// <summary>Stores what a group read says of the group itself, without which <see cref="SyncGroupMembersAsync"/> keeps none of its members.</summary>
+    public Task StoreGroupSummaryAsync(VrcxContext db, Vrc.Group api, DateTimeOffset at, CancellationToken ct) =>
+        StoreGroupSummariesAsync(db, [new LimitedUserGroup
+        {
+            GroupId = api.Id, Name = api.Name, ShortCode = api.ShortCode, Discriminator = api.Discriminator, Description = api.Description,
+            IconUrl = api.IconUrl, BannerUrl = api.BannerUrl, Privacy = api.Privacy, MemberCount = api.MemberCount,
+        }], at, ct);
+
+    // One statement whatever the number of groups. It leaves fetched_at empty, so an account's own sync still reads the group in full.
+    private static async Task StoreGroupSummariesAsync(VrcxContext db, IReadOnlyList<LimitedUserGroup> groups, DateTimeOffset at, CancellationToken ct)
+    {
+        // The converter that strips NULs does not see the parameters of raw SQL.
+        static string? Text(string? value) => value is null ? null : NulStripping.Strip(value);
+        // No row for the owner: this answer has only their id, and a stub would be one more user to fetch.
+        // A group an account here is in keeps what its full read said, as in SyncUserGroupsAsync: the
+        // account's sync compares with that to tell a rename. Nothing reads another group in full again,
+        // so a later answer is the only news of its name and of whether it is private now.
+        if (db.Database.IsSqlite())
+        {
+            var rows = System.Text.Json.JsonSerializer.Serialize(groups.Select(r => new
+            {
+                r.GroupId, Name = VrchatText.GroupName(r.Name) is { Length: > 0 } name ? name : r.GroupId,
+                ShortCode = Text(r.ShortCode), Discriminator = Text(r.Discriminator),
+                Description = VrchatText.ReplaceBioSymbolsOrNull(Text(r.Description)),
+                IconUrl = Text(r.IconUrl), BannerUrl = Text(r.BannerUrl), Privacy = Text(r.Privacy), r.MemberCount,
+            }));
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO groups (id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, first_seen_at,
+                    links, languages, tags, badges, is_verified, is_stub)
+                SELECT id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, {at.UtcTicks},
+                    '[]', '[]', '[]', '[]', false, false
+                FROM (SELECT value ->> '$.GroupId' AS id, value ->> '$.Name' AS name,
+                        value ->> '$.ShortCode' AS short_code, value ->> '$.Discriminator' AS discriminator,
+                        value ->> '$.Description' AS description, value ->> '$.IconUrl' AS icon_url,
+                        value ->> '$.BannerUrl' AS banner_url, value ->> '$.Privacy' AS privacy,
+                        value ->> '$.MemberCount' AS member_count FROM json_each({rows})) AS g
+                WHERE true
+                ORDER BY id
+                ON CONFLICT (id) DO UPDATE SET
+                    name = CASE WHEN excluded.name = excluded.id THEN groups.name ELSE excluded.name END,
+                    short_code = excluded.short_code, discriminator = excluded.discriminator,
+                    description = excluded.description, icon_url = excluded.icon_url, banner_url = excluded.banner_url,
+                    privacy = coalesce(excluded.privacy, groups.privacy), member_count = excluded.member_count, is_stub = false
+                WHERE groups.is_stub OR groups.fetched_at IS NULL OR (groups.fetched_at < excluded.first_seen_at
+                    AND NOT EXISTS (SELECT 1 FROM accounts a JOIN group_members own ON own.user_id = a.user_id
+                        WHERE own.group_id = groups.id AND own.left_at IS NULL))
+                """, ct);
+            return;
+        }
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO groups (id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, first_seen_at,
+                links, languages, tags, badges, is_verified, is_stub)
+            SELECT id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count, {at},
+                ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], false, false
+            FROM unnest({groups.Select(r => r.GroupId).ToArray()}, {groups.Select(r => VrchatText.GroupName(r.Name) is { Length: > 0 } name ? name : r.GroupId).ToArray()},
+                        {groups.Select(r => Text(r.ShortCode)).ToArray()}, {groups.Select(r => Text(r.Discriminator)).ToArray()},
+                        {groups.Select(r => VrchatText.ReplaceBioSymbolsOrNull(Text(r.Description))).ToArray()},
+                        {groups.Select(r => Text(r.IconUrl)).ToArray()}, {groups.Select(r => Text(r.BannerUrl)).ToArray()},
+                        {groups.Select(r => Text(r.Privacy)).ToArray()}, {groups.Select(r => r.MemberCount).ToArray()})
+                AS g(id, name, short_code, discriminator, description, icon_url, banner_url, privacy, member_count)
+            ORDER BY id
+            ON CONFLICT (id) DO UPDATE SET
+                name = CASE WHEN excluded.name = excluded.id THEN groups.name ELSE excluded.name END,
+                short_code = excluded.short_code, discriminator = excluded.discriminator,
+                description = excluded.description, icon_url = excluded.icon_url, banner_url = excluded.banner_url,
+                privacy = coalesce(excluded.privacy, groups.privacy), member_count = excluded.member_count, is_stub = false
+            WHERE groups.is_stub OR groups.fetched_at IS NULL OR (groups.fetched_at < excluded.first_seen_at
+                AND NOT EXISTS (SELECT 1 FROM accounts a JOIN group_members own ON own.user_id = a.user_id
+                    WHERE own.group_id = groups.id AND own.left_at IS NULL))
+            """, ct);
+    }
+
+    /// <summary>
+    /// Members of a group as VRChat listed them to an account at <paramref name="at"/>, in one statement;
+    /// answers how many rows it wrote. Only people already stored are kept, and a new row only for a
+    /// membership the account would see on their profile: a group's moderators are shown hidden ones
+    /// too, which only correct a row there is. A group whose privacy is not known (never seen, or a stub)
+    /// stores nothing. A page is not the whole list, so nobody is marked as left. An older answer and an
+    /// account of this server are treated as in <see cref="SyncShownGroupsAsync"/>.
+    /// </summary>
+    public async Task<int> SyncGroupMembersAsync(VrcxContext db, string accountId, string groupId, IReadOnlyList<Vrc.GroupMember> listed, DateTimeOffset at, CancellationToken ct)
+    {
+        var members = listed.Where(m => !string.IsNullOrEmpty(m.UserId)).DistinctBy(m => m.UserId).ToArray();
+        if (members.Length == 0) return 0;
+        return await UpsertGroupMembersAsync(db, accountId, groupId, members, at, ct);
+    }
+
+    private static async Task<int> UpsertGroupMembersAsync(VrcxContext db, string accountId, string groupId, Vrc.GroupMember[] members, DateTimeOffset at, CancellationToken ct)
+    {
+        if (db.Database.IsSqlite())
+        {
+            var rows = System.Text.Json.JsonSerializer.Serialize(members.Select(m => new
+            {
+                m.UserId, m.Id, Status = m.MembershipStatus ?? GroupMemberStatusValues.Member, m.Visibility,
+            }));
+            return await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
+                SELECT {groupId}, m.user_id, m.membership_id, m.membership_status, m.visibility, false, {at.UtcTicks}, {at.UtcTicks}
+                FROM (SELECT value ->> '$.UserId' AS user_id, value ->> '$.Id' AS membership_id,
+                        value ->> '$.Status' AS membership_status, value ->> '$.Visibility' AS visibility
+                    FROM json_each({rows})) AS m
+                JOIN users ON users.id = m.user_id
+                WHERE EXISTS (SELECT 1 FROM groups WHERE groups.id = {groupId} AND NOT groups.is_stub)
+                    AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = m.user_id)
+                    AND (EXISTS (SELECT 1 FROM group_members known WHERE known.group_id = {groupId} AND known.user_id = m.user_id)
+                        OR (m.membership_status = {GroupMemberStatusValues.Member} AND (m.visibility = 'visible' OR (m.visibility = 'friends'
+                            AND EXISTS (SELECT 1 FROM friendships f WHERE f.owner_user_id = {accountId} AND f.friend_user_id = m.user_id AND f.ended_at IS NULL)))))
+                ORDER BY m.user_id
+                ON CONFLICT (group_id, user_id) DO UPDATE SET
+                    membership_id = coalesce(excluded.membership_id, group_members.membership_id),
+                    membership_status = excluded.membership_status,
+                    visibility = coalesce(excluded.visibility, group_members.visibility),
+                    left_at = NULL, fetched_at = excluded.fetched_at
+                WHERE group_members.fetched_at <= excluded.fetched_at
+                    AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
+                """, ct);
+        }
+        return await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO group_members (group_id, user_id, membership_id, membership_status, visibility, is_representing, first_seen_at, fetched_at)
+            SELECT {groupId}, m.user_id, m.membership_id, m.membership_status, m.visibility, false, {at}, {at}
+            FROM unnest({members.Select(m => m.UserId).ToArray()}, {members.Select(m => m.Id).ToArray()},
+                        {members.Select(m => m.MembershipStatus ?? GroupMemberStatusValues.Member).ToArray()},
+                        {members.Select(m => m.Visibility).ToArray()}) AS m(user_id, membership_id, membership_status, visibility)
+            JOIN users ON users.id = m.user_id
+            WHERE EXISTS (SELECT 1 FROM groups WHERE groups.id = {groupId} AND NOT groups.is_stub)
+                AND NOT EXISTS (SELECT 1 FROM accounts WHERE accounts.user_id = m.user_id)
+                AND (EXISTS (SELECT 1 FROM group_members known WHERE known.group_id = {groupId} AND known.user_id = m.user_id)
+                    OR (m.membership_status = {GroupMemberStatusValues.Member} AND (m.visibility = 'visible' OR (m.visibility = 'friends'
+                        AND EXISTS (SELECT 1 FROM friendships f WHERE f.owner_user_id = {accountId} AND f.friend_user_id = m.user_id AND f.ended_at IS NULL)))))
+            ORDER BY m.user_id
+            ON CONFLICT (group_id, user_id) DO UPDATE SET
+                membership_id = coalesce(excluded.membership_id, group_members.membership_id),
+                membership_status = excluded.membership_status,
+                visibility = coalesce(excluded.visibility, group_members.visibility),
+                left_at = NULL, fetched_at = excluded.fetched_at
+            WHERE group_members.fetched_at <= excluded.fetched_at
+                AND (group_members.left_at IS NULL OR group_members.left_at <= excluded.fetched_at)
+            """, ct);
+    }
+
     // ---- friends ----------------------------------------------------------
 
     // Confirmed: the open friendships the list (or stillFriends) confirmed. Their last_confirmed_at is
     // the caller's to set, in one statement after saving, rather than one UPDATE per friend in the save.
     public sealed record FriendSyncResult(IReadOnlyList<string> Added, IReadOnlyList<string> Removed, IReadOnlyList<long> Confirmed);
 
-    /// <summary>Sets last_confirmed_at on the friendships a <see cref="SyncFriendsAsync"/> confirmed, in one statement.</summary>
-    public static Task ConfirmFriendshipsAsync(VrcxContext db, FriendSyncResult result, DateTimeOffset now, CancellationToken ct) =>
-        result.Confirmed.Count == 0
-            ? Task.CompletedTask
-            : db.Friendships.Where(f => result.Confirmed.Contains(f.Id)).ExecuteUpdateAsync(s => s.SetProperty(f => f.LastConfirmedAt, now), ct);
+    // The friendship methods below are called through Features/Friends/FriendWriter, which is what
+    // announces the change to the friends topic; call that, not these.
 
     /// <summary>
     /// Diffs a complete friend list against the account's open friendships:
@@ -1049,18 +1269,37 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     /// their friendship ended unless <paramref name="stillFriends"/> says the
     /// list just missed them. Presence is applied from the current user's
     /// online/active id lists (the list endpoint has no state field).
+    /// The list took a while to fetch, and the pipeline kept reporting meanwhile: what changed
+    /// after <paramref name="fetchStarted"/> is newer than the list and is left as it is. An online
+    /// friend the list calls offline or active goes to <paramref name="holdOffline"/> first, the
+    /// original's pending offline, and is only written here when that says no.
     /// </summary>
     public async Task<FriendSyncResult> SyncFriendsAsync(
-        VrcxContext db, string ownerId, CurrentUser me, IReadOnlyList<LimitedUserFriend> friends, IReadOnlySet<string> stillFriends, DateTimeOffset now, CancellationToken ct)
+        VrcxContext db, string ownerId, CurrentUser me, IReadOnlyList<LimitedUserFriend> friends, IReadOnlySet<string> stillFriends, DateTimeOffset now, CancellationToken ct,
+        DateTimeOffset? fetchStarted = null, Func<string, PresenceKind, string?, Task<bool>>? holdOffline = null, bool firstSync = false)
     {
         var online = me.OnlineFriends.ToHashSet(StringComparer.Ordinal);
         var active = me.ActiveFriends.ToHashSet(StringComparer.Ordinal);
 
         var open = await db.Friendships.Where(f => f.OwnerUserId == ownerId && f.EndedAt == null).ToDictionaryAsync(f => f.FriendUserId, ct);
-        var nextNumber = await db.Friendships.Where(f => f.OwnerUserId == ownerId).Select(f => (int?)f.FriendNumber).MaxAsync(ct) ?? 0;
+        var highestNumber = await db.Friendships.Where(f => f.OwnerUserId == ownerId).Select(f => (int?)f.FriendNumber).MaxAsync(ct);
+        var nextNumber = highestNumber ?? 0;
+        // The original's tryApplyFriendOrder uses the account's friend ids, since the pages group
+        // online friends first. Keep any imported history and append ids seen only on the pages.
+        Dictionary<string, int>? initialNumbers = null;
+        if (firstSync && highestNumber is null)
+        {
+            initialNumbers = new(StringComparer.Ordinal);
+            foreach (var id in me.Friends)
+                initialNumbers.TryAdd(id, ++nextNumber);
+        }
 
-        var known = await presenceCache.GetManyAsync(friends.Select(f => f.Id).ToArray(), ct);
-        foreach (var friend in friends) db.Presence.Remember(friend.Id, known.GetValueOrDefault(friend.Id) ?? UserPresence.Unknown);
+        // A friend-delete that arrived while the list was being read: the list still has them.
+        var justEnded = fetchStarted is { } started
+            ? (await db.Friendships.Where(f => f.OwnerUserId == ownerId && f.EndedAt != null && f.EndedAt > started).Select(f => f.FriendUserId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal)
+            : [];
+
+        await PreloadPresenceAsync(db, friends.Select(f => f.Id).ToArray(), ct);
         await PreloadUsersAsync(db, friends.Select(f => f.Id), ct);
         await PreloadLocationsAsync(db, friends.Select(f => f.Location), ct);
 
@@ -1070,18 +1309,23 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         {
             var user = await UpsertFriendAsync(db, friend, now, ct);
             var kind = online.Contains(friend.Id) ? PresenceKind.Online : active.Contains(friend.Id) ? PresenceKind.Active : PresenceKind.Offline;
-            await ApplyPresenceAsync(db, user, kind, friend.Location, null, friend.Platform, now, ct);
+            var current = await GetPresenceAsync(db, user.Id, ct);
+            var newer = fetchStarted is not null && current.PresenceChangedAt > fetchStarted;
+            var leaving = kind != PresenceKind.Online && current.State == UserState.Online && current.PresenceChangedAt is not null;
+            if (!newer && !(leaving && holdOffline is not null && await holdOffline(user.Id, kind, friend.Platform)))
+                await ApplyPresenceAsync(db, user, kind, friend.Location, null, friend.Platform, now, ct);
 
             if (open.Remove(friend.Id, out var friendship))
             {
                 confirmed.Add(friendship.Id);
                 continue;
             }
+            if (justEnded.Contains(friend.Id)) continue;
             db.Friendships.Add(new Friendship
             {
                 OwnerUserId = ownerId,
                 FriendUserId = friend.Id,
-                FriendNumber = ++nextNumber,
+                FriendNumber = initialNumbers is not null && initialNumbers.TryGetValue(friend.Id, out var number) ? number : ++nextNumber,
                 StartedAt = now,
                 LastConfirmedAt = now,
             });
@@ -1124,55 +1368,49 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
     public async Task<Friendship?> RemoveFriendAsync(VrcxContext db, string ownerId, string friendId, DateTimeOffset now, CancellationToken ct)
     {
         var friendship = await db.Friendships.FirstOrDefaultAsync(f => f.OwnerUserId == ownerId && f.FriendUserId == friendId && f.EndedAt == null, ct);
-        if (friendship is not null) friendship.EndedAt = now;
+        friendship?.EndedAt = now;
         return friendship;
     }
 
     // ---- notifications ----------------------------------------------------
 
-    public async Task<Notification> UpsertNotificationAsync(VrcxContext db, string ownerId, Vrc.Notification api, DateTimeOffset now, CancellationToken ct)
+    /// <summary>What the two shapes of a notification store alike: the row, found or new, with its sender known and its type as VRChat has it now.</summary>
+    private async Task<Notification> NotificationRowAsync(
+        VrcxContext db, string ownerId, string id, string type, int version, DateTimeOffset? createdAt, string? senderUserId, string? senderUsername, DateTimeOffset now, CancellationToken ct)
     {
-        var row = db.Preloaded.Contains<Notification>(NotificationKey(ownerId, api.Id))
-            ? Tracked(db, db.Notifications, [ownerId, api.Id])
-            : await db.Notifications.FindAsync([ownerId, api.Id], ct);
+        var row = db.Preloaded.Contains<Notification>(NotificationKey(ownerId, id))
+            ? Tracked(db, db.Notifications, [ownerId, id])
+            : await db.Notifications.FindAsync([ownerId, id], ct);
         if (row is null)
         {
-            row = new Notification { Id = api.Id, OwnerUserId = ownerId, Type = api.Type, Version = 1, CreatedAt = api.CreatedAt ?? now };
+            row = new Notification { Id = id, OwnerUserId = ownerId, Type = type, Version = version, CreatedAt = createdAt ?? now };
             db.Notifications.Add(row);
         }
-        if (!string.IsNullOrEmpty(api.SenderUserId))
+        if (!string.IsNullOrEmpty(senderUserId))
         {
-            await EnsureUserAsync(db, api.SenderUserId, api.SenderUsername, now, ct);
-            row.SenderUserId = api.SenderUserId;
+            await EnsureUserAsync(db, senderUserId, senderUsername, now, ct);
+            row.SenderUserId = senderUserId;
         }
-        row.Type = api.Type;
-        row.SenderUsername = api.SenderUsername;
+        row.Type = type;
+        row.SenderUsername = senderUsername;
+        row.FetchedAt = now;
+        return row;
+    }
+
+    public async Task<Notification> UpsertNotificationAsync(VrcxContext db, string ownerId, Vrc.Notification api, DateTimeOffset now, CancellationToken ct)
+    {
+        var row = await NotificationRowAsync(db, ownerId, api.Id, api.Type, 1, api.CreatedAt, api.SenderUserId, api.SenderUsername, now, ct);
         row.ReceiverUserId = api.ReceiverUserId;
         // The original's sanitizeNotificationJson.
         row.Message = VrchatText.ReplaceBioSymbols(api.Message);
         row.Details = ToDocument(api.Details) ?? row.Details;
         row.Seen = api.Seen;
-        row.FetchedAt = now;
         return row;
     }
 
     public async Task<Notification> UpsertNotificationAsync(VrcxContext db, string ownerId, NotificationV2 api, DateTimeOffset now, CancellationToken ct)
     {
-        var row = db.Preloaded.Contains<Notification>(NotificationKey(ownerId, api.Id))
-            ? Tracked(db, db.Notifications, [ownerId, api.Id])
-            : await db.Notifications.FindAsync([ownerId, api.Id], ct);
-        if (row is null)
-        {
-            row = new Notification { Id = api.Id, OwnerUserId = ownerId, Type = api.Type, Version = 2, CreatedAt = api.CreatedAt ?? now };
-            db.Notifications.Add(row);
-        }
-        if (!string.IsNullOrEmpty(api.SenderUserId))
-        {
-            await EnsureUserAsync(db, api.SenderUserId, api.SenderUsername, now, ct);
-            row.SenderUserId = api.SenderUserId;
-        }
-        row.Type = api.Type;
-        row.SenderUsername = api.SenderUsername;
+        var row = await NotificationRowAsync(db, ownerId, api.Id, api.Type, 2, api.CreatedAt, api.SenderUserId, api.SenderUsername, now, ct);
         row.ReceiverUserId = api.ReceiverUserId;
         row.Title = VrchatText.ReplaceBioSymbolsOrNull(api.Title);
         row.Message = VrchatText.ReplaceBioSymbols(api.Message);
@@ -1180,11 +1418,11 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         row.Link = api.Link;
         row.LinkText = api.LinkText;
         row.Details = ToDocument(api.Data) ?? row.Details;
+        row.V2Details = ToDocument(api.Details) ?? row.V2Details;
         row.Responses = api.Responses is null ? row.Responses : System.Text.Json.JsonSerializer.SerializeToDocument(api.Responses, VrchatJson.Options);
         row.Seen = api.Seen;
         row.UpdatedAt = api.UpdatedAt;
         row.ExpiresAt = api.ExpiresAt;
-        row.FetchedAt = now;
         return row;
     }
 
@@ -1233,6 +1471,9 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         await PreloadAvatarsAsync(db, list.Where(t => t.Type == FavoriteType.Avatar).Select(t => t.Id), ct);
     }
 
+    /// <summary>The group a favorite is in: its first tag, as the original's applyFavorite reads it (<c>ref.tags[0]</c>).</summary>
+    private static string? FavoriteGroupName(Vrc.Favorite favorite) => favorite.Tags.Count > 0 ? favorite.Tags[0] : null;
+
     /// <summary>Stores one favorite VRChat just accepted, without waiting for the next full sync.</summary>
     public async Task UpsertFavoriteAsync(VrcxContext db, string ownerId, Vrc.Favorite favorite, DateTimeOffset now, CancellationToken ct)
     {
@@ -1244,7 +1485,7 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             row = new Favorite { Id = favorite.Id, OwnerUserId = ownerId, Type = type, TargetId = favorite.FavoriteId, FirstSeenAt = now };
             db.Favorites.Add(row);
         }
-        row.GroupName = favorite.Tags.Count > 0 ? favorite.Tags[0] : null;
+        row.GroupName = FavoriteGroupName(favorite);
         row.FetchedAt = now;
     }
 
@@ -1269,8 +1510,10 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
 
         var existing = await db.Favorites.Where(f => f.OwnerUserId == ownerId).ToDictionaryAsync(f => f.Id, ct);
         await PreloadFavoriteTargetsAsync(db, favorites.Select(f => (VrcxEnums.TryParseFavoriteType(f.Type), f.FavoriteId)), ct);
-        foreach (var f in favorites)
+        // As in favoriteCoordinator, keep the order across pages even for already known IDs.
+        for (var position = 0; position < favorites.Count; position++)
         {
+            var f = favorites[position];
             if (VrcxEnums.TryParseFavoriteType(f.Type) is not { } type)
             {
                 logger.LogWarning("Skipping favorite {Id} of unknown type '{Type}'", f.Id, f.Type);
@@ -1284,7 +1527,8 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
             }
             row.Type = type;
             row.TargetId = f.FavoriteId;
-            row.GroupName = f.Tags.FirstOrDefault(t => t.StartsWith("group_", StringComparison.Ordinal)) ?? (f.Tags.Count > 0 ? f.Tags[0] : null);
+            row.SortOrder = position;
+            row.GroupName = FavoriteGroupName(f);
             row.FetchedAt = now;
         }
         db.Favorites.RemoveRange(existing.Values);
@@ -1296,18 +1540,32 @@ public sealed class VrchatStore(ILogger<VrchatStore> logger, IPresenceCache pres
         await PreloadUsersAsync(db, moderations.Select(m => m.TargetUserId), ct);
         foreach (var m in moderations)
         {
-            await EnsureUserAsync(db, m.TargetUserId, m.TargetDisplayName, now, ct);
-            if (!existing.Remove(m.Id, out var row))
-            {
-                row = new PlayerModeration { Id = m.Id, OwnerUserId = ownerId, TargetUserId = m.TargetUserId, Type = m.Type };
-                db.PlayerModerations.Add(row);
-            }
-            row.TargetUserId = m.TargetUserId;
-            row.Type = m.Type;
-            row.CreatedAt = m.Created;
-            row.FetchedAt = now;
+            existing.Remove(m.Id, out var row);
+            await StorePlayerModerationAsync(db, ownerId, m, row, now, ct);
         }
         db.PlayerModerations.RemoveRange(existing.Values);
+    }
+
+    /// <summary>
+    /// Stores one moderation VRChat just accepted, without waiting for the next full sync: the
+    /// original's applyPlayerModeration, which handleSendPlayerModeration runs on the answer. The
+    /// moderated user gets a row by reference when the server has never stored them, as in the sync.
+    /// </summary>
+    public async Task UpsertPlayerModerationAsync(VrcxContext db, string ownerId, Vrc.PlayerModeration moderation, DateTimeOffset now, CancellationToken ct) =>
+        await StorePlayerModerationAsync(db, ownerId, moderation, await db.PlayerModerations.FirstOrDefaultAsync(m => m.Id == moderation.Id, ct), now, ct);
+
+    private async Task StorePlayerModerationAsync(VrcxContext db, string ownerId, Vrc.PlayerModeration moderation, PlayerModeration? row, DateTimeOffset now, CancellationToken ct)
+    {
+        await EnsureUserAsync(db, moderation.TargetUserId, moderation.TargetDisplayName, now, ct);
+        if (row is null)
+        {
+            row = new PlayerModeration { Id = moderation.Id, OwnerUserId = ownerId, TargetUserId = moderation.TargetUserId, Type = moderation.Type };
+            db.PlayerModerations.Add(row);
+        }
+        row.TargetUserId = moderation.TargetUserId;
+        row.Type = moderation.Type;
+        row.CreatedAt = moderation.Created;
+        row.FetchedAt = now;
     }
 
     /// <summary>

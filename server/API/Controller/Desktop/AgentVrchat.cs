@@ -1,0 +1,161 @@
+using System.Net.Mime;
+using System.Text.Json;
+using Asp.Versioning;
+using Microsoft.AspNetCore.Mvc;
+using VRCX.Common.Problems;
+using VRCX.Common.Errors;
+using VRCX.Common.Live;
+using VRCX.Common.Services.Live;
+using VRCX.Common.VrcxDb;
+
+namespace VRCX.API.Controller.Desktop;
+
+public sealed record VrchatConfigBody(string Json);
+
+/// <summary>A registry backup to write, as GET agent/vrchat-registry answers it.</summary>
+public sealed record RegistryRestoreBody(JsonElement Data, bool Confirm);
+
+/// <summary>One PlayerPrefs value: the value and the original's type number (3 binary, 4 DWORD, 100 float).</summary>
+public sealed record RegistryKeyBody(JsonElement Value, int Type);
+
+public sealed record LocalModerationBody(int Type);
+
+public sealed record RegistryBackupBody(string Name);
+
+public sealed record RegistryBackupResponse(long Id, string Name, DateTimeOffset Date, JsonElement Data);
+
+public sealed record RegistryCheckResponse(bool AskRestore);
+
+// VRChat's own settings on the PC: config.json, the registry (with backups kept here) and the
+// local show/hide avatar list.
+public sealed partial class AccountDesktopController
+{
+    /// <summary>VRChat's config.json on the PC (ReadConfigFile).</summary>
+    /// <response code="200">{"exists": bool, "json": "the file"}</response>
+    [HttpGet("{accountId}/agent/vrchat-config")]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentReadVrchatConfig([FromRoute] string accountId, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.VrchatConfig, new ClientAction { ReadVrchatConfig = new LogNoData() }, cancellationToken);
+
+    /// <summary>Writes VRChat's config.json on the PC (WriteConfigFile); a JSON object only.</summary>
+    [HttpPut("{accountId}/agent/vrchat-config")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status409Conflict, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentWriteVrchatConfig([FromRoute] string accountId, [FromBody] VrchatConfigBody body, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.VrchatConfig, new ClientAction { WriteVrchatConfig = new WriteVrchatConfig { Json = body.Json } }, cancellationToken);
+
+    /// <summary>VRChat's whole registry on the PC (GetVRChatRegistry); 404 when VRChat has none.</summary>
+    [HttpGet("{accountId}/agent/vrchat-registry")]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentReadVrchatRegistry([FromRoute] string accountId, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.Registry, new ClientAction { ReadVrchatRegistry = new LogNoData() }, cancellationToken);
+
+    /// <summary>Writes a backup into VRChat's registry (SetVRChatRegistry), e.g. one restored from a file.</summary>
+    [HttpPost("{accountId}/agent/vrchat-registry/restore")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentRestoreVrchatRegistry([FromRoute] string accountId, [FromBody] RegistryRestoreBody body, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.Registry,
+            new ClientAction { WriteVrchatRegistry = new WriteVrchatRegistry { Json = body.Data.GetRawText(), Confirm = body.Confirm } }, cancellationToken);
+
+    /// <summary>Deletes VRChat's registry key on the PC (DeleteVRChatRegistryFolder): VRChat starts over with its defaults.</summary>
+    [HttpPost("{accountId}/agent/vrchat-registry/delete")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status400BadRequest, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentDeleteVrchatRegistry([FromRoute] string accountId, [FromBody] ConfirmBody body, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.Registry, new ClientAction { DeleteVrchatRegistry = new Confirm { Confirm_ = body.Confirm } }, cancellationToken);
+
+    /// <summary>One PlayerPrefs value (GetVRChatRegistryKey).</summary>
+    /// <response code="200">{"value": the value or null}</response>
+    [HttpGet("{accountId}/agent/vrchat-registry/keys/{key}")]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentReadVrchatRegistryKey([FromRoute] string accountId, [FromRoute] string key, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.Registry, new ClientAction { ReadVrchatRegistryKey = new ReadVrchatRegistryKey { Key = key } }, cancellationToken);
+
+    /// <summary>Sets one PlayerPrefs value (SetVRChatRegistryKey); 404 when VRChat has no registry key yet.</summary>
+    [HttpPut("{accountId}/agent/vrchat-registry/keys/{key}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentSetVrchatRegistryKey([FromRoute] string accountId, [FromRoute] string key, [FromBody] RegistryKeyBody body, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.Registry,
+            new ClientAction { SetVrchatRegistryKey = new SetVrchatRegistryKey { Key = key, ValueJson = body.Value.GetRawText(), Type = body.Type } }, cancellationToken);
+
+    /// <summary>The account's local show/hide avatar list on the PC (GetVRChatModerations).</summary>
+    /// <response code="200">{"usr_...": 4 (hide) | 5 (show)}, or null when VRChat has no list yet</response>
+    [HttpGet("{accountId}/agent/local-moderations")]
+    [ProducesResponseType<JsonElement>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentReadLocalModerations([FromRoute] string accountId, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.LocalModerations,
+            new ClientAction { ReadLocalModerations = new ReadLocalModerations { CurrentUserId = accountId } }, cancellationToken);
+
+    /// <summary>Hides (4) or shows (5) a user's avatar, or 0 to go back to the default (SetVRChatUserModeration).</summary>
+    [HttpPut("{accountId}/agent/local-moderations/{userId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public Task<IActionResult> AgentSetLocalModeration([FromRoute] string accountId, [FromRoute] string userId, [FromBody] LocalModerationBody body, CancellationToken cancellationToken) =>
+        AgentActionAsync(accountId, Capability.LocalModerations,
+            new ClientAction { SetLocalModeration = new SetLocalModeration { CurrentUserId = accountId, UserId = userId, Type = body.Type } }, cancellationToken);
+
+    /// <summary>The account's registry backups, newest first.</summary>
+    [HttpGet("{accountId}/registry-backups")]
+    [ProducesResponseType<RegistryBackupResponse[]>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> ListRegistryBackups([FromRoute] string accountId, CancellationToken cancellationToken)
+    {
+        return Ok((await desktop.RegistryBackupsAsync(accountId, cancellationToken)).Select(ToResponse));
+    }
+
+    /// <summary>Backs up the PC's registry now under a name (backupVrcRegistry).</summary>
+    [HttpPost("{accountId}/registry-backups")]
+    [ProducesResponseType<RegistryBackupResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> CreateRegistryBackup([FromRoute] string accountId, [FromBody] RegistryBackupBody body, CancellationToken cancellationToken) =>
+        Answer(await desktop.BackUpRegistryAsync(accountId, body.Name, cancellationToken), b => Ok(ToResponse(b)));
+
+    /// <summary>Writes a kept backup back into the PC's registry (restoreVrcRegistryBackup).</summary>
+    [HttpPost("{accountId}/registry-backups/{id:long}/restore")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<VrcxProblem>(StatusCodes.Status404NotFound, MediaTypeNames.Application.ProblemJson)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> RestoreRegistryBackup([FromRoute] string accountId, [FromRoute] long id, [FromBody] ConfirmBody body, CancellationToken cancellationToken)
+    {
+        var backup = await desktop.RegistryBackupAsync(accountId, id, cancellationToken);
+        if (backup is null) return Problem(AgentError.NotFound("No such backup"));
+        return await AgentActionAsync(accountId, Capability.Registry,
+            new ClientAction { WriteVrchatRegistry = new WriteVrchatRegistry { Json = backup.Data.RootElement.GetRawText(), Confirm = body.Confirm } }, cancellationToken);
+    }
+
+    /// <summary>Forgets a backup (deleteVrcRegistryBackup).</summary>
+    [HttpDelete("{accountId}/registry-backups/{id:long}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> DeleteRegistryBackup([FromRoute] string accountId, [FromRoute] long id, CancellationToken cancellationToken)
+    {
+        await desktop.ForgetRegistryBackupAsync(accountId, id, cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// checkAutoBackupRestoreVrcRegistry, called as the web client starts: askRestore says VRChat's
+    /// registry is gone and the backups should be offered; otherwise an auto backup is made when due.
+    /// </summary>
+    [HttpPost("{accountId}/registry-backups/check")]
+    [ProducesResponseType<RegistryCheckResponse>(StatusCodes.Status200OK, MediaTypeNames.Application.Json)]
+    [MapToApiVersion("1")]
+    public async Task<IActionResult> CheckRegistryBackups([FromRoute] string accountId, CancellationToken cancellationToken) =>
+        Ok(new RegistryCheckResponse(await desktop.CheckRegistryBackupsAsync(accountId, cancellationToken)));
+
+    private static RegistryBackupResponse ToResponse(VrchatRegistryBackup b) => new(b.Id, b.Name, b.CreatedAt, b.Data.RootElement.Clone());
+}

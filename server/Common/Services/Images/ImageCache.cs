@@ -4,12 +4,16 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using VRCX.Common.Options;
 using VRCX.Common.VrcxDb;
+using VRCX.Vrchat;
 
 namespace VRCX.Common.Services.Images;
 
 public sealed record CachedImageFile(string Path, string ContentType, string Sha256);
 
 public sealed record DownloadedImage(Stream Content);
+
+/// <summary>A download's file (null when it could not be had), its wait for a slot and its fetch.</summary>
+internal sealed record ImageDownload(CachedImageFile? File, TimeSpan Queued, TimeSpan Fetched);
 
 public interface IImageFetcher
 {
@@ -21,15 +25,17 @@ public interface IImageFetcher
 /// VRChat's images on disk, named by their content so identical images share one file. Postgres
 /// only knows which URL is which file. Nothing here is the only copy: a lost file is fetched again.
 /// </summary>
-public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageFetcher fetcher, ImageOptions options, ILogger<ImageCache> logger, TimeProvider? time = null)
+public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageFetcher fetcher, ImageOptions options, ILogger<ImageCache> logger, TimeProvider time)
 {
     public const long MaxBytes = 32 * 1024 * 1024;
 
     /// <summary>
     /// Downloads at a time. Images come from VRChat's file hosts, which are outside the API's rate
     /// limit but are still VRChat's: a page of cards opening at once must not become a burst there.
+    /// The original leaves its images to the browser engine, which does not load them three at a
+    /// time; with three, pages of new thumbnails queued for up to 30 seconds.
     /// </summary>
-    public const int MaxConcurrentDownloads = 3;
+    public const int MaxConcurrentDownloads = 8;
 
     /// <summary>How long an image that could not be had is not asked for again; the browser loads it from VRChat meanwhile.</summary>
     public static readonly TimeSpan FailureBackoff = TimeSpan.FromMinutes(10);
@@ -37,9 +43,9 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
     // Files are served by path, which has to be absolute whatever the configured directory looks like.
     private readonly string _dir = Path.GetFullPath(options.Dir);
 
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly TimeProvider _time = time;
 
-    private readonly ConcurrentDictionary<string, Lazy<Task<CachedImageFile?>>> _inFlight = new();
+    private readonly ConcurrentDictionary<string, Lazy<Task<ImageDownload>>> _inFlight = new();
 
     private readonly SemaphoreSlim _downloads = new(MaxConcurrentDownloads, MaxConcurrentDownloads);
 
@@ -76,22 +82,38 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
             if (known is not null)
             {
                 var path = PathFor(known.Sha256);
-                if (File.Exists(path)) return new CachedImageFile(path, known.ContentType, known.Sha256);
+                if (File.Exists(path))
+                {
+                    RequestTimings.Current?.SetImage(new RequestTimings.ImageTiming("hit", TimeSpan.Zero, TimeSpan.Zero));
+                    return new CachedImageFile(path, known.ContentType, known.Sha256);
+                }
             }
         }
 
         // A missing or broken image is shown from VRChat for a while instead of being fetched on every view.
         if (_failedUntil.TryGetValue(url, out var until))
         {
-            if (_time.GetUtcNow() < until) return null;
+            if (_time.GetUtcNow() < until)
+            {
+                RequestTimings.Current?.SetImage(new RequestTimings.ImageTiming("backoff", TimeSpan.Zero, TimeSpan.Zero));
+                return null;
+            }
             _failedUntil.TryRemove(KeyValuePair.Create(url, until));
         }
 
         // Several cards showing one image at once make one download, which outlives any one request.
-        var download = _inFlight.GetOrAdd(url, _ => new Lazy<Task<CachedImageFile?>>(() => DownloadLimitedAsync(url, uri)));
+        var started = false;
+        var download = _inFlight.GetOrAdd(url, _ =>
+        {
+            started = true;
+            return new Lazy<Task<ImageDownload>>(() => DownloadLimitedAsync(url, uri));
+        });
         try
         {
-            return await download.Value.WaitAsync(ct);
+            var done = await download.Value.WaitAsync(ct);
+            var outcome = done.File is null ? "failed" : started ? "miss" : "shared";
+            RequestTimings.Current?.SetImage(new RequestTimings.ImageTiming(outcome, done.Queued, done.Fetched));
+            return done.File;
         }
         finally
         {
@@ -99,9 +121,12 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
         }
     }
 
-    private async Task<CachedImageFile?> DownloadLimitedAsync(string url, Uri uri)
+    private async Task<ImageDownload> DownloadLimitedAsync(string url, Uri uri)
     {
+        var queued = RequestTimings.Now();
         await _downloads.WaitAsync();
+        var waited = RequestTimings.Since(queued);
+        var fetching = RequestTimings.Now();
         CachedImageFile? file;
         try
         {
@@ -111,6 +136,7 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
         {
             _downloads.Release();
         }
+        var fetched = RequestTimings.Since(fetching);
         if (file is null)
         {
             _failedUntil[url] = _time.GetUtcNow() + FailureBackoff;
@@ -119,7 +145,18 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
                 foreach (var (key, expires) in _failedUntil)
                     if (expires <= _time.GetUtcNow()) _failedUntil.TryRemove(key, out _);
         }
-        return file;
+        return new ImageDownload(file, waited, fetched);
+    }
+
+    private static Task SaveImageAsync(VrcxContext db, string url, string sha256, string contentType, long size, DateTimeOffset now)
+    {
+        object timestamp = db.Database.IsSqlite() ? now.UtcTicks : now;
+        return db.Database.ExecuteSqlAsync($"""
+            INSERT INTO cached_images (url, sha256, content_type, size_bytes, fetched_at)
+            VALUES ({url}, {sha256}, {contentType}, {size}, {timestamp})
+            ON CONFLICT (url) DO UPDATE SET sha256 = excluded.sha256, content_type = excluded.content_type,
+                size_bytes = excluded.size_bytes, fetched_at = excluded.fetched_at
+            """);
     }
 
     private async Task<CachedImageFile?> DownloadAsync(string url, Uri uri)
@@ -164,16 +201,23 @@ public sealed class ImageCache(IDbContextFactory<VrcxContext> dbFactory, IImageF
 
             var path = PathFor(sha256);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.Move(temp, path, overwrite: true);
+            // Named by its content, so a file already there is this image. Identical images that
+            // finish downloading together would otherwise move onto each other, which Windows
+            // refuses while the other move is under way (Linux renames over it).
+            if (!File.Exists(path))
+            {
+                try
+                {
+                    File.Move(temp, path, overwrite: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && File.Exists(path))
+                {
+                    // The other download put it there first.
+                }
+            }
 
             await using var db = await dbFactory.CreateDbContextAsync();
-            var now = DateTimeOffset.UtcNow;
-            await db.Database.ExecuteSqlAsync($"""
-                INSERT INTO cached_images (url, sha256, content_type, size_bytes, fetched_at)
-                VALUES ({url}, {sha256}, {contentType}, {size}, {now})
-                ON CONFLICT (url) DO UPDATE SET sha256 = excluded.sha256, content_type = excluded.content_type,
-                    size_bytes = excluded.size_bytes, fetched_at = excluded.fetched_at
-                """);
+            await SaveImageAsync(db, url, sha256, contentType, size, _time.GetUtcNow());
             return new CachedImageFile(path, contentType, sha256);
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or UnauthorizedAccessException)

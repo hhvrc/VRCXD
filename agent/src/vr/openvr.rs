@@ -2,7 +2,7 @@
 //! loaded at run time: the agent starts on PCs without SteamVR, and the original shipped the same
 //! library beside its exe (Dotnet/libs/openvr_api.dll).
 
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::path::{Path, PathBuf};
 
 /// `EVRApplicationType::VRApplication_Background`: never starts SteamVR, only joins it.
@@ -108,19 +108,18 @@ impl Library {
 
     #[cfg(windows)]
     unsafe fn open(path: &Path) -> Option<Self> {
-        use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let wide = crate::platform::wide(path);
         let module = unsafe { LoadLibraryW(wide.as_ptr()) };
         if module.is_null() {
             return None;
         }
-        let symbol = |name: &[u8]| unsafe { GetProcAddress(module, name.as_ptr()) }.map(|f| f as *const c_void);
+        let symbol = |name: &CStr| unsafe { GetProcAddress(module, name.as_ptr().cast()) }.map(|f| f as *const c_void);
         unsafe {
             Self::from_symbols(
-                symbol(b"VR_InitInternal2\0")?,
-                symbol(b"VR_ShutdownInternal\0")?,
-                symbol(b"VR_GetGenericInterface\0")?,
+                symbol(c"VR_InitInternal2")?,
+                symbol(c"VR_ShutdownInternal")?,
+                symbol(c"VR_GetGenericInterface")?,
             )
         }
     }
@@ -128,20 +127,20 @@ impl Library {
     #[cfg(not(windows))]
     unsafe fn open(path: &Path) -> Option<Self> {
         use std::os::unix::ffi::OsStrExt;
-        let name = CString::new(path.as_os_str().as_bytes()).ok()?;
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
         let module = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW) };
         if module.is_null() {
             return None;
         }
-        let symbol = |name: &[u8]| {
-            let f = unsafe { libc::dlsym(module, name.as_ptr().cast()) };
+        let symbol = |name: &CStr| {
+            let f = unsafe { libc::dlsym(module, name.as_ptr()) };
             (!f.is_null()).then_some(f as *const c_void)
         };
         unsafe {
             Self::from_symbols(
-                symbol(b"VR_InitInternal2\0")?,
-                symbol(b"VR_ShutdownInternal\0")?,
-                symbol(b"VR_GetGenericInterface\0")?,
+                symbol(c"VR_InitInternal2")?,
+                symbol(c"VR_ShutdownInternal")?,
+                symbol(c"VR_GetGenericInterface")?,
             )
         }
     }
@@ -164,16 +163,26 @@ impl Library {
             return Err(error);
         }
         // IVRSystem_023 added PollNextEventWithPoseAndOverlays before GetControllerState.
-        for (version, controller_state) in [("FnTable:IVRSystem_023", 30), ("FnTable:IVRSystem_022", 29)] {
-            let name = CString::new(version).expect("no nul");
+        let Some((table, controller_state)) =
+            self.interface([(c"FnTable:IVRSystem_023", 30), (c"FnTable:IVRSystem_022", 29)])
+        else {
+            unsafe { (self.shutdown)() };
+            return Err(-1);
+        };
+        let overlay = self
+            .interface([(c"FnTable:IVROverlay_028", OVERLAY_028), (c"FnTable:IVROverlay_027", OVERLAY_027)])
+            .map(|(table, at)| Overlay { table, at });
+        Ok(System { library: self, table, controller_state, overlay })
+    }
+
+    /// The function table of the first of these interface versions SteamVR has, newest first, and
+    /// what goes with that version.
+    fn interface<T, const N: usize>(&self, versions: [(&CStr, T); N]) -> Option<(*const *const c_void, T)> {
+        versions.into_iter().find_map(|(version, with)| {
             let mut error = 0;
-            let table = unsafe { (self.get_interface)(name.as_ptr(), &mut error) };
-            if error == 0 && !table.is_null() {
-                return Ok(System { library: self, table: table.cast(), controller_state });
-            }
-        }
-        unsafe { (self.shutdown)() };
-        Err(-1)
+            let table = unsafe { (self.get_interface)(version.as_ptr(), &mut error) };
+            (error == 0 && !table.is_null()).then(|| (table.cast_const().cast(), with))
+        })
     }
 }
 
@@ -227,11 +236,13 @@ pub struct Overlay {
     at: OverlayIndices,
 }
 
-/// An `IVRSystem` function table; shutting OpenVR down when dropped.
+/// An `IVRSystem` function table and the `IVROverlay` one, resolved once per connection; shutting
+/// OpenVR down when dropped.
 pub struct System<'a> {
     library: &'a Library,
     table: *const *const c_void,
     controller_state: usize,
+    overlay: Option<Overlay>,
 }
 
 impl Drop for System<'_> {
@@ -249,16 +260,8 @@ macro_rules! call {
 }
 
 impl System<'_> {
-    pub fn overlay(&self) -> Option<Overlay> {
-        for (version, at) in [("FnTable:IVROverlay_028", OVERLAY_028), ("FnTable:IVROverlay_027", OVERLAY_027)] {
-            let name = CString::new(version).expect("no nul");
-            let mut error = 0;
-            let table = unsafe { (self.library.get_interface)(name.as_ptr(), &mut error) };
-            if error == 0 && !table.is_null() {
-                return Some(Overlay { table: table.cast(), at });
-            }
-        }
-        None
+    pub fn overlay(&self) -> Option<&Overlay> {
+        self.overlay.as_ref()
     }
 
     pub fn poses(&self) -> [Pose; MAX_DEVICES] {
@@ -332,8 +335,7 @@ impl System<'_> {
 
 impl Overlay {
     /// The overlay with this key, made if it is not there yet.
-    pub fn find_or_create(&self, key: &str) -> Result<u64, i32> {
-        let key = CString::new(key).map_err(|_| -1)?;
+    pub fn find_or_create(&self, key: &CStr) -> Result<u64, i32> {
         let mut handle = 0u64;
         let error = call!(self, self.at.find, fn(*const c_char, *mut u64) -> i32, key.as_ptr(), &mut handle);
         if error == 0 {
@@ -398,11 +400,161 @@ impl Overlay {
 mod tests {
     use super::*;
 
+    // The SteamVR overlay came to Linux, which needs that platform's library shipped with it.
     #[test]
-    fn the_shipped_library_has_the_entry_points() {
+    fn upstream_1299_the_shipped_library_has_the_entry_points() {
         // Loads only: connecting would join this PC's SteamVR.
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(LIBRARY);
         assert!(unsafe { Library::open(&path) }.is_some(), "{}", path.display());
         assert_eq!(tracking_result_name(200), "Running_OK");
+    }
+
+    // A stand-in for openvr_api: which interface versions it offers, and what it was asked, per
+    // test thread.
+    thread_local! {
+        static OFFERED: std::cell::RefCell<Vec<&'static CStr>> = const { std::cell::RefCell::new(Vec::new()) };
+        static ASKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        static SHUT_DOWN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    static TABLE: [usize; 1] = [0];
+
+    unsafe extern "C" fn fake_init(error: *mut i32, _: i32, _: *const c_char) -> u32 {
+        unsafe { *error = 0 };
+        1
+    }
+    unsafe extern "C" fn fake_shutdown() {
+        SHUT_DOWN.with(|n| n.set(n.get() + 1));
+    }
+    unsafe extern "C" fn fake_get_interface(name: *const c_char, error: *mut i32) -> *mut c_void {
+        let name = unsafe { CStr::from_ptr(name) };
+        ASKED.with(|a| a.borrow_mut().push(name.to_string_lossy().into_owned()));
+        if OFFERED.with(|o| o.borrow().contains(&name)) {
+            unsafe { *error = 0 };
+            TABLE.as_ptr().cast_mut().cast()
+        } else {
+            unsafe { *error = 105 };
+            std::ptr::null_mut()
+        }
+    }
+
+    fn fake(offered: &[&'static CStr]) -> Library {
+        OFFERED.with(|o| *o.borrow_mut() = offered.to_vec());
+        ASKED.with(|a| a.borrow_mut().clear());
+        unsafe {
+            Library::from_symbols(
+                fake_init as *const c_void,
+                fake_shutdown as *const c_void,
+                fake_get_interface as *const c_void,
+            )
+        }
+        .unwrap()
+    }
+
+    // Users who kept an older SteamVR lost the overlay when only its newest interfaces were asked
+    // for. It connects through the older ones.
+    #[test]
+    fn upstream_1517_a_steamvr_without_the_newest_interfaces_is_still_connected() {
+        let library = fake(&[c"FnTable:IVRSystem_022", c"FnTable:IVROverlay_027"]);
+        let system = library.connect().expect("connects");
+        assert_eq!(system.controller_state, 29);
+        let overlay = system.overlay().expect("the overlay table");
+        assert_eq!(overlay.at.alpha, OVERLAY_027.alpha);
+        // Asking for the overlay again does not go back to openvr_api.
+        assert!(system.overlay().is_some());
+        let asked = ASKED.with(|a| a.borrow().clone());
+        assert_eq!(
+            asked,
+            ["FnTable:IVRSystem_023", "FnTable:IVRSystem_022", "FnTable:IVROverlay_028", "FnTable:IVROverlay_027"]
+        );
+        drop(system);
+        assert_eq!(SHUT_DOWN.with(std::cell::Cell::get), 1);
+
+        let library = fake(&[c"FnTable:IVRSystem_023", c"FnTable:IVROverlay_028"]);
+        let system = library.connect().expect("connects");
+        assert_eq!(system.controller_state, 30);
+        assert_eq!(system.overlay().expect("the overlay table").at.alpha, OVERLAY_028.alpha);
+    }
+
+    #[test]
+    fn without_an_overlay_interface_the_system_still_connects_and_without_a_system_it_shuts_down() {
+        let library = fake(&[c"FnTable:IVRSystem_023"]);
+        let system = library.connect().expect("connects");
+        assert!(system.overlay().is_none());
+        drop(system);
+
+        SHUT_DOWN.with(|n| n.set(0));
+        let library = fake(&[c"FnTable:IVROverlay_028"]);
+        assert_eq!(library.connect().err(), Some(-1));
+        assert_eq!(SHUT_DOWN.with(std::cell::Cell::get), 1);
+    }
+
+    thread_local! {
+        static BATTERY: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+        static SYSTEM_TABLE: std::cell::Cell<*const c_void> = const { std::cell::Cell::new(std::ptr::null()) };
+    }
+    // An IVRSystem with a headset in it and nothing else.
+    unsafe extern "system" fn fake_poses(_: i32, _: f32, poses: *mut Pose, _: u32) {
+        unsafe { (*poses).tracking_result = 200 };
+    }
+    unsafe extern "system" fn fake_role(_: u32) -> i32 {
+        0
+    }
+    unsafe extern "system" fn fake_class(device: u32) -> i32 {
+        if device == 0 { CLASS_HMD } else { 0 }
+    }
+    unsafe extern "system" fn fake_connected(_: u32) -> bool {
+        true
+    }
+    unsafe extern "system" fn fake_float(_: u32, _: i32, error: *mut i32) -> f32 {
+        let battery = BATTERY.with(std::cell::Cell::get);
+        unsafe { *error = i32::from(battery.is_none()) };
+        battery.unwrap_or_default()
+    }
+    unsafe extern "system" fn fake_state(_: u32, _: *mut ControllerState, _: u32) -> bool {
+        true
+    }
+    unsafe extern "C" fn fake_system_interface(name: *const c_char, error: *mut i32) -> *mut c_void {
+        let found = unsafe { CStr::from_ptr(name) } == c"FnTable:IVRSystem_023";
+        unsafe { *error = if found { 0 } else { 105 } };
+        if found { SYSTEM_TABLE.with(std::cell::Cell::get).cast_mut() } else { std::ptr::null_mut() }
+    }
+
+    // A wireless headset's battery was not among the wrist overlay's devices.
+    #[test]
+    fn upstream_741_742_a_headsets_battery_is_on_the_wrist() {
+        let mut table = [std::ptr::null::<c_void>(); 31];
+        table[10] = fake_poses as *const c_void;
+        table[17] = fake_role as *const c_void;
+        table[18] = fake_class as *const c_void;
+        table[19] = fake_connected as *const c_void;
+        table[21] = fake_float as *const c_void;
+        table[30] = fake_state as *const c_void;
+        let table = Box::leak(Box::new(table));
+        SYSTEM_TABLE.with(|t| t.set(table.as_ptr().cast()));
+        let library = unsafe {
+            Library::from_symbols(
+                fake_init as *const c_void,
+                fake_shutdown as *const c_void,
+                fake_system_interface as *const c_void,
+            )
+        }
+        .unwrap();
+        let system = library.connect().expect("connects");
+        let (game, _) = tokio::sync::watch::channel(crate::game::GameStatus::default());
+        let settings = crate::settings::Settings::default();
+
+        BATTERY.with(|b| b.set(Some(0.72)));
+        crate::vr::update_devices(&system, &game, &settings);
+        let devices = crate::vr::devices();
+        assert_eq!(devices.len(), 1);
+        assert_eq!((devices[0].kind, devices[0].battery.round()), (crate::vr::DeviceKind::Headset, 72.0));
+        let live = crate::vr::wrist::Live { devices, ..Default::default() };
+        let svg = crate::vr::wrist::svg(&crate::proto::WristFeed::default(), &live);
+        assert!(svg.contains(">72%</text>"), "{svg}");
+
+        // A headset on a cable has no battery, and no row.
+        BATTERY.with(|b| b.set(None));
+        crate::vr::update_devices(&system, &game, &settings);
+        assert!(crate::vr::devices().is_empty());
     }
 }

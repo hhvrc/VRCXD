@@ -3,9 +3,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using VRCX.Common.VrcxDb;
 using VRCX.Testing.FakeVrchat;
+using VRCX.Testing;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -14,28 +14,23 @@ public sealed class WorldActionsTests
 {
     private const string Account = "usr_worlds_account";
 
-    [ClassDataSource<IsolatedHost>(Shared = SharedType.None)]
-    public required IsolatedHost Factory { get; init; }
-
-    private async Task<HttpClient> LoginAsync(string home = "")
+    private static async Task<HttpClient> LoginAsync(VrcxScenario app, string home = "")
     {
         // The login's background sync copies the account from this, so it has to agree with what a test asserts.
-        Factory.Vrchat.Json("auth/user", $$"""{"id":"{{Account}}","displayName":"Worlds","username":"worlds","homeLocation":"{{home}}"}""");
-        var client = Factory.CreateAuthenticatedClient();
+        app.Vrchat.Json("auth/user", $$"""{"id":"{{Account}}","displayName":"Worlds","username":"worlds","homeLocation":"{{home}}"}""");
+        var client = app.CreateClient();
         var login = await client.PostAsJsonAsync("/1/accounts/login", new { username = "worlds", password = "pw" });
         await Assert.That(login.StatusCode).IsEqualTo(HttpStatusCode.OK);
         return client;
     }
 
-    private async Task<VrcxContext> DbAsync() =>
-        await Factory.Services.GetRequiredService<IDbContextFactory<VrcxContext>>().CreateDbContextAsync();
-
     [Test]
     public async Task Live_world_has_the_momentary_counts_and_instances()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_live";
-        Factory.Vrchat.Json($"worlds/{world}", """{"id":"wrld_live","name":"Live","authorId":"usr_x","heat":4,"publicOccupants":7,"instances":[["123~region(eu)",7]]}""");
-        using var client = await LoginAsync();
+        app.Vrchat.Json($"worlds/{world}", """{"id":"wrld_live","name":"Live","authorId":"usr_x","heat":4,"publicOccupants":7,"instances":[["123~region(eu)",7]]}""");
+        using var client = await LoginAsync(app);
 
         var live = await client.GetFromJsonAsync<JsonElement>($"/1/accounts/{Account}/worlds/{world}/live");
 
@@ -46,11 +41,12 @@ public sealed class WorldActionsTests
     [Test]
     public async Task Stats_add_up_this_accounts_finished_visits()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_stats";
         const string location = world + ":1";
-        using var client = await LoginAsync();
+        using var client = await LoginAsync(app);
         var joined = DateTimeOffset.UtcNow.AddHours(-3);
-        await using (var db = await DbAsync())
+        await using (var db = app.CreateDbContext())
         {
             db.Worlds.Add(new World { Id = world, Name = "Stats", FirstSeenAt = joined });
             db.Instances.Add(new Instance { Location = location, WorldId = world, InstanceId = "1", InstanceName = "1", Type = InstanceAccessType.Public, FirstSeenAt = joined });
@@ -68,9 +64,10 @@ public sealed class WorldActionsTests
     [Test]
     public async Task A_world_memo_is_kept_and_an_empty_one_removes_it()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_memo";
-        using var client = Factory.CreateAuthenticatedClient();
-        await using (var db = await DbAsync())
+        using var client = app.CreateClient();
+        await using (var db = app.CreateDbContext())
         {
             db.Worlds.Add(new World { Id = world, Name = "Memo", FirstSeenAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
@@ -89,23 +86,25 @@ public sealed class WorldActionsTests
     [Test]
     public async Task Making_a_world_home_saves_it_on_vrchat_and_here()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_home";
-        Factory.Vrchat.Json($"users/{Account}", $$"""{"id":"{{Account}}","displayName":"Worlds","username":"worlds","homeLocation":"{{world}}"}""");
-        using var client = await LoginAsync(world);
+        app.Vrchat.Json($"users/{Account}", $$"""{"id":"{{Account}}","displayName":"Worlds","username":"worlds","homeLocation":"{{world}}"}""");
+        using var client = await LoginAsync(app, world);
 
         var response = await client.PutAsync($"/1/accounts/{Account}/home/{world}", null);
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-        await using var db = await DbAsync();
+        await using var db = app.CreateDbContext();
         await Assert.That((await db.Accounts.AsNoTracking().SingleAsync(a => a.UserId == Account)).HomeLocation).IsEqualTo(world);
     }
 
     [Test]
     public async Task Saved_data_is_reported_false_when_vrchat_has_none()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_persist";
-        Factory.Vrchat.Json($"users/{Account}/wrld_persist_yes/persist/exists", "true");
-        using var client = await LoginAsync();
+        app.Vrchat.Json($"users/{Account}/wrld_persist_yes/persist/exists", "true");
+        using var client = await LoginAsync(app);
 
         var none = await client.GetFromJsonAsync<bool>($"/1/accounts/{Account}/worlds/{world}/persist");
         var some = await client.GetFromJsonAsync<bool>($"/1/accounts/{Account}/worlds/wrld_persist_yes/persist");
@@ -117,11 +116,12 @@ public sealed class WorldActionsTests
     [Test]
     public async Task A_world_rating_is_read_set_and_cleared_on_vrchat()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_rating";
-        Factory.Vrchat.Json("GET", $"worlds/{world}/rating", """{"value":"dislike"}""");
-        Factory.Vrchat.On("PUT", $"worlds/{world}/rating", r => FakeVrchatApi.Ok(new JsonObject { ["value"] = r.QueryValue("value") }));
-        Factory.Vrchat.Json("DELETE", $"worlds/{world}/rating", """{"value":null}""");
-        using var client = await LoginAsync();
+        app.Vrchat.Json("GET", $"worlds/{world}/rating", """{"value":"dislike"}""");
+        app.Vrchat.On("PUT", $"worlds/{world}/rating", r => FakeVrchatApi.Ok(new JsonObject { ["value"] = r.QueryValue("value") }));
+        app.Vrchat.Json("DELETE", $"worlds/{world}/rating", """{"value":null}""");
+        using var client = await LoginAsync(app);
         var path = $"/1/accounts/{Account}/worlds/{world}/rating";
 
         var read = await client.GetFromJsonAsync<JsonElement>(path);
@@ -130,7 +130,7 @@ public sealed class WorldActionsTests
         var set = await client.PutAsync($"{path}?value=like", null);
         await Assert.That(set.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That((await set.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("value").GetString()).IsEqualTo("like");
-        await Assert.That(Factory.Vrchat.AssertCalled("PUT", $"worlds/{world}/rating").Query).IsEqualTo("?value=like");
+        await Assert.That(app.Vrchat.AssertCalled("PUT", $"worlds/{world}/rating").Query).IsEqualTo("?value=like");
 
         var cleared = await client.DeleteAsync(path);
         await Assert.That(cleared.StatusCode).IsEqualTo(HttpStatusCode.OK);
@@ -140,12 +140,13 @@ public sealed class WorldActionsTests
     [Test]
     public async Task A_world_rating_other_than_like_or_dislike_is_refused()
     {
+        await using var app = await VrcxScenario.StartAsync();
         const string world = "wrld_rating_bad";
-        using var client = await LoginAsync();
+        using var client = await LoginAsync(app);
 
         var response = await client.PutAsync($"/1/accounts/{Account}/worlds/{world}/rating?value=meh", null);
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
-        Factory.Vrchat.AssertNotCalled("PUT", $"worlds/{world}/rating");
+        app.Vrchat.AssertNotCalled("PUT", $"worlds/{world}/rating");
     }
 }

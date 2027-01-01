@@ -1,0 +1,21 @@
+{
+  "enabled": false,
+  "worker": "https://voice.example.invalid",
+  "token": "",
+  "language": "auto",
+  "allowAi": false,
+  "hotkey": "Ctrl+Shift+F8",
+  "capture": { "microphone": "", "wakeModel": "", "threshold": 0.6, "silenceMs": 800, "chime": true },
+  "accounts": {
+    "usr_00000000-0000-0000-0000-000000000000": {
+      "avatars": { "Ember": "avtr_00000000-0000-0000-0000-000000000001" },
+      "presets": {
+        "night mode": {
+          "avatarId": "avtr_00000000-0000-0000-0000-000000000001",
+          "values": { "Jacket": true, "Glow": 0.2 }
+        }
+      },
+      "phrases": { "switch to Ember": "wear Ember", "who just joined": "who joined" }
+    }
+  }
+}

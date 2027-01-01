@@ -13,7 +13,7 @@
 	import ViewableImage from '#lib/components/common/viewable-image.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { SECTION, PANEL } from '#lib/details.js';
-	import { fitImage, MAX_INPUT_BYTES } from '#lib/content/image-upload.js';
+	import { chosenImage, fitImage } from '#lib/content/image-upload.js';
 
 	// The original's avatar gallery (AvatarDialog.vue and avatarStore.getAvatarGallery): the images,
 	// and for the avatar's author upload, move left or right, and delete.
@@ -60,18 +60,8 @@
 	}
 
 	function chosen(e: Event) {
-		const target = e.currentTarget as HTMLInputElement;
-		const file = target.files?.[0];
-		target.value = '';
+		const file = chosenImage(e);
 		if (!file) return;
-		if (file.size >= MAX_INPUT_BYTES) {
-			toast.error(m.message_file_too_large());
-			return;
-		}
-		if (!/image.*/.test(file.type)) {
-			toast.error("File isn't an image");
-			return;
-		}
 		cropFile = file;
 		cropOpen = true;
 	}
@@ -113,7 +103,7 @@
 
 	function remove(image: Image) {
 		confirming = {
-			command: 'Delete Image',
+			command: m.dialog_avatar_info_gallery_delete(),
 			run: async () => {
 				confirming = undefined;
 				loading = true;

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { readSetting, storeSetting } from '#lib/settings/settings-storage.js';
+	import { instanceChartSettings } from '#lib/settings/page-settings.svelte.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import DataTableEmpty from '#lib/components/common/data-table-empty.svelte';
 	import { onMount, tick, untrack } from 'svelte';
@@ -13,7 +13,7 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Calendar } from '#lib/components/ui/calendar/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import LoginRequired from '#lib/components/layout/login-required.svelte';
 	import * as HoverCard from '#lib/components/ui/hover-card/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
@@ -23,7 +23,10 @@
 	import InstanceActivityDetail, { type DetailEntry } from '#lib/components/charts/instance-activity-detail.svelte';
 	import { accountPath, api, ApiError } from '#lib/api/client.js';
 	import type { ActivityVisit, InstanceActivity } from '#lib/api/types.js';
-	import { activityTooltip, clockFromMidnight, dayKey, endOfDay, isDarkMode, startOfDay, truncateName } from '#lib/activity/charts.js';
+	import { detailsByVisit, onlineTime } from '#lib/activity/instance-activity.js';
+	import { appearance } from '#lib/settings/appearance.svelte.js';
+	import { activityTooltip, clock, endOfDay, isDarkMode, startOfDay, truncateName } from '#lib/activity/charts.js';
+	import { localDayKey as dayKey } from '#lib/helpers/format.js';
 	import { timeToText } from '#lib/helpers/format.js';
 	import { parseLocation } from '#lib/instances/location.js';
 	import { vrchatAuth, ownPath } from '#lib/api/vrchat-auth.svelte.js';
@@ -33,18 +36,14 @@
 	// Detail" is on) one chart per instance with every player's stays. Data comes from
 	// GET /1/accounts/{id}/activity and .../activity/dates.
 
-	const SETTINGS = {
-		barWidth: 'VRCX_InstanceActivityBarWidth',
-		detail: 'VRCX_InstanceActivityDetailVisible',
-		solo: 'VRCX_InstanceActivitySoloInstanceVisible',
-		noFriend: 'VRCX_InstanceActivityNoFriendInstanceVisible'
-	};
+	const options = instanceChartSettings();
 
-	let barWidth = $state(readSetting(SETTINGS.barWidth, 25));
-	let barWidthDraft = $state([readSetting(SETTINGS.barWidth, 25)]);
-	let isDetailVisible = $state(readSetting(SETTINGS.detail, true));
-	let isSoloInstanceVisible = $state(readSetting(SETTINGS.solo, true));
-	let isNoFriendInstanceVisible = $state(readSetting(SETTINGS.noFriend, true));
+	const barWidth = $derived(options.barWidth.value);
+	// The slider follows the drag; the chart takes the width when it is let go.
+	let barWidthDraft = $state([untrack(() => options.barWidth.value)]);
+	const isDetailVisible = $derived(options.detail.value);
+	const isSoloInstanceVisible = $derived(options.solo.value);
+	const isNoFriendInstanceVisible = $derived(options.noFriend.value);
 
 	let selectedDate = $state(new Date());
 	let allDates = $state<Set<string>>(new Set());
@@ -62,13 +61,7 @@
 	const isNextDayBtnDisabled = $derived(sortedDates.length === 0 || dayKey(selectedDate) >= sortedDates[0]);
 	const isPrevDayBtnDisabled = $derived(sortedDates.length === 0 || dayKey(selectedDate) === sortedDates[sortedDates.length - 1]);
 
-	const totalOnlineTime = $derived.by(() => {
-		const midnight = startOfDay(selectedDate).getTime();
-		return activityData.reduce((acc, item, idx) => {
-			if (idx === 0 && midnight > item.joinTime.getTime()) return item.leaveTime.getTime() - midnight;
-			return acc + item.time;
-		}, 0);
-	});
+	const totalOnlineTime = $derived(onlineTime(activityData));
 
 	const filteredActivityDetailData = $derived.by(() => {
 		if (!isDetailVisible) return [];
@@ -93,45 +86,6 @@
 		};
 	}
 
-	function sortEntries(arr: DetailEntry[]): DetailEntry[] {
-		return [...arr].sort((a, b) => {
-			const diff = Math.abs(a.joinTime.getTime() - b.joinTime.getTime());
-			// recording delay: under 3 s counts as the same join, order by leave instead
-			return diff < 3000 ? a.leaveTime.getTime() - b.leaveTime.getTime() : a.joinTime.getTime() - b.joinTime.getTime();
-		});
-	}
-
-	// The original's handleSplitActivityDetailData: an instance the account visited twice in a
-	// day is split into separate groups of overlapping stays.
-	function splitDetail(groups: DetailEntry[][], accountId: string): DetailEntry[][] {
-		const out: DetailEntry[][] = [];
-		for (const group of groups) {
-			const own = group.filter((e) => e.userId === accountId).length;
-			if (own <= 1) {
-				out.push(group);
-				continue;
-			}
-			const n = group.length;
-			const adj: number[][] = Array.from({ length: n }, () => []);
-			const overlaps = (a: DetailEntry, b: DetailEntry) => !(a.leaveTime.getTime() < b.joinTime.getTime() - 999 || b.leaveTime.getTime() < a.joinTime.getTime() - 999);
-			for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (overlaps(group[i], group[j])) (adj[i].push(j), adj[j].push(i));
-			const visited = new Array(n).fill(false);
-			for (let i = 0; i < n; i++) {
-				if (visited[i]) continue;
-				const component: number[] = [];
-				const stack = [i];
-				visited[i] = true;
-				while (stack.length) {
-					const k = stack.pop()!;
-					component.push(k);
-					for (const m of adj[k]) if (!visited[m]) (visited[m] = true, stack.push(m));
-				}
-				out.push(component.map((idx) => group[idx]));
-			}
-		}
-		return out.sort((a, b) => a[0].joinTime.getTime() - b[0].joinTime.getTime());
-	}
-
 	async function loadDates() {
 		if (!vrchatAuth.ownerUserId) return;
 		try {
@@ -147,14 +101,10 @@
 		if (!accountId) return;
 		const data = await api.get<InstanceActivity>(accountPath(accountId, '/activity'), {
 			from: startOfDay(selectedDate).toISOString(),
-			to: endOfDay(selectedDate).toISOString()
+			to: new Date(endOfDay(selectedDate).getTime() + 1).toISOString()
 		});
 		activityData = data.currentUserData.map(toEntry);
-		const locationSet = new Set(activityData.map((e) => e.location));
-		const pre = Object.values(data.detailData)
-			.map((arr) => sortEntries(arr.map(toEntry)))
-			.filter((arr) => arr.every((e) => locationSet.has(e.location)));
-		activityDetailData = splitDetail(pre, accountId);
+		activityDetailData = detailsByVisit(activityData, Object.values(data.detailData).map((group) => group.map(toEntry)), accountId);
 	}
 
 	async function reloadData() {
@@ -173,7 +123,7 @@
 	}
 
 	function findMatchingDetail(item: DetailEntry): DetailEntry[] | undefined {
-		return activityDetailData.find((arr) => arr[0]?.location === item.location && arr.find((e) => e.userId === vrchatAuth.ownerUserId)?.joinTime.getTime() === item.joinTime.getTime());
+		return activityDetailData.find((arr) => arr[0].id === item.id);
 	}
 
 	function isDetailFiltered(detail: DetailEntry[] | undefined): boolean {
@@ -226,10 +176,10 @@
 			xAxis: {
 				type: 'value',
 				min: 0,
-				max: 24 * 60 * 60 * 1000,
+				max: endOfDay(selectedDate).getTime() + 1 - midnight,
 				interval: 3 * 60 * 60 * 1000,
 				axisLine: { show: true },
-				axisLabel: { formatter: (value: number) => clockFromMidnight(value) },
+				axisLabel: { formatter: (value: number) => clock(new Date(midnight + value)) },
 				splitLine: { lineStyle: { type: 'dashed' } }
 			},
 			series: [
@@ -241,7 +191,7 @@
 					emphasis: {
 						itemStyle: { borderColor: 'transparent', color: 'transparent' }
 					},
-					data: activityData.map((item, idx) => idx === 0 && midnight > item.joinTime.getTime() ? 0 : item.joinTime.getTime() - midnight)
+					data: activityData.map((item) => item.joinTime.getTime() - midnight)
 				},
 
 				{
@@ -257,7 +207,7 @@
 						shadowOffsetX: 0.7,
 						shadowOffsetY: 0.5
 					},
-					data: activityData.map((item, idx) => idx === 0 && midnight > item.joinTime.getTime() ? item.leaveTime.getTime() - midnight : item.time)
+					data: activityData.map((item) => item.time)
 				}
 			],
 			backgroundColor: 'transparent'
@@ -267,7 +217,7 @@
 	function handleYAxisLabelClick(params: unknown) {
 		const target = activityData[(params as { dataIndex: number }).dataIndex];
 		if (!target) return;
-		const idx = filteredActivityDetailData.findIndex((arr) => arr[0]?.location === target.location && arr.find((e) => e.userId === vrchatAuth.ownerUserId)?.joinTime.getTime() === target.joinTime.getTime());
+		const idx = filteredActivityDetailData.findIndex((arr) => arr[0].id === target.id);
 		if (idx === -1) return;
 		detailRefs[idx]?.scrollIntoView();
 	}
@@ -352,6 +302,14 @@
 	});
 
 	$effect(() => {
+		void appearance.isDarkMode;
+		void appearance.dtHour12.value;
+		untrack(() => {
+			if (chart) drawChart(true);
+		});
+	});
+
+	$effect(() => {
 		if (!vrchatAuth.ownerUserId) return;
 		untrack(() => reloadData());
 	});
@@ -363,11 +321,7 @@
 
 <Tooltip.Provider>
 	{#if !vrchatAuth.ownerUserId}
-		<Card.Root>
-			<Card.Header>
-				<Card.Description>Log in to VRChat to see your instance activity.</Card.Description>
-			</Card.Header>
-		</Card.Root>
+		<LoginRequired>{m.view_charts_instance_activity_login()}</LoginRequired>
 	{:else}
 		<div class="pt-12">
 			<div class="mt-0 flex items-center justify-between">
@@ -420,8 +374,7 @@
 											max={50}
 											min={1}
 											onValueCommit={(v) => {
-												barWidth = v[0] ?? barWidth;
-												storeSetting(SETTINGS.barWidth, barWidth);
+												options.barWidth.value = v[0] ?? barWidth;
 												drawChart();
 												handleSettingsChange();
 											}}
@@ -431,9 +384,8 @@
 								<div class="flex h-[30px] items-center justify-between px-0.5">
 									<span class="shrink-0">{m.view_charts_instance_activity_settings_show_detail()}</span>
 									<Switch
-										bind:checked={isDetailVisible}
-										onCheckedChange={(v) => {
-											storeSetting(SETTINGS.detail, v);
+										bind:checked={options.detail.value}
+										onCheckedChange={() => {
 											handleSettingsChange();
 										}}
 									/>
@@ -442,9 +394,8 @@
 									<div class="flex h-[30px] items-center justify-between px-0.5">
 										<span class="shrink-0">{m.view_charts_instance_activity_settings_show_solo_instance()}</span>
 										<Switch
-											bind:checked={isSoloInstanceVisible}
-											onCheckedChange={(v) => {
-												storeSetting(SETTINGS.solo, v);
+											bind:checked={options.solo.value}
+											onCheckedChange={() => {
 												handleSettingsChange();
 											}}
 										/>
@@ -452,9 +403,8 @@
 									<div class="flex h-[30px] items-center justify-between px-0.5">
 										<span class="shrink-0">{m.view_charts_instance_activity_settings_show_no_friend_instance()}</span>
 										<Switch
-											bind:checked={isNoFriendInstanceVisible}
-											onCheckedChange={(v) => {
-												storeSetting(SETTINGS.noFriend, v);
+											bind:checked={options.noFriend.value}
+											onCheckedChange={() => {
 												handleSettingsChange();
 											}}
 										/>
@@ -513,7 +463,7 @@
 						<Separator class="flex-1" />
 					</div>
 				</div>
-				{#each filteredActivityDetailData as arr, i (arr[0].location + arr[0].joinTime.getTime())}
+				{#each filteredActivityDetailData as arr, i (arr[0].id)}
 					<InstanceActivityDetail
 						bind:this={detailRefs[i]}
 						entries={arr}

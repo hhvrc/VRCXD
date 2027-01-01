@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using VRCX.Common.Features.Friends;
+using VRCX.Common.Live;
 using VRCX.Common.Services.Ingestion;
 using VRCX.Common.Services.Live;
 using VRCX.Common.Services.Sessions;
@@ -27,7 +29,14 @@ public interface IAccountSyncService
     /// over an hour old, as the original refreshes it hourly (the full sync does that).
     /// </summary>
     Task RefreshCurrentUserAsync(string accountId, CancellationToken ct);
-    Task SyncEverythingAsync(string accountId, CancellationToken ct);
+    /// <summary>
+    /// The original's getUser for a friend whose presence contradicts itself (online in an offline
+    /// location, offline in an instance), at most once in 10 seconds per friend as there.
+    /// </summary>
+    Task RefetchFriendAsync(string accountId, string userId, CancellationToken ct);
+    /// <summary>Reads the account's notifications again (the original's refreshNotifications).</summary>
+    Task SyncNotificationsAsync(string accountId, CancellationToken ct);
+    Task SyncEverythingAsync(string accountId, CancellationToken ct, bool periodic = false);
     Task<User?> RefreshUserAsync(string accountId, string userId, CancellationToken ct);
     /// <summary>Reads profile/{id}, the source of the bio, and stores it.</summary>
     Task RefreshProfileAsync(string accountId, string userId, CancellationToken ct);
@@ -47,8 +56,24 @@ public sealed class AccountSyncService(
     IDbContextFactory<VrcxContext> dbFactory,
     VrchatStore store,
     ILiveEventBus bus,
-    ILogger<AccountSyncService> logger) : IAccountSyncService
+    FriendWriter friendWriter,
+    VRCX.Common.Features.Notifications.NotificationRefresh notifications,
+    ILogger<AccountSyncService> logger,
+    PresenceDebouncer debouncer,
+    TimeProvider time,
+    VRCX.Common.Services.Presence.PresenceLocks presenceLocks,
+    VrchatReadCache readCache) : IAccountSyncService
 {
+    private readonly TimeProvider _time = time;
+    // The same friend is another account's friend too, and that account's pipeline or sync may be
+    // writing their presence right now: see PresenceLocks.
+    private readonly VRCX.Common.Services.Presence.PresenceLocks _presenceLocks = presenceLocks;
+    // One profile write per user at a time, as the original's pendingProfileUpdates (upstream
+    // ba3d43fb): the dialog's refresh, the background refresh and every account that has the user
+    // as a friend can fetch profile/{id} together, and two writes side by side would both read the
+    // old bio and both record the change. The same keyed lock as presence's, a set of its own.
+    private readonly VRCX.Common.Services.Presence.PresenceLocks _profileLocks = new();
+
     // One sync per account at a time: a manual sync, the login-triggered one and the Hangfire
     // jobs can overlap, and two of them inserting the same new users race on the primary key.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
@@ -56,7 +81,11 @@ public sealed class AccountSyncService(
     private async Task<IDisposable> LockAsync(string accountId, CancellationToken ct)
     {
         var gate = _locks.GetOrAdd(accountId, _ => new SemaphoreSlim(1, 1));
+        // A refresh asked for in a request waits here behind a sync already running: the
+        // Server-Timing header's "lock" phase.
+        var waiting = VRCX.Vrchat.RequestTimings.Now();
         await gate.WaitAsync(ct);
+        VRCX.Vrchat.RequestTimings.Current?.AddSyncLock(VRCX.Vrchat.RequestTimings.Since(waiting));
         return new Releaser(gate);
     }
 
@@ -80,22 +109,175 @@ public sealed class AccountSyncService(
         DateTimeOffset? lastFriendSync;
         await using (var check = await dbFactory.CreateDbContextAsync(ct))
             lastFriendSync = await check.Accounts.Where(a => a.UserId == accountId).Select(a => a.LastFriendSyncAt).FirstOrDefaultAsync(ct);
-        if (lastFriendSync is null || DateTimeOffset.UtcNow - lastFriendSync > FriendListMaxAge)
+        if (lastFriendSync is null || _time.GetUtcNow() - lastFriendSync > FriendListMaxAge)
         {
             await SyncFriendsCoreAsync(accountId, ct);
             return;
         }
 
         var client = sessions.Require(accountId);
+        var fetchStarted = _time.GetUtcNow();
         var me = await client.GetCurrentUserAsync(ct);
-        var now = DateTimeOffset.UtcNow;
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await store.UpsertCurrentUserAsync(db, me, now, ct);
-        var account = await db.Accounts.FindAsync([accountId], ct);
-        if (account is not null) ApplyCurrentUser(account, me);
-        if (account is not null) await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar, now, ct);
-        await db.SaveChangesAsync(ct);
+        var now = _time.GetUtcNow();
+        List<string> cameOnline;
+        var published = new List<ServerEvent>();
+        await using (var db = await dbFactory.CreateDbContextAsync(ct))
+        {
+            var friendIds = await db.Friendships.AsNoTracking().CurrentOf(accountId).Select(f => f.FriendUserId).ToListAsync(ct);
+            using var presenceHeld = await _presenceLocks.AcquireAsync(friendIds.Append(accountId), ct);
+            await store.UpsertCurrentUserAsync(db, me, now, ct);
+            var account = await db.Accounts.FindAsync([accountId], ct);
+            if (account is not null) ApplyCurrentUser(account, me);
+            if (account is not null) await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar, now, ct);
+            cameOnline = await ReconcileFriendStatesAsync(db, friendIds, me, fetchStarted, now, published, ct);
+            await db.SaveChangesAsync(ct);
+        }
+        foreach (var serverEvent in published) bus.Publish(serverEvent);
         await sessions.PersistCookiesAsync(accountId, ct);
+
+        // Someone who came online unseen is somewhere the id lists do not say. A few are asked about
+        // one by one, as the original's "online friend in an offline location" getUser; when many
+        // were missed the friend list answers for all of them in fewer requests.
+        if (cameOnline.Count > ReconcileRefetchLimit)
+        {
+            // As in the original's refreshFriends, use the current user we just read. Reapplying
+            // it after the pages arrive could also undo a newer profile update from the pipeline.
+            await SyncFriendPagesAsync(accountId, client, me, fetchStarted, currentUserStored: true, ct);
+            return;
+        }
+        foreach (var id in cameOnline)
+        {
+            try
+            {
+                // VRChat's list and its own answer about the friend can disagree for as long as they
+                // like; asking again every five minutes would not settle it. The hourly friend list does.
+                if (!await RefetchFriendCoreAsync(accountId, id, ct)) _reconcileUnsettled[id] = now;
+            }
+            catch (Exception ex) when (ex is VrchatApiException and not VrchatUnauthorizedException or HttpRequestException)
+            {
+                logger.LogWarning(ex, "Could not ask VRChat where {User} is for {Account}", id, accountId);
+            }
+        }
+    }
+
+    // Friends the id lists call online whose own record did not say so, and when that was found.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _reconcileUnsettled = new();
+
+    /// <summary>How many friends the 5-minute reconcile asks about one by one before it reads the friend list instead.</summary>
+    public const int ReconcileRefetchLimit = 10;
+
+    /// <summary>
+    /// The original's refreshFriendsStatus: every getCurrentUser carries the ids of the friends who
+    /// are online, active and offline, and a friend whose stored state disagrees missed a pipeline
+    /// event. Going offline or active is applied here (held for the pending-offline delay when they
+    /// were online); the ids of those who came online are returned, because where they are is not
+    /// in the lists.
+    /// </summary>
+    private async Task<List<string>> ReconcileFriendStatesAsync(
+        VrcxContext db, List<string> friendIds, CurrentUser me, DateTimeOffset fetchStarted, DateTimeOffset now, List<ServerEvent> published, CancellationToken ct)
+    {
+        var online = me.OnlineFriends.ToHashSet(StringComparer.Ordinal);
+        var active = me.ActiveFriends.ToHashSet(StringComparer.Ordinal);
+        // A friend VRChat's own lists do not have at all is the friend sync's to judge, not this.
+        var listed = me.Friends.ToHashSet(StringComparer.Ordinal);
+        await store.PreloadPresenceAsync(db, friendIds, ct);
+
+        var cameOnline = new List<string>();
+        var changed = new List<(string Id, PresenceKind Kind)>();
+        foreach (var id in friendIds)
+        {
+            if (!listed.Contains(id)) continue;
+            var current = await store.GetPresenceAsync(db, id, ct);
+            // Never seen yet, or the pipeline said something newer than this getCurrentUser.
+            if (current.PresenceChangedAt is null || current.PresenceChangedAt > fetchStarted) continue;
+            var state = online.Contains(id) ? UserState.Online : active.Contains(id) ? UserState.Active : UserState.Offline;
+            if (state == current.State)
+            {
+                _reconcileUnsettled.TryRemove(id, out _);
+                continue;
+            }
+            if (state == UserState.Online)
+            {
+                if (_reconcileUnsettled.TryGetValue(id, out var asked) && now - asked < FriendListMaxAge) continue;
+                cameOnline.Add(id);
+            }
+            else changed.Add((id, state == UserState.Active ? PresenceKind.Active : PresenceKind.Offline));
+        }
+        if (changed.Count == 0) return cameOnline;
+
+        await VrchatStore.PreloadUsersAsync(db, changed.Select(c => c.Id), ct);
+        foreach (var (id, kind) in changed)
+        {
+            if (await db.Users.FindAsync([id], ct) is not { } user) continue;
+            var current = await store.GetPresenceAsync(db, id, ct);
+            if (current.State == UserState.Online && await debouncer.ScheduleAsync(id, kind, null, now, ct)) continue;
+            if (await store.ApplyPresenceAsync(db, user, kind, null, null, null, now, ct) is { } presence) published.Add(LiveEvents.Presence(user, presence));
+        }
+        return cameOnline;
+    }
+
+    // The original's $lastFetch: when each friend was last asked about on their own.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _refetched = new();
+
+    /// <summary>The original fetches a friend again at most once in this long.</summary>
+    public static readonly TimeSpan RefetchThrottle = TimeSpan.FromSeconds(10);
+
+    public Task RefetchFriendAsync(string accountId, string userId, CancellationToken ct) => RefetchFriendCoreAsync(accountId, userId, ct);
+
+    /// <summary>False when the answer changed nothing that is stored (or none was asked for).</summary>
+    private async Task<bool> RefetchFriendCoreAsync(string accountId, string userId, CancellationToken ct)
+    {
+        var fetchStarted = _time.GetUtcNow();
+        if (_refetched.TryGetValue(userId, out var last) && fetchStarted - last < RefetchThrottle) return false;
+        if (_refetched.Count > 1000)
+            foreach (var old in _refetched.Where(r => fetchStarted - r.Value >= RefetchThrottle).ToList()) _refetched.TryRemove(old);
+        _refetched[userId] = fetchStarted;
+
+        var api = await sessions.Require(accountId).GetUserAsync(userId, ct);
+        if (api is null) return false;
+        var now = _time.GetUtcNow();
+        using var presenceHeld = await _presenceLocks.AcquireAsync([userId, api.Id], ct);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var user = await store.UpsertUserAsync(db, api, now, ct);
+        var before = await store.GetPresenceAsync(db, user.Id, ct);
+        var presence = await ApplyFetchedPresenceAsync(db, user, api, fetchStarted, now, ct);
+        var changed = presence is not null || await store.GetPresenceAsync(db, user.Id, ct) != before;
+        await db.SaveChangesAsync(ct);
+        if (presence is not null) bus.Publish(LiveEvents.Presence(user, presence));
+        return changed;
+    }
+
+    /// <summary>
+    /// What a fetched user object says about where they are, written as a presence change with its
+    /// presence_events row. Someone whose presence was never tracked (not a friend) only has their
+    /// state noted. Leaving online is held for the pending-offline delay, as everywhere.
+    /// VRChat tells an account where only its own friends are: the record of someone tracked for
+    /// another account on this server, fetched by an account that is not their friend, reads
+    /// offline whatever they are doing, and says nothing.
+    /// </summary>
+    private async Task<PresenceEvent?> ApplyFetchedPresenceAsync(VrcxContext db, User user, VRCX.Vrchat.Models.User api, DateTimeOffset fetchStarted, DateTimeOffset now, CancellationToken ct)
+    {
+        var current = await store.GetPresenceAsync(db, user.Id, ct);
+        var state = VrcxEnums.ParseUserState(api.State);
+        if (current.PresenceChangedAt is null)
+        {
+            store.NoteUntrackedState(db, user.Id, current, state, api.Platform);
+            return null;
+        }
+        if (!api.IsFriend || current.PresenceChangedAt > fetchStarted) return null;
+
+        if (state == UserState.Online)
+        {
+            await debouncer.CancelAsync(user.Id, ct);
+            var location = api.Location is null or "" or "offline" or "offline:offline" ? null : api.Location;
+            // Already online: a move, not a second "came online".
+            var kind = current.State == UserState.Online ? PresenceKind.Location : PresenceKind.Online;
+            return await store.ApplyPresenceAsync(db, user, kind, location, api.TravelingToLocation, api.Platform, now, ct);
+        }
+        if (state == current.State) return null;
+        var leaving = state == UserState.Active ? PresenceKind.Active : PresenceKind.Offline;
+        if (current.State == UserState.Online && await debouncer.ScheduleAsync(user.Id, leaving, api.Platform, now, ct)) return null;
+        return await store.ApplyPresenceAsync(db, user, leaving, null, null, api.Platform, now, ct);
     }
 
     private static void ApplyCurrentUser(Account account, CurrentUser me)
@@ -106,26 +288,49 @@ public sealed class AccountSyncService(
         account.SharedConnectionsOptOut = me.HasSharedConnectionsOptOut;
     }
 
-    private async Task SyncFriendsCoreAsync(string accountId, CancellationToken ct)
+    private async Task SyncFriendsCoreAsync(string accountId, CancellationToken ct, Action<DateTimeOffset?>? activityRead = null)
     {
         var client = sessions.Require(accountId);
+        // The pipeline keeps reporting while the pages are read; what it says after this is newer.
+        var fetchStarted = _time.GetUtcNow();
         var me = await client.GetCurrentUserAsync(ct);
-        var friends = await client.GetAllFriendsAsync(ct);
-        var now = DateTimeOffset.UtcNow;
+        // The hourly moderation step still needs the profile if a later friend page fails.
+        activityRead?.Invoke(me.LastActivity);
+        await SyncFriendPagesAsync(accountId, client, me, fetchStarted, currentUserStored: false, ct);
+    }
+
+    private async Task SyncFriendPagesAsync(string accountId, VrchatApiClient client, CurrentUser me,
+        DateTimeOffset fetchStarted, bool currentUserStored, CancellationToken ct)
+    {
+        var friends = await client.GetAllFriendsAsync(ct, (ex, row) =>
+            logger.LogWarning(ex, "A friend in {Account}'s friend list did not decode and is left as stored: {Row}", accountId, row.Length > 500 ? row[..500] : row));
+        var now = _time.GetUtcNow();
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await store.UpsertCurrentUserAsync(db, me, now, ct);
+        if (!currentUserStored) await store.UpsertCurrentUserAsync(db, me, now, ct);
         var stillFriends = await FindMissedFriendsAsync(db, client, accountId, me, friends, ct);
-        var diff = await store.SyncFriendsAsync(db, accountId, me, friends, stillFriends, now, ct);
-        var account = await db.Accounts.FindAsync([accountId], ct);
-        if (account is not null)
+        VrchatStore.FriendSyncResult diff;
+        // The first read of an account's friend list finds every friend "added".
+        bool firstSync;
+        // Taken after the requests to VRChat above, which may be slow, and held until the save.
+        using (await _presenceLocks.AcquireAsync(friends.Select(f => f.Id).Append(accountId), ct))
         {
-            account.LastFriendSyncAt = now;
-            await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar, now, ct);
-            ApplyCurrentUser(account, me);
+            var account = await db.Accounts.FindAsync([accountId], ct);
+            firstSync = account is { LastFriendSyncAt: null };
+            diff = await friendWriter.SyncAsync(db, accountId, me, friends, stillFriends, now, ct, fetchStarted,
+                (id, kind, platform) => debouncer.ScheduleAsync(id, kind, platform, now, ct), firstSync);
+            if (account is not null)
+            {
+                account.LastFriendSyncAt = now;
+                if (!currentUserStored)
+                {
+                    await store.RecordAvatarWearAsync(db, account, me.CurrentAvatar, now, ct);
+                    ApplyCurrentUser(account, me);
+                }
+            }
+            await db.SaveChangesAsync(ct);
         }
-        await db.SaveChangesAsync(ct);
-        await VrchatStore.ConfirmFriendshipsAsync(db, diff, now, ct);
+        await FriendWriter.ConfirmAsync(db, diff, now, ct);
         await sessions.PersistCookiesAsync(accountId, ct);
 
         if (diff.Added.Count > 0 || diff.Removed.Count > 0)
@@ -134,7 +339,7 @@ public sealed class AccountSyncService(
             var numbers = await db.Friendships.Where(f => f.OwnerUserId == accountId).OrderByDescending(f => f.Id)
                 .Select(f => new { f.FriendUserId, f.FriendNumber }).ToListAsync(ct);
             foreach (var added in diff.Added)
-                bus.Publish(LiveEvents.Friendship(accountId, added, names.GetValueOrDefault(added, added), true, numbers.FirstOrDefault(n => n.FriendUserId == added)?.FriendNumber ?? 0));
+                bus.Publish(LiveEvents.Friendship(accountId, added, names.GetValueOrDefault(added, added), true, numbers.FirstOrDefault(n => n.FriendUserId == added)?.FriendNumber ?? 0, initial: firstSync));
             foreach (var removed in diff.Removed)
                 bus.Publish(LiveEvents.Friendship(accountId, removed, removed, false, numbers.FirstOrDefault(n => n.FriendUserId == removed)?.FriendNumber ?? 0));
         }
@@ -148,10 +353,10 @@ public sealed class AccountSyncService(
     {
         var listed = friends.Select(f => f.Id).ToHashSet(StringComparer.Ordinal);
         var missing = await db.Friendships.AsNoTracking()
-            .Where(f => f.OwnerUserId == accountId && f.EndedAt == null && !listed.Contains(f.FriendUserId))
+            .CurrentOf(accountId).Where(f => !listed.Contains(f.FriendUserId))
             .Select(f => f.FriendUserId).ToListAsync(ct);
         var ids = me.Friends.ToHashSet(StringComparer.Ordinal);
-        var stillFriends = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> stillFriends = [with(StringComparer.Ordinal)];
         foreach (var id in missing)
         {
             if (ids.Contains(id))
@@ -183,7 +388,7 @@ public sealed class AccountSyncService(
         var missing = await db.GroupMembers.AsNoTracking()
             .Where(m => m.UserId == accountId && m.LeftAt == null && !listed.Contains(m.GroupId))
             .Select(m => m.GroupId).ToListAsync(ct);
-        var stillMember = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> stillMember = [with(StringComparer.Ordinal)];
         foreach (var id in missing)
         {
             try
@@ -204,11 +409,12 @@ public sealed class AccountSyncService(
         return stillMember;
     }
 
-    public async Task SyncEverythingAsync(string accountId, CancellationToken ct)
+    public async Task SyncEverythingAsync(string accountId, CancellationToken ct, bool periodic = false)
     {
         using var _ = await LockAsync(accountId, ct);
-        await SyncFriendsCoreAsync(accountId, ct);
         var client = sessions.Require(accountId);
+        DateTimeOffset? lastActivity = null;
+        await Step("friends", () => SyncFriendsCoreAsync(accountId, ct, activity => lastActivity = activity));
 
         await Step("groups", async () =>
         {
@@ -218,15 +424,15 @@ public sealed class AccountSyncService(
             await using (var db = await dbFactory.CreateDbContextAsync(ct))
             {
                 before = await GroupSnapshotAsync(db, accountId, ct);
-                stale = await GroupsToFetchAsync(db, groups, before, DateTimeOffset.UtcNow, ct);
+                stale = await GroupsToFetchAsync(db, groups, before, _time.GetUtcNow(), ct);
                 var listed = groups.Select(g => g.GroupId).ToHashSet(StringComparer.Ordinal);
                 // Upstream #1455: a group the list leaves out is asked about on its own before it counts
                 // as left. That GET is the membership check, apart from the daily full-record refetch.
                 var stillMember = await FindMissedGroupsAsync(db, client, accountId, listed, ct);
-                await store.SyncUserGroupsAsync(db, accountId, groups, DateTimeOffset.UtcNow, ct, stillMember);
+                await store.SyncUserGroupsAsync(db, accountId, groups, _time.GetUtcNow(), ct, stillMember);
                 // The original's onGroupLeft: a group the account was in and VRChat no longer lists.
                 foreach (var left in before.Values.Where(b => !listed.Contains(b.GroupId) && !stillMember.Contains(b.GroupId)))
-                    db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, left.GroupId, left.Name, left.IconUrl, "Left group", DateTimeOffset.UtcNow));
+                    db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, left.GroupId, left.Name, left.IconUrl, "Left group", _time.GetUtcNow()));
                 await db.SaveChangesAsync(ct);
             }
 
@@ -249,9 +455,12 @@ public sealed class AccountSyncService(
 
         await Step("player moderations", async () =>
         {
+            // The original's updateLoop checks the current user's activity for hourly refreshes.
+            // Use the fresh profile from this sync. The stored profile retains omitted fields.
+            if (periodic && !(lastActivity > _time.GetUtcNow().AddHours(-1))) return;
             var moderations = await client.GetPlayerModerationsAsync(ct);
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            await store.SyncPlayerModerationsAsync(db, accountId, moderations, DateTimeOffset.UtcNow, ct);
+            await store.SyncPlayerModerationsAsync(db, accountId, moderations, _time.GetUtcNow(), ct);
             await db.SaveChangesAsync(ct);
         });
 
@@ -265,27 +474,16 @@ public sealed class AccountSyncService(
                 if (page.Count < 100) break;
             }
             await using var db = await dbFactory.CreateDbContextAsync(ct);
-            await store.SyncUserNotesAsync(db, accountId, notes, DateTimeOffset.UtcNow, ct);
+            await store.SyncUserNotesAsync(db, accountId, notes, _time.GetUtcNow(), ct);
             await db.SaveChangesAsync(ct);
         });
 
-        await Step("notifications", async () =>
-        {
-            var v1 = await client.GetNotificationsAsync(100, 0, false, ct);
-            var v2 = await client.GetNotificationsV2Async(100, 0, ct);
-            var now = DateTimeOffset.UtcNow;
-            await using var db = await dbFactory.CreateDbContextAsync(ct);
-            await VrchatStore.PreloadNotificationsAsync(db, accountId, v1.Select(n => n.Id).Concat(v2.Select(n => n.Id)), ct);
-            await VrchatStore.PreloadUsersAsync(db, v1.Select(n => n.SenderUserId).Concat(v2.Select(n => n.SenderUserId)), ct);
-            foreach (var n in v1) await store.UpsertNotificationAsync(db, accountId, n, now, ct);
-            foreach (var n in v2) await store.UpsertNotificationAsync(db, accountId, n, now, ct);
-            await db.SaveChangesAsync(ct);
-        });
+        await Step("notifications", () => periodic ? notifications.FetchRecentAsync(client, accountId, ct) : SyncNotificationsAsync(accountId, ct));
 
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
             await db.Accounts.Where(a => a.UserId == accountId)
-                .ExecuteUpdateAsync(s => s.SetProperty(a => a.LastFullSyncAt, DateTimeOffset.UtcNow), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.LastFullSyncAt, _time.GetUtcNow()), ct);
         }
         await sessions.PersistCookiesAsync(accountId, ct);
 
@@ -306,30 +504,77 @@ public sealed class AccountSyncService(
         }
     }
 
+    public Task SyncNotificationsAsync(string accountId, CancellationToken ct) =>
+        notifications.FetchAsync(sessions.Require(accountId), accountId, ct);
+
     public async Task<User?> RefreshUserAsync(string accountId, string userId, CancellationToken ct)
     {
-        var api = await sessions.Require(accountId).GetUserAsync(userId, ct);
-        if (api is null) return null;
+        var fetchStarted = _time.GetUtcNow();
+        var client = sessions.Require(accountId);
+        // The public profile does not depend on the user, and neither read is paced
+        // (VrchatRatePolicy.Upstream): it goes out beside users/{id} and is stored after the user,
+        // as before, so a refresh waits for the slower of the two instead of both in turn.
+        var profileRead = client.GetPublicProfileAsync(userId, ct);
+        VRCX.Vrchat.Models.User? api;
+        try
+        {
+            api = await client.GetUserAsync(userId, ct);
+        }
+        catch
+        {
+            await ObserveAsync(profileRead);
+            throw;
+        }
+        if (api is null)
+        {
+            await ObserveAsync(profileRead);
+            return null;
+        }
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var user = await store.UpsertUserAsync(db, api, DateTimeOffset.UtcNow, ct);
-        if (await store.ApplySeenNoteAsync(db, accountId, userId, api.Note, DateTimeOffset.UtcNow, ct))
+        // The state goes through the presence log like any other change: written straight onto the
+        // presence, an online friend would turn offline with no row, and their pending offline
+        // would find nothing left to do.
+        var user = await store.UpsertUserAsync(db, api, _time.GetUtcNow(), ct);
+        var presence = await ApplyFetchedPresenceAsync(db, user, api, fetchStarted, _time.GetUtcNow(), ct);
+        if (await store.ApplySeenNoteAsync(db, accountId, userId, api.Note, _time.GetUtcNow(), ct))
         {
             // As the original's getLatestUserNotes: the newest notes hold the one just written.
             var latest = await sessions.Require(accountId).GetUserNotesAsync(10, 0, ct);
-            await store.SyncUserNotesAsync(db, accountId, latest, DateTimeOffset.UtcNow, ct, complete: false);
+            await store.SyncUserNotesAsync(db, accountId, latest, _time.GetUtcNow(), ct, complete: false);
         }
         await db.SaveChangesAsync(ct);
-        await RefreshProfileAsync(accountId, userId, ct);
+        if (presence is not null) bus.Publish(LiveEvents.Presence(user, presence));
+        await StoreProfileAsync(accountId, userId, await profileRead, ct);
         await db.Entry(user).ReloadAsync(ct);
         return user;
+
+        static async Task ObserveAsync(Task read)
+        {
+            try
+            {
+                await read;
+            }
+            catch
+            {
+                // The user's own read decides the outcome; the profile beside it is not wanted.
+            }
+        }
     }
 
-    public async Task RefreshProfileAsync(string accountId, string userId, CancellationToken ct)
+    public async Task RefreshProfileAsync(string accountId, string userId, CancellationToken ct) =>
+        await StoreProfileAsync(accountId, userId, await sessions.Require(accountId).GetPublicProfileAsync(userId, ct), ct);
+
+    private async Task StoreProfileAsync(string accountId, string userId, PublicProfile? profile, CancellationToken ct)
     {
-        var profile = await sessions.Require(accountId).GetPublicProfileAsync(userId, ct);
+        // The user dialog's profile tab reads this same profile/{id}: the original fetches it once per
+        // dialog open (updateUserDialogProfile), so the dialog's refresh, which fetched it here, does
+        // not ask VRChat for it again.
+        readCache.Keep(VrchatReadCache.Key(accountId, VrchatReadCache.PublicProfile, userId), profile);
+        // Held until the save: the next writer reads the bio this one stored and finds nothing new.
+        using var held = await _profileLocks.AcquireAsync([userId], ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        if (profile is not null) await store.ApplyProfileAsync(db, userId, profile, DateTimeOffset.UtcNow, ct);
-        else if (await db.Users.FindAsync([userId], ct) is { } user) user.ProfileFetchedAt = DateTimeOffset.UtcNow;
+        if (profile is not null) await store.ApplyProfileAsync(db, userId, profile, _time.GetUtcNow(), ct);
+        else if (await db.Users.FindAsync([userId], ct) is { } user) user.ProfileFetchedAt = _time.GetUtcNow();
         await db.SaveChangesAsync(ct);
     }
 
@@ -338,7 +583,7 @@ public sealed class AccountSyncService(
         var api = await sessions.Require(accountId).GetWorldAsync(worldId, ct);
         if (api is null) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var world = await store.UpsertWorldAsync(db, api, DateTimeOffset.UtcNow, ct);
+        var world = await store.UpsertWorldAsync(db, api, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
         return world;
     }
@@ -356,11 +601,11 @@ public sealed class AccountSyncService(
         var groups = await client.GetFavoriteGroupsAsync(ct);
         var favorites = await client.GetAllFavoritesAsync(ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await store.SyncFavoritesAsync(db, accountId, groups, favorites.DistinctBy(f => f.Id).ToList(), DateTimeOffset.UtcNow, ct);
+        await store.SyncFavoritesAsync(db, accountId, groups, favorites.DistinctBy(f => f.Id).ToList(), _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
 
         // The cards need names and pictures. Only these lists give them for avatars that are not public.
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         var avatars = (await client.GetFavoriteAvatarsAsync(ct)).Where(a => a.Name != "???").DistinctBy(a => a.Id).ToList();
         var worlds = (await client.GetFavoriteWorldsAsync(ct)).DistinctBy(w => w.Id).ToList();
         await VrchatStore.PreloadAvatarsAsync(db, avatars.Select(a => a.Id), ct);
@@ -377,7 +622,7 @@ public sealed class AccountSyncService(
     {
         var favorite = await sessions.Require(accountId).AddFavoriteAsync(type, targetId, group, ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await store.UpsertFavoriteAsync(db, accountId, favorite, DateTimeOffset.UtcNow, ct);
+        await store.UpsertFavoriteAsync(db, accountId, favorite, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
     }
 
@@ -399,7 +644,7 @@ public sealed class AccountSyncService(
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         if (await db.LocalFavorites.AnyAsync(f => f.OwnerUserId == accountId && f.Type == type && f.GroupName == group && f.TargetId == targetId, ct)) return;
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         await store.EnsureFavoriteTargetAsync(db, type, targetId, now, ct);
         db.LocalFavorites.Add(new LocalFavorite { OwnerUserId = accountId, Type = type, GroupName = group, TargetId = targetId, CreatedAt = now });
         await db.SaveChangesAsync(ct);
@@ -410,7 +655,7 @@ public sealed class AccountSyncService(
         var api = await sessions.Require(accountId).GetAvatarAsync(avatarId, ct);
         if (api is null) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var avatar = await store.UpsertAvatarAsync(db, api, DateTimeOffset.UtcNow, ct);
+        var avatar = await store.UpsertAvatarAsync(db, api, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
         return avatar;
     }
@@ -420,7 +665,7 @@ public sealed class AccountSyncService(
         var api = await sessions.Require(accountId).GetGroupAsync(groupId, true, ct);
         if (api is null) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var group = await store.UpsertGroupAsync(db, api, DateTimeOffset.UtcNow, ct);
+        var group = await store.UpsertGroupAsync(db, api, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
         return group;
     }
@@ -430,7 +675,7 @@ public sealed class AccountSyncService(
         var api = await sessions.Require(accountId).GetInstanceAsync(location, ct);
         if (api is null) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var instance = await store.UpsertInstanceAsync(db, api, DateTimeOffset.UtcNow, ct);
+        var instance = await store.UpsertInstanceAsync(db, api, _time.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
         return instance;
     }
@@ -458,7 +703,7 @@ public sealed class AccountSyncService(
         if (now - fetchedAt > GroupMaxAge) return true;
         static bool Same(string? a, string? b) => (a ?? "") == (b ?? "");
         // Compared as UpsertGroupAsync stores them, sanitized.
-        return !Same(stored.Name, VrchatText.ReplaceBioSymbols(listed.Name))
+        return !Same(VrchatText.GroupName(stored.Name), VrchatText.GroupName(listed.Name))
             || !Same(stored.Description, VrchatText.ReplaceBioSymbolsOrNull(listed.Description))
             || !Same(stored.ShortCode, listed.ShortCode)
             || !Same(stored.Discriminator, listed.Discriminator)
@@ -471,7 +716,7 @@ public sealed class AccountSyncService(
 
     private async Task StoreFullGroupsAsync(string accountId, IReadOnlyList<VRCX.Vrchat.Models.Group> fetched, IReadOnlyDictionary<string, GroupBefore> before, CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await VrchatStore.PreloadGroupsAsync(db, fetched.Select(g => g.Id), ct);
         await VrchatStore.PreloadUsersAsync(db, fetched.Select(g => g.OwnerId).Concat(fetched.Select(g => g.MyMember?.UserId)), ct);
@@ -503,18 +748,22 @@ public sealed class AccountSyncService(
     }
 
     /// <summary>The original's applyGroup comparisons: name, owner, and the account's own roles.</summary>
-    private static async Task AddGroupChangesAsync(VrcxContext db, string accountId, GroupBefore old, VRCX.Vrchat.Models.Group full, CancellationToken ct)
+    private async Task AddGroupChangesAsync(VrcxContext db, string accountId, GroupBefore old, VRCX.Vrchat.Models.Group full, CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
-        void Notice(string message) => db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, full.Id, full.Name, full.IconUrl, message, now));
+        var now = _time.GetUtcNow();
+        // The original's applyGroup sanitizes the incoming name before comparing it with the cached one.
+        var name = VrchatText.GroupName(full.Name);
+        void Notice(string message) => db.Notifications.Add(VrchatStore.GroupChangeNotice(accountId, full.Id, name, full.IconUrl, message, now));
 
         if (!string.IsNullOrEmpty(old.OwnerUserId) && !string.IsNullOrEmpty(full.OwnerId) && old.OwnerUserId != full.OwnerId)
         {
             var names = await db.Users.Where(u => u.Id == old.OwnerUserId || u.Id == full.OwnerId).ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
             Notice($"Owner changed from {names.GetValueOrDefault(old.OwnerUserId)} to {names.GetValueOrDefault(full.OwnerId)}");
         }
-        if (!string.IsNullOrEmpty(old.Name) && !string.IsNullOrEmpty(full.Name) && old.Name != full.Name)
-            Notice($"Name changed from {old.Name} to {full.Name}");
+        // Older cached names can still contain VRChat's look-alike punctuation.
+        var previousName = VrchatText.GroupName(old.Name);
+        if (previousName.Length > 0 && name.Length > 0 && previousName != name)
+            Notice($"Name changed from {previousName} to {name}");
         if (full.MyMember?.RoleIds is { } newRoles && !newRoles.ToHashSet(StringComparer.Ordinal).SetEquals(old.RoleIds))
         {
             var roleIds = old.RoleIds.Concat(newRoles).Distinct().ToList();

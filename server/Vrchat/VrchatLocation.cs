@@ -2,10 +2,13 @@ namespace VRCX.Vrchat;
 
 /// <summary>
 /// A parsed VRChat location tag: "wrld_...:12345~hidden(usr_...)~region(eu)~nonce(...)",
-/// or one of the sentinel values "offline", "private", "traveling".
+/// or one of the sentinel values "offline", "private", "traveling". A port of the original's
+/// parseLocation (legacy/src/shared/utils/locationParser.js); the cases in
+/// Common/Protos/location-cases.json hold it and the client's parser to the same answers.
 /// </summary>
 public sealed record VrchatLocation
 {
+    /// <summary>The tag as it was given, a short name included.</summary>
     public required string Tag { get; init; }
     public bool IsOffline { get; init; }
     public bool IsPrivate { get; init; }
@@ -16,10 +19,24 @@ public sealed record VrchatLocation
     public string InstanceId { get; init; } = "";
     /// <summary>The numeric/alphanumeric instance name before the first "~".</summary>
     public string InstanceName { get; init; } = "";
-    /// <summary>public, hidden (friends+), friends, private (invite/invite+), group.</summary>
+    /// <summary>
+    /// The instance type as VRChat's API spells it: public, hidden (friends+), friends, private
+    /// (invite/invite+), group. It is what an instance row stores.
+    /// </summary>
     public string AccessType { get; init; } = "public";
-    /// <summary>Friendlier label: Public, Friends+, Friends, Invite+, Invite, Group Public, Group+, Group.</summary>
-    public string AccessTypeName { get; init; } = "Public";
+    /// <summary>
+    /// The original's accessType: public, invite, invite+, friends, friends+, group; "" for a tag
+    /// without an instance part.
+    /// </summary>
+    public string OriginalAccessType { get; init; } = "";
+    /// <summary>The original's accessTypeName: <see cref="OriginalAccessType"/>, or groupPublic / groupPlus by the group access type.</summary>
+    public string OriginalAccessTypeName { get; init; } = "";
+    /// <summary>
+    /// The English label of <see cref="OriginalAccessTypeName"/> as the original's translateAccessType
+    /// builds it: Public, Friends+, Friends, Invite+, Invite, Group, Group Public, Group Plus. "" for
+    /// a tag without an instance part.
+    /// </summary>
+    public string AccessTypeName { get; init; } = "";
     /// <summary>The instance owner's user id (hidden/friends/private instances).</summary>
     public string? OwnerUserId { get; init; }
     public string? GroupId { get; init; }
@@ -35,7 +52,11 @@ public sealed record VrchatLocation
     /// <summary>Location + instance: "wrld_x:1~..." - the id an Instance row is keyed on. "" for sentinels.</summary>
     public string InstanceLocation => WorldId.Length > 0 && InstanceId.Length > 0 ? $"{WorldId}:{InstanceId}" : "";
 
-    /// <summary>True for a joinable world instance (not offline/private/traveling/local, has an instance part).</summary>
+    /// <summary>
+    /// True for a joinable world instance (not offline/private/traveling/local, has an instance part).
+    /// Stricter than the original's isRealInstance, which is true for a world id alone: here it says
+    /// that <see cref="InstanceLocation"/> can key an instance row.
+    /// </summary>
     public bool IsRealInstance => InstanceLocation.Length > 0;
 
     public static VrchatLocation Parse(string? tag)
@@ -43,16 +64,21 @@ public sealed record VrchatLocation
         tag ??= "";
         switch (tag)
         {
-            case "" or "offline" or "offline:offline":
+            case "offline" or "offline:offline":
                 return new VrchatLocation { Tag = tag, IsOffline = true };
             case "private" or "private:private":
                 return new VrchatLocation { Tag = tag, IsPrivate = true };
             case "traveling" or "traveling:traveling":
                 return new VrchatLocation { Tag = tag, IsTraveling = true };
         }
-        if (tag.StartsWith("local", StringComparison.Ordinal))
+        // As the original, an empty tag is nothing at all: not offline, and not a world.
+        if (tag.Length == 0 || tag.StartsWith("local", StringComparison.Ordinal))
             return new VrchatLocation { Tag = tag };
 
+        // The original finds the colon before it cuts the short name off, so a colon that is only in
+        // the short name still makes an (empty) instance part.
+        var given = tag;
+        var colon = tag.IndexOf(':');
         string? shortName = null;
         var shortNameIndex = tag.IndexOf("&shortName=", StringComparison.Ordinal);
         if (shortNameIndex >= 0)
@@ -61,32 +87,32 @@ public sealed record VrchatLocation
             tag = tag[..shortNameIndex];
         }
 
-        var colon = tag.IndexOf(':');
         if (colon < 0)
-            return new VrchatLocation { Tag = tag, WorldId = tag, ShortName = shortName };
+            return new VrchatLocation { Tag = given, WorldId = tag, ShortName = shortName };
 
-        var worldId = tag[..colon];
-        var instanceId = tag[(colon + 1)..];
+        var worldId = colon < tag.Length ? tag[..colon] : tag;
+        var instanceId = colon < tag.Length ? tag[(colon + 1)..] : "";
         var segments = instanceId.Split('~');
         var instanceName = segments[0];
 
-        string? ownerUserId = null, groupId = null, groupAccessType = null, region = null, nonce = null;
-        var accessType = "public";
+        string? hiddenId = null, friendsId = null, privateId = null, groupId = null, groupAccessType = null, region = null, nonce = null;
         var canRequestInvite = false;
         var ageGate = false;
         var strict = false;
         foreach (var segment in segments.Skip(1))
         {
+            // As the original: without a closing parenthesis the whole segment is the key, so
+            // "hidden(usr_x" names nothing. A repeated key keeps its last value.
             var open = segment.IndexOf('(');
             var close = open >= 0 ? segment.LastIndexOf(')') : -1;
-            var key = open >= 0 ? segment[..open] : segment;
-            var value = open >= 0 && close > open ? segment[(open + 1)..close] : "";
+            var key = close >= 0 ? segment[..open] : segment;
+            var value = open < close ? segment[(open + 1)..close] : "";
             switch (key)
             {
-                case "hidden": accessType = "hidden"; ownerUserId = value; break;
-                case "friends": accessType = "friends"; ownerUserId = value; break;
-                case "private": accessType = "private"; ownerUserId = value; break;
-                case "group": accessType = "group"; groupId = value; break;
+                case "hidden": hiddenId = value; break;
+                case "friends": friendsId = value; break;
+                case "private": privateId = value; break;
+                case "group": groupId = value; break;
                 case "groupAccessType": groupAccessType = value; break;
                 case "canRequestInvite": canRequestInvite = true; break;
                 case "ageGate": ageGate = true; break;
@@ -96,28 +122,42 @@ public sealed record VrchatLocation
             }
         }
 
-        var accessTypeName = accessType switch
+        // The original's rank when a tag names more than one access: private, friends, hidden, then
+        // group, whatever their order. The owner is the winning tag's.
+        var (accessType, original, ownerUserId) =
+            privateId is not null ? ("private", canRequestInvite ? "invite+" : "invite", privateId)
+            : friendsId is not null ? ("friends", "friends", friendsId)
+            : hiddenId is not null ? ("hidden", "friends+", hiddenId)
+            : groupId is not null ? ("group", "group", (string?)null)
+            : ("public", "public", null);
+        // The original names the access after the group access type, whatever the access type is.
+        var originalName = groupAccessType switch
         {
-            "hidden" => "Friends+",
-            "friends" => "Friends",
-            "private" => canRequestInvite ? "Invite+" : "Invite",
-            "group" => groupAccessType switch
-            {
-                "public" => "Group Public",
-                "plus" => "Group+",
-                _ => "Group",
-            },
-            _ => "Public",
+            "public" => "groupPublic",
+            "plus" => "groupPlus",
+            _ => original,
         };
 
         return new VrchatLocation
         {
-            Tag = tag,
+            Tag = given,
             WorldId = worldId,
             InstanceId = instanceId,
             InstanceName = instanceName,
             AccessType = accessType,
-            AccessTypeName = accessTypeName,
+            OriginalAccessType = original,
+            OriginalAccessTypeName = originalName,
+            AccessTypeName = originalName switch
+            {
+                "public" => "Public",
+                "invite" => "Invite",
+                "invite+" => "Invite+",
+                "friends" => "Friends",
+                "friends+" => "Friends+",
+                "groupPublic" => "Group Public",
+                "groupPlus" => "Group Plus",
+                _ => "Group",
+            },
             OwnerUserId = ownerUserId,
             GroupId = groupId,
             GroupAccessType = groupAccessType,

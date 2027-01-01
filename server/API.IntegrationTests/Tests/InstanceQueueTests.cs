@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using VRCX.Testing;
+using VRCX.Testing.Desktop;
 
 namespace VRCX.API.IntegrationTests.Tests;
 
@@ -16,6 +17,49 @@ public sealed class InstanceQueueTests
         if (position is not null) content["position"] = position;
         if (size is not null) content["queueSize"] = size;
         return content;
+    }
+
+    // Another program on the PC asked for the place in the queue without the VRChat login.
+    [Test, Regressions.Pr(1994)]
+    public async Task Pr_1994_queue_ipc_follows_the_signed_in_pc_and_preserves_the_last_position()
+    {
+        await using var app = await VrcxScenario.StartAsync();
+        await app.LoginAsync();
+        await using var pc = await app.ConnectDesktopAsync("pc-queue");
+        await Assert.That((await pc.NextIpcAsync()).Type).IsEqualTo("VRCXLaunch");
+        await pc.SendLogAsync(GameLog.UserAuthenticated("usr_other", "Other"));
+        await app.Pipeline.SendAsync("instance-queue-joined", Content(Other, 8, 9));
+        await app.Pipeline.SendAsync("instance-queue-left", Content(Other));
+        await pc.SendLogAsync(GameLog.UserAuthenticated(app.AccountId!, "Me"));
+
+        async Task Check(string state, int position, int size = 10)
+        {
+            var packet = await pc.NextIpcAsync();
+            await Assert.That(packet.Type).IsEqualTo("VrcxMessage");
+            await Assert.That(packet.MsgType).IsEqualTo("InstanceQueue");
+            var data = JsonNode.Parse(packet.Data)!;
+            await Assert.That(data["state"]!.GetValue<string>()).IsEqualTo(state);
+            await Assert.That(data["location"]!.GetValue<string>()).IsEqualTo(Queued);
+            await Assert.That(data["position"]!.GetValue<int>()).IsEqualTo(position);
+            await Assert.That(data["queueSize"]!.GetValue<int>()).IsEqualTo(size);
+            await Assert.That(data["worldName"]).IsNotNull();
+            await Assert.That(data["groupName"]).IsNotNull();
+        }
+
+        await app.Pipeline.SendAsync("instance-queue-joined", Content(Queued, 5, 10));
+        await Check("queued", 5);
+        await app.Pipeline.SendAsync("instance-queue-position", Content(Queued, 2, 10));
+        await Check("queued", 2);
+        await app.Pipeline.SendAsync("instance-queue-ready", Content(Queued));
+        await Check("ready", 2);
+        await app.Pipeline.SendAsync("instance-queue-joined", Content(Queued, 3, 10));
+        await Check("queued", 3);
+        await app.Pipeline.UserLocationAsync(Other);
+        await Check("left", 3);
+        await app.Pipeline.SendAsync("instance-queue-left", Content(Queued));
+        await Check("left", 0, 0);
+        await app.Pipeline.SendAsync("instance-queue-ready", Content(Queued));
+        await Check("ready", 0, 0);
     }
 
     [Test, Regressions.Issue(1420)]

@@ -279,6 +279,12 @@ ipcMain.handle('app:setTrayIconNotification', (_event, notify) => {
     setTrayIconNotification(notify);
 });
 
+ipcMain.handle('app:flashWindow', () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
+        mainWindow.flashFrame(true);
+    }
+});
+
 function sendSystemTheme() {
     if (mainWindow && !mainWindow.isDestroyed() && nativeTheme.themeSource === 'system') {
         mainWindow.webContents.send('systemThemeChanged', nativeTheme.shouldUseDarkColors);
@@ -318,6 +324,7 @@ function createWindow() {
         autoHideMenuBar: true,
         titleBarStyle: 'hiddenInset',
         webPreferences: {
+            backgroundThrottling: false,
             preload: path.join(__dirname, 'preload.js')
         }
     });
@@ -408,11 +415,7 @@ function createWindow() {
     });
 
     mainWindow.on('focus', () => {
-        mainWindow.webContents.send('onBrowserFocus');
-    });
-
-    mainWindow.on('blur', () => {
-        mainWindow.webContents.send('onBrowserBlur');
+        mainWindow.flashFrame(false);
     });
 }
 
@@ -446,6 +449,7 @@ function createOverlayWindowOffscreen() {
         webPreferences: {
             partition: 'vrcx-vr-overlay',
             offscreen: true,
+            backgroundThrottling: false,
             preload: path.join(__dirname, 'preload.js')
         }
     });

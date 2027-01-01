@@ -17,7 +17,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261118132513_StubRefreshAttempts";
+    public override string LastMigrationId => "20261227000712_McpTokens";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -41,6 +41,10 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("ApiEndpoint")
                     .HasColumnType("text");
+
+                b.Property<int>("AutoLoginAttempts")
+                    .HasColumnType("integer")
+                    .HasColumnName("auto_login_attempts");
 
                 b.Property<DateTimeOffset?>("AvatarHistoryClearedAt")
                     .HasColumnType("timestamp with time zone")
@@ -80,8 +84,28 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("logged_in_at");
 
+                b.Property<DateTimeOffset?>("NextAutoLoginAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("next_auto_login_at");
+
+                b.Property<string>("NotificationSettings")
+                    .HasColumnType("jsonb")
+                    .HasColumnName("notification_settings");
+
                 b.Property<string>("PipelineEndpoint")
                     .HasColumnType("text");
+
+                b.Property<DateTimeOffset?>("SessionLostAlertAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("session_lost_alert_at");
+
+                b.Property<DateTimeOffset?>("SessionLostAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("session_lost_at");
+
+                b.Property<string>("SessionLostReason")
+                    .HasColumnType("text")
+                    .HasColumnName("session_lost_reason");
 
                 b.Property<bool>("SessionValid")
                     .HasColumnType("boolean")
@@ -96,6 +120,20 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasColumnType("boolean")
                     .HasColumnName("shared_connections_opt_out");
 
+                b.Property<string>("StatusAutomation")
+                    .IsRequired()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("status_automation");
+
+                b.Property<string>("StatusAutomationState")
+                    .IsRequired()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("status_automation_state");
+
+                b.Property<string>("StatusPresets")
+                    .HasColumnType("jsonb")
+                    .HasColumnName("status_presets");
+
                 b.Property<bool>("TwoFactorEnabled")
                     .HasColumnType("boolean")
                     .HasColumnName("two_factor_enabled");
@@ -108,6 +146,98 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasName("accounts_pkey");
 
                 b.ToTable("accounts");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.AccountWebhook", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid")
+                    .HasColumnName("id")
+                    .HasDefaultValueSql("gen_random_uuid()");
+
+                b.Property<string>("AccountId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("account_id");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("boolean")
+                    .HasColumnName("enabled");
+
+                b.Property<string[]>("EventKinds")
+                    .HasColumnType("text[]")
+                    .HasColumnName("event_kinds");
+
+                b.Property<bool>("FeedNotifications")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(false)
+                    .HasColumnName("feed_notifications");
+
+                b.Property<string>("Format")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("format");
+
+                b.Property<DateTimeOffset?>("LastDeliveryAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("last_delivery_at");
+
+                b.Property<string>("LastDeliveryEvent")
+                    .HasColumnType("text")
+                    .HasColumnName("last_delivery_event");
+
+                b.Property<bool>("LastDeliveryOk")
+                    .HasColumnType("boolean")
+                    .HasColumnName("last_delivery_ok");
+
+                b.Property<string>("LastDeliveryResult")
+                    .HasColumnType("text")
+                    .HasColumnName("last_delivery_result");
+
+                b.Property<bool>("Legacy")
+                    .HasColumnType("boolean")
+                    .HasColumnName("legacy");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<bool>("RecoveryOwed")
+                    .HasColumnType("boolean")
+                    .HasColumnName("recovery_owed");
+
+                b.Property<bool>("SessionAlerts")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("boolean")
+                    .HasDefaultValue(true)
+                    .HasColumnName("session_alerts");
+
+                b.Property<string>("UrlHint")
+                    .HasColumnType("text")
+                    .HasColumnName("url_hint");
+
+                b.Property<byte[]>("UrlSecret")
+                    .HasColumnType("bytea")
+                    .HasColumnName("url_secret");
+
+                b.HasKey("Id")
+                    .HasName("account_webhooks_pkey");
+
+                b.HasIndex("AccountId")
+                    .HasDatabaseName("ix_account_webhooks_account");
+
+                b.HasIndex("AccountId", "Legacy")
+                    .IsUnique()
+                    .HasDatabaseName("ux_account_webhooks_legacy")
+                    .HasFilter("legacy");
+
+                b.ToTable("account_webhooks", t =>
+                    {
+                        t.HasCheckConstraint("ck_account_webhooks_format", "format IN ('discord', 'plain')");
+                    });
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.Avatar", b =>
@@ -212,8 +342,6 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                 b.HasIndex("AuthorId");
 
                 b.HasIndex("ImageUrl");
-
-                b.HasIndex("Name");
 
                 b.ToTable("avatars");
             });
@@ -346,6 +474,27 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                 b.ToTable("custom_user_tags");
             });
 
+        modelBuilder.Entity("VRCX.Common.VrcxDb.DesktopAlarm", b =>
+            {
+                b.Property<string>("AccountId")
+                    .HasColumnType("text")
+                    .HasColumnName("account_id");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<byte[]>("Pcm")
+                    .IsRequired()
+                    .HasColumnType("bytea")
+                    .HasColumnName("pcm");
+
+                b.HasKey("AccountId");
+
+                b.ToTable("desktop_alarms");
+            });
+
         modelBuilder.Entity("VRCX.Common.VrcxDb.Favorite", b =>
             {
                 b.Property<string>("Id")
@@ -368,6 +517,10 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("owner_user_id");
+
+                b.Property<int?>("SortOrder")
+                    .HasColumnType("integer")
+                    .HasColumnName("sort_order");
 
                 b.Property<string>("TargetId")
                     .IsRequired()
@@ -429,6 +582,31 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("favorite_groups");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.FavoriteTags", b =>
+            {
+                b.Property<string>("OwnerUserId")
+                    .HasColumnType("text")
+                    .HasColumnName("owner_user_id");
+
+                b.Property<FavoriteType>("Type")
+                    .HasColumnType("favorite_type")
+                    .HasColumnName("type");
+
+                b.Property<string>("TargetId")
+                    .HasColumnType("text")
+                    .HasColumnName("target_id");
+
+                b.Property<string[]>("Tags")
+                    .IsRequired()
+                    .HasColumnType("text[]")
+                    .HasColumnName("tags");
+
+                b.HasKey("OwnerUserId", "Type", "TargetId")
+                    .HasName("favorite_tags_pkey");
+
+                b.ToTable("favorite_tags");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.FriendLogHiddenEntry", b =>
@@ -589,6 +767,13 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("LastSeenAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("last_seen_at");
+
+                b.Property<string>("OpenLogs")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("open_logs")
+                    .HasDefaultValueSql("'[]'::jsonb");
 
                 b.HasKey("ClientId")
                     .HasName("game_log_clients_pkey");
@@ -769,8 +954,6 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id")
                     .HasName("groups_pkey");
-
-                b.HasIndex("Name");
 
                 b.HasIndex("OwnerUserId");
 
@@ -1089,11 +1272,18 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id")
                     .HasName("instance_visits_pkey");
 
+                b.HasIndex("JoinedAt");
+
+                b.HasIndex("LeftAt")
+                    .HasFilter("left_at IS NOT NULL");
+
                 b.HasIndex("InstanceLocation", "JoinedAt");
+
+                b.HasIndex("InstanceLocation", "UserId");
 
                 b.HasIndex("UserId", "JoinedAt");
 
-                b.HasIndex("UserId", "Source")
+                b.HasIndex("UserId", "Source", "InstanceLocation")
                     .IsUnique()
                     .HasFilter("left_at IS NULL");
 
@@ -1175,6 +1365,48 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasName("local_favorite_groups_pkey");
 
                 b.ToTable("local_favorite_groups");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.McpToken", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<string>("AccountId")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("account_id");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("expires_at");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<byte[]>("SecretDigest")
+                    .IsRequired()
+                    .HasColumnType("bytea")
+                    .HasColumnName("secret_digest");
+
+                b.HasKey("Id")
+                    .HasName("mcp_tokens_pkey");
+
+                b.HasIndex("AccountId")
+                    .HasDatabaseName("ix_mcp_tokens_account");
+
+                b.HasIndex("SecretDigest")
+                    .IsUnique()
+                    .HasDatabaseName("ux_mcp_tokens_secret_digest");
+
+                b.ToTable("mcp_tokens");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.ModerationAgainst", b =>
@@ -1649,6 +1881,44 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("VRCX.Common.VrcxDb.ServerRun", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint")
+                    .HasColumnName("id");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<string>("InstanceId")
+                    .HasColumnType("text")
+                    .HasColumnName("instance_id");
+
+                b.Property<DateTimeOffset>("LastHeartbeatAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("last_heartbeat_at");
+
+                b.Property<DateTimeOffset>("StartedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("started_at");
+
+                b.Property<DateTimeOffset?>("StoppedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("stopped_at");
+
+                b.Property<string>("Version")
+                    .HasColumnType("text")
+                    .HasColumnName("version");
+
+                b.HasKey("Id")
+                    .HasName("server_runs_pkey");
+
+                b.HasIndex("StartedAt")
+                    .HasDatabaseName("ix_server_runs_started_at");
+
+                b.ToTable("server_runs");
+            });
+
         modelBuilder.Entity("VRCX.Common.VrcxDb.ServerSetting", b =>
             {
                 b.Property<string>("Key")
@@ -1894,6 +2164,10 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                 b.Property<string>("UserIcon")
                     .HasColumnType("text")
                     .HasColumnName("user_icon");
+
+                b.Property<string>("Username")
+                    .HasColumnType("text")
+                    .HasColumnName("username");
 
                 b.HasKey("Id")
                     .HasName("users_pkey");
@@ -2295,7 +2569,7 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
 
                 b.Property<JsonDocument>("Data")
                     .IsRequired()
-                    .HasColumnType("jsonb")
+                    .HasColumnType("json")
                     .HasColumnName("data");
 
                 b.Property<string>("Name")
@@ -2433,8 +2707,6 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("AuthorId");
 
-                b.HasIndex("Name");
-
                 b.HasIndex("StubAttemptedAt", "FirstSeenAt")
                     .HasFilter("is_stub");
 
@@ -2472,6 +2744,18 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasConstraintName("fk_accounts_user_id");
 
                 b.Navigation("User");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.AccountWebhook", b =>
+            {
+                b.HasOne("VRCX.Common.VrcxDb.Account", "Account")
+                    .WithMany("Webhooks")
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_account_webhooks_account_id");
+
+                b.Navigation("Account");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.Avatar", b =>
@@ -2542,6 +2826,15 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                 b.Navigation("Owner");
             });
 
+        modelBuilder.Entity("VRCX.Common.VrcxDb.DesktopAlarm", b =>
+            {
+                b.HasOne("VRCX.Common.VrcxDb.Account", null)
+                    .WithOne()
+                    .HasForeignKey("VRCX.Common.VrcxDb.DesktopAlarm", "AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
         modelBuilder.Entity("VRCX.Common.VrcxDb.Favorite", b =>
             {
                 b.HasOne("VRCX.Common.VrcxDb.Account", "Owner")
@@ -2562,6 +2855,18 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired()
                     .HasConstraintName("fk_favorite_groups_owner_user_id");
+
+                b.Navigation("Owner");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.FavoriteTags", b =>
+            {
+                b.HasOne("VRCX.Common.VrcxDb.Account", "Owner")
+                    .WithMany()
+                    .HasForeignKey("OwnerUserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_favorite_tags_owner_user_id");
 
                 b.Navigation("Owner");
             });
@@ -2781,6 +3086,18 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
                     .HasConstraintName("fk_local_favorite_groups_owner_user_id");
 
                 b.Navigation("Owner");
+            });
+
+        modelBuilder.Entity("VRCX.Common.VrcxDb.McpToken", b =>
+            {
+                b.HasOne("VRCX.Common.VrcxDb.Account", "Account")
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired()
+                    .HasConstraintName("fk_mcp_tokens_account_id");
+
+                b.Navigation("Account");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.ModerationAgainst", b =>
@@ -3159,6 +3476,8 @@ partial class MigrationVrcxContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("VRCX.Common.VrcxDb.Account", b =>
             {
                 b.Navigation("Friendships");
+
+                b.Navigation("Webhooks");
             });
 
         modelBuilder.Entity("VRCX.Common.VrcxDb.Group", b =>

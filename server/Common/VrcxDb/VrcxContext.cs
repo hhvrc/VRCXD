@@ -1,7 +1,10 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Npgsql;
+using VRCX.Common.Features.Notifications.Webhooks;
 
 namespace VRCX.Common.VrcxDb;
 
@@ -10,7 +13,8 @@ namespace VRCX.Common.VrcxDb;
 /// </summary>
 public sealed class MigrationVrcxContext : VrcxContext
 {
-    private readonly string _connectionString;
+    private readonly string? _connectionString;
+    private readonly NpgsqlDataSource? _dataSource;
     private readonly bool _debug;
     private readonly ILoggerFactory? _loggerFactory;
 
@@ -21,9 +25,18 @@ public sealed class MigrationVrcxContext : VrcxContext
         _loggerFactory = loggerFactory;
     }
 
+    /// <summary>Migrations through a host's own data source, which the host disposes.</summary>
+    public MigrationVrcxContext(NpgsqlDataSource dataSource, bool debug, ILoggerFactory? loggerFactory = null)
+    {
+        _dataSource = dataSource;
+        _debug = debug;
+        _loggerFactory = loggerFactory;
+    }
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        ConfigureOptionsBuilder(optionsBuilder, _connectionString, _debug);
+        if (_dataSource is not null) ConfigureOptionsBuilder(optionsBuilder, _dataSource, _debug);
+        else ConfigureOptionsBuilder(optionsBuilder, _connectionString!, _debug);
 
         if (_loggerFactory is not null)
             optionsBuilder.UseLoggerFactory(_loggerFactory);
@@ -47,9 +60,29 @@ public class VrcxContext : DbContext
     {
     }
 
+    /// <summary>
+    /// The data source a host opens its database through, with the Postgres enums mapped. Whoever builds
+    /// it disposes it. Given only a connection string, EF builds a data source of its own and keeps it for
+    /// the life of the process, one for each connection string it has seen; a host that owns its data
+    /// source closes its connections when it stops.
+    /// </summary>
+    public static NpgsqlDataSource BuildDataSource(string connectionString) =>
+        new NpgsqlDataSourceBuilder(connectionString).MapPgEnums().Build();
+
+    public static void ConfigureOptionsBuilder(DbContextOptionsBuilder optionsBuilder, NpgsqlDataSource dataSource, bool debug)
+    {
+        optionsBuilder.UseNpgsql(dataSource, npgsqlBuilder => npgsqlBuilder.MapPgEnums());
+        ConfigureDebug(optionsBuilder, debug);
+    }
+
     public static void ConfigureOptionsBuilder(DbContextOptionsBuilder optionsBuilder, string connectionString, bool debug)
     {
         optionsBuilder.UseNpgsql(connectionString, npgsqlBuilder => npgsqlBuilder.MapPgEnums());
+        ConfigureDebug(optionsBuilder, debug);
+    }
+
+    private static void ConfigureDebug(DbContextOptionsBuilder optionsBuilder, bool debug)
+    {
 
         if (debug)
         {
@@ -82,6 +115,7 @@ public class VrcxContext : DbContext
 
     public DbSet<User> Users { get; set; }
 
+    public DbSet<DesktopAlarm> DesktopAlarms { get; set; }
     public DbSet<Account> Accounts { get; set; }
 
     public DbSet<Friendship> Friendships { get; set; }
@@ -136,6 +170,7 @@ public class VrcxContext : DbContext
     public DbSet<Notification> Notifications { get; set; }
 
     public DbSet<Favorite> Favorites { get; set; }
+    public DbSet<FavoriteTags> FavoriteTags { get; set; }
     public DbSet<LocalFavorite> LocalFavorites { get; set; }
     public DbSet<LocalFavoriteGroup> LocalFavoriteGroups { get; set; }
     public DbSet<ServerSetting> ServerSettings { get; set; }
@@ -154,6 +189,8 @@ public class VrcxContext : DbContext
 
     public DbSet<GameLogClient> GameLogClients { get; set; }
 
+    public DbSet<ServerRun> ServerRuns { get; set; }
+
     public DbSet<MutualFriendLink> MutualFriendLinks { get; set; }
 
     public DbSet<MutualGraphMeta> MutualGraphMetas { get; set; }
@@ -161,6 +198,10 @@ public class VrcxContext : DbContext
     public DbSet<PortalSpawn> PortalSpawns { get; set; }
 
     public DbSet<SavedCredential> SavedCredentials { get; set; }
+
+    public DbSet<AccountWebhook> AccountWebhooks { get; set; }
+
+    public DbSet<McpToken> McpTokens { get; set; }
 
     public DbSet<VrchatRegistryBackup> VrchatRegistryBackups { get; set; }
 
@@ -178,12 +219,18 @@ public class VrcxContext : DbContext
         // and VRChat lets users paste one into a bio, a group description or rules. Strip it on
         // the way in for every string and string[] column rather than chasing each field.
         configurationBuilder.Properties<string>().HaveConversion<NulStrippingStringConverter>();
-        configurationBuilder.Properties<string[]>().HaveConversion<NulStrippingStringArrayConverter, StringArrayComparer>();
+        if (Database.IsSqlite())
+        {
+            configurationBuilder.Properties<JsonDocument>().HaveConversion<LocalJson>();
+            configurationBuilder.Properties<DateTimeOffset>().HaveConversion<LocalUtcTicks>();
+            configurationBuilder.Properties<string[]>().HaveConversion<LocalStrings, StringArrayComparer>();
+        }
+        else configurationBuilder.Properties<string[]>().HaveConversion<NulStrippingStringArrayConverter, StringArrayComparer>();
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.RegisterPgEnums();
+        if (!Database.IsSqlite()) modelBuilder.RegisterPgEnums();
 
         modelBuilder.Entity<User>(entity =>
         {
@@ -192,6 +239,7 @@ public class VrcxContext : DbContext
 
             entity.Property(x => x.Id).HasColumnName("id");
             entity.Property(x => x.DisplayName).HasColumnName("display_name");
+            entity.Property(x => x.Username).HasColumnName("username");
             entity.Property(x => x.Bio).HasColumnName("bio");
             entity.Property(x => x.BioLinks).HasColumnName("bio_links");
             entity.Property(x => x.Pronouns).HasColumnName("pronouns");
@@ -223,17 +271,20 @@ public class VrcxContext : DbContext
             entity.Property(x => x.ProfileFetchedAt).HasColumnName("profile_fetched_at");
             entity.Property(x => x.Badges)
                 .HasColumnName("badges")
-                .HasColumnType("jsonb")
-                .HasConversion(
-                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
-                    v => JsonSerializer.Deserialize<List<VRCX.Vrchat.Models.Badge>>(v, JsonSerializerOptions.Web) ?? new List<VRCX.Vrchat.Models.Badge>(),
-                    new ValueComparer<List<VRCX.Vrchat.Models.Badge>>(
-                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
-                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
-                        v => JsonSerializer.Deserialize<List<VRCX.Vrchat.Models.Badge>>(JsonSerializer.Serialize(v, JsonSerializerOptions.Web), JsonSerializerOptions.Web)!));
+                .HasJsonbConversion(() => []);
 
             entity.HasIndex(x => x.DisplayName);
             entity.HasIndex(x => x.TrustLevel);
+        });
+
+        modelBuilder.Entity<DesktopAlarm>(entity =>
+        {
+            entity.ToTable("desktop_alarms");
+            entity.HasKey(x => x.AccountId);
+            entity.Property(x => x.AccountId).HasColumnName("account_id");
+            entity.Property(x => x.Name).HasColumnName("name");
+            entity.Property(x => x.Pcm).HasColumnName("pcm");
+            entity.HasOne<Account>().WithOne().HasForeignKey<DesktopAlarm>(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Account>(entity =>
@@ -252,6 +303,11 @@ public class VrcxContext : DbContext
             entity.Property(x => x.FriendGroupNames).HasColumnName("friend_group_names");
             entity.Property(x => x.TwoFactorEnabled).HasColumnName("two_factor_enabled");
             entity.Property(x => x.SessionValid).HasColumnName("session_valid");
+            entity.Property(x => x.SessionLostAt).HasColumnName("session_lost_at");
+            entity.Property(x => x.SessionLostReason).HasColumnName("session_lost_reason");
+            entity.Property(x => x.AutoLoginAttempts).HasColumnName("auto_login_attempts");
+            entity.Property(x => x.NextAutoLoginAt).HasColumnName("next_auto_login_at");
+            entity.Property(x => x.SessionLostAlertAt).HasColumnName("session_lost_alert_at");
             entity.Property(x => x.LoggedInAt).HasColumnName("logged_in_at");
             entity.Property(x => x.LastFriendSyncAt).HasColumnName("last_friend_sync_at");
             entity.Property(x => x.LastFullSyncAt).HasColumnName("last_full_sync_at");
@@ -260,25 +316,25 @@ public class VrcxContext : DbContext
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_accounts_user_id");
             // A plain POCO list stored as jsonb through a converter.
             entity.Property(x => x.Cookies)
-                .HasColumnType("jsonb")
-                .HasConversion(
-                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
-                    v => JsonSerializer.Deserialize<List<StoredCookie>>(v, JsonSerializerOptions.Web) ?? new List<StoredCookie>(),
-                    new ValueComparer<List<StoredCookie>>(
-                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
-                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
-                        v => JsonSerializer.Deserialize<List<StoredCookie>>(JsonSerializer.Serialize(v, JsonSerializerOptions.Web), JsonSerializerOptions.Web)!));
+                .HasJsonbConversion(() => []);
             // The app settings record, the same way.
             entity.Property(x => x.Settings)
                 .HasColumnName("settings")
-                .HasColumnType("jsonb")
-                .HasConversion(
-                    v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web),
-                    v => JsonSerializer.Deserialize<AccountSettings>(v, JsonSerializerOptions.Web) ?? new AccountSettings(),
-                    new ValueComparer<AccountSettings>(
-                        (a, b) => JsonSerializer.Serialize(a, JsonSerializerOptions.Web) == JsonSerializer.Serialize(b, JsonSerializerOptions.Web),
-                        v => JsonSerializer.Serialize(v, JsonSerializerOptions.Web).GetHashCode(),
-                        v => v));
+                .HasJsonbConversion(() => new());
+            entity.Property(x => x.StatusPresets)
+                .HasColumnName("status_presets")
+                .HasJsonbConversion();
+            // The status rules and what they hold, the same way.
+            entity.Property(x => x.StatusAutomation)
+                .HasColumnName("status_automation")
+                .HasJsonbConversion(() => new());
+            // Null for an account that has none of its own yet.
+            entity.Property(x => x.NotificationSettings)
+                .HasColumnName("notification_settings")
+                .HasJsonbConversion();
+            entity.Property(x => x.StatusAutomationState)
+                .HasColumnName("status_automation_state")
+                .HasJsonbConversion(() => new());
         });
 
         modelBuilder.Entity<Friendship>(entity =>
@@ -412,7 +468,8 @@ public class VrcxContext : DbContext
         {
             entity.ToTable("presence_events");
             // Partitioned by month on at, so the key has to include it.
-            entity.HasKey(x => new { x.Id, x.At }).HasName("presence_events_pkey");
+            if (Database.IsSqlite()) entity.HasKey(x => x.Id);
+            else entity.HasKey(x => new { x.Id, x.At }).HasName("presence_events_pkey");
 
             entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
             entity.Property(x => x.UserId).HasColumnName("user_id");
@@ -461,8 +518,14 @@ public class VrcxContext : DbContext
                 .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_instance_visits_instance_location");
             entity.HasIndex(x => new { x.UserId, x.JoinedAt });
             entity.HasIndex(x => new { x.InstanceLocation, x.JoinedAt });
-            // At most one open visit per user per source.
-            entity.HasIndex(x => new { x.UserId, x.Source }).IsUnique().HasFilter("left_at IS NULL");
+            // The game log pages by join or leave across all players. GameLogScope.SeenBy
+            // checks the account's stay in that instance before the page limit can apply.
+            entity.HasIndex(x => x.JoinedAt);
+            entity.HasIndex(x => x.LeftAt).HasFilter("left_at IS NOT NULL");
+            entity.HasIndex(x => new { x.InstanceLocation, x.UserId });
+            // At most one open visit per user per source in an instance. Not one in all: an account
+            // runs two VRChat clients in two instances (upstream #1989).
+            entity.HasIndex(x => new { x.UserId, x.Source, x.InstanceLocation }).IsUnique().HasFilter("left_at IS NULL");
         });
 
         modelBuilder.Entity<UserNote>(entity =>
@@ -596,7 +659,8 @@ public class VrcxContext : DbContext
 
             entity.HasOne(x => x.Author).WithMany().HasForeignKey(x => x.AuthorId)
                 .OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_worlds_author_id");
-            entity.HasIndex(x => x.Name);
+            // No index on the name: nothing looks one up, searches are ILIKE '%...%', and VRChat serves names of
+            // 5,000 characters (a world named after the Bee Movie script), more than a btree entry holds.
             entity.HasIndex(x => x.AuthorId);
             // The stub refresh's queue: only stubs, least recently tried first.
             entity.HasIndex(x => new { x.StubAttemptedAt, x.FirstSeenAt }).HasFilter("is_stub");
@@ -632,7 +696,8 @@ public class VrcxContext : DbContext
 
             entity.HasOne(x => x.Author).WithMany().HasForeignKey(x => x.AuthorId)
                 .OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_avatars_author_id");
-            entity.HasIndex(x => x.Name);
+            // No index on the name: nothing looks one up, searches are ILIKE '%...%', and VRChat serves names of
+            // 5,000 characters (a world named after the Bee Movie script), more than a btree entry holds.
             entity.HasIndex(x => x.AuthorId);
             // Avatar changes are matched to avatars by image URL, so look it up fast.
             entity.HasIndex(x => x.ImageUrl);
@@ -764,7 +829,8 @@ public class VrcxContext : DbContext
 
             entity.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerUserId)
                 .OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_groups_owner_user_id");
-            entity.HasIndex(x => x.Name);
+            // No index on the name: nothing looks one up, searches are ILIKE '%...%', and VRChat serves names of
+            // 5,000 characters (a world named after the Bee Movie script), more than a btree entry holds.
             entity.HasIndex(x => new { x.ShortCode, x.Discriminator });
             // The stub refresh's queue: only stubs, least recently tried first.
             entity.HasIndex(x => new { x.StubAttemptedAt, x.FirstSeenAt }).HasFilter("is_stub");
@@ -887,6 +953,7 @@ public class VrcxContext : DbContext
             entity.Property(x => x.Type).HasColumnName("type");
             entity.Property(x => x.TargetId).HasColumnName("target_id");
             entity.Property(x => x.GroupName).HasColumnName("group_name");
+            entity.Property(x => x.SortOrder).HasColumnName("sort_order");
             entity.Property(x => x.FirstSeenAt).HasColumnName("first_seen_at");
             entity.Property(x => x.FetchedAt).HasColumnName("fetched_at");
 
@@ -955,6 +1022,18 @@ public class VrcxContext : DbContext
 
             entity.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerUserId)
                 .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_local_favorite_groups_owner_user_id");
+        });
+
+        modelBuilder.Entity<FavoriteTags>(entity =>
+        {
+            entity.ToTable("favorite_tags");
+            entity.HasKey(x => new { x.OwnerUserId, x.Type, x.TargetId }).HasName("favorite_tags_pkey");
+            entity.Property(x => x.OwnerUserId).HasColumnName("owner_user_id");
+            entity.Property(x => x.Type).HasColumnName("type");
+            entity.Property(x => x.TargetId).HasColumnName("target_id");
+            entity.Property(x => x.Tags).HasColumnName("tags");
+            entity.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerUserId)
+                .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_favorite_tags_owner_user_id");
         });
 
         modelBuilder.Entity<LocalFavorite>(entity =>
@@ -1152,9 +1231,25 @@ public class VrcxContext : DbContext
             entity.Property(x => x.LastEntryAt).HasColumnName("last_entry_at");
             entity.Property(x => x.FirstSeenAt).HasColumnName("first_seen_at");
             entity.Property(x => x.LastSeenAt).HasColumnName("last_seen_at");
+            entity.Property(x => x.OpenLogs).HasColumnName("open_logs").HasJsonbConversion(() => []).HasDefaultValueSql("'[]'::jsonb");
 
             entity.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId)
                 .OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_game_log_clients_account_id");
+        });
+
+        modelBuilder.Entity<ServerRun>(entity =>
+        {
+            entity.ToTable("server_runs");
+            entity.HasKey(x => x.Id).HasName("server_runs_pkey");
+
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            entity.Property(x => x.StartedAt).HasColumnName("started_at");
+            entity.Property(x => x.LastHeartbeatAt).HasColumnName("last_heartbeat_at");
+            entity.Property(x => x.StoppedAt).HasColumnName("stopped_at");
+            entity.Property(x => x.Version).HasColumnName("version");
+            entity.Property(x => x.InstanceId).HasColumnName("instance_id");
+
+            entity.HasIndex(x => x.StartedAt).HasDatabaseName("ix_server_runs_started_at");
         });
 
         modelBuilder.Entity<PortalSpawn>(entity =>
@@ -1186,7 +1281,9 @@ public class VrcxContext : DbContext
             entity.Property(x => x.AccountId).HasColumnName("account_id");
             entity.Property(x => x.Name).HasColumnName("name");
             entity.Property(x => x.CreatedAt).HasColumnName("created_at");
-            entity.Property(x => x.Data).HasColumnName("data").HasColumnType("jsonb");
+            // json and not jsonb: VRChat's PlayerPrefs strings end in a NUL, which jsonb cannot hold,
+            // and a restore has to write back the bytes that were read.
+            entity.Property(x => x.Data).HasColumnName("data").HasColumnType("json");
             entity.Property(x => x.RestoreOffered).HasColumnName("restore_offered");
 
             entity.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId)
@@ -1212,8 +1309,80 @@ public class VrcxContext : DbContext
             entity.HasOne(x => x.Account).WithOne().HasForeignKey<SavedCredential>(x => x.AccountId)
                 .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_saved_credentials_account_id");
         });
+
+        modelBuilder.Entity<AccountWebhook>(entity =>
+        {
+            entity.ToTable("account_webhooks", t => t.HasCheckConstraint("ck_account_webhooks_format",
+                $"format IN ('{WebhookFormats.Discord}', '{WebhookFormats.Plain}')"));
+            entity.HasKey(x => x.Id).HasName("account_webhooks_pkey");
+            entity.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(x => x.Name).HasColumnName("name");
+            entity.Property(x => x.Legacy).HasColumnName("legacy");
+            entity.Property(x => x.EventKinds).HasColumnName("event_kinds");
+            entity.HasIndex(x => x.AccountId).HasDatabaseName("ix_account_webhooks_account");
+            entity.HasIndex(x => new { x.AccountId, x.Legacy }).IsUnique().HasFilter("legacy").HasDatabaseName("ux_account_webhooks_legacy");
+
+            entity.Property(x => x.AccountId).HasColumnName("account_id");
+            entity.Property(x => x.Enabled).HasColumnName("enabled");
+            entity.Property(x => x.Format).HasColumnName("format");
+            // A webhook saved before it carried anything else keeps reporting lost sessions.
+            entity.Property(x => x.SessionAlerts).HasColumnName("session_alerts").HasDefaultValue(true).HasSentinel(true);
+            entity.Property(x => x.FeedNotifications).HasColumnName("feed_notifications").HasDefaultValue(false);
+            entity.Property(x => x.UrlSecret).HasColumnName("url_secret");
+            entity.Property(x => x.UrlHint).HasColumnName("url_hint");
+            entity.Property(x => x.RecoveryOwed).HasColumnName("recovery_owed");
+            entity.Property(x => x.LastDeliveryAt).HasColumnName("last_delivery_at");
+            entity.Property(x => x.LastDeliveryEvent).HasColumnName("last_delivery_event");
+            entity.Property(x => x.LastDeliveryOk).HasColumnName("last_delivery_ok");
+            entity.Property(x => x.LastDeliveryResult).HasColumnName("last_delivery_result");
+
+            entity.HasOne(x => x.Account).WithMany(a => a.Webhooks).HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_account_webhooks_account_id");
+        });
+
+        // A local profile's upgrade step (LocalProfile) writes this table by hand; change both.
+        modelBuilder.Entity<McpToken>(entity =>
+        {
+            entity.ToTable("mcp_tokens");
+            entity.HasKey(x => x.Id).HasName("mcp_tokens_pkey");
+            entity.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(x => x.AccountId).HasColumnName("account_id");
+            entity.Property(x => x.Name).HasColumnName("name");
+            entity.Property(x => x.SecretDigest).HasColumnName("secret_digest");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at");
+            entity.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+
+            entity.HasIndex(x => x.SecretDigest).IsUnique().HasDatabaseName("ux_mcp_tokens_secret_digest");
+            entity.HasIndex(x => x.AccountId).HasDatabaseName("ix_mcp_tokens_account");
+            entity.HasOne(x => x.Account).WithMany().HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_mcp_tokens_account_id");
+        });
+        if (Database.IsSqlite())
+        {
+            modelBuilder.HasDbFunction(typeof(LocalFunctions).GetMethod(nameof(LocalFunctions.Overlaps))!).HasName("local_overlaps");
+            modelBuilder.HasDbFunction(typeof(LocalFunctions).GetMethod(nameof(LocalFunctions.Milliseconds))!).HasName("local_ms");
+            modelBuilder.HasDbFunction(typeof(LocalFunctions).GetMethod(nameof(LocalFunctions.Join))!).HasName("local_join");
+            modelBuilder.Entity<VRCX.Common.Services.Presence.LocalPending>().ToTable("local_pending").HasKey(p => p.UserId);
+            foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(t => t.GetProperties()))
+            {
+                if (property.GetColumnType() is "jsonb" or "json") property.SetColumnType("TEXT");
+                if (property.GetDefaultValueSql() == "'[]'::jsonb") property.SetDefaultValueSql("'[]'");
+                if (property.GetDefaultValueSql() == "gen_random_uuid()") property.SetDefaultValueSql(null);
+            }
+        }
     }
 }
+
+internal sealed class LocalJson() : ValueConverter<JsonDocument, string>(
+    v => v.RootElement.GetRawText(), v => JsonDocument.Parse(v, default(JsonDocumentOptions)));
+
+// Keep comparisons, ordering and pagination in SQL while preserving sub-millisecond event order.
+internal sealed class LocalUtcTicks() : ValueConverter<DateTimeOffset, long>(
+    v => v.UtcTicks, v => new DateTimeOffset(v, TimeSpan.Zero));
+
+internal sealed class LocalStrings() : ValueConverter<string[], string>(
+    v => JsonSerializer.Serialize(v.Select(NulStripping.Strip).ToArray(), JsonSerializerOptions.Web),
+    v => JsonSerializer.Deserialize<string[]>(v, JsonSerializerOptions.Web)!);
 
 internal static class NulStripping
 {
@@ -1224,6 +1393,31 @@ internal sealed class NulStrippingStringConverter() : ValueConverter<string, str
 
 internal sealed class NulStrippingStringArrayConverter() : ValueConverter<string[], string[]>(
     v => v.Select(NulStripping.Strip).ToArray(), v => v);
+
+/// <summary>
+/// A value stored whole in a jsonb column through System.Text.Json. EF compares and snapshots it by
+/// its JSON, so a change made inside the value is seen and saved without the caller marking it.
+/// </summary>
+internal static class JsonbColumns
+{
+    /// <param name="property">The EF property to configure.</param>
+    /// <param name="whenNull">What a stored JSON null reads as; left out, it reads as null.</param>
+    public static PropertyBuilder<T> HasJsonbConversion<T>(this PropertyBuilder<T> property, Func<T>? whenNull = null)
+    {
+        return property.HasColumnType("jsonb").HasConversion(
+            v => Write(v),
+            v => Read(v, whenNull),
+            new ValueComparer<T>(
+                (a, b) => Write(a) == Write(b),
+                v => Write(v).GetHashCode(),
+                v => Read(Write(v), whenNull)));
+    }
+
+    private static string Write<T>(T value) => JsonSerializer.Serialize(value, JsonSerializerOptions.Web);
+
+    private static T Read<T>(string json, Func<T>? whenNull) =>
+        JsonSerializer.Deserialize<T>(json, JsonSerializerOptions.Web) ?? (whenNull is null ? default! : whenNull());
+}
 
 internal sealed class StringArrayComparer() : ValueComparer<string[]>(
     (a, b) => (a == null && b == null) || (a != null && b != null && a.SequenceEqual(b)),

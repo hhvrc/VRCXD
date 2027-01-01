@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using StackExchange.Redis;
@@ -22,8 +23,13 @@ public static class SharedContainers
     private const int RedisDatabases = 256;
 
     private static readonly SemaphoreSlim StartLock = new(1, 1);
-    // CREATE DATABASE refuses to copy a template another session is copying at the same moment.
-    private static readonly SemaphoreSlim CloneLock = new(1, 1);
+    // CREATE DATABASE refuses to copy a template another session is copying at the same moment, but
+    // not different templates at the same moment. So there are several identical copies of the
+    // migrated template, and a clone takes one of them for its duration. template0 (a database
+    // with no schema) cannot be copied, so those clones queue on it alone.
+    private const int TemplateCopies = 4;
+    private static readonly Channel<string> FreeTemplates = Channel.CreateUnbounded<string>();
+    private static readonly Channel<string> FreeBlankTemplate = Channel.CreateUnbounded<string>();
     private static readonly ConcurrentQueue<int> FreeRedisDatabases = new(Enumerable.Range(1, RedisDatabases - 1));
     private static PostgreSqlContainer? _postgres;
     private static RedisContainer? _redis;
@@ -44,7 +50,9 @@ public static class SharedContainers
                 .WithDatabase("postgres_admin")
                 .WithUsername("vrcx")
                 .WithPassword(Guid.NewGuid().ToString("N"))
-                // Throwaway data: durability only slows the tests down.
+                // This database is disposable. initdb syncs every file before the server
+                // starts, so the runtime fsync setting alone cannot prevent startup timeouts.
+                .WithEnvironment("POSTGRES_INITDB_ARGS", "--no-sync")
                 .WithCommand("-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=500")
                 .Build();
             var redis = new RedisBuilder("redis:8-alpine")
@@ -53,6 +61,7 @@ public static class SharedContainers
                 .Build();
             await Task.WhenAll(postgres.StartAsync(), redis.StartAsync());
             await CreateTemplateAsync(postgres.GetConnectionString());
+            FreeBlankTemplate.Writer.TryWrite("template0");
             _postgres = postgres;
             _redis = redis;
         }
@@ -83,24 +92,38 @@ public static class SharedContainers
             await using var mark = new NpgsqlCommand($"ALTER DATABASE {TemplateDatabase} WITH IS_TEMPLATE true ALLOW_CONNECTIONS false", admin);
             await mark.ExecuteNonQueryAsync();
         }
+        FreeTemplates.Writer.TryWrite(TemplateDatabase);
+        for (var copy = 1; copy < TemplateCopies; copy++)
+        {
+            var name = $"{TemplateDatabase}_{copy}";
+            await using var admin = new NpgsqlConnection(adminConnection);
+            await admin.OpenAsync();
+            await using var create = new NpgsqlCommand($"CREATE DATABASE {name} TEMPLATE {TemplateDatabase} IS_TEMPLATE true ALLOW_CONNECTIONS false", admin);
+            await create.ExecuteNonQueryAsync();
+            FreeTemplates.Writer.TryWrite(name);
+        }
     }
 
-    /// <summary>A new, migrated, empty database. Dispose drops it.</summary>
-    public static async Task<TestDatabase> CreateDatabaseAsync()
+    /// <summary>A new, migrated, empty database (with <paramref name="blank"/>, one without any schema). Dispose drops it.</summary>
+    public static async Task<TestDatabase> CreateDatabaseAsync(bool blank = false)
     {
         await EnsureStartedAsync();
         var name = $"test_{Environment.ProcessId}_{Interlocked.Increment(ref _databaseCounter)}";
-        await CloneLock.WaitAsync();
+        var pool = blank ? FreeBlankTemplate : FreeTemplates;
+        var asked = LockTimings.Asking();
+        var template = await pool.Reader.ReadAsync();
+        var entered = LockTimings.Clone.Entered(asked);
         try
         {
             await using var admin = new NpgsqlConnection(PostgresConnectionString);
             await admin.OpenAsync();
-            await using var create = new NpgsqlCommand($"CREATE DATABASE {name} TEMPLATE {TemplateDatabase}", admin);
+            await using var create = new NpgsqlCommand($"CREATE DATABASE {name} TEMPLATE {template}", admin);
             await create.ExecuteNonQueryAsync();
         }
         finally
         {
-            CloneLock.Release();
+            LockTimings.Clone.Left(entered);
+            pool.Writer.TryWrite(template);
         }
         return new TestDatabase(name, new NpgsqlConnectionStringBuilder(PostgresConnectionString) { Database = name }.ConnectionString);
     }
@@ -128,14 +151,6 @@ public sealed class TestDatabase(string name, string connectionString) : IAsyncD
 {
     public string Name { get; } = name;
     public string ConnectionString { get; } = connectionString;
-
-    /// <summary>A context on this database for arranging or asserting rows directly.</summary>
-    public VrcxContext CreateContext()
-    {
-        var builder = new DbContextOptionsBuilder<VrcxContext>();
-        VrcxContext.ConfigureOptionsBuilder(builder, ConnectionString, debug: false);
-        return new VrcxContext(builder.Options);
-    }
 
     public async ValueTask DisposeAsync()
     {

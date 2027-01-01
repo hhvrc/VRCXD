@@ -61,19 +61,39 @@ export async function translateGoogle(text: string, target: string, key: string)
 	return data.data.translations[0].translatedText;
 }
 
+// The original names itself on every chat translation, which gateways such as OpenRouter attribute
+// requests by (upstream 8ef9b3a8). It sends them from its native side. A browser asks the endpoint
+// first whether it takes these headers, and some refuse (Ollama lists the ones it allows), so an
+// endpoint that does is asked without them rather than not at all.
+const APP_HEADERS = { 'HTTP-Referer': 'https://vrcx.app', 'X-Title': 'VRCX' };
+const refusesAppHeaders = new Set<string>();
+
+async function postChat(endpoint: string, headers: Record<string, string>, body: string): Promise<Response> {
+	if (refusesAppHeaders.has(endpoint)) return fetch(endpoint, { method: 'POST', headers, body });
+	try {
+		return await fetch(endpoint, { method: 'POST', headers: { ...headers, ...APP_HEADERS }, body });
+	} catch (err) {
+		// fetch throws a TypeError for a refused preflight, and says no more than that.
+		if (!(err instanceof TypeError)) throw err;
+		const response = await fetch(endpoint, { method: 'POST', headers, body });
+		refusesAppHeaders.add(endpoint);
+		return response;
+	}
+}
+
 /** The translated text, or null when the endpoint answered without one. */
 export async function translateChat(text: string, target: string, config: ChatTranslationConfig): Promise<string | null> {
-	const response = await fetch(config.endpoint, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json', ...bearer(config.key) },
-		body: JSON.stringify({
+	const response = await postChat(
+		config.endpoint,
+		{ 'Content-Type': 'application/json', ...bearer(config.key) },
+		JSON.stringify({
 			model: config.model,
 			messages: [
 				{ role: 'system', content: config.prompt || defaultPrompt(target) },
 				{ role: 'user', content: text }
 			]
 		})
-	});
+	);
 	const data = (await json(response, 'Translation API error')) as { choices?: { message?: { content?: unknown } }[] } | null;
 	const translated = data?.choices?.[0]?.message?.content;
 	return typeof translated === 'string' ? translated.trim() : null;

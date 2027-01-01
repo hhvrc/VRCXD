@@ -1,9 +1,13 @@
 import type {
     BoopRequest,
+    CloseInstance,
     File,
     FileAnalysis,
+    GetFile,
+    GetInfoPush,
     GetStore,
     InfoPush,
+    InfoPushContent,
     Instance,
     Store,
     Success,
@@ -11,7 +15,7 @@ import type {
     UpdateUserNoteRequest,
     UpdateUserNoteResponse
 } from 'vrchat';
-import type { Json } from '../types/vrcx';
+import type { InfoPushContentQuery, Json } from '../types/vrcx';
 import { queryClient, queryKeys } from '../queries';
 import { request } from '../services/request';
 import { useUserStore } from '../stores';
@@ -21,7 +25,7 @@ function getCurrentUserId() {
 }
 
 const miscReq = {
-    getFile(params: { fileId: string }): Promise<{ json: Json<File>; params: { fileId: string } }> {
+    getFile(params: GetFile['path']): Promise<{ json: Json<File>; params: GetFile['path'] }> {
         return request(`file/${params.fileId}`, {
             method: 'GET'
         }).then((json) => {
@@ -77,7 +81,9 @@ const miscReq = {
         });
     },
 
-    closeInstance(params: { location: string; hardClose: boolean }): Promise<{ json: Json<Instance>; params }> {
+    closeInstance(
+        params: { location: string } & Pick<NonNullable<CloseInstance['query']>, 'hardClose'>
+    ): Promise<{ json: Json<Instance>; params }> {
         return request(`instances/${params.location}`, {
             method: 'DELETE',
             params: {
@@ -181,12 +187,30 @@ const miscReq = {
         });
     },
 
-    getInfoPush(params: { require?: string; include?: string[] }): Promise<{ json: Json<InfoPush[]>; params }> {
-        const query: Record<string, any> = {
-            require: params.require,
-            include: params.include
-        };
+    getInfoPush(params: GetInfoPush['query']): Promise<{ json: Json<InfoPush[]>; params: GetInfoPush['query'] }> {
         return request('infoPush', {
+            method: 'GET',
+            params
+        }).then((json) => {
+            const args = {
+                json,
+                params
+            };
+            return args;
+        });
+    },
+
+    getInfoPushContent(
+        params: InfoPushContentQuery
+    ): Promise<{ json: Json<InfoPushContent>; params: InfoPushContentQuery }> {
+        const query: Record<string, any> = {
+            n: params.n ?? 5,
+            languageCode: params.languageCode ?? 'en'
+        };
+        if (params.nextCursor) {
+            query.nextCursor = params.nextCursor;
+        }
+        return request(`infoPush/${params.entryId}/content`, {
             method: 'GET',
             params: query
         }).then((json) => {
@@ -200,7 +224,7 @@ const miscReq = {
 
     getWorldCategories(): Promise<{ json: Json<InfoPush[]>; params }> {
         return miscReq.getInfoPush({
-            require: 'world-category',
+            require: ['world-category'],
             include: []
         });
     }
