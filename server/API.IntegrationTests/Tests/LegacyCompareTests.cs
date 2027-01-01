@@ -875,6 +875,45 @@ public sealed class LegacyCompareTests
     }
 
     [Test]
+    [Arguments(1450, true)]
+    [Arguments(2000, true)]
+    [Arguments(2001, false)]
+    [Arguments(-2000, true)]
+    [Arguments(-2001, false)]
+    public async Task Friendship_starts_pair_within_two_seconds_and_ends_still_within_one(int milliseconds, bool paired)
+    {
+        await using var app = await LegacyScenario.StartAsync(false);
+        app.Vrchat.SetMe(Me, "Me");
+        app.Vrchat.Friend(Alice, "Alice");
+        await app.LoginAsync();
+        var t0 = Second(app.Time.GetUtcNow().AddDays(-3));
+        using var fixture = Fixture.Create(t0, Me);
+        var file = t0.AddHours(1).AddMilliseconds(milliseconds);
+        var end = t0.AddHours(2).AddMilliseconds(1450);
+        fixture.Run($"""
+            INSERT INTO {fixture.Prefixes[0]}_friend_log_history (created_at, type, user_id, display_name, friend_number) VALUES
+            ('{Iso(file)}', 'Friend', '{Alice}', 'Alice', 7),
+            ('{Iso(end)}', 'Unfriend', '{Alice}', 'Alice', 7)
+            """);
+        await Server(app, $"UPDATE friendships SET friend_number = 7, started_at = '{Iso(t0.AddHours(1))}', ended_at = '{Iso(t0.AddHours(2))}' WHERE friend_user_id = '{Alice}'");
+
+        // Include both events even though the default comparison excludes the last ten minutes.
+        var report = await LegacyImporter.RunAsync(LegacyScenario.Options(app, fixture.Path) with
+        {
+            Compare = true, CompareFrom = t0, CompareTo = t0.AddHours(3)
+        });
+
+        var starts = report.Comparisons.Single(c => c.Target == "friendships (started_at)");
+        await Assert.That(starts.Matched).IsEqualTo(paired ? 1 : 0);
+        await Assert.That(starts.OnlyInFile).IsEqualTo(paired ? 0 : 1);
+        await Assert.That(starts.OnlyOnServer).IsEqualTo(paired ? 0 : 1);
+        var ends = report.Comparisons.Single(c => c.Target == "friendships (ended_at)");
+        await Assert.That(ends.Matched).IsEqualTo(0);
+        await Assert.That(ends.OnlyInFile).IsEqualTo(1);
+        await Assert.That(ends.OnlyOnServer).IsEqualTo(1);
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task The_friend_log_is_compared_by_transition_and_by_exact_time_not_by_a_window(bool local)

@@ -178,7 +178,8 @@ public sealed partial class LegacyImporter
                    id::text, friend_number::text, nullif(display_name, '') FROM friendships
             """,
             [new("friend_number", Cast: "u.v::integer"), new("display_name", FilledFromVrchat: true)],
-            IgnoreUnpairedServerNote: "baseline", PairWindow: TimeSpan.FromSeconds(1), Stage: "stage_friend_log", Table: "friendships"),
+            // VRCX dates a new friendship when its own lookup returns, which can be over a second after this server did.
+            IgnoreUnpairedServerNote: "baseline", PairWindow: TimeSpan.FromSeconds(2), Stage: "stage_friend_log", Table: "friendships"),
         new("friend_log_history (Unfriend)", "friendships (ended_at)",
             """
             SELECT user_id, owner_user_id, at, NULL::text, NULL::text, nullif(display_name, '')
