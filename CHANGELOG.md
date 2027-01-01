@@ -1,0 +1,344 @@
+## [vrcxd-v0.1.0] - 2027-01-01
+
+### Notices
+
+- **WARNING**: **`search_feed` without a bound now fails.** An assistant that called it with only `types` or `search` gets an error that names the arguments to add. Pass `timeWindow`, `from` or `user`, or `allHistory=true` to search everything on purpose.
+- **WARNING**: **Browser toasts are off until you turn them on.** A browser that showed desktop notifications itself, because no agent was connected, no longer does after the import. Set Settings, Notifications, Browser Notifications to when you want them.
+- **NOTE**: **Settings are imported from the first browser that opens the client.** If you used different notification settings in different browsers, the first one to load after the update wins; check Settings, Notifications afterwards.
+- **NOTE**: **The agent now follows its server's version.** Agents from this release on update themselves from the server they connect to, only while VRChat is closed, and only to a build signed by the release. The agent you run now has no updater: install this release's agent by hand once. `vrcxd-agent setup --auto-update false` turns the updates off.
+
+### Security
+- Keep the API token out of the live socket's and images' URLs
+- Prevent queued notifications from reaching a replacement webhook
+
+### Added
+- Import an original VRCX database from the Settings page
+- Add an Activity page with your playtime and streaks, top worlds, who you spent the most time with, people you keep running into, fading friends and the best time to play
+- Add MCP tools for the social aggregates, a `timeWindow` argument on every tool that takes a period, and user arguments that take a name
+- Add a per-account webhook that reports a lost VRChat session and its return
+- Add social aggregates to the API: time spent with people, fading friends, best time to play, own activity and streaks, invite and change counts, recall, companions and friend circles
+- Show an avatar's performance stats against VRChat's rank limits for each platform
+- Add Do Not Disturb for notifications
+- Group online friends by world, then by instance, on Friends Locations
+- Add keyboard shortcuts to go to a page, a dialog that lists them and a setting to turn them off
+- Post notifications to the account's webhook
+- Add status rules: change your status, its description and the answering of invite requests by time of day and by where you are and who is there
+- Add the Explore Instances page
+- Add the Group Moderation tool, audit log date and user filters, a row menu in the moderation tables, cancelling a group transfer and pausing a member load
+- Add the notification alarm with its own filters, volume and custom sound
+- Buy marketplace listings from a world's store
+- Add a moderator filter to the group audit log, Group History in Moderate Group, and every group instance for its instance managers
+- Show the agent's icon in the Windows notification area, to open the web client or quit the agent
+- Add Repeat Alarm to keep the notification alarm sounding until the tab is focused
+- Arrange the emoji and sticker slots of VRChat's radial menu
+- Add an exclude-users filter to the Feed
+- Upload a group's nameplate banner from Edit Group
+- Search, sort and reset the order of your groups in edit mode, and group them by visibility
+- Add Hype Train Reward to the Notifications page's type filter
+- Mark new inventory items, filter archived ones and archive or restore items
+- Add Bio Change to the notification and wrist feed filters
+- Show recent picks in the quick search
+- Mark friends in a screenshot's players and skip files that cannot be read
+- Browse screenshots across month folders, in a grid and by kind
+- Update the agent from its server while VRChat is closed, to the version the server runs
+- Report where each API request's time went and list slow requests under Settings > Advanced > Diagnostics
+- Show how long an image waited for and spent on its download in the request timings
+- Choose whether your age verification is shown to others
+- Set the AI tags and AI disclosure of your own worlds
+- Add the original's "Disable GameLog" switch, which stops the game log being stored and counts the game as not running
+- Refuse to start a second server process on the same database
+- Compare an uploaded VRCX database with this server before importing it: see how many friend feed rows match, differ or are missing on either side, download the report, and choose per table to add what is missing, skip it or overwrite chosen fields
+- The import check also compares the friend log, game log, video plays, portals, notifications, memos, notes, moderations, favorites and cached avatars and worlds, and every table of it can be skipped or have chosen fields overwritten
+- Sort mutual friends by last activity in the user dialog
+- Edit content tags, styles, author tags and images from the My Avatars table and grid
+- Open avatar details and actions directly from table rows and sort by PC, Android or iOS performance
+- Refresh individual world instances and open their recent join history from the world dialog
+- Send notifications and session alerts to multiple webhooks with separate event filters
+- Play notification speech and a default alarm on the assigned PC when no browser handles audio
+- Mirror unread Notifications and Friend Log indicators on the Windows and Linux tray
+- Play custom alarms, repeats and installed voices on the assigned PC with all browser tabs closed
+- Compare avatar usage, tags, mutual friends, profiles and imported settings alongside recording history
+- Browse and search PNG screenshots from the connected PC in Screenshot Metadata
+- Optionally ignore visits under one minute when filtering spam friend requests
+- Add game log events for lines a world writes, matched by rules in the agent's settings file
+- Let Discord show the 18+ instance requirement and platform independently of instance details
+- Move a favorite to another group straight from the favorite dialog
+- Show time in the current instance on Friends Locations cards
+- Chart how many players were in an instance over time, with the peak and when it was
+- Choose the VRChat profile that launches use in the launch options
+- Offer a nightly JSON friend list alongside Compose database backups
+- Select several notifications and delete them from the log together
+- Rank the groups most of your friends are in on Hot Worlds
+- Send instance queue positions, admission and departures to local VRCX pipe clients
+- Filter the Player List by known members of a shared group
+- List everyone you have a VRChat note on, friends or not, and copy selected notes into memos
+- Label favorite friends, worlds and avatars with searchable tags in this browser
+- Filter friend requests by minutes spent together or by who is still in your instance
+- Separate readiness and account checks and report release, migration and collection status
+- Show the wrist and headset overlays through OpenXR on Linux with Monado or WiVRn, when turned on with `vrcxd-agent setup --openxr-overlay true`
+- Let each notification channel count its own favorite groups as Favorites
+- Follow several VRChat clients running on one PC at the same time
+- Filter friend requests by account age, trust rank or words in the bio and pronouns
+- Accept or decline several selected notifications together
+- Share saved favorite tags across browsers on the same VRCXD account
+- Share saved status presets across browsers on the same account
+- Answer several invites with one message, and several group notifications with the same response
+- Free a VRChat note slot after reviewing the copy in a memo
+- Add an editor for custom game log rules to the settings page, with checks, a preview, and import and export of the rules alone
+- Choose which running account controls shared PC features and allow secondary desktop toasts
+- Draw statuses as coloured dots on the VR overlays, and the wrist overlay's minimal feed with icons
+- Invite back and boop back several people at once, and make single notification answers safer
+- Show instance region flags, strict instance locks, public and private avatars, old trust levels and group event icons on the VR overlays
+- Wear a chosen safe avatar when entering an instance that is not 18+
+- Run account-specific avatar and outfit shortcuts with optional push-to-talk or a local wake word
+- Run VRCXD on one PC with SQLite and no external database services
+- Configure voice control, microphone calibration and avatar presets from the agent tray
+- Answer spoken questions about friends, avatars and activity in one request to a paired assistant
+- Create, rotate and revoke read-only MCP credentials for individual accounts in Settings → Integrations
+- Answer who is here, which friends can be joined and which avatars you have over MCP, without private details
+- Answer open-ended voice questions separately from game commands
+- Listen on two microphones and offer personalized voice suggestions with spoken follow-ups
+- Use a Windows wake word, launch or close VRChat and find friends and avatars by voice
+- Play Heart replies from an optional speech worker and keep world loading errors silent
+- Keep voice shortcuts in VRCXD and add quick controls, spoken friend alerts and optional read-only Hermes research
+- Offer hands-free follow-up questions and optional live avatar context in voice settings
+- Remember confirmed avatar names and switches across PCs with account shortcuts enabled
+- Set, name and link the live controls of the avatar you wear, and save them as presets, from My Avatars
+- Recognize quick voice commands on Windows and undo recent outfit changes
+- Let assistants read the names and values of the worn avatar's live controls
+
+### Changed
+- Stream the friend list over the live websocket instead of refetching it
+- Stream notifications to the sidebar bell over the live websocket instead of refetching them
+- Show the friend list and notifications only from the live connection, and say so while it is down
+- Hold every account's friend list pages while one VRChat refused backs off
+- Require a user, a lower time bound or `allHistory=true` for the MCP tool `search_feed`
+- Stream the Player List and the dashboard's instance widget over the live websocket instead of refetching them
+- Decide notifications on the server instead of in an open browser tab
+- Move Set Avatar Tags to Tools with search, filters and sorting, and let a save over many avatars skip deleted ones and pause on an error
+- Redesign the instance rows in the world, user and group pop-ups
+- Relaunch a crashed VRChat with the arguments it was started with, show them in the launch options, and tell desktop mode from `--no-vr`
+- Show the "Log in to VRChat to ..." cards in the chosen language
+- Show the confirm dialogs for purchases, groups, favorites and notifications in the chosen language
+- Translate the confirm dialogs for purchases, groups, favorites and notifications where upstream had no translation
+- Show the remaining notification, favorites, gallery, launch and login texts in the chosen language
+- Show the too-large and not-an-image messages for a chosen picture in the chosen language
+- Say how the Friends and Groups panels' menu actions went with the app's toast, as the original does
+- Show new game log rows as they are stored, without reloading the table or showing the refresh icon
+- Read the group link, language and role limits from VRChat's config
+- Read emojis and stickers from the inventory, VRChat's own included
+- Offer to turn mutual friends sharing on from the mutual friends graph
+- Refresh friends' profiles daily instead of weekly
+- Scroll the game log filters and Explore Instances shelves sideways
+- Tint selected buttons in dark themes and fix the Midnight input border
+- Answer the avatar pop-up, user refresh, New Instance options, inventory and sidebar group instances sooner by sending their independent VRChat reads together
+- Open the world, avatar and user pop-ups faster by showing what the server has stored before VRChat answers
+- Let the agent's OpenVR thread sleep while SteamVR is not wanted
+- Tighten the side navigation and give the notification alarm settings their own group
+- Show new feed rows as they happen, in the filtered, searched and favorites views too, without reloading the table
+- Draw the built-in navigation, tools and dashboard icons with lucide and load the Remix Icon font only for a custom icon that needs it, so the first page load is lighter
+- Compare live friend feeds during estimated shared activity, break down presence by kind, sample across the full history and recognize delayed bio changes
+- Compare notifications by type during shared activity and account for local group IDs and message formatting
+- Stream PC status and clear desktop controls when the connection or account changes
+- Add a dense table density and use ISO 8601 for short dates too
+- Fill in missing French translations for actions, navigation and settings
+- Open group pop-ups faster: posts and calendar load with the group, and a group seen before shows at once
+- Find more of the groups friends and nearby players share
+- Show how many presence differences in a VRCX comparison are timing alone
+
+### Fixed
+- Cache identical images that finish downloading together on a Windows server
+- Stop pages from waiting up to a minute for VRChat while the server is syncing
+- Ask VRChat for a user's worlds the way the original does
+- Show the welcome dialog only after the API key is entered and VRChat is signed in
+- Stop open dialogs from flashing back to loading when the friend list changes
+- Show how long the server has run in the status bar, not how long the page has been open
+- Store worlds, avatars and groups whose names run to thousands of characters
+- Stop the agent losing game-log lines of the last second it sent before a restart
+- Stop two VRChat clients on one PC making the account and instance flip between their logs
+- Stop the app launcher closing an unrelated process that got a closed app's process id
+- Read only VRChat's own log files, not copies left in the log folder
+- Stop a player's name or avatar name in the game log from signing the PC in as another account
+- Find VRChat's screenshots under Linux and Proton to write their metadata
+- Keep game-log lines from the hour that repeats when clocks go back
+- Keep the whole display name of a player who spawned a sticker, parentheses and spaces included
+- Keep trying the saved password after a session ends while VRChat cannot be reached, also across a restart
+- Stop a late friend location from bringing an offline friend back, and ask VRChat when a friend is online nowhere
+- Stop the state inside a friend event's user from hiding moves, logins and the wait before a friend counts as gone
+- Notice a friend who came online or left while the pipeline was down within five minutes, and read friends and notifications again after a reconnect
+- Keep what the pipeline reported while the friend list was being read, and hold a friend the list calls offline before believing it
+- Keep where a friend travelled from when the friend list is read while they travel
+- Show an account only the game log of the instances it was in while it was there, and count Time Together only from its own stays, when several accounts share a server
+- Close an account's VRChat pipeline connection as soon as it logs out, and store nothing that still arrives for it
+- Drop a login that waits for its 2FA code or QR approval once its time is up, and forget refused VRChat requests after their 15 minutes
+- Keep a friend's presence when the rest of their event cannot be read, and the friend sync when one friend's row cannot
+- Only show a QR login address that is on VRChat's own site, and keep its polling interval and expiry within bounds
+- Store a friend's move once when two accounts on the server share the friend, instead of twice or not at all
+- Stop looking up videos on YouTube whose link only looks like a YouTube id
+- Update the open friend list and notifications after a VRCX database import, a Photon avatar image and a presence repair, without a reload
+- Name invite, invite+ and friends+ instances in the Discord presence, and hide an invite instance there when the setting says so
+- Read odd location tags on the server as the original does: a tag with a missing parenthesis names no access type, invite outranks friends, friends+ and group, an empty location is not offline, and a group plus instance is called Group Plus
+- Open a cached world's or avatar's folder when the PC runs Windows
+- Say so when New Instance and Self Invite, the friend list's refresh or Mark All Read fails
+- Offer the age gate only on a group's instances
+- Bring over a set of small upstream fixes
+- Make a table's Reset all also reset its sorting, page size and column lock
+- Stop the agent reading its settings as defaults while they are being saved
+- Find VRChat's log folder on Linux when VRChat is in a second Steam library
+- Send the world name, not its id, in invites from the friends sidebar, Favorites and invite requests
+- Ask before opening a bio link from the Friend List and Player List, and open VRChat links in place
+- Hide Launch beside an instance you cannot invite yourself to, and show a spinner while it opens in VRChat
+- Say when the game log Copy items and a location's Share have copied, and when the clipboard refused
+- Find names and text that hold an underscore, a percent sign or a backslash when searching the feed, the game log and stored users
+- Notice an expired VRChat session when refreshing a user, world, avatar, group or instance, and try the saved login
+- Show a block or mute at once when the user is one the server had never stored, not only after the next sync
+- Show the default overlay notification position as selected in its dialog
+- Show the status bar's and the sidebar's remaining texts in the chosen language
+- Show notification type names in the chosen language
+- Serve the OpenAPI document at /openapi/1.json again
+- Say that the PC's agent cannot launch the game or open an instance instead of asking it anyway
+- Remove a user memo when it is saved empty, and read a missing one as empty, as world and avatar memos do
+- Read feed types in any case, and refuse an unknown co-presence order instead of ranking by time
+- Keep the Photon event table updating live once it holds a thousand rows
+- Show the same current location in the New Instance dialog, the sidebar and the Player List, from the game log while the game runs
+- Write the reason to the agent's log when it stops on an internal error, instead of vanishing silently
+- Open a banner or picture full size in front of the pop-up it was opened from, not behind it
+- Record a bio change once when two refreshes of the same profile overlap
+- Fix the feed's text search failing when it includes bio changes
+- Say when a purchase, a profile theme change, a bundle or a copy to the clipboard fails instead of failing silently
+- Name the platform the same way on every platform badge, with Android instead of Quest on a world's and a title on the avatar badges
+- Show every full date in the ISO or 12-hour format the settings ask for, and keep My Avatars' grid columns following the window after switching from the table
+- Back up VRChat's registry again when it holds text values, and restore them exactly
+- Stop logging a request the browser gave up on as a server error
+- Load pages of new thumbnails faster by downloading more images at a time
+- Show the right punctuation in names on the Explore Instances page
+- Retry a rate-limited mark-as-seen, and keep what was marked when marking all seen fails partway
+- Size the request timing histograms on /metrics for seconds
+- Remove deleted game log rows from the sessions view
+- Show Discord presence while playing on a Quest
+- Notify every external event that asks for it
+- Keep the chosen activity period until the app is closed
+- Find VRChat's files in a Flatpak Steam on Linux
+- Start VRChat through Steam from the agent on Linux
+- Open instances in the running game from the agent on Linux
+- Find VRChat's files on Linux when an empty Steam folder sits beside the one Steam is in
+- Count WiVRn and Monado as VR running on Linux
+- Show the favorites import and export dialogs, avatar performance levels and avatar change message in the app's language
+- Show the pointer cursor on buttons, tabs, switches and menu items
+- Show the group calendar's view switch, empty list and dates in the app's language
+- Start the group calendar's week on the day Week Starts On says
+- Keep a group's instances in one order, by friends and players
+- Wrap long world and avatar descriptions inside their pop-up
+- Hide the Mutual Friends tab when your account has shared connections switched off
+- Send HTTP-Referer and X-Title with chat translation requests where the endpoint allows them
+- Name the buttons that show only an icon or a picture for screen readers
+- Name favorite lists VRChat sends no name for
+- Keep the Groups tab when VRChat hides a group
+- Notify every event, video, portal and avatar change of a pass
+- Remove a deleted game log entry from the open Sessions view
+- Show the WayVR notifications switch on Linux and send its notifications to the XSOverlay port as the original's Linux build does
+- Show that VRChat's details of an avatar could not be loaded, instead of showing the stored copy without saying
+- Ignore a game log line that names something other than a VRChat user as the playing account
+- Stop a wrong PC clock from making the game log skip real lines after a restart
+- Keep VRChat's Retry-After pause across a server restart so it is not asked again at once
+- Keep notifications from being lost when many events arrive at once
+- Stop the registry backup, auto status and player list settings from reverting each other's changes
+- Say in the world pop-up when VRChat's details, your visits, your home or the friend list could not be loaded
+- Say in the group pop-up when the friend list or the group's events could not be loaded, or when a reload of the group failed
+- Say in the user pop-up when a part of it could not be loaded (the friend list, your memo, your note, your blocks and mutes, shared friends and groups) instead of showing it as empty
+- Light the notifications dot only for notifications that arrive live, not for ones the server writes while it refreshes
+- Avoid false GPS moves and exclude travel time when friends return to the same location
+- Preserve boop emoji details and avoid false group rename notifications
+- Recover missed notifications and ignored friend requests on login and reconnect
+- Keep Escape working in open dialogs when a server status alert appears
+- Record avatar changes when a known user gains an image or changes icons under an unchanged banner
+- Number friends in VRChat account order on the first sync without renumbering imported history
+- Match rapid avatar switches by their previous and current images before comparing timestamps within the match window
+- Ignore unknown VRCX friend numbers and unmatched initial friend list entries during comparison
+- Avoid duplicate VRChat requests during friend refreshes and overlapping or cancelled lookups
+- Keep instance activity within the selected day, separate return visits and redraw charts when the theme changes
+- Speed up recent player joins and leaves in large game logs
+- Keep the main page visible when a wide friends sidebar opens on a smaller screen
+- Show the US West label on instances tagged with the usw region
+- Keep large My Avatars collections responsive by rendering only nearby rows
+- Keep large favorite avatar, friend and world groups responsive by rendering only nearby cards
+- Remove favorites from the correct group, retain failed bulk selections and open New Instance from world favorites
+- Respect VRChat favorite order, search friend usernames and show local matches first
+- Reduce database and VRChat requests when loading favorite groups
+- Prevent duplicate mutual friend graph refreshes and speed up long activity histories
+- Sort large collections of favorite worlds by player counts from VRChat favorites and local refreshes
+- Reduce database work during mutual friend graph refreshes and keep completed answers on cancellation
+- Show playable avatar platforms and the version of the latest impostor package
+- Show user activity charts, playtime and visit counts in the selected language
+- Search across favorite world lists, show recently updated worlds first and open visit history from Play Time or Join Count
+- Use the game roster in group instances, report partial moderation results and localize group controls
+- Keep Friend Log and Game Log sessions up to date across overlapping reads, deletions and reconnects
+- Keep sent invite replies successful when hiding fails and track notification expiry and seen status per account.
+- Keep Friend Log pages and dashboard panels in sync across tabs without reloading the entire log
+- Keep hyphens in custom instance IDs, show and copy unavailable favorite IDs and remove duplicate queue notification controls
+- Restore missing avatar names from stored images and open matching avatars from enabled databases
+- Discard outdated desktop and Quick Search results after reconnecting or switching accounts
+- Keep player moderations current across tabs and skip hourly refreshes for inactive accounts
+- Enable the SteamVR notification timeout and show which channels a test requests
+- Preserve session recovery alerts across restarts and keep them with the original receiver
+- Match feed searches against recovered avatar names and owners
+- Keep hourly moderation updates for active accounts when a friend list request fails
+- Require opt-in under Settings → Integrations for automatic avatar lookups through external providers
+- Match delayed status and avatar transitions and show gaps during server uptime first
+- Keep destination updates out of the GPS feed and preserve bio link changes and group rename history
+- Load world and group names and pictures together on long lists
+- Use the PC join time when it catches up with a recent VRChat location report
+- Recognize VRChat's new login log entry so PC visits use the game's join times
+- Refresh friend profiles after the same 24-hour interval as VRCX
+- Stop repeated group rename notifications when the stored name is unchanged and hide earlier identical renames
+- Keep traveling and offline markers out of GPS history and live database comparisons
+- Deliver XSOverlay notifications with the default icon when the image is too large
+- Keep pending settings edits with their account and roll back failed saves
+- Report unavailable Windows IPC listeners and failed desktop notification helpers
+- Close confirmed avatar launch links after one successful selection
+- Track newly activated Windows Store apps for close on exit
+- Keep Notifications and Friend Log tray dots up to date with all browser tabs closed
+- Keep very narrow images at least one pixel wide or tall when resizing uploads
+- Stream Photon lobby updates and apply live Game Log session changes without refetching each page
+- Keep sidebar controls visible in narrow windows and translate custom navigation and table spacing controls
+- Avoid duplicating completed VRCX stays when the server recorded a delayed join
+- Keep sidebar data current across overlapping refreshes and account switches
+- Speak with 32-bit Windows voices on the assigned PC
+- Start the VR folder's apps when SteamVR comes up within two minutes of VRChat
+- Do not install the same agent build again and again when its server offers it under another version
+- Do not take quitting VRChat for a crash when the game log was turned off while playing
+- Bring the overlays back after SteamVR was restarted
+- Say why an avatar database search failed, and when the provider may be blocking a VPN
+- Wrap long words in group descriptions, rules and announcements
+- Keep the launch dialog's buttons inside the dialog in languages with long labels
+- Release idle browser and desktop connections when the server shuts down
+- Avoid stale account alerts while the next hourly friend list refresh is still on schedule
+- Keep Boop and group moderation actions reachable on short screens and exclude unrelated private sessions from bulk invites
+- Say that the friend list and player list are waiting when the live connection is lost, instead of showing them as current
+- Refresh live lists and custom tags after reconnecting and back off when the server is still starting
+- Load names and pictures of worlds and groups the server has not seen yet in one request instead of one each
+- Load player profiles across simultaneous VRChat sessions at the existing per-account rate
+- Refresh open stores after reconnecting and keep late replies from overwriting newer credit balances
+- Clear stale playback and seek information when reconnecting or switching accounts
+- Keep sidebar groups separate by account, match notification colors to the app theme and allow dashboards over plain HTTP
+- Keep each account's Discord, settings and game actions apart when several play on one PC
+- Keep the known members of groups complete and current
+- Recover pending presence and refresh account data after connection gaps
+- Keep skipped history intact when replacing data from VRCX
+- Keep the current instance, and voice commands with it, when the agent restarts while VRChat runs
+- Bound speech recognition time on short clips and announce recognition outages in assistant mode
+- Distinguish time in a VRChat lobby from session time and recognize spoken friend names without decorations or trailing digits
+- Answer general voice questions without unnecessary friend or lobby lookups
+- Support automatic routing of difficult questions to Hermes and speak results when ready
+- Keep unrelated answers out of new questions and separate fictional dialogue from game controls
+- Honor one-time desktop mode requests when launching VRChat by voice
+- Keep short conversational follow-ups from triggering unrelated friend lookups
+- Recognize fictional dialogue and follow-up questions from context without requiring specific phrases
+- Keep voice answers in the assistant's perspective and prioritize favorites and frequent contacts in online friend lists
+- Separate prior dialogue from the latest voice question to reduce repeated replies
+- Use the worn avatar for voice controls, recognize versioned names and clarify duplicate switches
+- Prevent simultaneous avatar updates from failing a successful switch
+- Route chatbox drafts and avatar controls to the desktop and check slider and switch changes
+- Log in to a logged out account when "Use here" is clicked in the System settings
+- Match friendship starts that VRCX recorded up to two seconds apart from the server during comparison
+
